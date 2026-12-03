@@ -108,6 +108,27 @@ pub(super) fn commit_ranges(
     memory: &mut Memory,
     ranges: &[(&MidiGuestRange, &[u8])],
 ) -> Result<(), RuntimeError> {
+    try_commit_ranges(state, memory, ranges).map_err(|failure| failure.error)
+}
+
+/// The caller may reuse an unpublished handle only if every destination still
+/// contains its original bytes. A failed compensating write cannot prove that.
+pub(super) struct MidiWriteFailure {
+    pub(super) error: RuntimeError,
+    pub(super) rollback_incomplete: bool,
+}
+
+impl From<RuntimeError> for MidiWriteFailure {
+    fn from(error: RuntimeError) -> Self {
+        Self { error, rollback_incomplete: false }
+    }
+}
+
+pub(super) fn try_commit_ranges(
+    state: &Win16State,
+    memory: &mut Memory,
+    ranges: &[(&MidiGuestRange, &[u8])],
+) -> Result<(), MidiWriteFailure> {
     let capacity = ranges.iter().try_fold(0usize, |count, (range, bytes)| {
         if !range.writable {
             return Err(invariant("Win16 MIDI range was not captured for writing"));
@@ -156,11 +177,12 @@ pub(super) fn commit_ranges(
             let primary = crate::runtime_error(error)
                 .with_context(format!("Win16 MIDI output stopped after {written} bytes"));
             return if rollback_errors.is_empty() {
-                Err(primary)
+                Err(primary.into())
             } else {
-                Err(RuntimeError::with_source(Kind::InternalInvariant,
+                let error = RuntimeError::with_source(Kind::InternalInvariant,
                     format!("Win16 MIDI output failed after {written}/{total_output} bytes; rollback also failed"),
-                    MidiWriteFailures { primary, rollback: rollback_errors }))
+                    MidiWriteFailures { primary, rollback: rollback_errors });
+                Err(MidiWriteFailure { error, rollback_incomplete: true })
             };
         }
         written += writes[index].output.len();

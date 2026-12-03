@@ -22,6 +22,16 @@ pub trait RuntimeMidiHost {
         Ok(None)
     }
 
+    /// Select the oldest available device queue front outside the deferred set.
+    /// A host exposing only one front may leave it pending until its task runs.
+    fn win16_midi_peek_notification_excluding(
+        &mut self,
+        deferred: &std::collections::BTreeSet<crate::Win16HostMidiDevice>,
+    ) -> Result<Option<crate::Win16HostMidiNotification>, RuntimeError> {
+        Ok(self.win16_midi_peek_notification()?
+            .filter(|notification| !deferred.contains(&notification.device)))
+    }
+
     fn win16_midi_ack_notification(
         &mut self,
         _device: crate::Win16HostMidiDevice,

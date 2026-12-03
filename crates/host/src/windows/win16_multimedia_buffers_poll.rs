@@ -337,14 +337,14 @@ fn wave_event(
 }
 
 fn allocate_event_sequence(source: &AtomicU64) -> Result<u64, RuntimeError> {
-    source
-        .try_update(Ordering::AcqRel, Ordering::Relaxed, |next| {
-            (next != 0 && next != u64::MAX).then_some(next + 1)
-        })
-        .map_err(|_| {
-            RuntimeError::new(
-                Kind::ResourceExhausted,
-                "WinMM callback sequence space is exhausted",
-            )
-        })
+    callback::next_sequence(source).ok_or_else(|| {
+        RuntimeError::new(
+            Kind::ResourceExhausted,
+            "WinMM callback sequence space is exhausted",
+        )
+    })
 }
+
+#[cfg(test)]
+#[path = "win16_wave_counter_tests.rs"]
+mod counter_tests;

@@ -1,0 +1,26 @@
+use super::*;
+use std::sync::atomic::Ordering;
+
+#[test]
+fn wave_device_and_event_counters_keep_their_terminal_values() {
+    let identity = Arc::new(AtomicU64::new(0));
+    let host = Win16WaveHost::new(
+        Arc::clone(&identity),
+        Err(RuntimeError::new(Kind::HostFailure, "no wake channel in counter test")),
+        GuestTextCodec::new(1252).unwrap(),
+    );
+    let events = AtomicU64::new(0);
+    check_boundaries(&identity, || host.allocate_identity());
+    check_boundaries(&events, || allocate_event_sequence(&events));
+}
+
+fn check_boundaries(source: &AtomicU64, allocate: impl Fn() -> Result<u64, RuntimeError>) {
+    assert_eq!(allocate().unwrap_err().kind(), Kind::ResourceExhausted);
+    assert_eq!(source.load(Ordering::Relaxed), 0);
+    source.store(u64::MAX - 1, Ordering::Relaxed);
+    assert_eq!(allocate().unwrap(), u64::MAX - 1);
+    for _ in 0..2 {
+        assert_eq!(allocate().unwrap_err().kind(), Kind::ResourceExhausted);
+        assert_eq!(source.load(Ordering::Relaxed), u64::MAX);
+    }
+}

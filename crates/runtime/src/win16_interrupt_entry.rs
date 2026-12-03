@@ -122,6 +122,7 @@ impl Win16State {
 pub(super) fn call_firmware_service(
     state: &mut Win16State,
     dos: &mut DosKernel,
+    devices: &mut devices::BiosDevices,
     vector: u8,
     regs: &mut Registers,
     memory: &mut Memory,
@@ -140,6 +141,13 @@ pub(super) fn call_firmware_service(
             // is also valid at a protected-selector firmware entry. DOS
             // directory drives continue through their separate file APIs.
             devices::disk_bios::dispatch(regs, memory).map_err(runtime_error)?;
+            DosAction::Continue
+        }
+        0x1a if matches!(regs.ah(), 0x00 | 0x02 | 0x04) => {
+            // These RTC reads return scalars. The BDA and midnight receipt
+            // belong to the same emulated clock used by real-mode callers.
+            devices.dispatch_interrupt(vector, regs, memory, host.epoch_seconds())
+                .map_err(runtime_error)?;
             DosAction::Continue
         }
         0x2a => match crate::network::int2a(regs) {
@@ -220,3 +228,7 @@ impl ProtectedServiceFrame {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "win16_rtc_tests.rs"]
+mod rtc_tests;

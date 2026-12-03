@@ -219,10 +219,10 @@ impl Win16State {
             return Ok(result.0);
         }
         if result.0 != MMSYSERR_NOERROR {
+            self.unregister_wave_callback(callback);
             if result.1.is_some() {
                 return Err(wave_invariant("failed WAVE open returned a live device"));
             }
-            self.unregister_wave_callback(callback);
             return Ok(result.0);
         }
         let Some(host_device) = result.1 else {
@@ -243,8 +243,9 @@ impl Win16State {
             .ok_or_else(|| wave_invariant("successful WAVE open has no reserved guest handle"))?;
         let generation = reserved_generation
             .ok_or_else(|| wave_invariant("successful WAVE open has no reserved generation"))?;
-        self.wave_audio.devices.push(WaveDeviceRecord {
+        let record = WaveDeviceRecord {
             guest_handle,
+            published: false,
             direction,
             host: host_device,
             generation,
@@ -257,17 +258,53 @@ impl Win16State {
             last_received_sequence: 0,
             close_event_sequence: None,
             producer_quiescence_sequence: None,
-        });
-        let mut writes = Vec::new();
-        writes.try_reserve_exact(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve WAVE open result write",
-                error,
-            )
-        })?;
-        writes.push((output, wave_bytes(guest_handle.to_le_bytes())?));
-        commit_guest_writes(self, memory, writes)?;
+        };
+        self.publish_wave_open(record, output, memory, host)
+    }
+
+    pub(super) fn publish_wave_open(
+        &mut self,
+        mut record: WaveDeviceRecord,
+        output: super::super::guest_ranges::GuestOutputRange,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
+    ) -> Result<u32, RuntimeError> {
+        if let Err(primary) = super::super::guest_ranges::commit_guest_output_with_selectors(
+            &self.selectors, memory, &output, &record.guest_handle.to_le_bytes(),
+        ) {
+            self.unregister_wave_callback(record.callback.take());
+            // Native callbacks may already be queued. Keep their exact token
+            // and generation until Close and Quiescent have both been observed.
+            let rollback = host.win16_wave(Win16HostWaveOperation::Control {
+                device: record.host,
+                command: Win16HostWaveControl::Close,
+            });
+            let cleanup = match rollback {
+                Ok(Win16HostWaveResult::Scalar(MMSYSERR_NOERROR)) => {
+                    record.closing = true;
+                    record.close_result = Some(MMSYSERR_NOERROR);
+                    None
+                }
+                Ok(Win16HostWaveResult::Scalar(code)) => {
+                    Some(cleanup::wave_cleanup_error("unpublished open", code))
+                }
+                Ok(_) => Some(wave_invariant("WAVE open rollback returned the wrong result")),
+                Err(error) => Some(error),
+            };
+            // The slot was reserved before the open. A failed close is still
+            // owned here and follows the normal terminal reset/close path.
+            self.wave_audio.devices.push(record);
+            if let Some(cleanup) = cleanup {
+                return Err(primary.with_cleanup("Win16 WAVE open rollback failed", cleanup));
+            }
+            return match primary.kind() {
+                Kind::ResourceExhausted => Ok(MMSYSERR_NOMEM),
+                _ if is_guest_api_failure(&primary) => Ok(MMSYSERR_INVALPARAM),
+                _ => Err(primary),
+            };
+        }
+        record.published = true;
+        self.wave_audio.devices.push(record);
         Ok(MMSYSERR_NOERROR)
     }
 }

@@ -26,6 +26,8 @@ use super::ole1::Ole1ServerShutdownPending;
 
 pub(super) struct ClassicDdeRuntimeState {
     pub(super) event_tracker: Win16ClassicDdeEventTracker,
+    /// One empty, fully retired owner poll gives other sources a polling turn.
+    pub(super) empty_poll_owner: Option<guest_core::OwnerId>,
     pub(super) operations: Vec<ClassicDdeOperationFrame>,
     pub(super) pending_begins: Vec<ClassicDdePendingBegin>,
     pub(super) callbacks: Vec<ClassicDdeGuestCallbackFrame>,
@@ -53,6 +55,7 @@ impl Default for ClassicDdeRuntimeState {
     fn default() -> Self {
         Self {
             event_tracker: Win16ClassicDdeEventTracker::default(),
+            empty_poll_owner: None,
             operations: Vec::new(),
             pending_begins: Vec::new(),
             callbacks: Vec::new(),

@@ -528,6 +528,7 @@ impl Runtime {
                         let action = interrupt_entry::call_firmware_service(
                             state,
                             &mut self.dos,
+                            &mut self.devices,
                             vector,
                             &mut self.cpu.regs,
                             &mut self.memory,

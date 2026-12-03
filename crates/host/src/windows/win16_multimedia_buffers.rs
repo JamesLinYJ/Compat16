@@ -25,7 +25,7 @@ mod sound;
 use std::collections::VecDeque;
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use super::guest_text::GuestTextCodec;
@@ -730,16 +730,12 @@ impl Win16WaveHost {
     }
 
     fn allocate_identity(&self) -> Result<u64, RuntimeError> {
-        self.identity_source
-            .try_update(Ordering::AcqRel, Ordering::Relaxed, |next| {
-                (next != 0 && next != u64::MAX).then_some(next + 1)
-            })
-            .map_err(|_| {
-                RuntimeError::new(
-                    Kind::ResourceExhausted,
-                    "Win16 native WAVE identity space is exhausted",
-                )
-            })
+        callback::next_sequence(&self.identity_source).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 native WAVE identity space is exhausted",
+            )
+        })
     }
 }
 

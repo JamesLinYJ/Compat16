@@ -151,6 +151,12 @@ impl Win16State {
             )?;
             return Ok(false);
         }
+        // The pre-instruction pump can retire an empty poll between scheduler
+        // turns. Starting its replacement immediately would reserve the CPU
+        // again before the other callback sources have ever been polled.
+        if self.classic_dde.empty_poll_owner.take() == Some(owner) {
+            return Ok(false);
+        }
         self.begin_classic_dde_host_call(
             Win16HostClassicDdeCall::PollOwner { owner },
             ClassicDdeOperationOwner::PollOwner { owner },

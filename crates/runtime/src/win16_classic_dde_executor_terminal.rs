@@ -212,6 +212,8 @@ impl Win16State {
                             // Drop its stale inventory so the next safe point
                             // re-queries the exact installed barrier.
                             shutdown.latest_snapshot = None;
+                        } else {
+                            self.classic_dde.empty_poll_owner = Some(identity.owner);
                         }
                     }
                     Ok(false)

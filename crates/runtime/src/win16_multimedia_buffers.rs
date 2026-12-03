@@ -119,6 +119,8 @@ pub(super) struct Win16WaveState {
 #[derive(Clone, Copy, Debug)]
 struct WaveDeviceRecord {
     guest_handle: u16,
+    /// A native owner awaiting rollback has no callable guest handle.
+    published: bool,
     direction: Win16WaveDirection,
     host: Win16HostWaveDevice,
     generation: u64,
@@ -588,7 +590,8 @@ impl Win16WaveState {
 
     fn device(&self, handle: u16, direction: Win16WaveDirection) -> Option<&WaveDeviceRecord> {
         self.devices.iter().find(|record| {
-            record.guest_handle == handle && record.direction == direction && !record.closing
+            record.published && record.guest_handle == handle
+                && record.direction == direction && !record.closing
         })
     }
 

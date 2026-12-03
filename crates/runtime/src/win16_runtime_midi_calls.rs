@@ -299,78 +299,60 @@ impl Win16State {
                 return Err(error);
             }
         };
-        if result != MMSYSERR_NOERROR {
-            if native_device.is_some() {
-                return Err(midi_invariant("failed MIDI open returned a live device"));
-            }
-            unregister_route(self, callback_route);
-            return Ok(result);
-        }
         let Some(native_device) = native_device else {
             unregister_route(self, callback_route);
-            return Err(midi_invariant("successful MIDI open returned no device token"));
+            return if result == MMSYSERR_NOERROR {
+                Err(midi_invariant("successful MIDI open returned no device token"))
+            } else {
+                Ok(result)
+            };
         };
-        // Native callbacks queue by host token while this synchronous call owns
-        // Win16State. Commit the guest number with its native owner, before guest
-        // publication, so a later rollback or close cannot recycle that number.
+        if native_device.token == 0 || native_device.generation == 0 {
+            unregister_route(self, callback_route);
+            return Err(midi_invariant("MIDI open returned an invalid device identity"));
+        }
+        if self.midi.device_for_host(native_device).is_some() {
+            unregister_route(self, callback_route);
+            return Err(midi_invariant("MIDI open reused a live device token"));
+        }
+        if result != MMSYSERR_NOERROR {
+            unregister_route(self, callback_route);
+            let primary = midi_invariant("failed MIDI open returned a live device");
+            return Err(match close_unpublished(host, native_device) {
+                Ok(()) => primary,
+                Err(cleanup) => midi_cleanup_failure(primary, cleanup),
+            });
+        }
+
+        // The open call owns Win16State until it returns. Native notifications
+        // are queued by native token and cannot dispatch during publication.
+        if let Err(failure) = ranges::try_commit_ranges(
+            self, memory, &[(&output, &guest_handle.to_le_bytes())],
+        ) {
+            if failure.rollback_incomplete {
+                // The candidate may still be present in guest memory.
+                self.midi.next_guest_device = guest_handle.checked_add(1);
+            }
+            unregister_route(self, callback_route);
+            if let Err(cleanup) = close_unpublished(host, native_device) {
+                return Err(midi_cleanup_failure(failure.error, cleanup));
+            }
+            return if is_guest_pointer_error(&failure.error) {
+                Ok(MMSYSERR_INVALPARAM)
+            } else {
+                Err(failure.error)
+            };
+        }
+        // Capacity was reserved before Open. Neither step can fail after the
+        // guest WORD has become visible.
         self.midi.next_guest_device = guest_handle.checked_add(1);
-        let device = MidiDeviceRecord {
+        self.midi.devices.push(MidiDeviceRecord {
             guest: guest_handle, direction: guest_direction, host: native_device,
             callback: callback_route, instance, closing: false,
             reset_result: None, close_result: None,
             reset_failure_result: None,
             close_seen: false,
-        };
-        self.midi.devices.push(device);
-        if let Err(primary) = output.commit(self, memory, &guest_handle.to_le_bytes()) {
-            let pointer_invalid = is_guest_pointer_error(&primary);
-            let rollback = host.win16_midi(HostCall::CloseUnpublished { device: native_device });
-            self.midi.devices.retain(|record| record.host != native_device);
-            unregister_route(self, callback_route);
-            match rollback {
-                Ok(HostResult::Closed {
-                    result: MMSYSERR_NOERROR,
-                    retired_headers,
-                    reset_result: None,
-                    unprepare_header: None,
-                    unprepare_result: None,
-                    close_result: Some(MMSYSERR_NOERROR),
-                }) => {
-                    if !retired_headers.is_empty() {
-                        return Err(midi_cleanup_failure(primary, midi_invariant(
-                            "unpublished MIDI open rollback retired unexpected headers")));
-                    }
-                    if pointer_invalid { return Ok(MMSYSERR_INVALPARAM); }
-                    return Err(primary);
-                }
-                Ok(HostResult::Closed {
-                    result,
-                    retired_headers,
-                    reset_result,
-                    unprepare_header,
-                    unprepare_result,
-                    close_result,
-                }) => {
-                    let cleanup = RuntimeError::with_source(Kind::HostFailure,
-                        "midiOpen unpublished-owner rollback returned a native failure",
-                        NativeMidiResult(result));
-                    let cleanup = if retired_headers.is_empty()
-                        && unprepare_header.is_none()
-                        && unprepare_result.is_none()
-                        && reset_result.is_none()
-                        && close_result == Some(result)
-                        && result != MMSYSERR_NOERROR
-                    { cleanup } else {
-                        midi_cleanup_failure(cleanup, midi_invariant(
-                            "failed unpublished MIDI rollback retired headers"))
-                    };
-                    return Err(midi_cleanup_failure(primary, cleanup));
-                }
-                Ok(_) => return Err(midi_cleanup_failure(primary,
-                    midi_invariant("MIDI open rollback returned the wrong result shape"))),
-                Err(cleanup) => return Err(midi_cleanup_failure(primary, cleanup)),
-            }
-        }
+        });
         Ok(MMSYSERR_NOERROR)
     }
 
@@ -689,6 +671,34 @@ fn verify_header_state(state: &HostHeaderState, capacity: u32) -> Result<(), Run
         return Err(midi_invariant("successful MIDI submission is neither queued nor already complete"));
     }
     Ok(())
+}
+
+fn close_unpublished(
+    host: &mut impl RuntimeHost,
+    device: crate::Win16HostMidiDevice,
+) -> Result<(), RuntimeError> {
+    let HostResult::Closed {
+        result, retired_headers, reset_result, unprepare_header, unprepare_result, close_result,
+    } = host.win16_midi(HostCall::CloseUnpublished { device })? else {
+        return Err(midi_invariant("MIDI open rollback returned the wrong result shape"));
+    };
+    if !retired_headers.is_empty() || reset_result.is_some() || unprepare_header.is_some()
+        || unprepare_result.is_some() || close_result != Some(result)
+    {
+        let malformed = midi_invariant("MIDI open rollback returned inconsistent close evidence");
+        return if result == MMSYSERR_NOERROR {
+            Err(malformed)
+        } else {
+            Err(midi_cleanup_failure(unpublished_close_error(result), malformed))
+        };
+    }
+    if result != MMSYSERR_NOERROR { return Err(unpublished_close_error(result)); }
+    Ok(())
+}
+
+fn unpublished_close_error(result: u32) -> RuntimeError {
+    RuntimeError::with_source(Kind::HostFailure,
+        "midiOpen unpublished-owner rollback returned a native failure", NativeMidiResult(result))
 }
 
 fn unregister_route(state: &mut Win16State, route: MidiCallbackRoute) {

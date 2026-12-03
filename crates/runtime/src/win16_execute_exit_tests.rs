@@ -29,6 +29,7 @@ struct ExitHost {
     callback_markers: Vec<u16>,
     markers_at_exit: Vec<Vec<u16>>,
     marker_requires_idle_dde: bool,
+    scheduled_callback_polls: usize,
 }
 
 impl DosHost for ExitHost {
@@ -69,9 +70,15 @@ impl RuntimeHost for ExitHost {
     fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
     fn win16_get_tick_count(&mut self) -> Result<u32, RuntimeError> { Ok(0) }
 
+    fn win16_scheduler_readiness(&self) -> Option<Win16SchedulerReadiness> {
+        self.marker_requires_idle_dde.then_some(Win16SchedulerReadiness {
+            generation: 1, callback_pending: true,
+        })
+    }
     fn win16_take_guest_callback(&mut self) -> Result<Option<Win16GuestCallbackEvent>, RuntimeError> {
         if self.marker_requires_idle_dde {
             assert!(self.active.is_none(), "unrelated callback admission overtook a live DDE poll");
+            self.scheduled_callback_polls += 1;
         }
         Ok(None)
     }
@@ -251,16 +258,21 @@ impl RuntimeMidiHost for ExitHost {
 impl RuntimeNetbiosHost for ExitHost {}
 
 fn fixture(ax: u16) -> (Runtime, OwnerId) {
+    let [lo, hi] = ax.to_le_bytes();
+    fixture_program(&[0xb8, lo, hi, 0xcd, 0x21])
+}
+
+fn fixture_program(code: &[u8]) -> (Runtime, OwnerId) {
     let mut image = super::super::test_support::tiny_ne_executable();
     // Module startup reloads segments from the NE image. Put the executable
     // bytes in a file-backed segment so startup cannot restore zero-fill over
     // the instruction stream under test (default NE sector shift is nine).
     image[0x80..0x82].copy_from_slice(&1_u16.to_le_bytes());
-    image[0x82..0x84].copy_from_slice(&5_u16.to_le_bytes());
-    image[0x86..0x88].copy_from_slice(&5_u16.to_le_bytes());
-    image.resize(0x205, 0);
-    let [lo, hi] = ax.to_le_bytes();
-    image[0x200..].copy_from_slice(&[0xb8, lo, hi, 0xcd, 0x21]);
+    let size = u16::try_from(code.len()).unwrap().to_le_bytes();
+    image[0x82..0x84].copy_from_slice(&size);
+    image[0x86..0x88].copy_from_slice(&size);
+    image.resize(0x200 + code.len(), 0);
+    image[0x200..].copy_from_slice(code);
     let mut runtime = Runtime::load(&image, &[], br"C:\EXIT.NE").unwrap();
     let state = runtime.win16.as_mut().unwrap();
     let owner = state.tasks.current().unwrap();
@@ -314,6 +326,20 @@ fn guest_service_waits_for_started_classic_dde_poll_retirement() {
         assert!(host.resumes >= 2);
         assert_eq!(host.retired as u64, host.begins);
         assert!(host.active.is_none());
+    }
+}
+
+#[test]
+fn empty_classic_dde_owner_poll_yields_to_other_callback_sources_in_public_run() {
+    // MOV CX, 400 / LOOP $ / MOV AX, 4c2a / INT 21h crosses several scheduler turns.
+    let code = [0xb9, 0x90, 0x01, 0xe2, 0xfe, 0xb8, 0x2a, 0x4c, 0xcd, 0x21];
+    for engine in [ExecutionEngine::Interpreter, ExecutionEngine::Jit] {
+        let (mut runtime, _) = fixture_program(&code);
+        runtime.set_execution_engine(engine);
+        let mut host = ExitHost { marker_requires_idle_dde: true, ..ExitHost::default() };
+        assert_eq!(runtime.run(&mut host, 500).unwrap(), 42);
+        assert!(host.scheduled_callback_polls >= 2, "{engine:?}");
+        assert_eq!(host.begins as usize, host.retired);
     }
 }
 
