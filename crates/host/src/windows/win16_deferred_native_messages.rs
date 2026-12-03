@@ -77,6 +77,15 @@ impl DeferredNativeMessageQueue {
         self.outstanding_reservations = self.outstanding_reservations.saturating_sub(1);
     }
 
+    pub(super) fn take_advise(&mut self, window: Option<runtime::Win16HostWindow>) -> Option<MSG> {
+        let index = self.messages.iter().position(|m| {
+            m.guest_window.is_some()
+                && window.is_none_or(|owner| Some(owner) == m.guest_window)
+                && m.native.message == u32::from(runtime::WM_DDE_ADVISE)
+        })?;
+        self.messages.remove(index).map(|m| m.native)
+    }
+
     pub(super) fn retire_window(&mut self, window: runtime::Win16HostWindow) {
         self.messages
             .retain(|message| message.guest_window != Some(window));

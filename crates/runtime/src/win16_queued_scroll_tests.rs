@@ -17,6 +17,7 @@ use std::sync::Arc;
 use win16_abi::{ExportLookupTarget, Msg16, Win16ExportStackCleanup, lookup_export};
 
 struct QueueHost {
+    fail_next_ack: bool,
     message: Win16HostQueuedMessage,
     removed: bool,
     retirement: Option<Arc<Win16WindowSourceRetiredProof>>,
@@ -25,6 +26,17 @@ struct QueueHost {
 }
 
 super::super::test_support::reject_dos_host_calls!(QueueHost);
+
+impl QueueHost {
+    fn delivery(&self) -> Win16HostQueuedDelivery {
+        if let Win16MessageParam::DdeAdvise { receipt, .. } = self.message.l_param {
+            return Win16HostQueuedDelivery::dde_advise(self.message, crate::Win16HostQueuedDdeAdvise {
+                receipt, options: vec![0x01, 0x80, 1, 0, 0xa5, 0x5a], native_removed: self.removed,
+            });
+        }
+        Win16HostQueuedDelivery::message(self.message)
+    }
+}
 
 impl RuntimeHost for QueueHost {
     fn win16_initialize_user_queue(&mut self) -> Result<(), RuntimeError> {
@@ -59,13 +71,13 @@ impl RuntimeHost for QueueHost {
                 assert_eq!(filter.task_queue, Some(Win16HostTaskQueue(13)));
                 assert!(!self.removed);
                 self.removed = flags == 1;
-                Win16WindowResult::QueuedMessage(Win16HostQueuedDelivery::message(self.message))
+                Win16WindowResult::QueuedMessage(self.delivery())
             }
             Win16WindowOperation::GetMessage { filter } => {
                 assert_eq!(filter.task_queue, Some(Win16HostTaskQueue(13)));
                 assert!(!self.removed);
                 self.removed = true;
-                Win16WindowResult::QueuedMessage(Win16HostQueuedDelivery::message(self.message))
+                Win16WindowResult::QueuedMessage(self.delivery())
             }
             Win16WindowOperation::TranslateMessage { message } => {
                 self.dispatched = Some(message);
@@ -77,7 +89,8 @@ impl RuntimeHost for QueueHost {
                 self.dispatched = Some(Win16HostQueuedMessage {
                     source: Win16MessageSource::GuestMessage, window: Some(window), message, w_param, l_param, ..self.message
                 });
-                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::Boolean(true))
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::Boolean(
+                    message != crate::WM_DDE_ACK || !std::mem::take(&mut self.fail_next_ack)))
             }
             Win16WindowOperation::DispatchMessage { message } => {
                 assert!(self.removed);
@@ -146,7 +159,7 @@ fn call(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], far: u32) -> u
 }
 
 // Win16 Pascal arguments are already in their on-stack order.
-fn call_with_args(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], arguments: &[u8]) -> u16 {
+fn call_with_args(runtime: &mut Runtime, host: &mut impl RuntimeHost, name: &[u8], arguments: &[u8]) -> u16 {
     let export = lookup_export(b"USER", ExportLookupTarget::Name(name)).unwrap();
     let Win16ExportStackCleanup::Fixed(cleanup) = export.stack_cleanup else {
         unreachable!()
@@ -204,6 +217,7 @@ fn queued_scroll_peek_get_and_dispatch_preserve_the_thumb_and_control_identity()
             control,
         };
         let mut host = QueueHost {
+            fail_next_ack: false,
             message: Win16HostQueuedMessage {
                 source: Win16MessageSource::NativeQueue,
                 window,
@@ -326,3 +340,12 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
 
 #[path = "win16_public_dde_terminate_tests.rs"]
 mod terminate_tests;
+
+#[path = "win16_public_dde_advise_post_tests.rs"]
+mod advise_post_tests;
+
+#[path = "win16_public_dde_advise_ack_tests.rs"]
+mod advise_ack_tests;
+
+#[path = "win16_public_dde_advise_receive_tests.rs"]
+mod dde_advise_receive_tests;

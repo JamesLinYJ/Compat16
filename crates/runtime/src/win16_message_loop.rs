@@ -98,7 +98,7 @@ impl Win16State {
             memory,
             host,
             Win16WindowOperation::GetMessage { filter },
-            WindowReturn::GetMessage { output },
+            WindowReturn::GetMessage { output, queue },
             return_to,
         )
     }
@@ -146,7 +146,7 @@ impl Win16State {
             memory,
             host,
             Win16WindowOperation::PeekMessage { filter, flags },
-            WindowReturn::PeekMessage { output },
+            WindowReturn::PeekMessage { output, queue, remove: flags & 1 != 0 },
             return_to,
         )
     }
@@ -159,6 +159,11 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        if message.message == crate::WM_DDE_ADVISE {
+            // This non-keyboard message cannot produce a character.
+            return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
+                0, Win16ReturnKind::Word);
+        }
         let Some(resolved) = self.resolve_message_window(message.hwnd, host)? else {
             return self.complete_return(
                 registers,
@@ -169,6 +174,10 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        if message.message == crate::WM_DDE_ACK {
+            // A posted DDE acknowledgment is never a keyboard message.
+            return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word);
+        }
         let (w_param, l_param) = if message.message == crate::WM_DDE_TERMINATE {
             let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
                 return self.complete_return(registers, return_to.0, return_to.1,
@@ -209,6 +218,37 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        if message.message == crate::WM_DDE_ACK {
+            let Some(parameter) = self.public_advise_ack_for_dispatch(&message) else {
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            };
+            if self.window_procedures.contains_key(&message.hwnd) || self.dialog_procedures.contains_key(&message.hwnd)
+                || self.native_subclass_procedure(message.hwnd).is_some()
+            {
+                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+            }
+            // An observed MSG may survive its sender. Deliver its historical
+            // HWND16 to its Win16 procedure, never resolve it as a native HWND.
+            if !matches!(parameter, Win16MessageParam::DdeAdviseAck { peer, .. }
+                if self.window_handles.get(&message.w_param) == Some(&peer)) {
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            }
+            let queued = crate::Win16HostQueuedMessage {
+                source: crate::Win16MessageSource::GuestMessage, window: self.window_handles.get(&message.hwnd).copied(),
+                message: message.message, w_param: 0, l_param: parameter, time: message.time,
+                point: crate::Win16HostPoint { x: message.pt.x.into(), y: message.pt.y.into() },
+            };
+            return self.begin_window_operation(registers, memory, host,
+                Win16WindowOperation::DispatchMessage { message: queued },
+                WindowReturn::DispatchMessage { mdi_output: None }, return_to);
+        }
+        if message.message == crate::WM_DDE_ADVISE {
+            if self.can_dispatch_received_dde_advise(&message) {
+                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+            }
+            return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
+                0, Win16ReturnKind::Dword);
+        }
         if message.message == WM_QUIT {
             return self.complete_return(
                 registers,

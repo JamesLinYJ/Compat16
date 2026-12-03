@@ -25,6 +25,7 @@ pub(super) fn expose_or_dispatch(
 ) -> Result<Option<Win16HostQueuedDelivery>, RuntimeError> {
     let removed = peek_flags & PM_REMOVE != 0;
     if !filter_is_alive(state, filter) {
+        if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
         super::drop_files::retire_if_native_drop(state, &native, removed)?;
         return Ok(None);
     }
@@ -115,6 +116,23 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
+    if native.message == u32::from(runtime::WM_DDE_ADVISE) {
+        match super::super::win16_public_dde_advise::queued(state, &native, removed) {
+            Ok(Some(delivery)) => return Ok(Some(delivery)),
+            Err(error) => {
+                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                return Err(error);
+            }
+            Ok(None) => {}
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
+    if native.message == u32::from(runtime::WM_DDE_ACK) {
+        if let Some(message) = super::super::win16_public_dde_advise_ack::queued(state, &native, removed)? {
+            return Ok(Some(Win16HostQueuedDelivery::message(message)));
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
     if native.message == super::super::win16_public_dde::TERMINATE {
         if let Some(message) = super::super::win16_public_dde::queued_terminate(state, &native, removed)? {
             return Ok(Some(Win16HostQueuedDelivery::message(message)));
@@ -697,7 +715,9 @@ fn dispatch_native(
         }
         native = actual;
     }
-    if !filter_is_alive(state, filter) {
+    if !filter_is_alive(state, filter) || (native.message == u32::from(runtime::WM_DDE_ADVISE)
+        && (crate::windows::win32_safe::is_window(native.hwnd) == 0 || super::super::win16_public_dde::public_receiver(state, &native).is_some())) {
+        super::super::win16_public_dde_advise_retirement::discard(state, &native);
         return Ok(None);
     }
     // SAFETY: Only an owned native queue MSG reaches this function. Removal

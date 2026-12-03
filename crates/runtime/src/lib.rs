@@ -352,7 +352,7 @@ pub use win16_host_messages::{
     Win16HostWindowCreationResult, Win16NativeWindowApiReturn,
     Win16HostStaticIconOperation, Win16HostStaticIconResult,
     Win16HostRect, Win16HostPaintInfo,
-    Win16HostQueuedMessage, Win16HostQueuedDelivery, Win16HostQueuedDropFiles,
+    Win16HostQueuedMessage, Win16HostQueuedDelivery, Win16HostQueuedDropFiles, Win16HostQueuedDdeAdvise,
     Win16HostDropRetirementReceipt,
     Win16HostDropFilesLease, Win16MessageFilter, Win16MessageParam, Win16MessageSource,
     Win16MessageWindow,

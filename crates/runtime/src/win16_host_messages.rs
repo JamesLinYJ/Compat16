@@ -192,21 +192,35 @@ pub struct Win16HostDropRetirementReceipt {
     pub window: crate::Win16HostWindow,
 }
 
+/// Owned snapshot of a queued WM_DDE_ADVISE options HGLOBAL. The receiving
+/// worker uses one receipt through every peek and final removal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Win16HostQueuedDdeAdvise {
+    pub receipt: crate::Win16ClassicDdeTransferId,
+    pub options: Vec<u8>,
+    pub native_removed: bool,
+}
+
 /// One GetMessage/PeekMessage result. Drop data is separate from MSG's scalar
 /// fields because Win16 LPARAM is a runtime-owned HGLOBAL, never native HDROP.
 #[derive(Clone, Debug)]
 pub struct Win16HostQueuedDelivery {
     pub message: Option<Win16HostQueuedMessage>,
     pub drop_files: Option<Win16HostQueuedDropFiles>,
+    pub dde_advise: Option<Win16HostQueuedDdeAdvise>,
 }
 
 impl Win16HostQueuedDelivery {
     pub fn message(message: Win16HostQueuedMessage) -> Self {
-        Self { message: Some(message), drop_files: None }
+        Self { message: Some(message), drop_files: None, dde_advise: None }
+    }
+
+    pub fn dde_advise(message: Win16HostQueuedMessage, options: Win16HostQueuedDdeAdvise) -> Self {
+        Self { message: Some(message), drop_files: None, dde_advise: Some(options) }
     }
 
     pub fn empty() -> Self {
-        Self { message: None, drop_files: None }
+        Self { message: None, drop_files: None, dde_advise: None }
     }
 }
 
@@ -366,6 +380,15 @@ pub struct Win16GuestNotificationProvenance {
 /// DispatchMessage must never treat it as a host pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MessageParam {
+    /// Queue-only. The sidecar owns the full DDEADVISE allocation.
+    DdeAdvise { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
+    /// Packed status and item from one directed asynchronous advisory transfer.
+    DdeAdviseAck {
+        peer: Win16HostWindow,
+        item: u16,
+        status: u16,
+        transfer: crate::Win16ClassicDdeTransferId,
+    },
     /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
     DdeTerminate { peer: Win16HostWindow },
     /// Queue-only, host-proven reply from a peer that has since been destroyed.

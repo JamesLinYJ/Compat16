@@ -89,6 +89,32 @@ pub(super) fn terminate_callback_peer(
     )
 }
 
+pub(super) fn public_receiver(
+    state: &Rc<RefCell<WorkerState>>,
+    native: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+) -> Option<Win16HostWindow> {
+    let window = {
+        let worker = state.borrow();
+        if worker
+            .classic_dde_endpoints_by_native
+            .contains_key(&(native.hwnd as usize))
+        {
+            return None;
+        }
+        worker
+            .windows_by_native
+            .get(&(native.hwnd as usize))
+            .map(|id| id.window)
+    };
+    let Some(window) = window else {
+        return None;
+    };
+    if owned_window(state, window) != Some(native.hwnd) {
+        return None;
+    }
+    Some(window)
+}
+
 pub(super) fn queued_terminate(
     state: &Rc<RefCell<WorkerState>>,
     native: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
@@ -97,25 +123,9 @@ pub(super) fn queued_terminate(
     if native.message != TERMINATE || native.wParam == 0 || native.lParam != 0 {
         return Ok(None);
     }
-    let window = {
-        let worker = state.borrow();
-        if worker
-            .classic_dde_endpoints_by_native
-            .contains_key(&(native.hwnd as usize))
-        {
-            return Ok(None);
-        }
-        worker
-            .windows_by_native
-            .get(&(native.hwnd as usize))
-            .map(|id| id.window)
-    };
-    let Some(window) = window else {
+    let Some(window) = public_receiver(state, native) else {
         return Ok(None);
     };
-    if owned_window(state, window) != Some(native.hwnd) {
-        return Ok(None);
-    }
     let Some(parameter) =
         termination::queued_peer(state, window, native.hwnd, native.wParam, removed)?
     else {
@@ -173,7 +183,10 @@ pub(super) fn live_window(
     }
 }
 
-fn owned_window(state: &Rc<RefCell<WorkerState>>, token: Win16HostWindow) -> Option<HWND> {
+pub(super) fn owned_window(
+    state: &Rc<RefCell<WorkerState>>,
+    token: Win16HostWindow,
+) -> Option<HWND> {
     let hwnd = identity::resolve(state, token)?;
     state
         .borrow()
@@ -364,7 +377,7 @@ pub(super) fn capture(
     }))
 }
 
-fn capture_peer(
+pub(super) fn capture_peer(
     state: &Rc<RefCell<WorkerState>>,
     sender: HWND,
 ) -> Result<Option<Win16HostWindow>, RuntimeError> {

@@ -372,6 +372,10 @@ pub(super) fn finish_queued_message(
         },
     };
     let l_param = match message.l_param {
+        Param::DdeAdviseAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+            "posted DDE advisory ACK requires its pending transfer and receiver")),
+        Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+            "WM_DDE_ADVISE options bypassed its owning queue projection")),
         Param::DdeTerminateRetired { peer } => {
             w_param = access.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
                 "retired DDE reply has no proven guest sender alias"))?;
@@ -534,6 +538,12 @@ pub(super) fn finish_message_call(
     }
     if *phase == Phase::Ready {
         let projected = match (continuation, result) {
+            (Call::DdeAdvisePost { client, server, item, options }, ResultValue::DdeAdvisePosted(transfer)) => {
+                if let Some(transfer) = transfer {
+                    access.posted_dde_advises.record(*client, *server, *item, *options, *transfer)?;
+                }
+                (u32::from(transfer.is_some()), Win16ReturnKind::Word)
+            }
             (Call::DdeTerminatePost { sender, recipient, guest_peer }, ResultValue::Boolean(posted)) => {
                 if *posted { access.terminate_receipts.posted(*sender, *recipient, *guest_peer); }
                 (u32::from(*posted), Win16ReturnKind::Word)

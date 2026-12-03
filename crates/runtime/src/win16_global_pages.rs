@@ -59,6 +59,7 @@ impl Win16State {
         match self.heap.page_unlock(identity) {
             Ok(count) => {
                 self.module_reap_pending = true;
+                if count == 0 { self.retry_page_unlocked_dde_advise(identity)?; }
                 Ok(count)
             }
             Err(Win16Error::InvalidHandle) => Ok(0),

@@ -9,6 +9,16 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
+        match self.project_public_advise_ack(frame_id, memory) {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
+        match self.project_received_dde_advise(frame_id, memory, host) {
+            Ok(Some(result)) => return Ok(result),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
         if let Err(error) = super::super::window_drop_completion::prepare_queued_drop_delivery(
             self, frame_id, memory, host,
         ) {
@@ -111,6 +121,7 @@ impl Win16State {
                 window_classes,
                 timers,
                 clipboard_state,
+                posted_dde_advises,
                 terminate_receipts,
                 registered_window_messages,
                 window_handles,
@@ -147,6 +158,7 @@ impl Win16State {
                 guest_menus,
                 timers,
                 clipboard_state,
+                posted_dde_advises,
                 terminate_receipts,
                 registered_window_messages,
                 window_handles,
@@ -400,7 +412,7 @@ impl Win16State {
                             }
                         }
                         (
-                            WindowReturn::GetMessage { output },
+                            WindowReturn::GetMessage { output, .. },
                             Win16WindowResult::QueuedMessage(message),
                             WindowProjectionJournal::Api(WindowApiProjectionJournal::GetMessage(
                                 owner,
@@ -414,7 +426,7 @@ impl Win16State {
                             memory,
                         ),
                         (
-                            WindowReturn::PeekMessage { output },
+                            WindowReturn::PeekMessage { output, .. },
                             Win16WindowResult::QueuedMessage(message),
                             WindowProjectionJournal::Api(WindowApiProjectionJournal::PeekMessage(
                                 owner,

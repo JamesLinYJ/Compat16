@@ -93,9 +93,12 @@ pub(in crate::win16_runtime) enum WindowReturn {
         original_error: std::sync::Arc<RuntimeError>,
     },
     GetMessage {
+        queue: crate::Win16HostTaskQueue,
         output: super::super::guest_ranges::GuestOutputRange,
     },
     PeekMessage {
+        queue: crate::Win16HostTaskQueue,
+        remove: bool,
         output: super::super::guest_ranges::GuestOutputRange,
     },
     TranslateMessage,

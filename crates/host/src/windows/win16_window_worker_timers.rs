@@ -113,7 +113,9 @@ pub(super) fn worker_main(
         classic_dde_endpoints_by_native: HashMap::new(),
         classic_dde_quiescing_owners: HashMap::new(),
         public_dde_sends: Vec::new(),
+        public_dde_advise_acks: Default::default(),
         public_dde_terminations: Default::default(),
+        public_dde_advise: Default::default(),
         active_classic_dde_operations: Vec::new(),
         pending_classic_dde_ingress: std::collections::VecDeque::new(),
         classic_dde_native_peers: HashMap::new(),
@@ -714,6 +716,9 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
         .get(&(removed_hwnd as usize))
         .is_some_and(|identity| identity.window == token)
         && previous == Some(removed_hwnd);
+    if exact_native_owner && let Err(error) = super::super::win16_public_dde_advise_retirement::retire(state, token, removed_hwnd) {
+        super::super::win16_menu_attachment::latch_retirement_failure(state, error);
+    }
     let drop_file_ledger_retired = if exact_native_owner {
         match super::super::win16_message_loop::retire_drop_files_for_window(
             state,
@@ -756,7 +761,9 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     state.retired_window_tokens.insert(token);
     state.deferred_native_messages.retire_window(token);
     state.windows.remove(&token);
+    state.public_dde_advise_acks.retire_window(token);
     state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
+    state.public_dde_advise.retire_window(token);
     state.window_creation_instances.remove(&token);
     state.drop_accepting_windows.remove(&token);
     if drop_file_ledger_retired {

@@ -383,7 +383,10 @@ impl Win16State {
             return Ok(0);
         };
         match self.heap.unfix(identity) {
-            Ok(remaining) => Ok(remaining),
+            Ok(remaining) => {
+                if remaining == 0 { self.retry_dde_advise_free(guest_handle)?; }
+                Ok(remaining)
+            }
             Err(Win16Error::InvalidHandle | Win16Error::LockUnderflow) => Ok(0),
             Err(error) => Err(crate::runtime_error(error)
                 .with_context(format!("Win16 GlobalUnfix for HGLOBAL 0x{guest_handle:04X}"))),
@@ -744,6 +747,9 @@ impl Win16State {
             return Ok(guest_handle);
         }
         let Some(&handle) = self.global_handles.get(&guest_handle) else { return Ok(guest_handle); };
+        if self.retain_peeked_advise_on_free(guest_handle, handle) {
+            return Ok(guest_handle);
+        }
         let queued_drop = self.queued_drop_files.iter().position(|entry|
             entry.guest_handle == guest_handle
                 && entry.allocation == handle
@@ -869,6 +875,7 @@ impl Win16State {
             Ok(remaining) => {
                 if !remaining {
                     self.retry_finished_queued_drop_file(guest_handle)?;
+                    self.retry_dde_advise_free(guest_handle)?;
                 }
                 Ok(u16::from(remaining))
             }

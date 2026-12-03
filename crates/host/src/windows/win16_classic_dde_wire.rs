@@ -63,6 +63,20 @@ impl NativeGlobalBlockLease {
         if handle.is_null() {
             return Err(last_error("GlobalAlloc classic DDE block"));
         }
+        // DDE recipients may snapshot all GlobalSize bytes. GlobalAlloc can
+        // round the requested size up, so initialize its extra bytes as well.
+        // SAFETY: This handle is still owned exclusively by this allocation.
+        let capacity = unsafe { GlobalSize(handle) };
+        let Some(padding) = capacity.checked_sub(bytes.len()) else {
+            // SAFETY: The newly allocated handle has not been locked or posted.
+            if !unsafe { GlobalFree(handle) }.is_null() {
+                return Err(last_error("GlobalFree undersized classic DDE block"));
+            }
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "GlobalSize returned less than the requested classic DDE block size",
+            ));
+        };
         // SAFETY: `handle` is the exact movable block allocated immediately above.
         let pointer = unsafe { GlobalLock(handle) };
         if pointer.is_null() {
@@ -77,8 +91,13 @@ impl NativeGlobalBlockLease {
             }
             return Err(error);
         }
-        // SAFETY: The block is locked and has the exact requested byte extent.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.cast::<u8>(), bytes.len()) };
+        // SAFETY: The locked destination has capacity bytes. The source
+        // slice is independent, and the two writes cover disjoint ranges.
+        unsafe {
+            let dest = pointer.cast::<u8>();
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+            std::ptr::write_bytes(dest.add(bytes.len()), 0, padding);
+        }
         // Zero can mean a successful final unlock or an error; inspect the
         // thread's last-error value immediately as required by GlobalUnlock.
         (crate::windows::win32_safe::set_last_error(0));
@@ -519,4 +538,20 @@ fn word_at(bytes: &[u8], offset: usize, kind: &'static str) -> Result<u16, Runti
         )
     })?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NativeGlobalBlockLease, snapshot_global_block};
+
+    #[test]
+    fn copied_dde_block_initializes_every_byte_visible_through_global_size() {
+        for length in 1..=64 {
+            let bytes = vec![0xa5; length];
+            let block = NativeGlobalBlockLease::copy_from(&bytes).unwrap();
+            let snapshot = snapshot_global_block(block.handle()).unwrap();
+            assert_eq!(snapshot.get(..length), Some(bytes.as_slice()));
+            assert!(snapshot[length..].iter().all(|byte| *byte == 0));
+        }
+    }
 }

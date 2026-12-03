@@ -13,6 +13,10 @@ const ACK: u32 = runtime::WM_DDE_ACK as u32;
 const PROBE_ACK: u32 = WM_APP + 1;
 const STOP: u32 = WM_APP + 2;
 
+#[path = "win16_public_dde_advise_native_tests.rs"]
+mod advise;
+#[path = "win16_public_dde_advise_process_tests.rs"]
+mod advise_process;
 #[path = "win16_public_dde_terminate_native_tests.rs"]
 mod terminate;
 

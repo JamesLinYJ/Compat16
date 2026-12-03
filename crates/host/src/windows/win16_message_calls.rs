@@ -37,6 +37,21 @@ const WM_PARENTNOTIFY: u16 = 0x0210;
 const WM_USER: u16 = 0x0400;
 const WM_CHANGECBCHAIN: u16 = 0x030d;
 
+// Native allocation or packing can fail before PostMessageW. Win16 sees a failed
+// post (false or no transfer ID). An already-posted ACK retains its cleanup debt.
+fn public_dde_post_result<T: Default>(
+    state: &Rc<RefCell<WorkerState>>,
+    result: Result<T, RuntimeError>,
+) -> Result<T, RuntimeError> {
+    match result {
+        Err(error) if matches!(error.kind(), Kind::HostFailure | Kind::ResourceExhausted) => {
+            super::win16_window_position::report_diagnostic(state, error.kind(), error.to_string());
+            Ok(T::default())
+        }
+        result => result,
+    }
+}
+
 #[derive(Debug)]
 struct MessageWaitRetirementFailure {
     primary: RuntimeError,
@@ -95,6 +110,14 @@ pub(super) fn execute(
         _ => {}
     }
     match call {
+        Win16MessageCall::PostMessage { window, message, w_param, l_param:
+            Win16MessageParam::DdeAdviseAck { peer, item, status, transfer }, .. } => {
+            if message != runtime::WM_DDE_ACK || w_param != 0 {
+                return Ok(Win16MessageCallResult::Boolean(false));
+            }
+            let posted = super::win16_public_dde_advise_ack::post(state, window, peer, item, status, transfer);
+            public_dde_post_result(state, posted).map(Win16MessageCallResult::Boolean)
+        }
         Win16MessageCall::DdeInitiate { server, client, atoms } => {
             super::win16_public_dde::initiate(state, server, client, atoms)
         }
@@ -167,6 +190,10 @@ pub(super) fn execute(
             // SAFETY: SendMessageW runs synchronously on the window thread. Pointer arguments are caller-owned records that stay live for the call and are not guest addresses.
             let result = unsafe { SendMessageW(hwnd, native_message, native_w, native_l) };
             Ok(Win16MessageCallResult::Long(result as i32))
+        }
+        Win16MessageCall::PostDdeAdvise { window, sender, item, options } => {
+            let posted = super::win16_public_dde_advise::post(state, window, sender, item, &options);
+            public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeAdvisePosted)
         }
         Win16MessageCall::PostMessage {
             window, message, w_param, l_param: Win16MessageParam::DdeTerminate { peer }, ..
@@ -276,6 +303,8 @@ pub(super) fn execute(
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
                 | Win16MessageParam::DdeTerminate { .. }
+                | Win16MessageParam::DdeAdvise { .. }
+                | Win16MessageParam::DdeAdviseAck { .. }
                 | Win16MessageParam::DdeTerminateRetired { .. }
                 | Win16MessageParam::ParentNotification(_)
                 | Win16MessageParam::ControlColor(_)
@@ -783,7 +812,8 @@ fn message_arguments(
             (native_w, native_l)
         }
         Win16MessageParam::ControlColor(_) => return Ok(None),
-        Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
+        Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. }
+        | Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
         Win16MessageParam::Scalar(value) => {
             // A nonzero paint WPARAM is an HDC, requiring the synchronous
             // typed route and a lease spanning any reentrant callbacks.

@@ -233,6 +233,13 @@ impl Win16State {
     }
 }
 
+#[path = "win16_public_dde_advise_ack.rs"]
+mod advise_ack;
+pub(super) use advise_ack::AdviseAcks;
+#[path = "win16_public_dde_advise_post.rs"]
+mod advise_post;
+pub(super) use advise_post::PostedDdeAdvises;
+
 #[path = "win16_public_dde_terminate_receipts.rs"]
 mod terminate_receipts;
 pub(super) use terminate_receipts::{TerminateReceipts, Replay as TerminateReplay};
