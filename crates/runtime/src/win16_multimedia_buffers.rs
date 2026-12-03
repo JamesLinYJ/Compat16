@@ -148,6 +148,7 @@ struct WaveHeaderRecord {
     capacity: u32,
     queued_length: u32,
     submission: Option<Win16HostWaveSubmission>,
+    last_submission: Option<Win16HostWaveSubmission>,
     header_range: GuestOutputRange,
     flags_range: GuestOutputRange,
     bytes_recorded_range: GuestOutputRange,
@@ -465,21 +466,6 @@ impl Win16State {
             .map_err(crate::runtime_error)
     }
 
-    fn commit_header_state(
-        &self,
-        memory: &mut Memory,
-        buffer: Win16HostWaveBuffer,
-        state: Win16HostWaveHeaderState,
-        input_bytes: Option<&[u8]>,
-    ) -> Result<(), RuntimeError> {
-        let Some(record) = self.wave_audio.header_by_host(buffer).cloned() else {
-            return Err(wave_invariant(
-                "native WAVE event has no guest header mapping",
-            ));
-        };
-        self.commit_header_state_for_record(&record, memory, state, input_bytes)
-    }
-
     fn commit_header_state_for_record(
         &self,
         record: &WaveHeaderRecord,
@@ -601,10 +587,10 @@ impl Win16WaveState {
             .find(|record| record.guest_handle == handle && record.header_far == far)
     }
 
-    fn header_by_host(&self, buffer: Win16HostWaveBuffer) -> Option<&WaveHeaderRecord> {
+    fn header_by_host(&self, device: Win16HostWaveDevice, buffer: Win16HostWaveBuffer) -> Option<&WaveHeaderRecord> {
         self.headers
             .iter()
-            .find(|record| record.host_buffer == buffer)
+            .find(|record| record.host_device == device && record.host_buffer == buffer)
     }
 
     fn retire_device(&mut self, device: Win16HostWaveDevice) {

@@ -152,6 +152,60 @@ impl SelectorTable {
         )
     }
 
+    /// Construct the primary application descriptor(s) for a public HGLOBAL.
+    /// Win3.1 386 galloc selects an accessed code/data type even before the
+    /// first use. A zero-sized movable allocation stores its owner in the
+    /// limit of a typed, non-present descriptor.
+    pub fn alloc_global_selector(
+        &mut self,
+        block: &crate::GlobalBlockInfo,
+        slot: Option<usize>,
+        memory: &impl GuestMemory,
+    ) -> Result<SelectorRef, Win16Error> {
+        let owner = block.guest_owner.ok_or(Win16Error::InvalidHandle)?;
+        let rights = if block.executable { AccessRights::code() } else { AccessRights::read_write() };
+        let reference = if block.discarded {
+            if !block.movable || block.size != 0 || slot.is_some() {
+                return Err(Win16Error::InvalidSize);
+            }
+            self.reserve_unbacked()?
+        } else if let Some(slot) = slot {
+            self.alloc_block_at_slot(slot, block.base, block.size, rights, memory)?
+        } else {
+            self.alloc_block(block.base, block.size, rights, memory)?
+        };
+        let mut flags = guest_api::canonical_access_flags(rights) | 0x0001;
+        if block.allocation_flags & crate::global::GMEM_DISCARDABLE != 0 {
+            flags |= 0x0100;
+        }
+        let end = reference.block_index + reference.segment_count;
+        for descriptor in self.entries[reference.block_index..end].iter_mut().flatten() {
+            descriptor.rights = rights;
+            descriptor.access_flags = flags;
+            if block.discarded {
+                descriptor.access_flags &= !0x0080;
+                descriptor.limit = u32::from(owner.raw());
+            }
+        }
+        Ok(reference)
+    }
+
+    pub(crate) fn set_global_selector_discardable(
+        &mut self,
+        reference: SelectorRef,
+        discardable: bool,
+    ) -> Result<(), Win16Error> {
+        let mut head = self.validate(reference)?;
+        if !head.present || head.segment_index != 0 {
+            return Err(Win16Error::InvalidSelector);
+        }
+        // 386 grealloc/ramodify sets DPMI access rights on the handle's
+        // primary selector only. Other descriptor attributes survive.
+        head.access_flags = (head.access_flags & !0x0100) | (u16::from(discardable) << 8);
+        self.entries[head.block_index] = Some(head);
+        Ok(())
+    }
+
     /// Allocate one independent descriptor while retaining its exact limit if
     /// a containing GlobalHeap allocation later grows. Its base can still be
     /// rebound if that backing allocation moves.
@@ -212,22 +266,36 @@ impl SelectorTable {
         self.reference_for(block_index, 0).ok_or(Win16Error::StaleSelector)
     }
 
-    fn mark_unbacked(&mut self, reference: SelectorRef) -> Result<SelectorRef, Win16Error> {
+    fn mark_unbacked(
+        &mut self,
+        reference: SelectorRef,
+        global_owner: Option<u16>,
+    ) -> Result<SelectorRef, Win16Error> {
         let descriptor = self.validate(reference)?;
         if descriptor.segment_index != 0 || selector_index(reference.raw) != descriptor.block_index {
             return Err(Win16Error::SelectorBlockInterior);
         }
         self.validate_all_segments(descriptor)?;
         let generation = self.take_generation()?;
-        for segment in 0..descriptor.segment_count {
-            self.entries[descriptor.block_index + segment] = None;
-        }
         self.install_unbacked(
             descriptor.block_index,
             descriptor.segment_count,
             descriptor.resize_policy,
             generation,
         );
+        if let Some(owner) = global_owner {
+            // Win3.1 386 KRNL mark_sel_NP overlays the primary selector's
+            // limit word with the arena owner and sets AVL while clearing P.
+            self.entries[descriptor.block_index] = Some(Descriptor {
+                base: PhysAddr(0),
+                limit: u32::from(owner),
+                access_flags: (descriptor.access_flags & 0x007f) | 0x0100,
+                block_size: 0,
+                present: false,
+                generation,
+                ..descriptor
+            });
+        }
         self.reference_for(descriptor.block_index, 0).ok_or(Win16Error::StaleSelector)
     }
 
@@ -407,10 +475,13 @@ impl SelectorTable {
             base,
             size,
             rights,
-            access_flags: if rights == old.rights {
-                old.access_flags
-            } else {
+            access_flags: if rights != old.rights {
                 guest_api::canonical_access_flags(rights)
+            } else if !old.present && old.access_flags != 0 {
+                // mark_sel_PRESENT restores P, keeping the saved type and AVL.
+                old.access_flags | 0x0080
+            } else {
+                old.access_flags
             },
             new_count,
             generation: self.next_generation,
@@ -638,6 +709,7 @@ impl SelectorTable {
                 old.resize_policy,
                 old.generation,
             );
+            self.entries[old.block_index] = Some(old);
         }
     }
 

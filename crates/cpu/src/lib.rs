@@ -51,7 +51,7 @@ pub(crate) use flags::{
     AF, AluOp, CF, DF, IF, OF, PF, SF, TF, ZF, alu_compute, apply_flags, condition, signed_value,
     update_szp, width_mask,
 };
-pub use memory::{CpuExecutionMode, RealModeSegments, SegmentResolver};
+pub use memory::{ApplicationSelectorQueries, CpuExecutionMode, RealModeSegments, SegmentResolver};
 pub use model::CpuModel;
 pub(crate) use registers::{read_register, read_segment, write_register};
 pub use system::{

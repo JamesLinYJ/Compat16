@@ -488,6 +488,8 @@ pub(crate) struct Ole1ConversationTarget {
 /// registration even after its record is removed.
 #[derive(Debug)]
 pub(crate) struct Ole1ServerState {
+    // A synchronous native effect may already be committed if its source ACK fails.
+    pending_sync_source: Option<std::sync::Arc<crate::Win16HostClassicDdeSourceRetiredProof>>,
     next_handle: Option<i32>,
     next_generation: Option<u64>,
     servers: BTreeMap<Ole1ServerHandle, Ole1ServerRecord>,
@@ -514,8 +516,36 @@ impl Default for Ole1ServerState {
 }
 
 impl Ole1ServerState {
+    pub(crate) fn retain_sync_source(
+        &mut self,
+        proof: std::sync::Arc<crate::Win16HostClassicDdeSourceRetiredProof>,
+    ) {
+        // Beginning a synchronous operation drains its predecessor first.
+        debug_assert!(self.pending_sync_source.is_none());
+        self.pending_sync_source = Some(proof);
+    }
+
+    pub(crate) fn acknowledge_committed_sync_source(&mut self, host: &mut impl crate::RuntimeHost) {
+        // The effect is already in its business journal. The mandatory next
+        // safe point retries only the exact source ACK if the host rejects it.
+        let _ = self.retry_sync_source_retirement(host);
+    }
+
+    pub(crate) fn retry_sync_source_retirement(
+        &mut self,
+        host: &mut impl crate::RuntimeHost,
+    ) -> Result<bool, crate::RuntimeError> {
+        let Some(proof) = &self.pending_sync_source else {
+            return Ok(false);
+        };
+        host.win16_classic_dde_source_retirement_consumed(proof)?;
+        self.pending_sync_source = None;
+        Ok(true)
+    }
+
     pub(crate) fn needs_scheduler_progress(&self) -> bool {
-        !self.servers.is_empty()
+        self.pending_sync_source.is_some()
+            || !self.servers.is_empty()
             || !self.documents.is_empty()
             || !self.retired_documents.is_empty()
             || !self.close_callback_documents.is_empty()
@@ -528,6 +558,7 @@ impl Ole1ServerState {
 
     pub(crate) fn new() -> Self {
         Self {
+            pending_sync_source: None,
             next_handle: Some(1),
             next_generation: Some(1),
             servers: BTreeMap::new(),

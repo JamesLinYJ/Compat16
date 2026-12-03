@@ -78,6 +78,109 @@ fn discard(runtime: &mut Runtime, handle: u16) {
 }
 
 #[test]
+fn global_alloc_import_initializes_resident_and_empty_movable_descriptors() {
+    let (mut runtime, _) = fixture();
+    for (flags, size, expected_access) in [
+        (GMEM_MOVEABLE, 16_u32, 0x00f3),
+        (GMEM_MOVEABLE | GMEM_DISCARDABLE, 0x10010, 0x01f3),
+        (GMEM_MOVEABLE, 0, 0x0073),
+        (GMEM_MOVEABLE | GMEM_DISCARDABLE, 0, 0x0173),
+    ] {
+        let mut args = size.to_le_bytes().to_vec();
+        args.extend_from_slice(&flags.to_le_bytes());
+        api(&mut runtime, 15, &args).unwrap();
+        let handle = runtime.cpu.regs.ax();
+        assert_ne!(handle, 0);
+        let state = runtime.win16.as_ref().unwrap();
+        let primary = state.global_selectors[&handle];
+        assert_eq!(state.selectors.selector_access_rights(primary), Ok(expected_access));
+        let descriptor = state.selectors.describe(primary).unwrap();
+        assert_eq!(descriptor.present, size != 0);
+        if size == 0 {
+            assert_eq!(descriptor.limit, u32::from(state.current_task_handle().unwrap()));
+            for access in [Access::Read, Access::Write, Access::Execute] {
+                assert!(state.selectors.translate(win16_abi::SegmentedPointer::new(primary, 0),
+                    access, 1, &runtime.memory).is_err());
+            }
+            let mut resize = GMEM_MOVEABLE.to_le_bytes().to_vec();
+            resize.extend_from_slice(&8_u32.to_le_bytes());
+            resize.extend_from_slice(&handle.to_le_bytes());
+            api(&mut runtime, 16, &resize).unwrap();
+            assert_eq!(runtime.cpu.regs.ax(), handle);
+            let state = runtime.win16.as_ref().unwrap();
+            let rebound = state.global_selectors[&handle];
+            assert_eq!(state.selectors.selector_access_rights(rebound), Ok(expected_access | 0x80));
+            assert_eq!(state.selectors.describe(rebound).unwrap().limit, 7);
+        } else {
+            assert_eq!(descriptor.limit, (size - 1).min(0xffff));
+            if size > 0x10000 {
+                let tail = state.selectors.reference(Selector(primary.raw().0 + 8)).unwrap();
+                assert_eq!(state.selectors.selector_access_rights(tail), Ok(expected_access));
+                assert_eq!(state.selectors.describe(tail).unwrap().limit, 15);
+            }
+        }
+        api(&mut runtime, 17, &handle.to_le_bytes()).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), 0);
+    }
+    api(&mut runtime, 175, &0_u16.to_le_bytes()).unwrap();
+    let state = runtime.win16.as_ref().unwrap();
+    let empty = state.selectors.reference_including_unbacked(Selector(runtime.cpu.regs.ax())).unwrap();
+    assert_eq!(state.selectors.selector_access_rights(empty), Ok(0));
+    assert!(!state.selectors.describe(empty).unwrap().present);
+}
+
+#[test]
+fn global_realloc_modify_changes_only_resident_primary_avl_then_restores_the_saved_type() {
+    use win16_abi::global::{GMEM_DDESHARE, GMEM_MODIFY};
+
+    let (mut runtime, _) = fixture();
+    let mut alloc = 0x10010_u32.to_le_bytes().to_vec();
+    alloc.extend_from_slice(&GMEM_MOVEABLE.to_le_bytes());
+    api(&mut runtime, 15, &alloc).unwrap();
+    let handle = runtime.cpu.regs.ax();
+    assert_ne!(handle, 0);
+    let owner = 0xbca5_u16;
+    let mut set_owner = owner.to_le_bytes().to_vec();
+    set_owner.extend_from_slice(&handle.to_le_bytes());
+    api(&mut runtime, 403, &set_owner).unwrap();
+    assert_eq!(runtime.win16.as_ref().unwrap().kernel_far_get_owner(handle), owner);
+    let realloc = |runtime: &mut Runtime, size: u32, flags: u16| {
+        let mut args = flags.to_le_bytes().to_vec();
+        args.extend_from_slice(&size.to_le_bytes());
+        args.extend_from_slice(&handle.to_le_bytes());
+        api(runtime, 16, &args).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), handle);
+    };
+    let observed = |runtime: &Runtime| {
+        let state = runtime.win16.as_ref().unwrap();
+        let primary = state.global_selectors[&handle];
+        (primary, state.selectors.selector_access_rights(primary).unwrap(),
+            state.selectors.describe(primary).unwrap().limit,
+            state.kernel_global_flags(handle) as u16)
+    };
+    let (primary, initial, _, _) = observed(&runtime);
+    assert_eq!(initial, 0x00f3);
+    let tail = runtime.win16.as_ref().unwrap().selectors.reference(Selector(primary.raw().0 + 8)).unwrap();
+    for (flags, avl) in [(GMEM_DISCARDABLE, 0x0100), (0, 0), (GMEM_DISCARDABLE, 0x0100)] {
+        realloc(&mut runtime, 48, GMEM_MODIFY | flags);
+        assert_eq!(observed(&runtime), (primary, 0xf3 | avl, 0xffff, flags));
+        assert_eq!(runtime.win16.as_ref().unwrap().selectors.selector_access_rights(tail), Ok(0x00f3));
+    }
+    realloc(&mut runtime, 0, GMEM_MOVEABLE);
+    let (absent, access, limit, flags) = observed(&runtime);
+    assert_eq!((access, limit, flags), (0x0173, u32::from(owner), GMEM_DISCARDED | GMEM_DISCARDABLE));
+    // With no arena grealloc dispatches on size before GMEM_MODIFY.
+    realloc(&mut runtime, 0, GMEM_MODIFY | GMEM_DDESHARE);
+    assert_eq!(observed(&runtime), (absent, access, limit, flags));
+    realloc(&mut runtime, 16, GMEM_MODIFY | GMEM_DDESHARE);
+    let (rebound, access, limit, flags) = observed(&runtime);
+    assert_eq!((access, limit, flags), (0x01f3, 15, GMEM_DISCARDABLE));
+    assert_eq!(runtime.win16.as_ref().unwrap().kernel_far_get_owner(handle), owner);
+    realloc(&mut runtime, 0, GMEM_MODIFY);
+    assert_eq!(observed(&runtime), (rebound, 0x00f3, 15, 0));
+}
+
+#[test]
 fn global_flags_reports_discard_state_and_locks_for_dde_shared_data() {
     use win16_abi::global::{GMEM_DDESHARE, GMEM_INVALID_HANDLE, GMEM_ZEROINIT};
 
@@ -397,6 +500,38 @@ fn global_notify_allocation_pressure_retries_after_the_real_callback() {
         runtime.win16.as_ref().unwrap().global_size(result).unwrap(),
         requested
     );
+    clean(&runtime);
+}
+
+#[test]
+fn discarded_reallocation_with_modify_retries_allocation_after_global_notify() {
+    use win16_abi::global::GMEM_MODIFY;
+
+    let (mut runtime, callback) = fixture();
+    let largest = runtime.win16.as_ref().unwrap().heap.maximum_available().unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    let padding = state.global_alloc(0, largest - 0x2000, &mut runtime.memory, &mut NoHost).unwrap();
+    assert_ne!(padding, 0);
+    let empty = state.global_alloc(GMEM_MOVEABLE, 0, &mut runtime.memory, &mut NoHost).unwrap();
+    assert_ne!(empty, 0);
+    let owner = state.kernel_far_get_owner(empty);
+    let victim = allocate(&mut runtime, true);
+    api(&mut runtime, 154, &callback.to_le_bytes()).unwrap();
+    let size = runtime.win16.as_ref().unwrap().heap.maximum_available().unwrap() + 16;
+    let mut args = GMEM_MODIFY.to_le_bytes().to_vec();
+    args.extend_from_slice(&size.to_le_bytes());
+    args.extend_from_slice(&empty.to_le_bytes());
+    api(&mut runtime, 16, &args).unwrap();
+    assert_eq!(parameter(&runtime), victim);
+    assert!(discarded(&runtime, empty));
+    vote(&mut runtime, true);
+    assert_eq!(runtime.cpu.regs.ax(), empty);
+    assert!(!discarded(&runtime, empty));
+    assert!(discarded(&runtime, victim));
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.global_size(empty).unwrap(), size);
+    assert_eq!(state.kernel_far_get_owner(empty), owner);
+    assert_eq!(state.selectors.selector_access_rights(state.global_selectors[&empty]), Ok(0x00f3));
     clean(&runtime);
 }
 

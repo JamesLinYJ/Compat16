@@ -167,7 +167,25 @@ impl Win16Segments<'_> {
     }
 }
 
+impl x86_cpu::ApplicationSelectorQueries for Win16Segments<'_> {
+    fn access_rights_and_limit(&self, selector: u16) -> Option<(u32, u32)> {
+        // This environment publishes one table, with canonical selectors at
+        // multiples of eight. RPL 0..3 can see its ring-3 data/code segments.
+        if selector & 4 != 0 { return None; }
+        let reference = self.selectors.reference_including_unbacked(Selector(selector)).ok()?;
+        let flags = self.selectors.selector_access_rights(reference).ok()?;
+        if flags & 0x70 != 0x70 { return None; }
+        let descriptor = self.selectors.describe(reference).ok()?;
+        let access = (flags & 0x7f) | (u16::from(descriptor.present) << 7);
+        let rights = (u32::from(access) << 8) | (u32::from(flags & 0x100) << 12);
+        Some((rights, descriptor.limit))
+    }
+}
+
 impl SegmentResolver for Win16Segments<'_> {
+    fn application_selector_queries(&self) -> Option<&dyn x86_cpu::ApplicationSelectorQueries> {
+        Some(self)
+    }
     fn jit_range(&self, selector: u16, offset: u32, length: usize, access: SegmentAccess) -> Option<PhysAddr> {
         let pointer = self.selectors.pointer_from_raw(Selector(selector), u16::try_from(offset).ok()?).ok()?;
         let access = match access { SegmentAccess::Read => Access::Read, SegmentAccess::Write => Access::Write, SegmentAccess::Execute => Access::Execute };
@@ -187,3 +205,7 @@ impl SegmentResolver for Win16Segments<'_> {
     }
     fn protected_mode(&self) -> bool { true }
 }
+
+#[cfg(test)]
+#[path = "win16_selector_query_instruction_tests.rs"]
+mod selector_query_instruction_tests;

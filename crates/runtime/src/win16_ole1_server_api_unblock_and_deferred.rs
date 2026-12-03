@@ -1,5 +1,4 @@
 impl Win16State {
-
     fn unblock_server_api(
         &mut self,
         owner: guest_core::OwnerId,
@@ -48,7 +47,8 @@ impl Win16State {
                     crate::DiagnosticKind::InternalInvariant,
                     format!("OleUnblockServer could not inspect its queued message ({status})"),
                 )
-            })? == Some(false)
+            })?
+            == Some(false)
         {
             // The queue and blocked state are unchanged. This API path knows
             // how to resume only INITIATE; returning OLE_ERROR_COMMAND is a
@@ -71,8 +71,7 @@ impl Win16State {
                 )
             })?;
         let event_id = deferred.event.event_id;
-        if let Err(primary) =
-            self.process_deferred_server_initiate(&deferred, cpu, dos, memory, host)
+        if let Err(primary) = self.begin_deferred_server_initiate(&deferred, cpu, dos, memory, host)
         {
             if let Err(rollback) = self
                 .ole1_server_state
@@ -87,6 +86,10 @@ impl Win16State {
             }
             return Err(primary);
         }
+        // The shared operation now owns the issued child. A failed source
+        // acknowledgement or parent resume retries that frame, never the FIFO item.
+        let dispatch =
+            self.drive_deferred_initiate_children(&deferred.step, cpu, dos, memory, host);
         self.ole1_server_state
             .finish_unblock_classic_dde_event(owner, handle, event_id)
             .map_err(|status| {
@@ -113,6 +116,7 @@ impl Win16State {
                     format!("OleUnblockServer lost its exact registration ({status})"),
                 )
             })?;
+        dispatch?;
         self.write_unblock_result(memory, output, more)?;
         Ok(u32::from(OLE_OK))
     }
@@ -133,7 +137,25 @@ impl Win16State {
             })
     }
 
-    fn process_deferred_server_initiate(
+    pub(in crate::win16_runtime) fn classic_dde_waits_for_ole1_unblock(&self) -> bool {
+        let Some(frame) = self.classic_dde.operations.last() else {
+            return false;
+        };
+        let Win16HostClassicDdeStep::Callback(callback) = &frame.step else {
+            return false;
+        };
+        self.ole1_server_state
+            .server_for_any_endpoint(callback.owner, callback.endpoint)
+            .is_some_and(|(_, server)| {
+                server.blocked
+                    && server
+                        .deferred_events
+                        .iter()
+                        .any(|entry| same_deferred_callback(callback, &entry.step))
+            })
+    }
+
+    fn begin_deferred_server_initiate(
         &mut self,
         deferred: &super::super::win16_ole1_server_state::Ole1DeferredClassicDdeEvent,
         cpu: &mut Cpu,
@@ -141,52 +163,18 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
-        if deferred.step.event != deferred.event
-            || deferred.step.owner != deferred.event.owner
-            || deferred.step.endpoint != deferred.event.endpoint
-        {
+        let suspended = self.classic_dde.operations.last().is_some_and(|frame| {
+            matches!(&frame.step, Win16HostClassicDdeStep::Callback(source)
+                if same_deferred_callback(source, &deferred.step))
+        });
+        if !suspended || deferred.step.event != deferred.event {
             return Err(RuntimeError::new(
                 crate::DiagnosticKind::InternalInvariant,
-                "OleUnblockServer queue entry lost its exact host callback source",
+                "OleUnblockServer has no matching suspended classic DDE callback",
             ));
         }
         let disposition =
             self.route_classic_dde_callback(&deferred.step, cpu, dos, memory, host)?;
-        let resume =
-            self.finish_deferred_server_initiate_disposition(disposition, cpu, dos, memory, host)?;
-        let mut step = host.win16_classic_dde_resume(resume.clone())?;
-        loop {
-            match step {
-                Win16HostClassicDdeStep::Started(operation) if operation == resume.operation => {
-                    step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
-                        operation,
-                        reply: None,
-                    })?;
-                }
-                Win16HostClassicDdeStep::Complete { .. } => {
-                    super::super::win16_ole1_server_callback::validate_ole1_server_callback_resume(
-                        &resume, &step,
-                    )?;
-                    return Ok(());
-                }
-                _ => {
-                    return Err(RuntimeError::new(
-                        crate::DiagnosticKind::InternalInvariant,
-                        "OleUnblockServer callback resume lost its exact operation receipt",
-                    ));
-                }
-            }
-        }
-    }
-
-    fn finish_deferred_server_initiate_disposition(
-        &mut self,
-        disposition: super::super::win16_ole1_server_dde::Ole1ServerDdeDisposition,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-    ) -> Result<Win16HostClassicDdeResume, RuntimeError> {
         let super::super::win16_ole1_server_dde::Ole1ServerDdeDisposition::HostCall {
             call,
             continuation: Some(continuation),
@@ -198,71 +186,53 @@ impl Win16State {
                 "unblocked OLE1 INITIATE did not produce its exact host continuation",
             ));
         };
-        self.drive_server_initiate_host_call(call, continuation, cpu, dos, memory, host)
+        self.begin_classic_dde_host_call(
+            call,
+            super::super::classic_dde_dispatch::ClassicDdeOperationOwner::ServerInitiate {
+                continuation,
+            },
+            None,
+            host,
+        )?;
+        Ok(())
     }
 
-    fn drive_server_initiate_host_call(
+    fn drive_deferred_initiate_children(
         &mut self,
-        call: Win16HostClassicDdeCall,
-        continuation: super::super::win16_ole1_server_dde::Ole1ServerInitiateContinuation,
+        parent: &crate::Win16HostClassicDdeCallbackStep,
         cpu: &mut Cpu,
         dos: &mut DosKernel,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
-    ) -> Result<Win16HostClassicDdeResume, RuntimeError> {
-        let started = host.win16_classic_dde_begin(call)?;
-        let operation = match started {
-            Win16HostClassicDdeStep::Started(operation) => operation,
-            _ => {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "OleUnblockServer DDE route did not start an independent host operation",
-                ));
+    ) -> Result<(), RuntimeError> {
+        // Each forward/reply terminal consumes its source before replying to
+        // its own parent. The original poll/send retains its own terminal.
+        while let Some(frame) = self.classic_dde.operations.last() {
+            if frame.identity.id == parent.operation_id
+                && frame.identity.owner == parent.owner
+                && frame.identity.worker_generation == parent.worker_generation
+            {
+                return Ok(());
             }
-        };
-        let mut reply = None;
-        loop {
-            let step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
-                operation,
-                reply: reply.take(),
-            })?;
-            match step {
-                Win16HostClassicDdeStep::Started(actual) if actual == operation => continue,
-                Win16HostClassicDdeStep::Callback(callback) => {
-                    let disposition =
-                        self.route_classic_dde_callback(&callback, cpu, dos, memory, host)?;
-                    let resume = self.finish_deferred_server_initiate_disposition(
-                        disposition,
-                        cpu,
-                        dos,
-                        memory,
-                        host,
-                    )?;
-                    if resume.operation != operation {
-                        return Err(RuntimeError::new(
-                            crate::DiagnosticKind::InternalInvariant,
-                            "nested OLE1 document INITIATE changed its exact host operation",
-                        ));
-                    }
-                    reply = resume.reply;
-                    if reply.is_none() {
-                        return Err(RuntimeError::new(
-                            crate::DiagnosticKind::InternalInvariant,
-                            "nested OLE1 INITIATE route produced no callback reply",
-                        ));
-                    }
-                }
-                Win16HostClassicDdeStep::Complete { .. } => {
-                    return self.finish_server_initiate_host_call(&continuation, operation, &step);
-                }
-                _ => {
-                    return Err(RuntimeError::new(
-                        crate::DiagnosticKind::InternalInvariant,
-                        "OleUnblockServer nested DDE call lost its exact terminal receipt",
-                    ));
-                }
+            if self.classic_dde_waits_for_ole1_unblock()
+                || !matches!(
+                    frame.owner,
+                    super::super::classic_dde_dispatch::ClassicDdeOperationOwner::ServerInitiate { .. }
+                )
+                || matches!(&frame.step, Win16HostClassicDdeStep::Callback(callback)
+                    if !matches!(callback.event.message, Win16ClassicDdeMessage::Initiate { .. })
+                        || self.ole1_server_state.server_for_any_endpoint(callback.owner, callback.endpoint).is_none())
+            {
+                // A reentrant call may require a guest callback of its own.
+                // The ordinary scheduler can enter it after this API returns.
+                return Ok(());
             }
+            self.service_classic_dde_operation(cpu, dos, memory, host)?;
         }
+        Err(RuntimeError::new(
+            crate::DiagnosticKind::InternalInvariant,
+            "deferred OLE1 INITIATE lost its enclosing operation",
+        ))
     }
 
     fn read_server_api_string(
@@ -311,3 +281,25 @@ impl Win16State {
         Ok(pointer)
     }
 }
+
+// Event atoms may have acquired guest handles during materialization. The
+// immutable callback and event identities still refer to the exact host frame.
+fn same_deferred_callback(
+    source: &crate::Win16HostClassicDdeCallbackStep,
+    deferred: &crate::Win16HostClassicDdeCallbackStep,
+) -> bool {
+    source.owner == deferred.owner
+        && source.worker_generation == deferred.worker_generation
+        && source.operation_id == deferred.operation_id
+        && source.callback == deferred.callback
+        && source.frame == deferred.frame
+        && source.endpoint == deferred.endpoint
+        && source.event.event_id == deferred.event.event_id
+        && source.event.peer == deferred.event.peer
+        && source.source == deferred.source
+        && source.causal_parents == deferred.causal_parents
+}
+
+#[cfg(test)]
+#[path = "win16_ole1_server_unblock_tests.rs"]
+mod deferred_initiate_tests;

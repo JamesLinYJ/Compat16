@@ -180,14 +180,18 @@ impl Win16State {
             }
         } else if pending_discard.is_none() {
             let value = self.try_global_heap_operation(operation, memory, host)?;
-            let (size, flags, invalid) = match operation {
-                GlobalHeapOperation::Allocate { size, flags, .. } => (size, flags, false),
+            let (size, flags, can_retry) = match operation {
+                GlobalHeapOperation::Allocate { size, flags, .. } => (size, flags, flags & GMEM_MODIFY == 0),
                 GlobalHeapOperation::Reallocate {
                     size,
                     flags,
                     identity,
                     ..
-                } => (size, flags, identity.is_none()),
+                } => (size, flags, identity.is_some_and(|identity| {
+                    // A nonzero request on a discarded block takes grealloc's
+                    // allocation path even when GMEM_MODIFY was specified.
+                    flags & GMEM_MODIFY == 0 || self.heap.info(identity).is_ok_and(|block| block.discarded)
+                })),
                 GlobalHeapOperation::Compact { .. } => unreachable!(),
             };
             // Windows 3.1 GlobalAlloc: GMEM_NOCOMPACT does not compact or
@@ -195,8 +199,7 @@ impl Win16State {
             // discard only. Reallocation still requires both flags.
             if value != 0
                 || size == 0
-                || invalid
-                || flags & GMEM_MODIFY != 0
+                || !can_retry
                 || self
                     .heap
                     .maximum_available()

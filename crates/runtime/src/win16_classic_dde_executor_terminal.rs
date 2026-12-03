@@ -168,23 +168,25 @@ impl Win16State {
                     ));
                 }
                 let result = terminal_result(&step)?;
+                let parked = self.classic_dde.operations.last().and_then(|operation|
+                    operation.accepted_callbacks.iter().find(|(source, _)|
+                        *source == Win16ClassicDdeCallbackSource::ParkedUserWait));
+                let event = match (result, parked) {
+                    (Win16HostClassicDdeResult::Event(event), None) => event.as_ref(),
+                    (Win16HostClassicDdeResult::CallbackResumed(_), Some((_, reply))) => {
+                        super::super::win16_ole1_server_callback::validate_ole1_server_callback_resume(
+                            &crate::Win16HostClassicDdeResume { operation: identity, reply: Some(reply.clone()) },
+                            &step,
+                        )?;
+                        None
+                    }
+                    _ => return Err(dde_invariant("classic DDE poll returned the wrong source result")),
+                };
                 let (retired_owner, resume_parent) =
                     self.consume_classic_dde_source_retirement(identity, host)?;
-                if resume_parent.is_some() {
-                    return Err(dde_invariant(
-                        "classic-DDE poll operation unexpectedly nested",
-                    ));
+                if retired_owner != poll_owner || resume_parent.is_some() {
+                    return Err(dde_invariant("classic DDE poll changed its operation owner"));
                 }
-                if retired_owner != poll_owner {
-                    return Err(dde_invariant(
-                        "classic-DDE poll owner changed before retirement",
-                    ));
-                }
-                let Win16HostClassicDdeResult::Event(event) = result else {
-                    return Err(dde_invariant(
-                        "classic-DDE poll completed without an Event result",
-                    ));
-                };
                 if let Some(event) = event {
                     if let ClassicDdeOperationOwner::PollEndpoint {
                         owner: expected_owner,

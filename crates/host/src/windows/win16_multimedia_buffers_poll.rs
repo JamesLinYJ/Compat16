@@ -1,6 +1,7 @@
 //! Poll native callback signals and actual WAVEHDR completion state.
 
 use super::*;
+use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy)]
 enum SignalKind {
@@ -12,51 +13,52 @@ enum SignalKind {
 pub(super) fn poll_callback_signal(
     host: &mut Win16WaveHost,
 ) -> Result<Option<Win16HostWaveEvent>, RuntimeError> {
-    let mut selected: Option<(
-        u64,
-        usize,
-        SignalKind,
-        Option<Win16HostWaveSubmission>,
-        Win16HostWaveHeaderState,
-    )> = None;
+    // An allocation can precede publication to its callback slot. Acquire the
+    // next unallocated sequence before checking each device for quiescence.
+    // A callback starting later cannot publish a sequence below this cutoff.
+    let cutoff = host.event_sequences.load(Ordering::Acquire);
+    let mut selected = None;
     for (device_index, device) in host.devices.iter().enumerate() {
         let Some(callback) = device.callback.as_ref() else {
             continue;
         };
-        if let Some((sequence, submission, state)) = callback.open_signal().peek() {
+        if callback.active_callbacks() != 0 {
+            continue;
+        }
+        if let Some((sequence, submission, _)) = callback.open_signal().peek() {
             select_signal(
                 &mut selected,
                 sequence,
                 device_index,
                 SignalKind::Open,
                 submission,
-                state,
+                cutoff,
             );
         }
-        if let Some((sequence, submission, state)) = callback.close_signal().peek() {
+        if let Some((sequence, submission, _)) = callback.close_signal().peek() {
             select_signal(
                 &mut selected,
                 sequence,
                 device_index,
                 SignalKind::Close,
                 submission,
-                state,
+                cutoff,
             );
         }
         for (buffer_index, buffer) in device.buffers.iter().enumerate() {
-            if let Some((sequence, submission, state)) = buffer.signal.peek() {
+            if let Some((sequence, submission, _)) = buffer.signal.peek() {
                 select_signal(
                     &mut selected,
                     sequence,
                     device_index,
                     SignalKind::Completed(buffer_index),
                     submission,
-                    state,
+                    cutoff,
                 );
             }
         }
     }
-    let Some((sequence, device_index, kind, submission, _signal_state)) = selected else {
+    let Some((sequence, device_index, kind, submission)) = selected else {
         return Ok(None);
     };
     if host.devices[device_index]
@@ -306,21 +308,15 @@ pub(super) fn reap_retired_buffers(host: &mut Win16WaveHost) {
 }
 
 fn select_signal(
-    selected: &mut Option<(
-        u64,
-        usize,
-        SignalKind,
-        Option<Win16HostWaveSubmission>,
-        Win16HostWaveHeaderState,
-    )>,
+    selected: &mut Option<(u64, usize, SignalKind, Option<Win16HostWaveSubmission>)>,
     sequence: u64,
     device: usize,
     kind: SignalKind,
     submission: Option<Win16HostWaveSubmission>,
-    state: Win16HostWaveHeaderState,
+    cutoff: u64,
 ) {
-    if selected.is_none_or(|current| sequence < current.0) {
-        *selected = Some((sequence, device, kind, submission, state));
+    if sequence < cutoff && selected.is_none_or(|current| sequence < current.0) {
+        *selected = Some((sequence, device, kind, submission));
     }
 }
 

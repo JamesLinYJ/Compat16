@@ -52,7 +52,7 @@ pub(super) fn close_quiesced_wave_devices(
                 // A live guest callback/source may pin this row after native
                 // completion. Drain only the exact submission before Close;
                 // row release waits for callback/source retirement.
-                wait_for_submission_retirement(state, record.host_buffer, memory, host)?;
+                wait_for_submission_retirement(state, record.host_device, record.host_buffer, memory, host)?;
                 continue;
             }
             let result = unprepare_for_cleanup(state, &record, memory, host)?;
@@ -60,9 +60,9 @@ pub(super) fn close_quiesced_wave_devices(
                 continue;
             }
             if result == WAVERR_STILLPLAYING {
-                wait_for_submission_retirement(state, record.host_buffer, memory, host)?;
+                wait_for_submission_retirement(state, record.host_device, record.host_buffer, memory, host)?;
                 let current = state.wave_audio.headers.iter().find(|current| {
-                    current.host_buffer == record.host_buffer
+                    current.host_device == record.host_device && current.host_buffer == record.host_buffer
                 }).cloned().ok_or_else(|| {
                     wave_invariant("WAVE header disappeared before unprepare retry")
                 })?;
@@ -99,12 +99,13 @@ pub(super) fn close_quiesced_wave_devices(
 
 fn wait_for_submission_retirement(
     state: &mut Win16State,
+    device: Win16HostWaveDevice,
     buffer: Win16HostWaveBuffer,
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<(), RuntimeError> {
     while state.wave_audio.headers.iter().any(|record| {
-        record.host_buffer == buffer && record.submission.is_some()
+        record.host_device == device && record.host_buffer == buffer && record.submission.is_some()
     }) {
         wait_and_consume_wave_event(state, memory, host)?;
     }

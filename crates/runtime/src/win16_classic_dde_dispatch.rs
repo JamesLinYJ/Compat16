@@ -216,10 +216,10 @@ pub(super) struct ClassicDdeOperationFrame {
     /// retry this exact reply instead of routing the still-suspended callback
     /// through business code a second time.
     pub(super) pending_callback_resume: Option<Win16HostClassicDdeCallbackReply>,
-    /// An accepted Untranslated reply is a retained fact until the host's
+    /// An accepted callback reply is a retained fact until the host's
     /// matching callback/source retirement is consumed. Parked USER waits may
     /// return Started before their terminal receipt can be collected.
-    pub(super) accepted_untranslated_callbacks: Vec<Win16HostClassicDdeCallbackReply>,
+    pub(super) accepted_callbacks: Vec<(crate::Win16ClassicDdeCallbackSource, Win16HostClassicDdeCallbackReply)>,
     /// Exact local cleanup phases after the host accepted a synchronous
     /// callback reply. Keep this journal through guest GlobalFree and atom
     /// deletion failures so a terminal operation cannot be popped while either

@@ -298,27 +298,20 @@ impl Win16State {
             loops: capture.header.loops,
         })?;
         let Win16HostWaveResult::Header {
-            result,
-            buffer,
-            state,
-            ..
-        } = result
-        else {
+            result, buffer, state, submission, completion_pending, input_bytes,
+        } = result else {
             return Err(wave_invariant("WAVE prepare returned the wrong result"));
         };
-        if result != MMSYSERR_NOERROR {
-            return Ok(result);
-        }
+        let has_completion = submission.is_some() || completion_pending || input_bytes.is_some();
         let Some(host_buffer) = buffer else {
-            return Err(wave_invariant(
-                "successful WAVE prepare returned no header token",
-            ));
+            if result == MMSYSERR_NOERROR || has_completion {
+                return Err(wave_invariant("WAVE prepare has no buffer for its reported ownership"));
+            }
+            return Ok(result);
         };
-        let Some(header_state) = state else {
-            return Err(wave_invariant(
-                "successful WAVE prepare omitted native header state",
-            ));
-        };
+        if self.wave_audio.header_by_host(device.host, host_buffer).is_some() {
+            return Err(wave_invariant("WAVE prepare reused a live device buffer identity"));
+        }
         let record = WaveHeaderRecord {
             guest_handle,
             direction,
@@ -329,20 +322,39 @@ impl Win16State {
             capacity: length,
             queued_length: 0,
             submission: None,
+            last_submission: None,
             header_range: capture.header_range,
             flags_range: capture.flags_range,
             bytes_recorded_range: capture.bytes_recorded_range,
             data_range,
             data_input_range,
             native_prepared: true,
-            guest_prepared: true,
+            guest_prepared: false,
             native_queued: false,
             unprepare_state: None,
             unprepare_input_bytes: None,
             completion_projection: WaveCompletionProjection::Pending,
         };
-        self.wave_audio.headers.push(record);
-        self.commit_header_state(memory, host_buffer, header_state, None)?;
+        let prepared = match (result, state) {
+            (MMSYSERR_NOERROR, Some(state)) if !has_completion
+                && state.flags & (WHDR_PREPARED | WHDR_INQUEUE) == WHDR_PREPARED => {
+                self.commit_header_state_for_record(&record, memory, state, None)
+            }
+            (MMSYSERR_NOERROR, _) => Err(wave_invariant(
+                "successful WAVE prepare returned invalid header or completion state",
+            )),
+            _ => Err(wave_invariant("failed WAVE prepare returned a live buffer")),
+        };
+        if let Err(primary) = prepared {
+            // A distinct native buffer may require Unprepare even when its projection
+            // failed. Keep its ownership in the teardown table until a real receipt.
+            if let Err(cleanup) = cleanup::unprepare_unpublished_wave_buffer(device.host, host_buffer, host) {
+                self.wave_audio.headers.push(record);
+                return Err(primary.with_cleanup("release unpublished WAVE buffer", cleanup));
+            }
+            return Err(primary);
+        }
+        self.wave_audio.headers.push(WaveHeaderRecord { guest_prepared: true, ..record });
         Ok(result)
     }
 
@@ -617,7 +629,10 @@ impl Win16State {
             ));
         }
         let submission = match (result == MMSYSERR_NOERROR, submission) {
-            (true, Some(submission)) => Some(submission),
+            (true, Some(submission)) if Some(submission) != record.last_submission => Some(submission),
+            (true, Some(_)) => {
+                return Err(wave_invariant("WAVE submit repeated the previous submission identity"));
+            }
             (true, None) => {
                 return Err(wave_invariant(
                     "successful WAVE submit omitted its submission identity",
@@ -639,6 +654,7 @@ impl Win16State {
             current.native_queued = state.is_none_or(|state| state.flags & WHDR_INQUEUE != 0);
             current.queued_length = length;
             current.submission = submission;
+            current.last_submission = submission;
             current.completion_projection = WaveCompletionProjection::Pending;
         }
         if (result == MMSYSERR_NOERROR && !completion_pending)
@@ -653,7 +669,7 @@ impl Win16State {
             let completion_already_visible =
                 result == MMSYSERR_NOERROR && state.flags & WHDR_DONE != 0;
             if !completion_already_visible {
-                self.commit_header_state(memory, record.host_buffer, state, None)?;
+                self.commit_header_state_for_record(&record, memory, state, None)?;
             }
         } else if result == MMSYSERR_NOERROR {
             return Err(wave_invariant(

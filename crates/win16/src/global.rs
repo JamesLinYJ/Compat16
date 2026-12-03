@@ -329,7 +329,7 @@ impl GlobalHeap {
         let block = self.lookup(handle)?;
         if block.runtime_primary != primary { return Err(Win16Error::StaleSelector); }
         if new_size == 0 && block.discarded { return Ok(handle); }
-        if flags & GMEM_MODIFY != 0 {
+        if !block.discarded && flags & GMEM_MODIFY != 0 {
             // Win16 GMEM_MODIFY may make a fixed block movable, but cannot
             // reverse that transition. Only movable blocks change their
             // discardability; sharing is also a one-way ownership change.
@@ -343,6 +343,12 @@ impl GlobalHeap {
                     | (flags & GMEM_DISCARDABLE) | GMEM_MOVEABLE;
             }
             self.reserve_lru_slot(Some(handle.raw.0), next_flags, next_allocation_flags)?;
+            if next_flags.movable && block.guest_owner.is_some() {
+                if let Some(primary) = primary {
+                    selectors.set_global_selector_discardable(primary,
+                        next_allocation_flags & GMEM_DISCARDABLE != 0)?;
+                }
+            }
             let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.flags = next_flags;
@@ -385,7 +391,7 @@ impl GlobalHeap {
                     // access bits changed since allocation. Rebinding a
                     // discarded backing must retain those current rights.
                     let descriptor = selectors.describe(reference)?;
-                    let rights = if descriptor.present {
+                    let rights = if descriptor.present || selectors.selector_access_rights(reference)? != 0 {
                         descriptor.rights
                     } else {
                         block_rights(block.flags)
@@ -509,7 +515,9 @@ impl GlobalHeap {
         if !block.flags.movable || block.is_pinned() || !block.discardable() {
             return Err(Win16Error::Locked);
         }
-        let selector_updates = selectors.unback_allocation_selector(block.base, block.size)?;
+        let public_primary = block.runtime_primary.zip(block.guest_owner.map(GuestMemoryOwner::raw));
+        let selector_updates =
+            selectors.unback_global_allocation_selector(block.base, block.size, public_primary)?;
         self.blocks_by_base.remove(&block.base.0);
         let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;

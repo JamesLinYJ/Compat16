@@ -24,6 +24,7 @@ use super::super::win16_ole1_server_state::{
     OLE_WAIT_FOR_RELEASE, Ole1ReleasePhase, Ole1ReleaseTarget, Ole1ServerHandle, Ole1ServerUse,
 };
 use super::super::win16_ole1_server_wire::{Ole1ServerWireError, selector_error};
+use super::super::win16_ole1_server_state::Ole1ServerState;
 use super::Win16State;
 
 fn wire_status_or_runtime(error: Ole1ServerWireError) -> Result<u16, RuntimeError> {
@@ -79,7 +80,7 @@ impl Win16State {
         parent: Option<Win16HostClassicDdeEndpoint>,
         host: &mut impl RuntimeHost,
     ) -> Result<Result<(Win16HostClassicDdeEndpoint, u64), u16>, RuntimeError> {
-        create_endpoint_checked(owner, parent, host)
+        create_endpoint_checked(&mut self.ole1_server_state, owner, parent, host)
     }
 }
 
@@ -113,16 +114,18 @@ pub(super) fn post_termination_exact(
                 format!("cannot claim exact OLE1 TERMINATE post ({status})"),
             )
         })?;
-    let result = post_termination_host_call(owner, post.target, post.binding, host);
+    let result = post_termination_host_call(state, owner, post.target, post.binding, host);
     match result {
-        Ok(()) => state
-            .mark_termination_posted(owner, post.target, post.binding)
-            .map_err(|status| {
+        Ok(()) => {
+            state.mark_termination_posted(owner, post.target, post.binding).map_err(|status| {
                 RuntimeError::new(
                     crate::DiagnosticKind::InternalInvariant,
                     format!("cannot commit exact OLE1 TERMINATE receipt ({status})"),
                 )
-            }),
+            })?;
+            state.acknowledge_committed_sync_source(host);
+            Ok(())
+        }
         Err(primary) => {
             if let Err(status) = state.fail_termination_post(owner, post.target, post.binding) {
                 return Err(primary.with_cleanup(
@@ -139,6 +142,7 @@ pub(super) fn post_termination_exact(
 }
 
 fn post_termination_host_call(
+    state: &mut Ole1ServerState,
     owner: guest_core::OwnerId,
     target: super::super::win16_ole1_server_state::Ole1TerminationTarget,
     binding: super::super::win16_ole1_server_state::Ole1ConversationBinding,
@@ -165,45 +169,10 @@ fn post_termination_host_call(
         transaction: None,
         message: Win16ClassicDdeMessage::Terminate,
     };
-    let started = host.win16_classic_dde_begin(call)?;
-    let operation = match started {
-        Win16HostClassicDdeStep::Started(operation)
-            if operation.owner == owner && operation.worker_generation == worker_generation =>
-        {
-            operation
-        }
-        Win16HostClassicDdeStep::StartedFailure(failure)
-            if failure.operation.owner == owner
-                && failure.source_retired.operation == failure.operation
-                && failure.source_retired.callbacks.is_empty() =>
-        {
-            return Err(RuntimeError::new(
-                crate::DiagnosticKind::HostFailure,
-                "host failed to start the exact OLE1 TERMINATE post",
-            ));
-        }
-        _ => {
-            return Err(RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
-                "classic-DDE TERMINATE post did not start an owner-bound host operation",
-            ));
-        }
-    };
-    loop {
-        let step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
-            operation,
-            reply: None,
-        })?;
-        match step {
-            Win16HostClassicDdeStep::Started(actual) if actual == operation => continue,
-            Win16HostClassicDdeStep::Complete {
-                operation: actual,
-                result: Win16HostClassicDdeResult::Posted(receipt),
-                source_retired,
-            } if actual == operation
-                && source_retired.operation == operation
-                && source_retired.callbacks.is_empty()
-                && receipt.owner == owner
+    let (_, result) = callback_free_host_call(state, owner, Some(worker_generation), call, host)?;
+    match result {
+        Win16HostClassicDdeResult::Posted(receipt)
+            if receipt.owner == owner
                 && receipt.endpoint == endpoint
                 && receipt.peer == binding.peer
                 && receipt.conversation == Some(binding.id)
@@ -211,32 +180,13 @@ fn post_termination_host_call(
                 && receipt.queued
                 && receipt.transfer.is_none()
                 && receipt.transaction.is_none() =>
-            {
-                return Ok(());
-            }
-            Win16HostClassicDdeStep::StartedFailure(failure)
-                if failure.operation == operation
-                    && failure.source_retired.operation == operation
-                    && failure.source_retired.callbacks.is_empty() =>
-            {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::HostFailure,
-                    "host could not post the exact OLE1 TERMINATE message",
-                ));
-            }
-            Win16HostClassicDdeStep::Callback(_) => {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "asynchronous DDE TERMINATE post yielded a guest callback",
-                ));
-            }
-            _ => {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "classic-DDE TERMINATE post lost its exact operation receipt",
-                ));
-            }
+        {
+            Ok(())
         }
+        _ => Err(RuntimeError::new(
+            crate::DiagnosticKind::InternalInvariant,
+            "classic-DDE TERMINATE post lost its exact operation receipt",
+        )),
     }
 }
 
@@ -423,6 +373,7 @@ fn finish_server_release_completion_core(
                     } => (endpoint, endpoint_worker_generation),
                 };
                 let receipt = retire_endpoint_receipt(
+                    state,
                     entry.owner,
                     endpoint,
                     endpoint_worker_generation,
@@ -463,6 +414,7 @@ fn finish_server_release_completion_core(
                                 format!("OLE1 release EventId journal changed ({status})"),
                             )
                         })?;
+                    state.acknowledge_committed_sync_source(host);
                     return Ok(Ole1ReleaseEndpointOutcome::PendingEvents(
                         receipt.pending_events,
                     ));
@@ -496,6 +448,7 @@ fn finish_server_release_completion_core(
                             format!("OLE1 endpoint retirement receipt lost its phase ({status})"),
                         )
                     })?;
+                state.acknowledge_committed_sync_source(host);
             }
             Ole1ReleasePhase::CommitRegistry => {
                 state
@@ -549,92 +502,109 @@ pub(super) fn next_server_revoke_release_target(
     }
 }
 
-fn create_endpoint_checked(
+// These calls cannot enter a guest callback. Their business results (new
+// endpoint, posted message, retirement snapshot) and their host-stack source
+// receipts have distinct owners.
+fn callback_free_host_call(
+    state: &mut Ole1ServerState,
     owner: guest_core::OwnerId,
-    parent: Option<Win16HostClassicDdeEndpoint>,
+    generation: Option<u64>,
+    call: Win16HostClassicDdeCall,
     host: &mut impl RuntimeHost,
-) -> Result<Result<(Win16HostClassicDdeEndpoint, u64), u16>, RuntimeError> {
-    let started =
-        host.win16_classic_dde_begin(Win16HostClassicDdeCall::CreateEndpoint { owner, parent })?;
-    let operation = match started {
-        Win16HostClassicDdeStep::Started(operation)
-            if operation.owner == owner && operation.worker_generation != 0 =>
-        {
-            operation
-        }
-        Win16HostClassicDdeStep::Started(_) => {
-            return Err(RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
-                "CreateEndpoint started under another owner or zero worker generation",
-            ));
-        }
+) -> Result<(u64, Win16HostClassicDdeResult), RuntimeError> {
+    state.retry_sync_source_retirement(host)?;
+    let mut step = host.win16_classic_dde_begin(call)?;
+    let operation = match &step {
+        Win16HostClassicDdeStep::Started(operation) => *operation,
+        Win16HostClassicDdeStep::StartedFailure(failure) => failure.operation,
         _ => {
             return Err(RuntimeError::new(
                 crate::DiagnosticKind::InternalInvariant,
-                "classic-DDE CreateEndpoint did not start a distinct operation",
+                "synchronous OLE1 DDE operation did not start under its own identity",
             ));
         }
     };
+    if operation.owner != owner
+        || operation.id.0 == 0
+        || operation.worker_generation == 0
+        || generation.is_some_and(|expected| expected != operation.worker_generation)
+    {
+        return Err(RuntimeError::new(
+            crate::DiagnosticKind::InternalInvariant,
+            "synchronous OLE1 DDE operation changed its owner or generation",
+        ));
+    }
     loop {
-        let step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
-            operation,
-            reply: None,
-        })?;
         match step {
-            Win16HostClassicDdeStep::Started(actual) if actual == operation => continue,
+            Win16HostClassicDdeStep::Started(actual) if actual == operation => {
+                step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
+                    operation,
+                    reply: None,
+                })?;
+            }
             Win16HostClassicDdeStep::Complete {
                 operation: actual,
                 result,
                 source_retired,
-            } if actual == operation && source_retired.operation == operation => {
-                if !source_retired.callbacks.is_empty() {
-                    return Err(RuntimeError::new(
-                        crate::DiagnosticKind::InternalInvariant,
-                        "CreateEndpoint unexpectedly retired a guest-facing DDE callback",
-                    ));
-                }
-                return match result {
-                    Win16HostClassicDdeResult::Endpoint(endpoint) if endpoint.0 != 0 => {
-                        Ok(Ok((endpoint, operation.worker_generation)))
-                    }
-                    _ => Err(RuntimeError::new(
-                        crate::DiagnosticKind::InternalInvariant,
-                        "CreateEndpoint completed without a nonzero endpoint token",
-                    )),
-                };
+            } if actual == operation
+                && source_retired.operation == operation
+                && source_retired.callbacks.is_empty() =>
+            {
+                state.retain_sync_source(source_retired);
+                return Ok((operation.worker_generation, result));
             }
             Win16HostClassicDdeStep::StartedFailure(failure)
                 if failure.operation == operation
                     && failure.source_retired.operation == operation
                     && failure.source_retired.callbacks.is_empty() =>
             {
-                // `source_retired` proves the initiating host call unwound; it
-                // is not proof that native resource cleanup completed. Keep
-                // every failure typed until the host supplies such evidence,
-                // including ResourceExhausted with a retained cleanup cause.
-                return Err(RuntimeError::with_source(
+                state.retain_sync_source(std::sync::Arc::clone(&failure.source_retired));
+                let primary = RuntimeError::with_source(
                     failure.cause.kind(),
-                    "classic-DDE CreateEndpoint failed",
+                    "synchronous OLE1 DDE operation failed",
                     std::sync::Arc::clone(&failure.cause),
-                ));
-            }
-            Win16HostClassicDdeStep::Callback(_) => {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "CreateEndpoint yielded a guest callback before endpoint publication",
-                ));
+                );
+                return Err(match state.retry_sync_source_retirement(host) {
+                    Ok(_) => primary,
+                    Err(error) => primary.with_cleanup("acknowledge failed OLE1 DDE source", error),
+                });
             }
             _ => {
                 return Err(RuntimeError::new(
                     crate::DiagnosticKind::InternalInvariant,
-                    "CreateEndpoint terminal step lost its exact operation identity",
+                    "synchronous OLE1 DDE operation has a mismatched terminal or callback",
                 ));
             }
         }
     }
 }
 
+fn create_endpoint_checked(
+    state: &mut Ole1ServerState,
+    owner: guest_core::OwnerId,
+    parent: Option<Win16HostClassicDdeEndpoint>,
+    host: &mut impl RuntimeHost,
+) -> Result<Result<(Win16HostClassicDdeEndpoint, u64), u16>, RuntimeError> {
+    let (generation, result) = callback_free_host_call(
+        state,
+        owner,
+        None,
+        Win16HostClassicDdeCall::CreateEndpoint { owner, parent },
+        host,
+    )?;
+    match result {
+        Win16HostClassicDdeResult::Endpoint(endpoint) if endpoint.0 != 0 => {
+            Ok(Ok((endpoint, generation)))
+        }
+        _ => Err(RuntimeError::new(
+            crate::DiagnosticKind::InternalInvariant,
+            "CreateEndpoint completed without a nonzero endpoint token",
+        )),
+    }
+}
+
 fn retire_endpoint_receipt(
+    state: &mut Ole1ServerState,
     owner: guest_core::OwnerId,
     endpoint: Win16HostClassicDdeEndpoint,
     worker_generation: u64,
@@ -646,63 +616,25 @@ fn retire_endpoint_receipt(
             "OLE1 endpoint retirement has no owner worker generation",
         ));
     }
-    let started =
-        host.win16_classic_dde_begin(Win16HostClassicDdeCall::RetireEndpoint { owner, endpoint })?;
-    let operation = match started {
-        Win16HostClassicDdeStep::Started(operation)
-            if operation.owner == owner && operation.worker_generation == worker_generation =>
-        {
-            operation
-        }
-        Win16HostClassicDdeStep::Started(_) => {
-            return Err(RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
-                "RetireEndpoint started under a different owner or worker generation",
-            ));
-        }
-        _ => {
-            return Err(RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
-                "classic-DDE RetireEndpoint did not start a distinct operation",
-            ));
-        }
-    };
-    loop {
-        let step = host.win16_classic_dde_resume(Win16HostClassicDdeResume {
-            operation,
-            reply: None,
-        })?;
-        match step {
-            Win16HostClassicDdeStep::Started(actual) if actual == operation => continue,
-            Win16HostClassicDdeStep::Complete {
-                operation: actual,
-                result: Win16HostClassicDdeResult::Retired(receipt),
-                source_retired,
-            } if actual == operation
-                && source_retired.operation == operation
-                && source_retired.callbacks.is_empty()
-                && receipt.owner == owner
+    let (_, result) = callback_free_host_call(
+        state,
+        owner,
+        Some(worker_generation),
+        Win16HostClassicDdeCall::RetireEndpoint { owner, endpoint },
+        host,
+    )?;
+    match result {
+        Win16HostClassicDdeResult::Retired(receipt)
+            if receipt.owner == owner
                 && receipt.endpoint == endpoint
                 && receipt.worker_generation == worker_generation =>
-            {
-                return Ok(receipt);
-            }
-            Win16HostClassicDdeStep::StartedFailure(failure)
-                if failure.operation == operation
-                    && failure.source_retired.operation == operation =>
-            {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::HostFailure,
-                    "host could not retire an unpublished OLE1 DDE endpoint",
-                ));
-            }
-            _ => {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "RetireEndpoint did not produce its exact retirement receipt",
-                ));
-            }
+        {
+            Ok(receipt)
         }
+        _ => Err(RuntimeError::new(
+            crate::DiagnosticKind::InternalInvariant,
+            "RetireEndpoint did not produce its exact retirement receipt",
+        )),
     }
 }
 
@@ -720,3 +652,7 @@ fn retired_exact(
         && receipt.retained_callbacks.is_empty()
         && receipt.retained_transfers.is_empty()
 }
+
+#[cfg(test)]
+#[path = "win16_ole1_server_sync_source_tests.rs"]
+mod sync_source_tests;

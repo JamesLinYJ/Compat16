@@ -211,6 +211,19 @@ impl Win16State {
                 return Err(error);
             }
         };
+        if let Some(token) = result.1 {
+            if token.0 == 0 {
+                self.unregister_wave_callback(callback);
+                return Err(wave_invariant("WAVE open returned a zero device token"));
+            }
+            // Even an unpublished or closing owner may still receive events.
+            // Close(token) would act on that owner. Only the host can dispose
+            // of a second native allocation behind the same opaque token.
+            if self.wave_audio.devices.iter().any(|owner| owner.host == token) {
+                self.unregister_wave_callback(callback);
+                return Err(wave_invariant("WAVE open returned a retained device token"));
+            }
+        }
         if query_only {
             if result.1.is_some() {
                 self.unregister_wave_callback(callback);

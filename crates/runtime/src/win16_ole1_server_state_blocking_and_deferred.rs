@@ -254,8 +254,7 @@ impl Ole1ServerState {
         }
         let event = server
             .in_flight_deferred
-            .take()
-            .filter(|event| event.event.event_id == event_id)
+            .take_if(|event| event.event.event_id == event_id)
             .ok_or(OLE_ERROR_PROTOCOL)?;
         server.processing_deferred_message = false;
         server.deferred_events.push_front(event);

@@ -13,6 +13,15 @@ pub enum CpuExecutionMode {
     Virtual8086,
 }
 
+/// Read-only LAR/LSL and VERR/VERW view for a protected application environment that owns
+/// its descriptors without installing architectural CPU descriptor tables.
+/// Implementers must validate selector visibility and descriptor type. A
+/// nonpresent application descriptor can still be visible to these queries.
+pub trait ApplicationSelectorQueries {
+    /// Return the LAR r32 bit layout and the inclusive LSL limit.
+    fn access_rights_and_limit(&self, selector: u16) -> Option<(u32, u32)>;
+}
+
 /// Translates a guest segment and offset to an address on the emulated bus.
 /// This points only into `GuestMemory`'s process-owned guest buffer; it never
 /// represents host physical RAM or a device mapping.
@@ -21,6 +30,7 @@ pub trait SegmentResolver {
     fn code_bits(&self) -> u32 { 16 }
     fn stack32(&self) -> bool { false }
     fn protected_mode(&self) -> bool { false }
+    fn application_selector_queries(&self) -> Option<&dyn ApplicationSelectorQueries> { None }
     /// Optional metadata-only certification of one contiguous, permitted
     /// selector range. No guest reads, callbacks or CPU state changes may
     /// occur. Mutable mappings must be checked anew at every JIT dispatch.

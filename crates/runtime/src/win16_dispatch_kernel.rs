@@ -306,7 +306,10 @@ impl Win16State {
             )) => self.global_unlock(handle)? as u32,
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::GlobalMemory(
                 win16_abi::Win16KernelGlobalMemoryRequest::GlobalSize { handle },
-            )) => self.global_size(handle)?,
+            )) => {
+                let block = if handle == u16::MAX { registers.ds } else { handle };
+                self.global_size(block)?
+            }
             Win16ApiRequest::KernelGlobalHeap(request) => match request {
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalFreeAll { owner } => {
                     self.kernel_global_free_all(owner, dos, memory)?;
@@ -364,7 +367,8 @@ impl Win16State {
                     result
                 },
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalFlags { handle } => {
-                    self.kernel_global_flags(handle)
+                    let block = if handle == u16::MAX { registers.ds } else { handle };
+                    self.kernel_global_flags(self.global_query_handle(block))
                 }
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalCompact { minimum_free } => {
                     self.kernel_global_compact(minimum_free, memory)?

@@ -60,6 +60,13 @@ fn fixture() -> Runtime {
 }
 
 fn call(runtime: &mut Runtime, ordinal: u16, handle: u16, expected_cx: u16) {
+    invoke_heap_gate(runtime, ordinal, handle);
+    // Project Void policy; CX is a separate, existing compatibility result.
+    assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.dx()), (0xa55a, 0x5aa5));
+    assert_eq!(runtime.cpu.regs.cx(), expected_cx);
+}
+
+fn invoke_heap_gate(runtime: &mut Runtime, ordinal: u16, handle: u16) {
     // Reuse the fixture's bounded stack frame for every service call.
     runtime.cpu.regs.set_sp(0x80);
     let return_to = (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), 0x86_u16);
@@ -76,9 +83,6 @@ fn call(runtime: &mut Runtime, ordinal: u16, handle: u16, expected_cx: u16) {
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(0xa55a); runtime.cpu.regs.set_dx(0x5aa5); runtime.cpu.regs.set_cx(0x9876);
     state.dispatch(&mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut NoHost, 0).unwrap();
-    // Project Void policy; CX is a separate, existing compatibility result.
-    assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.dx()), (0xa55a, 0x5aa5));
-    assert_eq!(runtime.cpu.regs.cx(), expected_cx);
     assert_eq!((runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()), return_to);
     let mut after = vec![0; bytes.len()]; state.selectors.read(&runtime.memory, pointer, &mut after).unwrap();
     assert_eq!(after, bytes);
@@ -236,4 +240,50 @@ fn global_unfix_void_does_not_release_page_pins_or_let_global_unlock_consume_fix
     assert_eq!(state.global_free(handle).unwrap(), handle);
     assert_eq!(state.heap.page_unlock(identity).unwrap(), 0);
     assert_eq!(state.global_free(handle).unwrap(), 0);
+}
+
+#[test]
+fn global_size_accepts_the_live_primary_selector_and_current_ds() {
+    let mut runtime = fixture();
+    let movable = runtime.win16.as_mut().unwrap().global_alloc(
+        GMEM_MOVEABLE, 65_553, &mut runtime.memory, &mut NoHost,
+    ).unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    assert_ne!(movable, 0);
+    let pointer = state.global_lock(movable, &runtime.memory).unwrap();
+    let primary = (pointer >> 16) as u16;
+    assert_eq!(primary, movable + 1);
+    let fixed = allocate(&mut runtime, 0);
+    runtime.cpu.regs.ds = primary;
+    for (input, expected) in [
+        (movable, 65_553), (primary, 65_553), (u16::MAX, 65_553),
+        (fixed, 32), (primary + 8, 0), (primary + 1, 0), (0, 0),
+    ] {
+        invoke_heap_gate(&mut runtime, 20, input);
+        let size = u32::from(runtime.cpu.regs.ax()) | (u32::from(runtime.cpu.regs.dx()) << 16);
+        assert_eq!(size, expected, "GlobalSize({input:#06x})");
+    }
+    let state = runtime.win16.as_mut().unwrap();
+    assert_eq!(state.global_free(movable).unwrap(), 0);
+    assert_eq!(state.global_size(primary).unwrap(), 0);
+}
+
+#[test]
+fn global_flags_reads_the_same_live_lock_count_through_the_primary_selector() {
+    let mut runtime = fixture();
+    let handle = allocate(&mut runtime, GMEM_MOVEABLE | GMEM_DISCARDABLE);
+    let state = runtime.win16.as_mut().unwrap();
+    let primary = (state.global_lock(handle, &runtime.memory).unwrap() >> 16) as u16;
+    runtime.cpu.regs.ds = primary;
+    for spelling in [handle, primary, u16::MAX] {
+        invoke_heap_gate(&mut runtime, 22, spelling);
+        assert_eq!(runtime.cpu.regs.ax(), GMEM_DISCARDABLE | 1);
+    }
+    let state = runtime.win16.as_mut().unwrap();
+    assert_eq!(state.global_unlock(handle).unwrap(), 0);
+    assert_eq!(state.global_free(handle).unwrap(), 0);
+    for spelling in [handle, primary, u16::MAX] {
+        invoke_heap_gate(&mut runtime, 22, spelling);
+        assert_eq!(runtime.cpu.regs.ax(), GMEM_INVALID_HANDLE);
+    }
 }

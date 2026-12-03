@@ -2,6 +2,8 @@
 
 #[path = "win16_wave_open_tests.rs"]
 mod wave_open;
+#[path = "win16_wave_header_identity_tests.rs"]
+mod wave_header_identity;
 
 use super::super::{ImportBinding, test_support::tiny_ne_executable};
 use crate::{
@@ -46,9 +48,11 @@ struct PlaybackHost {
     wave_version: u32,
     wave_error: Vec<u8>,
     wave_open_result: u32,
+    wave_open_token_override: Option<Win16HostWaveDevice>,
     wave_seen_device: Option<u16>,
     wave_seen_flags: Option<u32>,
     wave_prepare_loops: Option<u32>,
+    wave_header_replies: std::collections::VecDeque<(u64, Option<u64>, Win16HostWaveResult)>,
     midi_count: u32,
     midi_caps_result: u32,
     midi_error: Vec<u8>,
@@ -66,9 +70,11 @@ impl Default for PlaybackHost {
             wave_version: 0x030A,
             wave_error: b"play\0".to_vec(),
             wave_open_result: 0,
+            wave_open_token_override: None,
             wave_seen_device: None,
             wave_seen_flags: None,
             wave_prepare_loops: None,
+            wave_header_replies: Default::default(),
             midi_count: 1,
             midi_caps_result: 0,
             midi_error: b"midi\0".to_vec(),
@@ -199,10 +205,23 @@ impl RuntimeHost for PlaybackHost {
             Win16HostWaveOperation::Open { .. } => "wave-open",
             Win16HostWaveOperation::Prepare { .. } => "wave-prepare",
             Win16HostWaveOperation::Submit { .. } => "wave-submit",
+            Win16HostWaveOperation::Unprepare { .. } => "wave-unprepare",
             Win16HostWaveOperation::Control { .. } => "wave-control",
             Win16HostWaveOperation::GetPosition { .. } => "wave-position",
             other => panic!("unexpected WAVE host call {other:?}"),
         });
+        let target = match &operation {
+            Win16HostWaveOperation::Prepare { device, .. } => Some((device.0, None)),
+            Win16HostWaveOperation::Submit { device, buffer, .. }
+            | Win16HostWaveOperation::Unprepare { device, buffer } => Some((device.0, Some(buffer.0))),
+            _ => None,
+        };
+        if let Some(actual) = target {
+            if let Some((device, buffer, reply)) = self.wave_header_replies.pop_front() {
+                assert_eq!(actual, (device, buffer));
+                return Ok(reply);
+            }
+        }
         Ok(match operation {
             Win16HostWaveOperation::DeviceCount { .. } => {
                 Win16HostWaveResult::DeviceCount(self.wave_count)
@@ -226,8 +245,8 @@ impl RuntimeHost for PlaybackHost {
                 let query = flags & WAVE_FORMAT_QUERY != 0;
                 Win16HostWaveResult::Opened {
                     result: self.wave_open_result,
-                    device: (!query && self.wave_open_result == 0)
-                        .then_some(Win16HostWaveDevice(1)),
+                    device: self.wave_open_token_override.or_else(||
+                        (!query && self.wave_open_result == 0).then_some(Win16HostWaveDevice(1))),
                 }
             }
             Win16HostWaveOperation::Prepare { loops, initial, .. } => {

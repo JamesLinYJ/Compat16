@@ -113,6 +113,7 @@ impl Win16State {
                 ));
             }
         };
+        self.ole1_server_state.acknowledge_committed_sync_source(host);
         self.complete_return(
             &mut cpu.regs,
             return_to.0,
@@ -293,7 +294,7 @@ impl Win16State {
             return Ok(u32::from(OLE_ERROR_MEMORY));
         }
 
-        let endpoint_result = create_endpoint_checked(owner, None, host);
+        let endpoint_result = create_endpoint_checked(&mut self.ole1_server_state, owner, None, host);
         let endpoint_result = match endpoint_result {
             Ok(result) => result,
             Err(primary) => {
@@ -422,7 +423,7 @@ impl Win16State {
             return Ok(u32::from(OLE_ERROR_MEMORY));
         }
         let server_worker_generation = server.endpoint_worker_generation;
-        let endpoint_result = create_endpoint_checked(owner, Some(server_endpoint), host);
+        let endpoint_result = create_endpoint_checked(&mut self.ole1_server_state, owner, Some(server_endpoint), host);
         let endpoint_result = match endpoint_result {
             Ok(result) => result,
             Err(primary) => {

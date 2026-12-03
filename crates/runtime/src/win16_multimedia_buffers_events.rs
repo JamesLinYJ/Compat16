@@ -164,9 +164,9 @@ impl Win16State {
                             "Win16 WAVE header address or length changed while queued",
                         ));
                     }
-                    self.commit_header_state(
+                    self.commit_header_state_for_record(
+                        &record,
                         memory,
-                        buffer,
                         header,
                         (record.direction == Win16WaveDirection::Input)
                             .then_some(input_bytes.as_slice()),

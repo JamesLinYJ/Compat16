@@ -45,7 +45,10 @@ pub(crate) fn execute(
     }
     validate_family_a_encoding(instruction)?;
     validate_register_encoding(instruction)?;
-    if matches!(instruction.operation, SystemOperation::Bound { .. }) {
+    // A projected application descriptor table can answer these four queries.
+    // family_a checks the full machine mode itself when using architectural tables.
+    if matches!(instruction.operation, SystemOperation::Bound { .. }
+        | SystemOperation::QuerySelector { .. } | SystemOperation::VerifySelector { .. }) {
         return super::family_a::execute(registers, bus, instruction);
     }
     let mode = execution_mode(registers, bus, instruction)?;

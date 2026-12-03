@@ -317,6 +317,8 @@ impl Win16State {
             || record.native_prepared
             || record.guest_prepared
             || record.submission.is_some()
+            || (record.unprepare_state.is_some()
+                && record.completion_projection != WaveCompletionProjection::Suppressed)
             || self.wave_audio.pending_callbacks.iter().any(|pending| {
                 pending.source.id == device.0
                     && pending.source.generation == device_generation
@@ -481,12 +483,37 @@ fn rotate_pending_wave_notification(
     Ok(())
 }
 
+pub(super) fn unprepare_unpublished_wave_buffer(
+    device: Win16HostWaveDevice,
+    buffer: Win16HostWaveBuffer,
+    host: &mut impl RuntimeHost,
+) -> Result<(), RuntimeError> {
+    match host.win16_wave(Win16HostWaveOperation::Unprepare { device, buffer })? {
+        Win16HostWaveResult::Header {
+            result: MMSYSERR_NOERROR, buffer: Some(returned), submission: None,
+            completion_pending: false, state: Some(state), input_bytes: None,
+        } if returned == buffer && state.flags & (WHDR_PREPARED | WHDR_INQUEUE) == 0 => Ok(()),
+        Win16HostWaveResult::Header {
+            result, buffer: Some(returned), submission: None, completion_pending: false,
+            input_bytes: None, ..
+        } if returned == buffer && result != MMSYSERR_NOERROR => Err(wave_cleanup_error("unprepare", result)),
+        _ => Err(wave_invariant("unpublished WAVE buffer rollback has no matching idle unprepare receipt")),
+    }
+}
+
 pub(super) fn unprepare_for_cleanup(
     state: &mut Win16State,
     record: &WaveHeaderRecord,
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<u32, RuntimeError> {
+    if record.native_prepared && !record.guest_prepared {
+        unprepare_unpublished_wave_buffer(record.host_device, record.host_buffer, host)?;
+        state.wave_audio.headers.retain(|current| {
+            current.host_device != record.host_device || current.host_buffer != record.host_buffer
+        });
+        return Ok(MMSYSERR_NOERROR);
+    }
     let result = host.win16_wave(Win16HostWaveOperation::Unprepare {
         device: record.host_device,
         buffer: record.host_buffer,
@@ -508,9 +535,9 @@ pub(super) fn unprepare_for_cleanup(
         ));
     }
     if result != MMSYSERR_NOERROR {
-        if completion_pending || input_bytes.is_some() {
+        if completion_pending || input_bytes.is_some() || submission != record.submission {
             return Err(wave_invariant(
-                "failed WAVE cleanup unprepare returned completion output",
+                "failed WAVE cleanup unprepare changed completion ownership",
             ));
         }
         return Ok(result);
@@ -547,7 +574,7 @@ pub(super) fn unprepare_for_cleanup(
             .wave_audio
             .headers
             .iter_mut()
-            .find(|current| current.host_buffer == record.host_buffer)
+            .find(|current| current.host_device == record.host_device && current.host_buffer == record.host_buffer)
         {
             current.native_prepared = false;
             current.guest_prepared = false;
@@ -563,7 +590,7 @@ pub(super) fn unprepare_for_cleanup(
             ));
         }
         let current = state.wave_audio.headers.iter_mut()
-            .find(|current| current.host_buffer == record.host_buffer)
+            .find(|current| current.host_device == record.host_device && current.host_buffer == record.host_buffer)
             .ok_or_else(|| wave_invariant(
                 "WAVE header disappeared after successful native unprepare",
             ))?;
