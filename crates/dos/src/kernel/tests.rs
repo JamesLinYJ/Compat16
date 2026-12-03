@@ -94,6 +94,7 @@ pub(super) struct TestHost {
     extended_open_error: Option<DosErrorCode>,
     extended_open_result_override: Option<DosFileOpenResult>,
     file_close_error: Option<DosErrorCode>,
+    file_close_errors: VecDeque<DosErrorCode>,
     file_commit_calls: Vec<DosHostFile>,
     file_commit_error: Option<DosErrorCode>,
     duplicate_token_override: Option<DosHostFile>,
@@ -277,7 +278,9 @@ impl DosHost for TestHost {
     }
     fn file_close(&mut self, file: DosHostFile) -> Result<(), DosHostError> {
         self.file_close_calls += 1;
-        if let Some(code) = self.file_close_error { return Err(DosHostError::new(code)); }
+        if let Some(code) = self.file_close_errors.pop_front().or(self.file_close_error) {
+            return Err(DosHostError::new(code));
+        }
         self.handles.remove(&file).map(|_| ()).ok_or(DosHostError::new(DosErrorCode::InvalidHandle))
     }
     fn file_commit(&mut self, file: DosHostFile) -> Result<(), DosHostError> {
@@ -1247,6 +1250,56 @@ fn add_test_file(host: &mut TestHost, path: &[u8], attributes: u8, bytes: &[u8])
     let token = host.file_create(path, attributes).unwrap();
     host.file_for(token).unwrap().bytes = bytes.to_vec();
     host.file_close(token).unwrap();
+}
+
+#[test]
+fn force_duplicate_retries_failed_cleanup_without_changing_guest_handles_or_error() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers { ds: 0x1000, ..Registers::default() };
+    for (name, expected) in [(b"source\0".as_slice(), 3), (b"target\0", 4)] {
+        memory.put(0x10100, name);
+        regs.set_ax(0x3c00);
+        regs.set_dx(0x0100);
+        regs.set_cx(0);
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        assert!(!regs.carry());
+        assert_eq!(regs.ax(), expected);
+    }
+    let handles = dos.handles.clone();
+    let jft: Vec<_> = dos.file_table.live_handles().collect();
+    let before = host.handles.clone();
+    host.file_close_errors.extend([DosErrorCode::SharingViolation, DosErrorCode::AccessDenied]);
+    regs.set_ax(0x4600);
+    regs.set_bx(3);
+    regs.set_cx(4);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(regs.carry());
+    assert_eq!(regs.ax(), DosErrorCode::SharingViolation as u16);
+    regs.set_ax(0x5900);
+    regs.set_bx(0);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(regs.ax(), DosErrorCode::SharingViolation as u16);
+    assert_eq!(dos.handles, handles);
+    assert_eq!(dos.file_table.live_handles().collect::<Vec<_>>(), jft);
+    assert!(before.iter().all(|(file, id)| host.handles.get(file) == Some(id)));
+    let temporary: Vec<_> = host.handles.keys().filter(|f| !before.contains_key(f)).copied().collect();
+    assert_eq!(temporary.len(), 1);
+    assert_eq!(dos.orphan_file_handles, temporary);
+    for guest in [3, 4] {
+        regs.set_ax(0x3e00);
+        regs.set_bx(guest);
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        assert!(!regs.carry());
+    }
+    host.file_close_error = Some(DosErrorCode::AccessDenied);
+    assert!(dos.close_all_handles_checked(&mut host).is_err());
+    assert_eq!(dos.orphan_file_handles, temporary);
+    host.file_close_error = None;
+    dos.close_all_handles_checked(&mut host).unwrap();
+    assert!(host.handles.is_empty());
+    assert!(dos.orphan_file_handles.is_empty());
 }
 
 #[test]

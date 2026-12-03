@@ -89,11 +89,15 @@ impl DdePoke16 {
         Some(Self { flags, format })
     }
 
-    /// The public CF_TEXT transport copies the full allocation, including
-    /// padding after the terminator. Other formats can embed guest handles.
+    /// Classic POKE and DATA share the representation of the clipboard value.
+    pub const fn supports_inline_format(format: u16) -> bool {
+        DdeData16::supports_inline_format(format)
+    }
+
+    /// Validate the value while retaining the entire original allocation.
     pub fn decode_inline(bytes: &[u8]) -> Option<Self> {
-        let header = Self::decode_prefix(bytes)?;
-        (header.format == 1 && bytes[Self::SIZE..].contains(&0)).then_some(header)
+        let (flags, format) = decode_inline_header(bytes)?;
+        Some(Self { flags, format })
     }
 
     pub const fn release(self) -> bool {
@@ -142,15 +146,21 @@ impl DdeData16 {
     /// Validate a transportable block without truncating its payload or padding.
     /// GlobalSize may exceed the length of the NUL-terminated text.
     pub fn decode_inline(bytes: &[u8]) -> Option<Self> {
-        let header = Self::decode_prefix(bytes)?;
-        if !Self::supports_inline_format(header.format) {
-            return None;
-        }
-        if matches!(header.format, 1 | 7) && !bytes[Self::SIZE..].contains(&0) {
-            return None;
-        }
-        Some(header)
+        let (flags, format) = decode_inline_header(bytes)?;
+        Some(Self { flags, format })
     }
+}
+
+// DDE.H places both Value arrays after the same pair of WORDs.
+fn decode_inline_header(bytes: &[u8]) -> Option<(u16, u16)> {
+    let (flags, format) = decode_header(bytes)?;
+    if !DdeData16::supports_inline_format(format) {
+        return None;
+    }
+    if matches!(format, 1 | 7) && !bytes[DdeData16::SIZE..].contains(&0) {
+        return None;
+    }
+    Some((flags, format))
 }
 
 #[cfg(test)]
@@ -170,10 +180,20 @@ mod tests {
             assert_eq!(header.release(), (flags >> 13) & 1 == 1);
         }
         assert!(DdePoke16::decode_inline(&[0, 0, 1, 0, 0]).is_some());
+    }
+
+    #[test]
+    fn poke_value_uses_the_clipboard_format_independently_of_the_flag_word() {
+        let mut block = [0xee, 0xff, 0, 0, 0x82, 0, 0xfd];
         for format in 0..=u16::MAX {
             block[2..4].copy_from_slice(&format.to_le_bytes());
+            let binary = [4, 5, 6, 11, 12].contains(&format);
+            let supported = binary || [1, 7].contains(&format);
             assert_eq!(DdePoke16::decode_prefix(&block).unwrap().format, format);
-            assert_eq!(DdePoke16::decode_inline(&block).is_some(), format == 1);
+            assert_eq!(DdePoke16::supports_inline_format(format), supported);
+            assert_eq!(DdePoke16::decode_inline(&block).is_some(), supported);
+            assert_eq!(DdePoke16::decode_inline(&block[..5]).is_some(), binary);
+            assert_eq!(DdePoke16::decode_inline(&block[..4]).is_some(), binary);
         }
     }
 

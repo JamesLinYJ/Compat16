@@ -5,14 +5,19 @@ fn incoming(release: bool) -> (Runtime, QueueHost, u32, Vec<u8>) {
     // The unused DDEPOKE bits are opaque. In particular bit 15 does not
     // mean fAckReq; POKE is acknowledged even when that bit is clear.
     let bytes = vec![0x53, if release { 0x20 } else { 0 }, 1, 0, b'7', 0, 0xcd];
-    let (runtime, mut host, far) = setup(Some(bytes.clone()));
+    let (runtime, host, far) = incoming_block(bytes.clone());
+    (runtime, host, far, bytes)
+}
+
+fn incoming_block(bytes: Vec<u8>) -> (Runtime, QueueHost, u32) {
+    let (runtime, mut host, far) = setup(Some(bytes));
     host.message.message = crate::WM_DDE_POKE;
     host.message.l_param = Win16MessageParam::DdePoke {
         peer: SERVER,
         item: 42,
         receipt: RECEIPT,
     };
-    (runtime, host, far, bytes)
+    (runtime, host, far)
 }
 
 #[test]
@@ -61,6 +66,55 @@ fn public_dde_poke_receive_ack_result_and_release_control_the_private_copy() {
             }
             assert_eq!(state.global_handles.len(), before);
         }
+    }
+}
+
+#[test]
+fn public_dde_poke_receive_preserves_inline_bytes_on_peek_remove_and_ack() {
+    for format in [4u16, 5, 6, 7, 11, 12] {
+        let value = if format == 7 {
+            [0x82, 0, 0xff]
+        } else {
+            [0x82, 0xfe, 0xff]
+        };
+        for (release, status) in [(false, 0x8000), (true, 0x4000), (true, 0x8000)] {
+            let mut bytes = vec![0x53, if release { 0x20 } else { 0 }];
+            bytes.extend_from_slice(&format.to_le_bytes());
+            bytes.extend_from_slice(&value);
+            let (mut runtime, mut host, far) = incoming_block(bytes.clone());
+            let msg = read(&mut runtime, &mut host, far, false);
+            assert_eq!(read(&mut runtime, &mut host, far, false), msg);
+            assert_eq!(read(&mut runtime, &mut host, far, true), msg);
+            let handle = msg.l_param as u16;
+            let state = runtime.win16.as_mut().unwrap();
+            assert_eq!(
+                state
+                    .copy_global_bytes(handle, &runtime.memory)
+                    .unwrap()
+                    .as_deref(),
+                Some(bytes.as_slice())
+            );
+            assert_eq!(ack(&mut runtime, &mut host, msg, status), 1);
+            let state = runtime.win16.as_mut().unwrap();
+            let remaining = state.copy_global_bytes(handle, &runtime.memory).unwrap();
+            assert_eq!(remaining, (release && status == 0x8000).then_some(bytes));
+            if remaining.is_some() {
+                assert_eq!(state.global_free(handle).unwrap(), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn public_dde_poke_receive_rejects_unterminated_oem_and_nested_handles_before_allocation() {
+    for bytes in [vec![0, 0, 7, 0, 0x82], vec![0, 0, 2, 0, 0x24, 0]] {
+        let (mut runtime, mut host, far) = incoming_block(bytes);
+        let before = runtime.win16.as_ref().unwrap().global_handles.len();
+        let mut args = vec![0; 8]; // PM_NOREMOVE, unfiltered
+        args.extend_from_slice(&far.to_le_bytes());
+        assert!(try_call_with_args(&mut runtime, &mut host, b"PeekMessage", &args).is_err());
+        assert_eq!(runtime.win16.as_ref().unwrap().global_handles.len(), before);
+        assert!(!host.removed);
     }
 }
 

@@ -80,11 +80,7 @@ impl DosKernel {
         );
         if !outcome_matches {
             self.file_table.remove_handle(handle);
-            if host.file_close(opened.file).is_err() {
-                self.retain_unclosed_file(opened.file).map_err(|_| {
-                    DosError::HostContractViolation("reserved file cleanup slot disappeared")
-                })?;
-            }
+            self.close_or_retain_file(opened.file, host)?;
             return Err(DosError::HostContractViolation(
                 "extended open returned an outcome outside its disposition",
             ));

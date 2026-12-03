@@ -215,7 +215,7 @@ pub struct Win16HostQueuedDdeData {
     pub native_removed: bool,
 }
 
-/// Non-null CF_TEXT DDEPOKE block retained through repeated queue previews.
+/// Full inline DDEPOKE block retained through repeated queue previews.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Win16HostQueuedDdePoke {
     pub receipt: crate::Win16ClassicDdeTransferId,

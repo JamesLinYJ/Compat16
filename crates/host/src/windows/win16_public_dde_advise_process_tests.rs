@@ -77,20 +77,17 @@ fn payload<const MESSAGE: u16>(status: u16) -> Vec<u8> {
     if MESSAGE == WM_DDE_ADVISE {
         return OPTIONS.to_vec();
     }
-    // On refusal the sender retains hData. On acceptance this block gives
-    // the receiver ownership and carries an opaque value after the text NUL.
     if MESSAGE == WM_DDE_POKE {
-        let mut bytes = vec![
-            0,
-            if matches!(status, 0x8105 | 0x4017) {
-                0x20
-            } else {
-                0
-            },
-            1,
-            0,
-        ];
-        bytes.extend_from_slice(b"unsolicited text\r\n\0tail");
+        // Exercise both text encodings, a SYLK allocation without a NUL and a TIFF stream.
+        let (format, release, value): (u8, u8, &[u8]) = match status {
+            0x8105 => (1, 0x20, b"unsolicited text\r\n\0tail"),
+            0x4031 => (7, 0, b"\x82\r\n\0tail"),
+            0x8007 => (4, 0, b"ID;PCompat16\r\nE\r\n"),
+            0x4017 => (6, 0x20, b"II\x2a\0\x08\0\0\0\0\0\0\0\0\0"),
+            _ => unreachable!("unknown test status"),
+        };
+        let mut bytes = vec![0, release, format, 0];
+        bytes.extend_from_slice(value);
         return bytes;
     }
     let flags = if status & 0x8000 != 0 { 0xb000 } else { 0x8000 };
@@ -214,7 +211,7 @@ fn public_data_roundtrips_across_windows_processes() {
 }
 
 #[test]
-#[ignore = "requires Windows USER; posts CF_TEXT POKE and ACK only to the two test processes"]
+#[ignore = "requires Windows USER; posts text and byte-stream POKEs to the isolated test server"]
 fn public_poke_roundtrips_across_windows_processes() {
     run_pair::<WM_DDE_POKE>();
 }

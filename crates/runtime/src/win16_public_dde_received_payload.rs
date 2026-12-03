@@ -89,7 +89,7 @@ impl Payload {
 
     pub(super) fn poke(wire: Win16HostQueuedDdePoke) -> Result<Self, RuntimeError> {
         let header = DdePoke16::decode_inline(&wire.bytes)
-            .ok_or_else(|| invalid("WM_DDE_POKE does not contain a supported CF_TEXT value"))?;
+            .ok_or_else(|| invalid("WM_DDE_POKE does not contain a supported inline value"))?;
         Ok(Self {
             id: PayloadId::Poke(wire.receipt),
             bytes: Some(wire.bytes),

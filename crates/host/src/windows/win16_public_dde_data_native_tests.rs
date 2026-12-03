@@ -426,6 +426,61 @@ fn poke_peeks_preserve_tail_and_the_sdk_selects_one_global_free_owner() {
 }
 
 #[test]
+#[ignore = "requires Windows USER; discards unread POKEs between two hidden test windows"]
+fn unread_poke_releases_only_a_supported_inline_format_with_frelease() {
+    use super::super::super::super::win16_public_dde_advise_retirement;
+    use runtime::WM_DDE_POKE;
+    use windows_sys::Win32::System::Memory::GlobalSize;
+
+    on_worker(|state| {
+        let class = RegisteredClass::new(Some(receive_native));
+        let mut windows = HiddenWindows::new(state);
+        let (_, source) = windows.create(class.0.as_ptr());
+        let (_, destination) = windows.create(class.0.as_ptr());
+        for (format, inline) in [
+            (1u16, true),
+            (4, true),
+            (5, true),
+            (6, true),
+            (7, true),
+            (11, true),
+            (12, true),
+            (0x0201, false),
+        ] {
+            for release in [false, true] {
+                let [lo, hi] = format.to_le_bytes();
+                let bytes = [0, if release { 0x20 } else { 0 }, lo, hi, 0x82, 0, 0xed];
+                let mut block = wire::NativeGlobalBlockLease::copy_from(&bytes).unwrap();
+                let raw = block.handle();
+                let mut packet = wire::PackedDdeLParam::new(WM_DDE_POKE, raw as usize, 51).unwrap();
+                // SAFETY: Both HWNDs belong to this test. Only the outer block is transferred.
+                assert_ne!(
+                    unsafe {
+                        PostMessageW(
+                            destination,
+                            u32::from(WM_DDE_POKE),
+                            source as usize,
+                            packet.value(),
+                        )
+                    },
+                    0
+                );
+                packet.transfer_to_receiver();
+                block.transfer_to_receiver();
+                let native = read(destination, WM_DDE_POKE, true);
+                win16_public_dde_advise_retirement::discard(state, &native);
+                // SAFETY: No HGLOBAL has been allocated since removal of the test's packet.
+                assert_eq!(unsafe { GlobalSize(raw) } == 0, inline && release);
+                if !(inline && release) {
+                    // SAFETY: The unfreed outer block is still under test control.
+                    assert!(unsafe { GlobalFree(raw) }.is_null());
+                }
+            }
+        }
+    });
+}
+
+#[test]
 #[ignore = "requires Windows USER; exercises independent POKE and warm DATA in a hidden window queue"]
 fn same_route_warm_data_requires_an_uncontested_ack_only_when_the_subscription_requests_one() {
     use runtime::WM_DDE_POKE;

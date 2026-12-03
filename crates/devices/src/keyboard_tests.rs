@@ -101,6 +101,22 @@ fn syncing_keyboard_state_mirrors_the_standard_shift_byte() {
 }
 
 #[test]
+fn int16_keyboard_ring_preserves_adjacent_diskette_status() {
+    let mut bios = crate::BiosDevices::new();
+    let mut memory = Memory(vec![0; 0x500]);
+    // BIOS data area 0040:003E and 003F hold diskette recalibration and motor status.
+    memory.0[0x43e..0x440].copy_from_slice(&[0x01, 0x01]);
+    let mut regs = Registers::default();
+    regs.set_ah(0x05);
+    regs.set_cx(0x1e61); // Store the 'a' keystroke.
+    bios.dispatch_interrupt(0x16, &mut regs, &mut memory, 0).unwrap();
+
+    assert_eq!(regs.al(), 0);
+    assert_eq!(&memory.0[0x41a..0x420], &[0x1e, 0, 0x20, 0, 0x61, 0x1e]);
+    assert_eq!(&memory.0[0x43e..0x440], &[0x01, 0x01]);
+}
+
+#[test]
 fn unclaimed_keyboard_extensions_preserve_registers_and_memory() {
     let mut keyboard = BiosKeyboard::new();
     let mut memory = Memory(vec![0xa5; 0x500]);

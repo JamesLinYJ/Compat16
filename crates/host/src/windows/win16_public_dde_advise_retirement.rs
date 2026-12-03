@@ -1,4 +1,4 @@
-//! Retire native ADVISE and DATA envelopes only after removing them from a queue.
+//! Retire native DDE payloads only after removing them from a queue.
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_window_worker::WorkerState;
 use super::{win16_deferred_native_messages, win16_guest_notifications, win16_public_dde};
@@ -80,8 +80,8 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
     if !options.is_null() {
         let receiver_owns = match message {
             WM_DDE_ADVISE => true,
-            WM_DDE_POKE => super::win16_public_dde_advise::poke_header(options)
-                .is_some_and(|h| h.format == 1 && h.release()),
+            WM_DDE_POKE => super::win16_public_dde_advise::inline_poke_header(options)
+                .is_some_and(|h| h.release()),
             WM_DDE_DATA => super::win16_public_dde_data::header(options).is_some_and(|data| {
                 data.release_after_receive()
                     && win16_abi::dde_abi::DdeData16::supports_inline_format(data.format)

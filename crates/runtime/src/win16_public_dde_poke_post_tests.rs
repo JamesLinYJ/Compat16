@@ -102,6 +102,47 @@ fn public_dde_poke_post_copies_text_padding_and_settles_only_the_exact_ack() {
 }
 
 #[test]
+fn public_dde_poke_post_preserves_inline_format_bytes_through_negative_ack() {
+    let (mut runtime, client, server) = setup();
+    let mut host = SenderHost::default();
+    let cases: &[(u16, &[u8])] = &[
+        (4, b"ID;P"),             // CF_SYLK
+        (5, b"TABLE"),            // CF_DIF
+        (6, &[0x49, 0x49, 0x2a]), // CF_TIFF
+        (7, &[0x82, 0, 0xff]),    // CF_OEMTEXT with padding
+        (11, b"RIFF"),            // CF_RIFF
+        (12, b"WAVE"),            // CF_WAVE
+    ];
+    for &(format, value) in cases {
+        let mut bytes = vec![0x53, 0x20]; // fRelease with unused bits set
+        bytes.extend_from_slice(&format.to_le_bytes());
+        bytes.extend_from_slice(value);
+        let block = alloc(&mut runtime, GMEM_DDESHARE | GMEM_MOVEABLE, &bytes);
+        let id = Transfer(u64::from(format));
+        host.reply = Some(id);
+        assert_eq!(
+            poke(&mut runtime, &mut host, server, client, ITEM, block),
+            1
+        );
+        assert_eq!(
+            host.poke_calls.pop(),
+            Some((SERVER, CLIENT, ITEM, bytes.clone()))
+        );
+        let state = runtime.win16.as_mut().unwrap();
+        assert!(
+            state
+                .acknowledge_posted_dde_poke(CLIENT, SERVER, ITEM, id, false)
+                .unwrap()
+        );
+        assert_eq!(
+            state.copy_global_bytes(block, &runtime.memory).unwrap(),
+            Some(bytes)
+        );
+        assert_eq!(state.global_free(block).unwrap(), 0);
+    }
+}
+
+#[test]
 fn public_dde_poke_post_rejects_untransportable_and_wrongly_owned_inputs() {
     let (mut runtime, client, server) = setup();
     let mut host = SenderHost {
@@ -111,6 +152,7 @@ fn public_dde_poke_post_rejects_untransportable_and_wrongly_owned_inputs() {
     let good = alloc(&mut runtime, GMEM_DDESHARE, &[0, 0, 1, 0, 0]);
     let short = alloc(&mut runtime, GMEM_DDESHARE, &[0, 0, 1]);
     let no_nul = alloc(&mut runtime, GMEM_DDESHARE, &[0, 0, 1, 0, 65]);
+    let oem_no_nul = alloc(&mut runtime, GMEM_DDESHARE, &[0, 0, 7, 0, 0x82]);
     let bitmap = alloc(&mut runtime, GMEM_DDESHARE, &[0, 0, 2, 0, 65, 0]);
     let private = alloc(&mut runtime, GMEM_MOVEABLE, &[0, 0, 1, 0, 0]);
     for (to, from, item, block) in [
@@ -118,6 +160,7 @@ fn public_dde_poke_post_rejects_untransportable_and_wrongly_owned_inputs() {
         (server, client, ITEM, 0x6ffe),
         (server, client, ITEM, short),
         (server, client, ITEM, no_nul),
+        (server, client, ITEM, oem_no_nul),
         (server, client, ITEM, bitmap),
         (server, client, ITEM, private),
         (server, client, 0, good),

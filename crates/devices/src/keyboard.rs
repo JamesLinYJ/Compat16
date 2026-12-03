@@ -122,7 +122,7 @@ impl BiosKeyboard {
     /// Mirror the ring indices and contents into the BIOS data area layout.
     /// The BIOS ring reserves one slot to distinguish empty from full.
     pub fn sync_bda(&self, memory: &mut impl GuestMemory) -> Result<(), MemoryError> {
-        let mut bytes = [0u8; 0x26]; // 041Ah..043Fh inclusive.
+        let mut bytes = [0u8; 4 + QUEUE_LEN * 2]; // Head, tail, then the keystroke words.
         let head_offset = BUFFER_START_OFFSET + (self.head * 2) as u16;
         let tail_offset = BUFFER_START_OFFSET + (self.tail * 2) as u16;
         bytes[0..2].copy_from_slice(&head_offset.to_le_bytes());

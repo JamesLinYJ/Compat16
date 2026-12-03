@@ -751,8 +751,9 @@ pub(super) fn post_payload(
     )))
 }
 
-pub(super) fn poke_header(block: HGLOBAL) -> Option<DdePoke16> {
+pub(super) fn inline_poke_header(block: HGLOBAL) -> Option<DdePoke16> {
     DdePoke16::decode_prefix(&wire::snapshot_global_prefix(block, DdePoke16::SIZE).ok()?)
+        .filter(|header| DdePoke16::supports_inline_format(header.format))
 }
 
 fn valid_item(item: u16) -> bool {
@@ -827,8 +828,7 @@ pub(super) fn queued(
         if family == Family::Data && !super::win16_public_dde_data::has_inline_header(options) {
             return Ok(None);
         }
-        if family == Family::Poke && !poke_header(options).is_some_and(|header| header.format == 1)
-        {
+        if family == Family::Poke && inline_poke_header(options).is_none() {
             return Ok(None);
         }
         match wire::snapshot_global_block(options) {

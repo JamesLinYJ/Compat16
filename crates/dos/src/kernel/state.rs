@@ -109,8 +109,8 @@ pub struct DosKernel {
     pub(super) retired_jft_storage: Vec<super::DosBlockLease>,
     pub(super) device_requests: [Option<(u16, u16)>; 2],
     pub(super) handles: BTreeMap<u16, Handle>,
-    /// Host duplicates which could not be closed during an inheritance
-    /// rollback. They remain owned until a later checked process cleanup.
+    /// Host file tokens whose close failed during rollback. They remain owned
+    /// until a later checked process cleanup.
     pub(super) orphan_file_handles: Vec<DosHostFile>,
     pub(super) searches: BTreeMap<SearchKey, SearchState>,
     pub(super) fcb_searches: super::fcb_search::Continuations,
@@ -259,7 +259,7 @@ impl DosKernel {
         self.inherit_handles_from(parent, host)
     }
 
-    /// Reserve bookkeeping before opening a transient EXEC image handle. If
+    /// Reserve bookkeeping before acquiring a transient file token. If
     /// its close later fails, runtime can retain the host identity without
     /// allocating after the side effect has already happened.
     pub fn reserve_file_cleanup_slot(&mut self) -> Result<(), DosHostError> {
@@ -278,6 +278,21 @@ impl DosKernel {
             return Err(DosHostError::new(DosErrorCode::InsufficientMemory));
         }
         self.orphan_file_handles.push(file);
+        Ok(())
+    }
+
+    /// Roll back a fresh token using the cleanup slot reserved before acquisition.
+    /// The caller still reports the operation that made rollback necessary.
+    pub(super) fn close_or_retain_file(
+        &mut self,
+        file: DosHostFile,
+        host: &mut impl DosHost,
+    ) -> Result<(), DosError> {
+        if host.file_close(file).is_err() {
+            self.retain_unclosed_file(file).map_err(|_| {
+                DosError::HostContractViolation("reserved file cleanup slot disappeared")
+            })?;
+        }
         Ok(())
     }
 
