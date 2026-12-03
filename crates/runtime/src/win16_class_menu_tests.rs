@@ -87,6 +87,50 @@ fn finish_menu_creation(runtime: &mut Runtime, host: &mut CreationHost) -> u16 {
 }
 
 #[test]
+fn menu_state_calls_reject_the_word_sentinel_in_both_addressing_modes() {
+    use crate::win16_runtime::test_support::NoHost;
+    use win16_abi::exports::menu_abi::{MF_BYCOMMAND, MF_BYPOSITION};
+
+    let mut runtime = fixture();
+    let menu = runtime.win16.as_mut().unwrap().guest_menus.intern(Win16HostMenu(42)).unwrap();
+    for ordinal in [154, 155, 250] {
+        for flags in [MF_BYCOMMAND, MF_BYPOSITION] {
+            let args = [flags, u16::MAX, menu].map(u16::to_le_bytes).concat();
+            let expected = prepare_gate(&mut runtime, ordinal, &args);
+            runtime.win16.as_mut().unwrap().dispatch(
+                &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut NoHost, 0,
+            ).unwrap();
+            let regs = &runtime.cpu.regs;
+            assert_eq!(regs.ax(), u16::MAX);
+            assert_eq!((regs.cs, regs.ip(), regs.sp()), expected);
+        }
+    }
+}
+
+#[test]
+fn get_menu_string_terminates_only_the_first_byte_on_invalid_menu() {
+    use crate::win16_runtime::test_support::NoHost;
+
+    let mut runtime = fixture();
+    for (capacity, expected) in [(2_u16, [0, b'B']), (0, *b"AB")] {
+        let output = put_string(&mut runtime, b"AB");
+        let mut args = Vec::from(0_u16.to_le_bytes()); // flags
+        args.extend_from_slice(&capacity.to_le_bytes());
+        args.extend_from_slice(&output.to_le_bytes());
+        args.extend_from_slice(&1_u16.to_le_bytes()); // item
+        args.extend_from_slice(&0_u16.to_le_bytes()); // null menu
+        prepare_gate(&mut runtime, 161, &args);
+        let state = runtime.win16.as_mut().unwrap();
+        state.dispatch(&mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut NoHost, 0).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), 0);
+        let start = state.selectors.pointer_from_far(output).unwrap();
+        let mut bytes = [0; 2];
+        state.selectors.read(&runtime.memory, start, &mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+    }
+}
+
+#[test]
 fn class_menu_long_preserves_far_bits_copies_dbcs_and_clears_default() {
     let mut runtime = fixture();
     let mut host = ClassDataHost::default();

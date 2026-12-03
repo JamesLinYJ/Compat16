@@ -32,6 +32,13 @@ impl Win16State {
                     return_to,
                 )
             }
+            // The Win16 state calls reject the WORD sentinel before looking
+            // up a position or command, even if an item has that ID.
+            Request::CheckMenuItem { item: u16::MAX, .. }
+            | Request::EnableMenuItem { item: u16::MAX, .. }
+            | Request::GetMenuState { item: u16::MAX, .. } => {
+                self.menu_immediate(registers, return_to, u32::from(u16::MAX), return_kind)
+            }
             Request::CheckMenuItem { menu, item, flags } => {
                 let Some(menu) = self.guest_menus.resolve(menu) else {
                     return self.menu_immediate(
@@ -522,6 +529,14 @@ impl Win16State {
                 flags,
             } => {
                 let Some(menu) = self.guest_menus.resolve(menu) else {
+                    // USER.161 terminates a supplied buffer even on a failed
+                    // menu lookup. Only the first byte is written.
+                    if capacity > 0 && output != 0 {
+                        let start = self.selectors.pointer_from_far(output)
+                            .map_err(crate::runtime_error)?;
+                        self.selectors.write(memory, start, &[0])
+                            .map_err(crate::runtime_error)?;
+                    }
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 // A null label pointer returns the byte length and writes

@@ -129,6 +129,9 @@ mod sizing;
 #[path = "win16_scroll_message_native_tests.rs"]
 mod scroll;
 
+#[path = "win16_menu_state_native_tests.rs"]
+mod menu_state;
+
 #[path = "win16_setting_message_native_tests.rs"]
 mod setting;
 

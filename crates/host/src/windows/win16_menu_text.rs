@@ -6,7 +6,10 @@ use runtime::{
     DiagnosticKind as Kind, RuntimeError, Win16HostGdiObject, Win16HostMenu, Win16MenuItem,
     Win16MenuItemContent, Win16MenuItemIdentity, Win16MenuResult,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::GetMenuStringW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetMenuItemInfoW, GetMenuStringW, MENUITEMINFOW, MF_BYPOSITION, MFT_BITMAP, MFT_OWNERDRAW,
+    MIIM_FTYPE,
+};
 
 use super::super::win16_window_worker::WorkerState;
 
@@ -17,31 +20,34 @@ pub(super) fn get_menu_string(
     flags: u16,
     capacity: i16,
 ) -> Result<Win16MenuResult, RuntimeError> {
-    let Some(native) = super::native_menu(state, menu) else {
-        return Ok(Win16MenuResult::MenuString {
-            count: 0,
-            buffer: Vec::new(),
-        });
+    let empty = || Win16MenuResult::MenuString {
+        count: 0,
+        buffer: if capacity > 0 { vec![0] } else { Vec::new() },
     };
     if capacity < 0 {
-        return Ok(Win16MenuResult::MenuString {
-            count: 0,
-            buffer: Vec::new(),
-        });
+        return Ok(empty());
+    }
+    let Some((native, position)) = super::native_menu(state, menu)
+        .and_then(|menu| super::menu_state_position(menu, item, flags))
+    else {
+        return Ok(empty());
+    };
+    let mut info = MENUITEMINFOW {
+        cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE,
+        ..Default::default()
+    };
+    // SAFETY: The query writes only the item's type in caller-owned info.
+    if unsafe { GetMenuItemInfoW(native, position, 1, &mut info) } == 0
+        || info.fType & (MFT_BITMAP | MFT_OWNERDRAW) != 0
+    {
+        return Ok(empty());
     }
 
-    // GetMenuStringW's zero-capacity form is a length query. The worker is the
-    // sole menu owner and this query does not enter a guest callback.
+    // Query and copy the same native slot. The copy below checks the reported length.
     // SAFETY: `GetMenuStringW` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
-    let native_length = unsafe {
-        GetMenuStringW(
-            native,
-            u32::from(item),
-            std::ptr::null_mut(),
-            0,
-            u32::from(flags),
-        )
-    };
+    let native_length =
+        unsafe { GetMenuStringW(native, position, std::ptr::null_mut(), 0, MF_BYPOSITION) };
     if native_length < 0 {
         return Ok(Win16MenuResult::MenuString {
             count: native_length as i16,
@@ -61,16 +67,7 @@ pub(super) fn get_menu_string(
         ));
     }
     if length == 0 {
-        if capacity > 0 {
-            return Ok(Win16MenuResult::MenuString {
-                count: 0,
-                buffer: vec![0],
-            });
-        }
-        return Ok(Win16MenuResult::MenuString {
-            count: 0,
-            buffer: Vec::new(),
-        });
+        return Ok(empty());
     }
 
     let allocation = length.checked_add(1).ok_or_else(|| {
@@ -92,7 +89,7 @@ pub(super) fn get_menu_string(
     let copied = unsafe {
         GetMenuStringW(
             native,
-            u32::from(item),
+            position,
             wide.as_mut_ptr(),
             i32::try_from(allocation).map_err(|_| {
                 RuntimeError::new(
@@ -100,7 +97,7 @@ pub(super) fn get_menu_string(
                     "native menu string capacity exceeds Win32 range",
                 )
             })?,
-            u32::from(flags),
+            MF_BYPOSITION,
         )
     };
     if copied < 0
