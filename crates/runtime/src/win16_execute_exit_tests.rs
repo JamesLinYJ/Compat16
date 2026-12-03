@@ -2,6 +2,8 @@
 
 #[path = "win16_execute_exit_callback_tests.rs"]
 mod callback_tests;
+#[path = "win16_bios_keyboard_tests.rs"]
+mod bios_keyboard_tests;
 
 use super::Kind;
 use crate::*;
@@ -15,6 +17,7 @@ use std::sync::Arc;
 
 #[derive(Default)]
 struct ExitHost {
+    keyboard: Option<bios_keyboard_tests::KeyboardInput>,
     active: Option<Win16ClassicDdeOperationIdentity>,
     begins: u64,
     quiesces: usize,
@@ -65,9 +68,21 @@ impl DosHost for ExitHost {
 }
 
 impl RuntimeHost for ExitHost {
-    fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
-    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
+    fn epoch_seconds(&self) -> i64 {
+        assert!(self.keyboard.is_some(), "unexpected host clock call");
+        0
+    }
+    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
+        Ok(self.keyboard.as_mut().expect("unexpected blocking read").read())
+    }
+    fn try_read_bios_key(&mut self) -> Result<Option<KeyStroke>, RuntimeError> {
+        Ok(self.keyboard.as_mut().and_then(|keyboard| keyboard.poll()))
+    }
+    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        // A blocking BIOS read flushes the guest display before waiting.
+        assert!(self.keyboard.is_some(), "unexpected display update");
+        Ok(())
+    }
     fn win16_get_tick_count(&mut self) -> Result<u32, RuntimeError> { Ok(0) }
 
     fn win16_scheduler_readiness(&self) -> Option<Win16SchedulerReadiness> {

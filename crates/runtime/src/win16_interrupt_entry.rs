@@ -8,7 +8,7 @@ use x86_cpu::Cpu;
 
 use super::{dos_interrupts, Win16State};
 use crate::win16_loader::Win16Segments;
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, runtime_error};
+use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
 
 // This bounds runtime ownership metadata, not the guest interrupt ABI.
 const MAX_ACTIVE_INTERRUPT_FRAMES: usize = 65_536;
@@ -113,6 +113,49 @@ impl Win16State {
             self.interrupt_returns.truncate(index);
         }
         Ok(())
+    }
+}
+
+impl Runtime {
+    /// A guest hook runs normally until it chains to a registered ROM entry.
+    pub(super) fn intercept_win16_firmware_service(
+        &mut self,
+        host: &mut impl RuntimeHost,
+    ) -> Result<Option<(u8, DosAction)>, RuntimeError> {
+        if !self.cpu.allows_real_mode_service_intercepts() {
+            return Ok(None);
+        }
+        let state = self.win16.as_mut().ok_or_else(|| {
+            RuntimeError::new(Kind::InternalInvariant, "Win16 execution state disappeared")
+        })?;
+        let Some(vector) = dos_interrupts::firmware_service_at(
+            state, self.cpu.regs.cs, self.cpu.regs.ip(), &self.memory,
+        )? else {
+            return Ok(None);
+        };
+        let before = self.cpu.regs.clone();
+        let scalar_keyboard = vector == 0x16
+            && matches!(before.ah(), 0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12);
+        let action = if scalar_keyboard {
+            // These functions exchange scalars in registers. The ring and shift
+            // bytes reside in the same physical BDA used by real-mode firmware.
+            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|frame| {
+                let request = (before.ax(), before.bx(), before.cx(), before.dx());
+                self.dispatch_bios_device(vector, request, host)?;
+                frame.store_status(&self.cpu.regs, &mut self.memory)?;
+                Ok(DosAction::Continue)
+            })
+        } else {
+            call_firmware_service(
+                state, &mut self.dos, &mut self.devices, vector,
+                &mut self.cpu.regs, &mut self.memory, host,
+            )
+        }
+        .map_err(|error| error.with_context(format!("Win16 INT {vector:02X}h AX={:04X}", before.ax())))?;
+        if vector == 0x21 {
+            host.observe_dos_service(self.instructions, &before, &self.cpu.regs);
+        }
+        Ok(Some((vector, action)))
     }
 }
 

@@ -5,7 +5,7 @@ use x86_cpu::{CpuObservedStepOutcome, StepOutcome};
 
 use formats::NeImportTarget;
 
-use super::{ImportBinding, Win16State, dos_interrupts, interrupt_entry};
+use super::{ImportBinding, Win16State};
 use crate::machine::Runtime;
 use crate::win16_loader::Win16Segments;
 use crate::{
@@ -514,82 +514,57 @@ impl Runtime {
                     return Ok(status);
                 }
             } else {
+                let firmware = self.intercept_win16_firmware_service(host)?;
                 let state = self.win16.as_mut().ok_or_else(|| {
                     RuntimeError::new(Kind::InternalInvariant, "Win16 execution state disappeared")
                 })?;
-                if self.cpu.allows_real_mode_service_intercepts() {
-                    if let Some(vector) = dos_interrupts::firmware_service_at(
-                        state,
-                        self.cpu.regs.cs,
-                        self.cpu.regs.ip(),
-                        &self.memory,
-                    )? {
-                        let before = self.cpu.regs.clone();
-                        let action = interrupt_entry::call_firmware_service(
-                            state,
-                            &mut self.dos,
-                            &mut self.devices,
-                            vector,
-                            &mut self.cpu.regs,
-                            &mut self.memory,
-                            host,
-                        )
-                        .map_err(|error| {
-                            error.with_context(format!(
-                                "Win16 INT {vector:02X}h AX={:04X}",
-                                before.ax(),
-                            ))
-                        })?;
-                        if vector == 0x21 {
-                            host.observe_dos_service(self.instructions, &before, &self.cpu.regs);
-                        }
-                        match action {
-                            dos_kernel::DosAction::Continue => {
-                                if vector == 0x21 {
-                                    state.begin_pending_file_cdr_callback(
-                                        &mut self.cpu,
-                                        &mut self.dos,
-                                        &mut self.memory,
-                                        host,
-                                    )?;
-                                }
-                            }
-                            dos_kernel::DosAction::Exit(status) => {
-                                if let Some(exit_status) =
-                                    state.finish_task(&mut self.memory, host, u16::from(status))?
-                                {
-                                    return Ok(exit_status);
-                                }
-                                if let Some(exit_status) = state
-                                    .service_pending_toolhelp_task_exit(
-                                        &mut self.cpu,
-                                        &mut self.dos,
-                                        &mut self.memory,
-                                        host,
-                                    )?
-                                {
-                                    return Ok(exit_status);
-                                }
-                                // A terminal INT has no caller continuation to
-                                // execute while native ownership drains. Rejoin
-                                // the outer exit pump instead of running ROM
-                                // IRET (whose saved IP may be past the segment).
-                                // Active or newly dispatched callbacks still
-                                // need their normal checked CPU return path.
-                                if state.classic_dde_task_exit_needs_pump() {
-                                    continue;
-                                }
-                            }
-                            _ => {
-                                return Err(RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "Win16 firmware bridge returned an unhandled DOS action",
-                                ));
+                if let Some((vector, action)) = firmware {
+                    match action {
+                        dos_kernel::DosAction::Continue => {
+                            if vector == 0x21 {
+                                state.begin_pending_file_cdr_callback(
+                                    &mut self.cpu,
+                                    &mut self.dos,
+                                    &mut self.memory,
+                                    host,
+                                )?;
                             }
                         }
-                        // The next CPU step executes the actual ROM IRET. A
-                        // PUSHF/CALL FAR chain and a software INT share this path.
+                        dos_kernel::DosAction::Exit(status) => {
+                            if let Some(exit_status) =
+                                state.finish_task(&mut self.memory, host, u16::from(status))?
+                            {
+                                return Ok(exit_status);
+                            }
+                            if let Some(exit_status) = state
+                                .service_pending_toolhelp_task_exit(
+                                    &mut self.cpu,
+                                    &mut self.dos,
+                                    &mut self.memory,
+                                    host,
+                                )?
+                            {
+                                return Ok(exit_status);
+                            }
+                            // A terminal INT has no caller continuation to
+                            // execute while native ownership drains. Rejoin
+                            // the outer exit pump instead of running ROM
+                            // IRET (whose saved IP may be past the segment).
+                            // Active or newly dispatched callbacks still
+                            // need their normal checked CPU return path.
+                            if state.classic_dde_task_exit_needs_pump() {
+                                continue;
+                            }
+                        }
+                        _ => {
+                            return Err(RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "Win16 firmware bridge returned an unhandled DOS action",
+                            ));
+                        }
                     }
+                    // The next CPU step executes the actual ROM IRET. A
+                    // PUSHF/CALL FAR chain and a software INT share this path.
                 }
                 let context = Win16Segments {
                     selectors: &state.selectors,
