@@ -225,3 +225,168 @@ fn every_window_input_message_id_matches_the_guest_codec_on_null_parameters() {
         }
     }
 }
+
+#[test]
+fn scroll_broadcast_resolves_control_handles_for_send_and_post() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\SCROLL.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    let token = Win16HostWindow(0x1_2345_fffe);
+    let control = state.allocate_window_handle(token).unwrap();
+    assert_ne!(control, token.0 as u16);
+
+    for post in [false, true] {
+        for (message, vertical) in [(WM_HSCROLL, false), (WM_VSCROLL, true)] {
+            for (request, position) in [(5, 0x8001u16), (1, 0x1234)] {
+                for (guest, expected) in [
+                    (0, Some(None)),
+                    (control, Some(Some(token))),
+                    (0xfffe, None),
+                ] {
+                    let l_param = (u32::from(guest) << 16) | u32::from(position);
+                    let call = if post {
+                        super::broadcast::prepare_broadcast_call(
+                            state,
+                            message,
+                            request,
+                            l_param,
+                            &mut NoHost,
+                            false,
+                        )
+                    } else {
+                        match prepare_send_message(
+                            state,
+                            super::HWND_BROADCAST,
+                            message,
+                            request,
+                            l_param,
+                            &mut runtime.memory,
+                            &mut NoHost,
+                        )
+                        .unwrap()
+                        {
+                            SendMessagePreparation::Prepared {
+                                operation: Win16WindowOperation::MessageCall(call),
+                                ..
+                            } => Some(call),
+                            SendMessagePreparation::Immediate { value: 0, .. } => None,
+                            _ => panic!("unexpected SendMessage broadcast preparation"),
+                        }
+                    };
+                    match (expected, call) {
+                        (
+                            Some(expected_control),
+                            Some(Win16MessageCall::ScrollBroadcast {
+                                post: actual_post,
+                                vertical: actual_vertical,
+                                request: actual_request,
+                                position: actual_position,
+                                control: actual_control,
+                            }),
+                        ) => assert_eq!(
+                            (
+                                actual_post,
+                                actual_vertical,
+                                actual_request,
+                                actual_position,
+                                actual_control
+                            ),
+                            (post, vertical, request, position, expected_control)
+                        ),
+                        (None, None) => (),
+                        (_, unexpected) => {
+                            panic!("unexpected broadcast for HWND16 {guest:#06x}: {unexpected:?}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn broadcast_keeps_existing_scalar_and_handle_eligibility() {
+    use crate::Win16ScalarMessage;
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\SCROLL.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    for send in [true, false] {
+        let paint =
+            super::broadcast::prepare_broadcast_call(state, 0x000f, 0, 0, &mut NoHost, send);
+        match paint {
+            Some(Win16MessageCall::SendBroadcast {
+                kind: Win16ScalarMessage::Paint,
+                ..
+            }) => assert!(send),
+            Some(Win16MessageCall::PostBroadcast {
+                kind: Win16ScalarMessage::Paint,
+                ..
+            }) => assert!(!send),
+            other => panic!("unexpected scalar WM_PAINT broadcast: {other:?}"),
+        }
+        for (message, w_param, l_param) in [
+            (0x000f, 1, 0), // WM_PAINT with a borrowed HDC
+            (0x0113, 0, 1), // WM_TIMER with a callback
+            (0x0006, 0, 0), // WM_ACTIVATE is accepted by the regular window-input codec
+        ] {
+            assert!(
+                super::broadcast::prepare_broadcast_call(
+                    state,
+                    message,
+                    w_param,
+                    l_param,
+                    &mut NoHost,
+                    send,
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn broadcast_classifier_covers_every_message_id_with_zero_parameters() {
+    let runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\SCROLL.NE").unwrap();
+    let state = runtime.win16.as_ref().unwrap();
+    for message in u16::MIN..=u16::MAX {
+        let scalar = crate::Win16ScalarMessage::from_raw(message);
+        for post in [false, true] {
+            let call =
+                super::broadcast::prepare_broadcast_call(state, message, 0, 0, &mut NoHost, !post);
+            match call {
+                Some(Win16MessageCall::SendBroadcast {
+                    kind,
+                    w_param: 0,
+                    l_param: 0,
+                }) => {
+                    assert_eq!((post, scalar), (false, Some(kind)));
+                }
+                Some(Win16MessageCall::PostBroadcast {
+                    kind,
+                    w_param: 0,
+                    l_param: 0,
+                }) => {
+                    assert_eq!((post, scalar), (true, Some(kind)));
+                }
+                Some(Win16MessageCall::ScrollBroadcast {
+                    post: actual_post,
+                    vertical,
+                    request: 0,
+                    position: 0,
+                    control: None,
+                }) => {
+                    assert_eq!(
+                        (actual_post, if vertical { WM_VSCROLL } else { WM_HSCROLL }),
+                        (post, message)
+                    );
+                    assert!(scalar.is_none());
+                }
+                None => {
+                    assert!(
+                        scalar.is_none() && !matches!(message, WM_HSCROLL | WM_VSCROLL),
+                        "missing word-based broadcast for message {message:#06x}"
+                    );
+                }
+                other => panic!("unexpected word-based broadcast for {message:#06x}: {other:?}"),
+            }
+        }
+    }
+}

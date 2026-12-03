@@ -96,35 +96,42 @@ pub(super) fn execute(
     }
     match call {
         Win16MessageCall::Yield { task_queue } => kernel_yield::execute(state, task_queue),
+        Win16MessageCall::SendSettingBroadcast { kind, name } => {
+            super::win16_setting_messages::broadcast(state, HWND_BROADCAST, kind, name.as_deref())
+        }
         Win16MessageCall::SendBroadcast {
             kind,
             w_param,
             l_param,
-        } => {
-            let Some((message, native_w, native_l)) =
-                broadcast_arguments(state, kind, w_param, l_param)?
-            else {
-                return Ok(Win16MessageCallResult::Long(0));
-            };
-            // SAFETY: SendMessageW runs synchronously on the window thread. Pointer arguments are caller-owned records that stay live for the call and are not guest addresses.
-            let result = unsafe { SendMessageW(HWND_BROADCAST, message, native_w, native_l) };
-            Ok(Win16MessageCallResult::Long(result as i32))
-        }
+        } => Ok(deliver_broadcast(
+            HWND_BROADCAST,
+            false,
+            broadcast_arguments(state, kind, w_param, l_param)?,
+        )),
         Win16MessageCall::PostBroadcast {
             kind,
             w_param,
             l_param,
-        } => {
-            let Some((message, native_w, native_l)) =
-                broadcast_arguments(state, kind, w_param, l_param)?
-            else {
-                return Ok(Win16MessageCallResult::Boolean(false));
-            };
-            // SAFETY: PostMessageW queues scalar message parameters. Any pointer in lParam stays valid until the receiving window procedure returns.
-            let succeeded =
-                unsafe { PostMessageW(HWND_BROADCAST, message, native_w, native_l) } != 0;
-            Ok(Win16MessageCallResult::Boolean(succeeded))
-        }
+        } => Ok(deliver_broadcast(
+            HWND_BROADCAST,
+            true,
+            broadcast_arguments(state, kind, w_param, l_param)?,
+        )),
+        Win16MessageCall::ScrollBroadcast {
+            post,
+            vertical,
+            request,
+            position,
+            control,
+        } => deliver_scroll_broadcast(
+            state,
+            HWND_BROADCAST,
+            post,
+            vertical,
+            request,
+            position,
+            control,
+        ),
         Win16MessageCall::SendMessage {
             window,
             message,
@@ -556,6 +563,45 @@ pub(super) fn execute(
             }
             Ok(Win16MessageCallResult::Boolean(succeeded))
         }
+    }
+}
+
+pub(super) fn deliver_scroll_broadcast(
+    state: &Rc<RefCell<WorkerState>>,
+    recipient: HWND,
+    post: bool,
+    vertical: bool,
+    request: u16,
+    position: u16,
+    control: Option<Win16HostWindow>,
+) -> Result<Win16MessageCallResult, RuntimeError> {
+    let input = Win16WindowInputMessage::Scroll {
+        vertical,
+        request,
+        position,
+        control,
+    };
+    let arguments = super::win16_window_input::encode_window_input(state, input)?;
+    Ok(deliver_broadcast(recipient, post, arguments))
+}
+
+fn deliver_broadcast(
+    recipient: HWND,
+    post: bool,
+    arguments: Option<(u32, WPARAM, LPARAM)>,
+) -> Win16MessageCallResult {
+    if post {
+        let succeeded = arguments.is_some_and(|(message, w, l)| {
+            // SAFETY: Validated broadcast arguments contain only scalar values or a USER HWND.
+            unsafe { PostMessageW(recipient, message, w, l) != 0 }
+        });
+        Win16MessageCallResult::Boolean(succeeded)
+    } else {
+        let value = arguments.map_or(0, |(message, w, l)| {
+            // SAFETY: Validated broadcast arguments contain only scalar values or a USER HWND.
+            unsafe { SendMessageW(recipient, message, w, l) as i32 }
+        });
+        Win16MessageCallResult::Long(value)
     }
 }
 

@@ -150,7 +150,7 @@ mod payloads;
 pub use payloads::{
     Win16HostCreationData, Win16HostDialogMessage, Win16HostMdiChildCreation, Win16HostMessage,
     Win16HostMessageOutput, Win16HostMessageResult, Win16HostStaticIconOperation,
-    Win16HostStaticIconResult,
+    Win16HostStaticIconResult, Win16SettingChange,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

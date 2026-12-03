@@ -15,7 +15,7 @@ pub enum Win16MessageCall {
     /// posted message, then offer the native thread's remaining time slice.
     Yield { task_queue: crate::Win16HostTaskQueue },
     /// HWND_BROADCAST is an explicit target, never an opaque window token.
-    /// Only a classified scalar message may reach unrelated native windows.
+    /// Scalar broadcasts use only messages with a checked scalar layout.
     SendBroadcast {
         kind: Win16ScalarMessage,
         w_param: u16,
@@ -26,6 +26,17 @@ pub enum Win16MessageCall {
         w_param: u16,
         l_param: u32,
     },
+    /// WM_HSCROLL or WM_VSCROLL to HWND_BROADCAST. A non-null control is a
+    /// checked host identity. The worker resolves its HWND before sending or posting.
+    ScrollBroadcast {
+        post: bool,
+        vertical: bool,
+        request: u16,
+        position: u16,
+        control: Option<Win16HostWindow>,
+    },
+    /// A synchronous settings notification owns its optional Win16 ANSI name.
+    SendSettingBroadcast { kind: crate::Win16SettingChange, name: Option<Vec<u8>> },
     SendMessage {
         window: Win16HostWindow,
         message: u16,

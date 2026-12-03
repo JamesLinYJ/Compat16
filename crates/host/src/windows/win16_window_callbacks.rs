@@ -391,6 +391,15 @@ fn dispatch_window_proc(
         Some(Win16HostMessage::MdiQueued(payload))
     } else if let Some(input) = decoded_input {
         Some(Win16HostMessage::WindowInput(input))
+    } else if let Some(kind) = u16::try_from(message).ok().and_then(runtime::Win16SettingChange::from_raw) {
+        // SAFETY: USER owns the optional settings name for this callback.
+        match unsafe { super::win16_setting_messages::capture(&state, kind, l_param) } {
+            Ok(payload) => payload,
+            Err(error) => {
+                fail_worker(&state, error);
+                return canceled_native_result(hwnd, message, w_param, l_param);
+            }
+        }
     } else {
         match message {
             WM_ACTIVATEAPP => super::win16_window_input::decode_activation_app(w_param, l_param)

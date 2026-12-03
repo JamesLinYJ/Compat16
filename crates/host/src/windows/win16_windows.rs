@@ -96,6 +96,8 @@ mod win16_menu_attachment;
 mod win16_menu_worker;
 #[path = "win16_message_calls.rs"]
 mod win16_message_calls;
+#[path = "win16_setting_messages.rs"]
+mod win16_setting_messages;
 #[path = "win16_message_loop.rs"]
 mod win16_message_loop;
 #[path = "win16_user_cursor_accelerator.rs"]

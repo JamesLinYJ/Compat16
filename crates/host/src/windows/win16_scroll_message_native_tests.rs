@@ -95,6 +95,49 @@ fn scroll_messages_preserve_thumb_position_and_scrollbar_identity() {
 }
 
 #[test]
+#[ignore = "requires a Windows USER desktop; all messages target one hidden window"]
+fn broadcast_scroll_conversion_and_results_use_one_isolated_recipient() {
+    use win16_message_calls::deliver_scroll_broadcast;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW};
+
+    on_worker(|state| {
+        let class = RegisteredClass::new(Some(record_scroll));
+        let mut windows = HiddenWindows::new(state);
+        let (_, recipient) = windows.create(class.0.as_ptr());
+        let (control, control_hwnd) = windows.create(windows_sys::core::w!("SCROLLBAR"));
+        let next_scroll = || {
+            let mut native = MSG::default();
+            // SAFETY: MSG is writable and the filter targets our hidden window on this thread.
+            let found =
+                unsafe { PeekMessageW(&mut native, recipient, WM_HSCROLL, WM_VSCROLL, PM_REMOVE) };
+            (found != 0).then_some((native.message, native.wParam, native.lParam))
+        };
+
+        let sent =
+            deliver_scroll_broadcast(state, recipient, false, true, 4, 0x8001, Some(control));
+        assert_eq!(sent.unwrap(), Win16MessageCallResult::Long(0x55aa));
+        assert_eq!(
+            RECEIVED.take(),
+            Some((WM_VSCROLL, 0x8001_0004, control_hwnd as isize))
+        );
+        let posted = deliver_scroll_broadcast(state, recipient, true, false, 5, 0xffff, None);
+        assert_eq!(posted.unwrap(), Win16MessageCallResult::Boolean(true));
+        assert_eq!(next_scroll(), Some((WM_HSCROLL, 0xffff_0005, 0)));
+
+        windows.destroy(control);
+        for (post, expected) in [
+            (false, Win16MessageCallResult::Long(0)),
+            (true, Win16MessageCallResult::Boolean(false)),
+        ] {
+            let stale = deliver_scroll_broadcast(state, recipient, post, true, 4, 1, Some(control));
+            assert_eq!(stale.unwrap(), expected);
+        }
+        assert_eq!(RECEIVED.take(), None);
+        assert_eq!(next_scroll(), None);
+    });
+}
+
+#[test]
 #[ignore = "requires a Windows USER desktop and a live worker message queue"]
 fn posted_native_thread_scroll_preserves_thumb_and_optional_control_on_peek_and_get() {
     use super::super::super::{win16_guest_notifications, win16_message_loop};

@@ -46,6 +46,28 @@ pub struct Win16HostMdiChildCreation {
     pub mdi: crate::Win16HostMdiCreate,
 }
 
+/// Windows 3.1 setting notifications carry a guest-encoded name in LPARAM.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum Win16SettingChange {
+    Profile = 0x001a,
+    DeviceMode = 0x001b,
+}
+
+impl Win16SettingChange {
+    pub const fn message_id(self) -> u16 {
+        self as u16
+    }
+
+    pub const fn from_raw(message: u16) -> Option<Self> {
+        match message {
+            0x001a => Some(Self::Profile),
+            0x001b => Some(Self::DeviceMode),
+            _ => None,
+        }
+    }
+}
+
 /// Default processing receives only the fields used by USER. Application
 /// creation data remains in the guest CREATESTRUCT for the guest WndProc.
 #[derive(Clone, Debug)]
@@ -128,6 +150,8 @@ pub enum Win16HostMessage {
     MdiQueued(crate::Win16HostMdiQueuedMessage),
     /// Synchronous Win16 WM_*MDI* default-procedure request.
     Mdi(crate::Win16HostMdiMessage),
+    /// The profile section may be NULL. A present name excludes the terminating NUL.
+    SettingChange { kind: Win16SettingChange, name: Option<Vec<u8>> },
     SetText(Option<Vec<u8>>),
     /// LPARAM nullness is observable to a Win16 window procedure even when
     /// the character capacity is zero; only the nullness crosses this boundary.

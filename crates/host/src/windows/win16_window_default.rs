@@ -169,6 +169,7 @@ pub(super) fn send_message(
             | Win16HostMessage::Mdi(_)
             | Win16HostMessage::Paint { .. }
             | Win16HostMessage::SetText(_)
+            | Win16HostMessage::SettingChange { .. }
             | Win16HostMessage::GetText { .. }
             | Win16HostMessage::GetTextLength
             | Win16HostMessage::SetFont { .. }
@@ -756,6 +757,14 @@ fn message_with_invocation(
                 return Ok(None);
             };
             result
+        }
+        Win16HostMessage::SettingChange { kind, name } => {
+            // The Win16 sender has no action code. A nested default call for
+            // a system WM_SETTINGCHANGE can retain the original SPI action.
+            let native_w = live.map_or(0, |frame| frame.w_param);
+            super::win16_setting_messages::invoke(
+                state, invocation, hwnd, kind, native_w, name.as_deref(),
+            )?
         }
         Win16HostMessage::SetText(text) => {
             let _text_context = super::win16_window_text_context::enter(
@@ -1468,6 +1477,7 @@ fn message_id(message: &Win16HostMessage) -> Option<u32> {
             }
         }
         Win16HostMessage::SetText(_) => WM_SETTEXT,
+        Win16HostMessage::SettingChange { kind, .. } => u32::from(kind.message_id()),
         Win16HostMessage::GetText { .. } => WM_GETTEXT,
         Win16HostMessage::GetTextLength => WM_GETTEXTLENGTH,
         Win16HostMessage::SetFont { .. } => WM_SETFONT,

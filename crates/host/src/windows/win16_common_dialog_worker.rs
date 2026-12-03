@@ -19,6 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
 
 use super::{win16_window_identity, win16_window_worker::WorkerState};
 
+#[path = "win16_common_dialog_worker/registered_message.rs"]
+mod registered_message;
+
 #[path = "win16_common_dialog_find_replace.rs"]
 mod find_replace;
 #[path = "win16_common_dialog_print.rs"]
@@ -75,9 +78,9 @@ static FIND_REPLACE_MESSAGE_ID: OnceLock<u16> = OnceLock::new();
 static HELP_MESSAGE_ID: OnceLock<u16> = OnceLock::new();
 
 pub(super) fn find_replace_message_id() -> Result<u16, RuntimeError> {
-    let message = *FIND_REPLACE_MESSAGE_ID.get_or_init(|| {
+    let message = registered_message::get_or_register(&FIND_REPLACE_MESSAGE_ID, || {
         // SAFETY: FINDMSGSTRINGW is a static UTF-16 NUL-terminated system name.
-        u16::try_from(unsafe { RegisterWindowMessageW(FINDMSGSTRINGW) }).unwrap_or(0)
+        unsafe { RegisterWindowMessageW(FINDMSGSTRINGW) }
     });
     if message == 0 {
         Err(RuntimeError::new(
@@ -90,9 +93,9 @@ pub(super) fn find_replace_message_id() -> Result<u16, RuntimeError> {
 }
 
 pub(super) fn help_message_id() -> Result<u16, RuntimeError> {
-    let message = *HELP_MESSAGE_ID.get_or_init(|| {
+    let message = registered_message::get_or_register(&HELP_MESSAGE_ID, || {
         // SAFETY: HELPMSGSTRINGW is a static UTF-16 NUL-terminated system name.
-        u16::try_from(unsafe { RegisterWindowMessageW(HELPMSGSTRINGW) }).unwrap_or(0)
+        unsafe { RegisterWindowMessageW(HELPMSGSTRINGW) }
     });
     if message == 0 {
         Err(RuntimeError::new(

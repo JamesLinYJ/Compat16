@@ -800,6 +800,10 @@ fn copy_typed_message(
     if let Some(input) = input {
         return Ok(Some(Win16HostMessage::WindowInput(input)));
     }
+    if let Some(kind) = u16::try_from(message).ok().and_then(runtime::Win16SettingChange::from_raw) {
+        // SAFETY: USER owns the optional settings name for this callback.
+        return unsafe { super::win16_setting_messages::capture(state, kind, l_param) };
+    }
     let copied = match message {
         WM_COMMAND => {
             let (control, control_parent) = if l_param == 0 {

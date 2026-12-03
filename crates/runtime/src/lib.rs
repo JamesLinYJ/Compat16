@@ -344,7 +344,7 @@ pub use host_boundary_dde::RuntimeDdeHost;
 
 pub use win16_host_messages::{
     Win16HostCreationData, Win16HostMdiChildCreation, Win16HostClassName, Win16HostMessage, Win16HostDialogMessage,
-    Win16HostMessageResult, Win16ScalarMessage, Win16HostActivationApp,
+    Win16HostMessageResult, Win16ScalarMessage, Win16SettingChange, Win16HostActivationApp,
     Win16HostParentNotification, Win16HostParentNotificationData,
     Win16HostControlColor, Win16HostControlColorBrush,
     Win16HostWindowCreationResult, Win16NativeWindowApiReturn,

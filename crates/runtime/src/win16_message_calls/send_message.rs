@@ -35,9 +35,13 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     host: &mut impl RuntimeHost,
 ) -> Result<SendMessagePreparation, RuntimeError> {
     if guest_window == super::HWND_BROADCAST {
-        return Ok(match super::broadcast::prepare_broadcast_call(
-            message, w_param, l_param, host, true,
-        ) {
+        let call = if let Some(kind) = crate::Win16SettingChange::from_raw(message) {
+            state.setting_name_from_guest(kind, l_param, memory)?
+                .map(|name| Win16MessageCall::SendSettingBroadcast { kind, name })
+        } else {
+            super::broadcast::prepare_broadcast_call(state, message, w_param, l_param, host, true)
+        };
+        return Ok(match call {
             Some(call) => SendMessagePreparation::Prepared {
                 operation: Win16WindowOperation::MessageCall(call),
                 continuation: WindowReturn::MessageCall(Win16MessageCallContinuation::Dword {
@@ -135,6 +139,7 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     }
 
     if super::super::messages::is_window_text_message(message)
+        || crate::Win16SettingChange::from_raw(message).is_some()
         || message == super::super::messages::WM_PAINT
         || crate::Win16OwnerDrawMessage::accepts(message)
         || message == super::super::messages::WM_SETFONT

@@ -724,38 +724,14 @@ impl Win16State {
             }
             Win16HostMessage::Mdi(_) => Err(RuntimeError::new(Kind::InternalInvariant,
                 "synchronous Win16 MDI request was routed through callback payload preparation")),
-            Win16HostMessage::SetText(bytes) => {
-                let Some(bytes) = bytes else {
-                    return Ok(GuestWindowPayload {
-                        message: WM_SETTEXT,
-                        w_param: 0,
-                        l_param: 0,
-                        allocation: None,
-                        output: None,
-                        callback_dc: None,
-                        command_control: None,
-                        command_parent: None,
-                        common_dialog_request: None,
-                    });
-                };
-                validate_ansi_bytes(&bytes, "Win16 WM_SETTEXT")?;
-                let allocation_size = terminated_size(bytes.len(), "Win16 WM_SETTEXT")?;
-                let (allocation, pointer) =
-                    self.allocate_window_payload(memory, allocation_size)?;
-                if let Err(error) = self.selectors.write(memory, pointer, &bytes) {
-                    return Err(self.cleanup_after_error(allocation, crate::runtime_error(error)));
+            Win16HostMessage::SetText(bytes) =>
+                self.prepare_string_message(WM_SETTEXT, bytes, "Win16 WM_SETTEXT", memory),
+            Win16HostMessage::SettingChange { kind, name } => {
+                if kind == crate::Win16SettingChange::DeviceMode && name.is_none() {
+                    return Err(RuntimeError::new(Kind::InvalidInput,
+                        "Win16 WM_DEVMODECHANGE requires a device-name pointer"));
                 }
-                Ok(GuestWindowPayload {
-                    message: WM_SETTEXT,
-                    w_param: 0,
-                    l_param: pointer.far_value(),
-                    allocation: Some(allocation),
-                    output: None,
-                    callback_dc: None,
-                    command_control: None,
-                    command_parent: None,
-                    common_dialog_request: None,
-                })
+                self.prepare_string_message(kind.message_id(), name, "Win16 setting-change name", memory)
             }
             Win16HostMessage::GetText { capacity, buffer_is_null } => {
                 if buffer_is_null {
@@ -861,6 +837,27 @@ impl Win16State {
                 )
             }
         }
+    }
+
+    fn prepare_string_message(
+        &mut self, message: u16, name: Option<Vec<u8>>, field: &str, memory: &mut Memory,
+    ) -> Result<GuestWindowPayload, RuntimeError> {
+        let mut payload = GuestWindowPayload {
+            message, w_param: 0, l_param: 0, allocation: None, output: None,
+            callback_dc: None, command_control: None, command_parent: None,
+            common_dialog_request: None,
+        };
+        if let Some(bytes) = name {
+            validate_ansi_bytes(&bytes, field)?;
+            let size = terminated_size(bytes.len(), field)?;
+            let (allocation, pointer) = self.allocate_window_payload(memory, size)?;
+            if let Err(error) = self.selectors.write(memory, pointer, &bytes) {
+                return Err(self.cleanup_after_error(allocation, crate::runtime_error(error)));
+            }
+            payload.l_param = pointer.far_value();
+            payload.allocation = Some(allocation);
+        }
+        Ok(payload)
     }
 
     fn prepare_creation_payload(

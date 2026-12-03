@@ -107,7 +107,7 @@ impl Win16State {
             )) => {
                 if window == HWND_BROADCAST {
                     let Some(call) = broadcast::prepare_broadcast_call(
-                        message, w_param, l_param, host, false,
+                        self, message, w_param, l_param, host, false,
                     ) else {
                         return self.complete_return(
                             registers, return_to.0, return_to.1, return_to.2,
