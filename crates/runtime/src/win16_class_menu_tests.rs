@@ -18,14 +18,17 @@ fn menu_name(runtime: &Runtime, class: Registered) -> Option<Win16ResourceName> 
 }
 
 fn add_menu(runtime: &mut Runtime, module: u16, name: NeResourceId, command: u16) {
-    // Version/extension, one final ordinary command, ANSI text plus NUL.
-    let mut payload = vec![0, 0, 0, 0, 0x80, 0];
+    let record = runtime.win16.as_mut().unwrap().modules.records.get_mut(&module).unwrap();
+    let definition = record.definition.as_mut().unwrap();
+    let mut payload = if definition.header.expected_windows_version < 0x0300 {
+        vec![0x80] // Byte flags, no header.
+    } else {
+        vec![0, 0, 0, 0, 0x80, 0] // Standard header and WORD flags.
+    };
     payload.extend_from_slice(&command.to_le_bytes());
     payload.extend_from_slice(b"Menu item\0");
-    let record = runtime.win16.as_mut().unwrap().modules.records.get_mut(&module).unwrap();
     let offset = record.image.len();
     record.image.extend_from_slice(&payload);
-    let definition = record.definition.as_mut().unwrap();
     definition.header.resource_table_offset = 0x100;
     if !definition.resource_types.iter().any(|entry| entry.id == NeResourceId::Numeric(4)) {
         definition.resource_types.push(NeResourceType { id: NeResourceId::Numeric(4), resources: vec![] });
@@ -43,6 +46,21 @@ fn menu_command(template: &Option<Win16MenuTemplate>) -> Option<u16> {
         }
         _ => panic!("expected one RT_MENU command"),
     })
+}
+
+// Windows 3.0 RT_NAMETABLE has one sized record for each ordinalized
+// type/name pair. Unnamed fields still occupy one zero byte.
+fn add_name_table(runtime: &mut Runtime, module: u16, bytes: &[u8]) {
+    let record = runtime.win16.as_mut().unwrap().modules.records.get_mut(&module).unwrap();
+    let offset = record.image.len();
+    record.image.extend_from_slice(bytes);
+    record.definition.as_mut().unwrap().resource_types.push(NeResourceType {
+        id: NeResourceId::Numeric(15),
+        resources: vec![NeResource {
+            id: NeResourceId::Numeric(1), file_offset: offset, byte_length: bytes.len(),
+            flags: 0, handle: 0, usage: 0,
+        }],
+    });
 }
 
 fn begin_menu_creation(runtime: &mut Runtime, host: &mut CreationHost, class: Registered,
@@ -127,7 +145,9 @@ fn class_menu_invalid_or_unreadable_far_is_atomic_and_readback_never_dereference
 
 #[test]
 fn class_menu_creation_loads_replacement_numeric_and_named_resources() {
-    let mut runtime = fixture();
+    let mut image = tiny_ne_executable();
+    image[0x7e..0x80].copy_from_slice(&0x030a_u16.to_le_bytes());
+    let mut runtime = Runtime::load(&image, &[], br"C:\CLASSDATA.NE").unwrap();
     let mut class_host = ClassDataHost::default();
     let class = registered_class(&mut runtime, &mut class_host);
     let hwnd = window(&mut runtime, class, 1);
@@ -144,6 +164,72 @@ fn class_menu_creation_loads_replacement_numeric_and_named_resources() {
         finish_menu_creation(&mut runtime, &mut host);
     }
     assert!(class_host.diagnostics.is_empty());
+}
+
+#[test]
+fn windows30_name_table_loads_named_class_menu_from_its_own_module() {
+    let mut image = tiny_ne_executable();
+    image[0x7e..0x80].copy_from_slice(&0x0300_u16.to_le_bytes());
+    let mut runtime = Runtime::load(&image, &[], br"C:\MENU.NE").unwrap();
+    let main = runtime.win16.as_ref().unwrap().modules.main;
+    add_menu(&mut runtime, main, NeResourceId::Numeric(7), 101);
+    add_name_table(&mut runtime, main, b"\x0c\0\x04\0\x07\x80\0MAIN\0\0\0");
+
+    let mut other = fixture().win16.take().unwrap().modules.records.remove(&main).unwrap();
+    other.handle = 0x7700;
+    other.instance = 0x7700;
+    runtime.win16.as_mut().unwrap().modules.records.insert(other.handle, other);
+    add_menu(&mut runtime, 0x7700, NeResourceId::Numeric(8), 202);
+    add_name_table(&mut runtime, 0x7700, b"\x0c\0\x04\0\x08\x80\0MAIN\0\0\0");
+
+    let mut host = CreationHost::new(0x2100);
+    let state = runtime.win16.as_ref().unwrap();
+    let name = Win16ResourceName::Name(b"main".to_vec());
+    let ty = Win16ResourceName::Id(4);
+    for (module, ordinal, command) in [(main, 7, 101), (0x7700, 8, 202)] {
+        let info = state.find_resource(module, &name, &ty, &mut host).unwrap();
+        assert_ne!(info, 0);
+        assert_eq!(info, state.find_resource(module, &Win16ResourceName::Id(ordinal), &ty, &mut host).unwrap());
+        assert_eq!(menu_command(&state.resource_menu_template(module, name.clone(), &mut host).unwrap()), Some(command));
+    }
+
+    let mut class_host = ClassDataHost::default();
+    let class = registered_class(&mut runtime, &mut class_host);
+    let hwnd = window(&mut runtime, class, 1);
+    let pointer = put_string(&mut runtime, b"main\0");
+    call(&mut runtime, &mut class_host, 132, hwnd, GCL_MENUNAME, Some(pointer));
+    begin_menu_creation(&mut runtime, &mut host, class, class.info.h_instance, 0, 0, 0);
+    assert_eq!(menu_command(&host.creations[0].class_menu_template), Some(101));
+    finish_menu_creation(&mut runtime, &mut host);
+}
+
+#[test]
+fn windows30_name_table_bounds_names_and_keeps_type_name_pairs_together() {
+    let mut runtime = fixture();
+    let main = runtime.win16.as_ref().unwrap().modules.main;
+    add_menu(&mut runtime, main, NeResourceId::Numeric(7), 101);
+    let mut table = Vec::new();
+    // The first record lacks a terminating NUL inside its declared size.
+    table.extend_from_slice(b"\x0a\0\x04\0\x07\x80\0BAD");
+    table.extend_from_slice(b"\x0e\0\x04\x80\x07\x80TYPE\0ID\0");
+    table.extend_from_slice(b"\x0b\0\x04\x80\x07\0ALT\0\0");
+    table.extend_from_slice(b"\0\0");
+    table.extend_from_slice(b"\x0a\0\x04\0\x07\x80\0NO\0");
+    add_name_table(&mut runtime, main, &table);
+    let state = runtime.win16.as_ref().unwrap();
+    let mut host = CreationHost::new(0x2200);
+    let named = |s: &[u8]| Win16ResourceName::Name(s.to_vec());
+    let lookup = |host: &mut CreationHost, ty, id| state.find_resource(main, &id, &ty, host).unwrap();
+    let info = lookup(&mut host, Win16ResourceName::Id(4), Win16ResourceName::Id(7));
+    assert_ne!(info, 0);
+    assert_eq!(lookup(&mut host, named(b"type"), named(b"id")), info);
+    assert_eq!(lookup(&mut host, named(b"ALT"), Win16ResourceName::Id(7)), info);
+    assert_eq!(lookup(&mut host, named(b"ALT"), named(b"#7")), info);
+    assert_eq!(lookup(&mut host, Win16ResourceName::Id(4), named(b"id")), 0);
+    assert_eq!(lookup(&mut host, named(b"type"), Win16ResourceName::Id(7)), 0);
+    assert_eq!(lookup(&mut host, named(b"ALT"), named(b"id")), 0);
+    assert_eq!(lookup(&mut host, Win16ResourceName::Id(4), named(b"BAD")), 0);
+    assert_eq!(lookup(&mut host, Win16ResourceName::Id(4), named(b"NO")), 0);
 }
 
 #[test]

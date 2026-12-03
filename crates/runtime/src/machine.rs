@@ -361,9 +361,6 @@ impl Runtime {
                 self.input
                     .start_cpu_callback_if_enabled(&mut self.cpu, &mut memory)?;
             }
-            if let Some(trace) = &mut self.instruction_trace {
-                trace.record(self.instructions, &self.cpu.regs, &mut self.memory);
-            }
             self.check_memory_storage()?;
             if self.cpu.allows_real_mode_service_intercepts() {
                 if real_address(self.cpu.regs.cs, self.cpu.regs.ip())
@@ -390,24 +387,30 @@ impl Runtime {
                 } else if let Some(vector) = service_vector(self.cpu.regs.cs, self.cpu.regs.ip()) {
                     if let DosAction::Exit(code) = self.call_interrupt_service(vector, host)? {
                         self.check_memory_storage()?;
-                        if self.finish_child_process(host, code)? {
-                            if return_depth.is_some_and(|depth| self.process_frames.len() <= depth) {
-                                return Ok(None);
+                        if !self.finish_child_process(host, code)? {
+                            if child_execution {
+                                return Err(RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "Win16 DOS child exited without its suspended parent frame",
+                                ));
                             }
-                            continue;
+                            self.xms
+                                .cleanup_owner(OwnerId(u32::from(self.dos.psp_segment())));
+                            self.flush_video(host)?;
+                            return Ok(Some(code));
                         }
-                        if return_depth.is_some() {
-                            return Err(RuntimeError::new(
-                                Kind::InternalInvariant,
-                                "Win16 DOS child exited without its suspended parent frame",
-                            ));
+                        if return_depth.is_some_and(|depth| self.process_frames.len() <= depth) {
+                            return Ok(None);
                         }
-                        self.xms
-                            .cleanup_owner(OwnerId(u32::from(self.dos.psp_segment())));
-                        self.flush_video(host)?;
-                        return Ok(Some(code));
+                        // The real-mode parent is at its completed EXEC service stub.
+                        // Execute its IRET below before intercepting another service.
                     }
                 }
+            }
+            // A service can switch processes. Sample the CPU that will execute
+            // this instruction, including the child's entry and the parent's IRET.
+            if let Some(trace) = &mut self.instruction_trace {
+                trace.record(self.instructions, &self.cpu.regs, &mut self.memory);
             }
             self.check_memory_storage()?;
             // Eligible loops contain only register operations and certified

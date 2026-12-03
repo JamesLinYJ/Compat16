@@ -9,7 +9,7 @@ use win16_abi::{CreateStruct16, Msg16, SelectorTable, Win16ClassName};
 
 use super::{Win16State, windows::WindowCreateRequest};
 use super::messages::WM_NCPAINT;
-use super::window_payloads::{self, GuestWindowPayload};
+use super::window_payloads::{self, CallbackOutput, GuestWindowPayload};
 use super::geometry::WM_GETMINMAXINFO;
 use win16_abi::window_geometry::MinMaxInfo16;
 use crate::{
@@ -802,7 +802,7 @@ impl Win16State {
                     w_param: capacity,
                     l_param: pointer.far_value(),
                     allocation: Some(allocation),
-                    output: (capacity != 0).then_some((pointer, capacity)),
+                    output: (capacity != 0).then_some(CallbackOutput::Buffer(pointer, capacity)),
                     callback_dc: None,
                     command_control: None,
                     command_parent: None,
@@ -845,7 +845,7 @@ impl Win16State {
                 }
                 Ok(GuestWindowPayload {
                     message: WM_GETMINMAXINFO, w_param: 0, l_param: pointer.far_value(),
-                    allocation: Some(allocation), output: Some((pointer, MinMaxInfo16::SIZE as u16)),
+                    allocation: Some(allocation), output: Some(CallbackOutput::MinMaxInfo { pointer, original: data }),
                     callback_dc: None, command_control: None, command_parent: None,
                     common_dialog_request: None,
                 })

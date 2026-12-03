@@ -24,6 +24,6 @@
 
 - Build with `scripts/build.ps1`. Keep the four native runtime files together.
 - Do not run system installation, remove shared tools, or publish changes without authorization for that action.
-- Choose focused validation for the requested change. Do not add or run tests unless requested.
+- Add focused regression tests for compatibility fixes. Run the relevant tests when the environment supports them and report any checks left unrun.
 - A successful build establishes compilation, not application compatibility. Report observed runtime behavior and remaining limits separately.
 - Interactive application input remains with the person performing acceptance unless they delegate it.

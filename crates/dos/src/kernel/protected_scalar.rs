@@ -45,9 +45,8 @@ impl DosKernel {
         let scalar = match regs.ah() {
             0x01 | 0x02 | 0x06 | 0x07 | 0x08 | 0x0b | 0x0e | 0x19
             | 0x2a | 0x2c | 0x30 | 0x33 | 0x36 | 0x4c | 0x4d | 0x59 => true,
-            // AH=0Ch's AL=0Ah subfunction consumes DS:DX; the other listed
-            // subfunctions are console operations entirely in registers.
-            0x0c => matches!(regs.al(), 0x01 | 0x06 | 0x07 | 0x08),
+            // Only buffered input uses DS:DX. An unrecognized AL just flushes.
+            0x0c => regs.al() != 0x0a,
             _ => false,
         };
         if !scalar {

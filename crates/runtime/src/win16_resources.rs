@@ -18,6 +18,8 @@ use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 #[path = "win16_resources/lifetime.rs"]
 mod lifetime;
+#[path = "win16_resources/name_table.rs"]
+mod name_table;
 const NE_RESOURCE_MOVEABLE: u16 = 0x0010;
 const NE_RESOURCE_DISCARDABLE: u16 = 0x1000;
 // NE resource-table record sizes: alignment-shift WORD, TYPEINFO (type ID,
@@ -147,6 +149,8 @@ impl Win16State {
             return Ok(0);
         };
 
+        let (resource_type, name) = name_table::resolve(&record.image, definition,
+            LookupId::from(resource_type), LookupId::from(name), host)?;
         let mut row_offset = NE_RESOURCE_ALIGNMENT_SHIFT_BYTES;
         for entry in &definition.resource_types {
             row_offset = row_offset.checked_add(NE_RESOURCE_TYPEINFO_BYTES)
@@ -186,6 +190,7 @@ impl Win16State {
             return Ok(Vec::new());
         };
 
+        let resource_type = LookupId::from(resource_type);
         let mut matches = Vec::new();
         for (index, entry) in definition.resource_types.iter().enumerate() {
             if resource_id_matches(&entry.id, resource_type, host)? {
@@ -617,22 +622,32 @@ fn ne_resource_info(definition: &NeModule, row_offset: usize) -> Option<u16> {
     u16::try_from(header_relative).ok()
 }
 
+#[derive(Clone, Copy)]
+enum LookupId<'a> {
+    Number(u16),
+    Name(&'a [u8]),
+}
+
+impl<'a> From<&'a Win16ResourceName> for LookupId<'a> {
+    fn from(name: &'a Win16ResourceName) -> Self {
+        match name {
+            Win16ResourceName::Id(id) => Self::Number(*id),
+            Win16ResourceName::Name(name) => decimal_resource_id(name)
+                .map_or(Self::Name(name), Self::Number),
+        }
+    }
+}
+
 fn resource_id_matches(
     stored: &NeResourceId,
-    requested: &Win16ResourceName,
+    requested: LookupId<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<bool, RuntimeError> {
-    match requested {
-        Win16ResourceName::Id(id) => Ok(matches!(stored, NeResourceId::Numeric(value) if value == id)),
-        Win16ResourceName::Name(name) => {
-            if let Some(number) = decimal_resource_id(name) {
-                return Ok(matches!(stored, NeResourceId::Numeric(value) if *value == number));
-            }
-            match stored {
-                NeResourceId::Numeric(_) => Ok(false),
-                NeResourceId::Name(value) => Ok(host.win16_ansi_compare(name, value, true)? == 0),
-            }
-        }
+    match (stored, requested) {
+        (NeResourceId::Numeric(value), LookupId::Number(id)) => Ok(*value == id),
+        (NeResourceId::Name(value), LookupId::Name(name)) =>
+            Ok(host.win16_ansi_compare(name, value, true)? == 0),
+        _ => Ok(false),
     }
 }
 

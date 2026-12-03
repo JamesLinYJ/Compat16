@@ -43,6 +43,8 @@ pub enum Win16ScalarMessage {
     /// SDK system-time notification; both parameters are unused.
     TimeChange = 0x001e,
     CancelMode = 0x001f,
+    /// Parameterless MDI child notification handled by DefMDIChildProc.
+    ChildActivate = 0x0022,
     NcDestroy = 0x0082,
     NcHitTest = 0x0084,
     KeyDown = 0x0100,
@@ -111,6 +113,7 @@ impl Win16ScalarMessage {
             0x001d => Self::FontChange,
             0x001e => Self::TimeChange,
             0x001f => Self::CancelMode,
+            0x0022 => Self::ChildActivate,
             0x0082 => Self::NcDestroy,
             0x0084 => Self::NcHitTest,
             0x0100 => Self::KeyDown,

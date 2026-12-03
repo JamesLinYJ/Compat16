@@ -187,6 +187,66 @@ fn internal_fixup_writes_the_resolved_far_pointer_bytes() {
 }
 
 #[test]
+fn wide_fixups_replace_chain_links_and_add_full_width_offsets() {
+    for kind in [NeFixupAddressType::Offset32, NeFixupAddressType::FarPointer48] {
+        let mut chained = fixup_at(0, false, 0x21);
+        chained.address_type = kind;
+        let mut additive = fixup_at(12, true, 0x21);
+        additive.address_type = kind;
+        let mut module = two_segment_module(vec![chained, additive]);
+        module.segments[0].file_size = 18;
+        module.segments[0].memory_size = 18;
+        module.segments[1].file_offset = Some(18);
+        let mut bytes = [0xcc; 22];
+        bytes[..2].copy_from_slice(&6_u16.to_le_bytes());
+        bytes[6..8].copy_from_slice(&0xffff_u16.to_le_bytes());
+        bytes[12..16].copy_from_slice(&0x0001_ffff_u32.to_le_bytes());
+
+        let mut resolver = TestResolver::new();
+        let mut memory = TestMemory(vec![0; 0x2_0000]);
+        let loaded = load_ne_segments(&bytes, &module, &mut resolver, &mut memory).unwrap();
+        let source = loaded.segment_selector(1).unwrap();
+        let selector = loaded.segment_selector(2).unwrap();
+        let start = resolver.selector_range(source, 0, 18).unwrap().0 as usize;
+        let tail = if kind == NeFixupAddressType::FarPointer48 {
+            selector.0.to_le_bytes()
+        } else {
+            [0xcc; 2]
+        };
+        for (site, offset) in [(0, 0x21_u32), (6, 0x21), (12, 0x0002_0020)] {
+            assert_eq!(&memory.0[start + site..start + site + 4], &offset.to_le_bytes());
+            assert_eq!(&memory.0[start + site + 4..start + site + 6], &tail);
+        }
+    }
+}
+
+#[test]
+fn wide_fixups_use_constants_as_offsets_only() {
+    let mut fixup = fixup_at(0, true, 0);
+    fixup.target = NeFixupTarget::InternalEntry { ordinal: 1 };
+    fixup.address_type = NeFixupAddressType::Offset32;
+    let mut module = two_segment_module(vec![fixup]);
+    module.entries[0].kind = NeEntryKind::Constant(0x8002);
+    let mut resolver = TestResolver::new();
+    let mut memory = TestMemory(vec![0; 0x2_0000]);
+    let bytes = [0xff; 8];
+    let loaded = load_ne_segments(&bytes, &module, &mut resolver, &mut memory).unwrap();
+    let source = loaded.segment_selector(1).unwrap();
+    let start = resolver.selector_range(source, 0, 4).unwrap().0 as usize;
+    assert_eq!(&memory.0[start..start + 4], &0x8001_u32.to_le_bytes());
+
+    module.segments[0].fixups[0].address_type = NeFixupAddressType::FarPointer48;
+    let mut resolver = TestResolver::new();
+    let before = memory.0.clone();
+    assert_eq!(
+        load_ne_segments(&bytes, &module, &mut resolver, &mut memory),
+        Err(FormatError::UnsupportedNeFixup("constant target used as a selector or far pointer")),
+    );
+    assert_eq!(memory.0, before);
+    assert!(resolver.allocations.is_empty());
+}
+
+#[test]
 fn overlapping_fixups_apply_in_record_order_and_additive_values_accumulate() {
     let additive_fixups = vec![fixup_at(0, true, 2), fixup_at(0, true, 3)];
     let mut module = two_segment_module(additive_fixups);

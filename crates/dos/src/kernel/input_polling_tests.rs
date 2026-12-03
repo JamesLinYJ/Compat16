@@ -1,4 +1,4 @@
-//! AH=06h input and AH=0Bh status follow the owned standard-input object.
+//! Direct input, polling and flushing follow the current standard-input object.
 
 use super::*;
 
@@ -283,4 +283,96 @@ fn console_polling_keeps_status_non_consuming_and_changes_only_documented_result
         assert!(host.file_input_status_calls.is_empty());
         assert!(host.stdout.is_empty());
     }
+}
+
+#[test]
+fn flush_only_clears_console_input_and_returns_zero_without_changing_flags() {
+    for protected in [false, true] {
+        let mut dos = DosKernel::new(0x1000);
+        let mut memory = TestMemory::new();
+        let mut host = TestHost::default();
+        for subfunction in 0..=u8::MAX {
+            if matches!(subfunction, 0x01 | 0x06 | 0x07 | 0x08 | 0x0a) { continue; }
+            host.input.push_back(b'q');
+            dos.pending_input = Some(b'p');
+            let mut regs = Registers {
+                eax: 0x1234_0c00 | u32::from(subfunction),
+                eflags: if protected { 0x247 } else { 0x202 },
+                ..Default::default()
+            };
+            let mut expected = regs.clone();
+            expected.set_al(0);
+
+            if protected {
+                assert_eq!(dos.interrupt_scalar(0x21, &mut regs, &mut memory, &mut host).unwrap(),
+                    Some(DosAction::Continue));
+            } else {
+                dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+            }
+            assert_eq!(regs, expected, "subfunction {subfunction:02x}");
+            assert!(host.input.is_empty());
+            assert_eq!(dos.pending_input, None);
+        }
+    }
+}
+
+#[test]
+fn flush_then_read_follows_redirected_handle_without_discarding_console_input() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let (guest, source) = open_input(&mut dos, &mut host, &mut memory, b"FLUSH.DAT", b"A\rB", 0);
+    force_input(&mut dos, &mut host, &mut memory, guest);
+    dos.pending_input = Some(b'p');
+    host.input.push_back(b'q');
+    let mut regs = Registers { ds: 0x1000, ..Default::default() };
+    regs.set_dx(0x100);
+    regs.set_ax(0x0c0a);
+    memory.put(0x10100, &[4, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc]);
+
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(!regs.carry());
+    assert_eq!(&memory.0[0x10100..0x10106], &[4, 1, b'A', b'\r', 0xcc, 0xcc]);
+    assert_eq!(host.file_for(source).unwrap().cursor, 2);
+    assert_eq!(dos.pending_input, Some(b'p'));
+    assert_eq!(host.input, VecDeque::from([b'q']));
+}
+
+#[test]
+fn flush_before_direct_output_preserves_redirected_native_stdin_and_console_cache() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    host.redirect_standard_streams();
+    host.input.push_back(b'q');
+    dos.pending_input = Some(b'p');
+    let mut memory = TestMemory::new();
+    let mut regs = Registers::default();
+    regs.set_ax(0x0c06);
+    regs.set_dx(u16::from(b'X'));
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(regs.al(), b'X');
+    assert_eq!(host.stdout, b"X");
+    assert_eq!(host.input, VecDeque::from([b'q']));
+    assert_eq!(dos.pending_input, Some(b'p'));
+}
+
+#[test]
+fn flush_before_direct_output_still_writes_if_input_handle_is_closed() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers::default();
+    regs.set_ax(0x3e00);
+    regs.set_bx(0);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(!regs.carry());
+    host.input.push_back(b'q');
+
+    regs.set_ax(0x0c06);
+    regs.set_dx(u16::from(b'X'));
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(!regs.carry());
+    assert_eq!(regs.al(), b'X');
+    assert_eq!(host.stdout, b"X");
+    assert_eq!(host.input, VecDeque::from([b'q']));
 }

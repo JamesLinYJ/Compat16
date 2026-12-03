@@ -171,7 +171,7 @@ impl Win16State {
             if self.selectors.translate(alias, Access::Read, 1, memory)
                 .map_err(crate::runtime_error)? == address
             {
-                return Ok(alias.far_value());
+                return Ok((current & 0xffff_0000) | u32::from(alias.offset()));
             }
         }
         Ok(previous.far_value())

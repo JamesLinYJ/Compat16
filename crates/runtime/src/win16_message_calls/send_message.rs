@@ -199,3 +199,41 @@ fn immediate_zero() -> SendMessagePreparation {
         return_kind: Win16ReturnKind::Dword,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::win16_runtime::messages::MessageOutput;
+    use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
+    use crate::{Runtime, Win16HostMessage, Win16HostWindow, Win16MessageParam, Win16ScalarMessage};
+
+    #[test]
+    fn child_activate_reaches_the_child_callback_and_default_procedure() {
+        // Windows 3.1 Programmer's Reference, vol. 3 p. 93 and vol. 2 p. 209.
+        const WM_CHILDACTIVATE: u16 = 0x0022;
+        let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\MDI.NE").unwrap();
+        let state = runtime.win16.as_mut().unwrap();
+        let native_child = Win16HostWindow(0x10001);
+        let child = state.allocate_window_handle(native_child).unwrap();
+        state.mdi_children.insert(child);
+
+        for send in [true, false] {
+            let (target, param, _) = state
+                .prepare_message_call(child, WM_CHILDACTIVATE, 0, 0, &mut NoHost, send)
+                .unwrap().unwrap();
+            assert_eq!(target, native_child);
+            assert!(matches!(param, Win16MessageParam::Scalar(0)));
+        }
+        let (message, output) = state
+            .translate_window_message(child, WM_CHILDACTIVATE, 0, 0, &mut runtime.memory, &mut NoHost, false)
+            .unwrap().unwrap();
+        assert!(matches!(output, MessageOutput::None));
+        assert!(matches!(message, Win16HostMessage::Scalar {
+            kind: Win16ScalarMessage::ChildActivate, w_param: 0, l_param: 0,
+        }));
+        let payload = state.prepare_window_payload(
+            message, Some(child), None, &mut runtime.memory, &mut NoHost,
+        ).unwrap();
+        assert_eq!((payload.message, payload.w_param, payload.l_param), (WM_CHILDACTIVATE, 0, 0));
+        assert!(payload.allocation.is_none() && payload.output.is_none());
+    }
+}

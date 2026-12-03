@@ -55,10 +55,22 @@ fn lstrcpyn_stops_at_source_nul_before_capacity() {
 fn lstrcpyn_still_checks_each_required_source_byte() {
     let (memory, selectors, pointer) = source(b"xy");
     assert!(decode_kernel_string(353, &arguments(pointer, 4), &selectors, &memory).is_err());
-    // The unrelated decoder paths retain their original full-string reads.
-    for (ordinal, limit) in [(352, 3), (353, 0), (353, 0xffff)] {
-        assert!(decode_kernel_string(
-            ordinal, &arguments(pointer, limit), &selectors, &memory,
-        ).is_err());
+}
+
+#[test]
+fn nonpositive_string_limits_ignore_invalid_source_selectors() {
+    let (memory, selectors, _) = source(b"x");
+    for limit in [0, 0x8000, 0xffff] {
+        for (ordinal, expected) in [
+            (352, Win16KernelStringRequest::Lstrcatn {
+                destination: 0x1234_0000, source: 0, limit,
+            }),
+            (353, Win16KernelStringRequest::Lstrcpyn {
+                destination: 0x1234_0000, source: Vec::new(), limit,
+            }),
+        ] {
+            assert_eq!(decode_kernel_string(ordinal, &arguments(0, limit), &selectors, &memory),
+                Ok(Some(expected)));
+        }
     }
 }

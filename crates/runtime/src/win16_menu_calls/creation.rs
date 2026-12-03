@@ -57,14 +57,15 @@ impl Win16State {
                     .selectors
                     .pointer_from_far(far)
                     .map_err(crate::runtime_error)?;
-                let Some(bytes) = self.read_menu_template(memory, pointer)? else {
+                let layout = formats::Win16MenuLayout::for_version(self.kernel_get_exe_version());
+                let Some(bytes) = self.read_menu_template(memory, pointer, layout)? else {
                     host.report_diagnostic(&Diagnostic::warning(
                         Kind::CompatibilityGap,
                         "LoadMenuIndirect received an unsupported or malformed Win16 menu template",
                     ));
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
-                let parsed = match formats::parse_win16_menu(&bytes) {
+                let parsed = match layout.parse(&bytes) {
                     Ok(menu) => menu,
                     Err(formats::FormatError::AllocationFailed) => {
                         return Err(RuntimeError::new(

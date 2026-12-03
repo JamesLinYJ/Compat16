@@ -7,6 +7,7 @@ mod process_failure;
 
 use crate::environment::EnvironmentBlock;
 use crate::interrupts::store_service_return_flags;
+use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
 use crate::{Diagnostic, DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
 use dos_kernel::{DosError, DosErrorCode, DosExecRequest, DosFileAccess, DosHostError, DosKernel};
 use formats::{FormatError, ImageKind, load_executable, parse_mz};
@@ -270,7 +271,22 @@ impl Runtime {
                 );
             }
         }
-        if let Err(error) = child_dos.begin_child_process(&mut self.dos, host) {
+        let setup = child_dos.begin_child_process(&mut self.dos, host).and_then(|()| {
+            // DOS interrupt EXEC continues inside the current instruction loop.
+            // DOS3Call enters a new loop that publishes these tables on entry.
+            if matches!(return_to, ProcessReturn::DosInterrupt) {
+                let mut memory = GuestMemoryWriteObserver::new(
+                    self.memory.bus(),
+                    self.memory_write_watch.as_mut(),
+                    self.instructions,
+                    &loaded.registers,
+                    GuestWriteBoundary::DosSystemTables,
+                );
+                child_dos.refresh_system_tables(&mut memory, host)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = setup {
             let failure = match error {
                 DosError::HostOperation(host_error) => ChildStartupFailure::Guest {
                     code: host_error.code,
@@ -743,9 +759,8 @@ fn install_child_psp(
     psp[usize::from(PSP_PARENT_SEGMENT_OFFSET)..usize::from(PSP_PARENT_SEGMENT_OFFSET) + 2]
         .copy_from_slice(&parent.to_le_bytes());
 
-    // Start all slots closed. After `DosKernel::child_process` filters
-    // no-inherit handles, `refresh_system_tables` writes this child's actual
-    // JFT from its inherited DOS handle state before the first guest step.
+    // Fill closed slots until refresh_system_tables publishes the inherited
+    // JFT before the first guest instruction.
     psp[usize::from(PSP_INLINE_JFT_OFFSET)
         ..usize::from(PSP_INLINE_JFT_OFFSET) + PSP_INLINE_JFT_BYTES]
         .fill(0xff);

@@ -275,7 +275,7 @@ impl Win16State {
             unregister_route(self, callback_route);
             return Ok(MMSYSERR_NOMEM);
         }
-        let Some(guest_handle) = self.midi.reserve_guest_device() else {
+        let Some(guest_handle) = self.midi.next_guest_device else {
             unregister_route(self, callback_route);
             return Ok(MMSYSERR_NOMEM);
         };
@@ -310,6 +310,10 @@ impl Win16State {
             unregister_route(self, callback_route);
             return Err(midi_invariant("successful MIDI open returned no device token"));
         };
+        // Native callbacks queue by host token while this synchronous call owns
+        // Win16State. Commit the guest number with its native owner, before guest
+        // publication, so a later rollback or close cannot recycle that number.
+        self.midi.next_guest_device = guest_handle.checked_add(1);
         let device = MidiDeviceRecord {
             guest: guest_handle, direction: guest_direction, host: native_device,
             callback: callback_route, instance, closing: false,

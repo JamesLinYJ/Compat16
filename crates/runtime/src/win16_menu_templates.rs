@@ -1,6 +1,6 @@
 //! Bounded Win16 RT_MENU and LoadMenuIndirect template marshaling.
 
-use formats::{Win16Menu as ParsedMenu, Win16MenuItem as ParsedMenuItem};
+use formats::{Win16Menu as ParsedMenu, Win16MenuItem as ParsedMenuItem, Win16MenuLayout};
 use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::{Access, SegmentedPointer, Win16ResourceName, MAX_WIN16_STRING_BYTES};
 use win16_abi::exports::menu_abi as flags;
@@ -48,7 +48,9 @@ impl Win16State {
             return Err(RuntimeError::new(Kind::InternalInvariant,
                 "Win16 RT_MENU range is outside its owning module image"));
         };
-        let parsed = match formats::parse_win16_menu(bytes) {
+        let Some(module) = record.definition.as_ref() else { return Ok(None); };
+        let layout = Win16MenuLayout::for_version(module.header.expected_windows_version);
+        let parsed = match layout.parse(bytes) {
             Ok(menu) => menu,
             Err(formats::FormatError::AllocationFailed) => {
                 return Err(RuntimeError::new(Kind::ResourceExhausted,
@@ -111,6 +113,7 @@ impl Win16State {
         &self,
         memory: &Memory,
         pointer: SegmentedPointer,
+        layout: Win16MenuLayout,
     ) -> Result<Option<Vec<u8>>, RuntimeError> {
         let descriptor = self.selectors.describe(pointer.selector())
             .map_err(crate::runtime_error)?;
@@ -126,17 +129,21 @@ impl Win16State {
             available,
             offset: 0,
             item_count: 0,
+            layout,
         };
-        let Some(version) = reader.read_word()? else { return Ok(None); };
-        let Some(extension) = reader.read_word()? else { return Ok(None); };
-        if version != 0 { return Ok(None); }
-        reader.offset = 4_usize.saturating_add(usize::from(extension));
+        if layout == Win16MenuLayout::WordFlags {
+            let Some(version) = reader.read_word()? else { return Ok(None); };
+            let Some(extension) = reader.read_word()? else { return Ok(None); };
+            if version != 0 { return Ok(None); }
+            reader.offset = 4_usize.saturating_add(usize::from(extension));
+        }
         if reader.offset > available || !reader.scan_menu(0)? { return Ok(None); }
         self.read_text_bytes(memory, pointer, reader.offset).map(Some)
     }
 }
 
 struct MenuTemplateReader<'a> {
+    layout: Win16MenuLayout,
     selectors: &'a win16_abi::SelectorTable,
     memory: &'a Memory,
     base: SegmentedPointer,
@@ -179,7 +186,11 @@ impl MenuTemplateReader<'_> {
     fn scan_menu(&mut self, depth: usize) -> Result<bool, RuntimeError> {
         if depth > MAX_MENU_TEMPLATE_DEPTH { return Ok(false); }
         loop {
-            let Some(serialized_flags) = self.read_word()? else { return Ok(false); };
+            let flags = match self.layout {
+                Win16MenuLayout::ByteFlags => self.read_byte()?.map(u16::from),
+                Win16MenuLayout::WordFlags => self.read_word()?,
+            };
+            let Some(serialized_flags) = flags else { return Ok(false); };
             self.item_count = self.item_count.saturating_add(1);
             if self.item_count > MAX_MENU_TEMPLATE_ITEMS { return Ok(false); }
             let complete = if serialized_flags & flags::MF_POPUP != 0 {
@@ -199,4 +210,35 @@ fn clone_menu_bytes(bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
         Kind::ResourceExhausted, "copy Win16 menu item text", error))?;
     copy.extend_from_slice(bytes);
     Ok(copy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Runtime, win16_runtime::test_support::tiny_ne_executable};
+    use guest_core::PhysAddr;
+
+    #[test]
+    fn indirect_menu_scans_only_the_declared_layout_through_the_outer_end() {
+        for (version, template) in [
+            (0x0200_u16, b"\x90Root\0\x80\x07\x00Run\0".as_slice()),
+            (0x0300, b"\0\0\0\0\x90\0Root\0\x80\0\x07\x00Run\0".as_slice()),
+        ] {
+            let mut image = tiny_ne_executable();
+            image[0x7e..0x80].copy_from_slice(&version.to_le_bytes());
+            let mut runtime = Runtime::load(&image, &[], br"C:\MENU.EXE").unwrap();
+            let state = runtime.win16.as_mut().unwrap();
+            let base = PhysAddr(0x88000);
+            runtime.memory.write(base, template).unwrap();
+            let layout = Win16MenuLayout::for_version(state.kernel_get_exe_version());
+            for length in [template.len() - 1, template.len(), template.len() + 1] {
+                let block = state.selectors.alloc_block(base, length as u32,
+                    win16_abi::AccessRights::read_only(), &runtime.memory).unwrap();
+                let pointer = state.selectors.pointer_from_raw(block.raw(), 0).unwrap();
+                let bytes = state.read_menu_template(&runtime.memory, pointer, layout).unwrap();
+                assert_eq!(bytes.as_deref(), (length >= template.len()).then_some(template));
+                state.selectors.free_block(block).unwrap();
+            }
+        }
+    }
 }

@@ -2,10 +2,10 @@
 
 `scripts/test-real-win16-pfe.ps1` uses the original **Programmer's File Editor
 1.01, 16-bit edition**, without generating or modifying a guest executable.
-The Windows workflow runs this bounded diagnostic after successful native release
-staging on push, pull request and manual workflow dispatch, on both disposable
-GitHub-hosted architectures. It does not install Compat16 or PFE and does not
-validate complete editor behavior.
+The Windows workflow runs `scripts/test-win16-startup-diagnostics.ps1` to check
+the diagnostic contracts on x64 and ARM64. Automatic PFE execution was removed
+in commit `3e859b3`. Evidence of PFE startup requires a separate run of
+`scripts/test-real-win16-pfe.ps1` on a disposable GitHub-hosted Windows runner.
 
 ## Fixture and terms
 
@@ -43,7 +43,7 @@ The route check uses the existing policy without overriding it. Its observation
 deadline does not cancel an underlying Windows/PAC lookup; the source-failure
 path then ends the disposable PowerShell process. Request disposal cancels
 unfinished HTTP work. The default timed download/retry/observation waits total
-at most one minute, plus local setup, within the workflow's three-minute step.
+at most one minute, plus local setup.
 A persistent source failure still fails the step.
 
 No alternate transport is currently enabled. A conditional System32 `curl.exe`
@@ -124,43 +124,40 @@ appear as part of ordinary app startup.
 
 ## Interpreting results
 
-Exit 125 is shared by runtime failures, so it is never sufficient by itself.
-The script returns success only for `startup-prefix-observed`, requiring all of:
+The script records `startup-message-loop-observed` when the pinned PFE image
+reaches its message loop and its window responds. The evidence includes:
 
-- Exact budget exhaustion at the requested instruction count in both stderr and
-  the saved runtime trace, with launcher exit 125
-- A KERNEL.91 InitTask dispatch-enter/dispatch-return pair with matching recorded
-  instruction count and guest gate address
-- No recorded dispatch error, runtime error/critical diagnostic, or host/invariant
-  warning, and verified job-tree cleanup
+- A completed KERNEL.91 InitTask and entry into USER.108 GetMessage
+- A visible frame in the job with no visible dialog, and two completed WM_NULL
+  probes with guest WndProc entries and returns for a common guest window
+- A `window-responsive` stop, observed window readiness, launcher exit 125,
+  verified process-tree cleanup, and diagnostic output within the 8 MiB limit
 
-The parser follows the existing CLI and trace formats in
-`crates/engine/src/entry.rs`, `crates/runtime/src/diagnostics.rs` and
-`crates/runtime/src/win16_io_trace.rs`. A format change causes missing-evidence
-failure, not an inferred pass. Uncalled-import warnings remain in the result and
-console. Their presence neither proves nor disproves the bounded prefix.
+The probe rejects dispatch errors, runtime errors, critical diagnostics, and host
+or internal-invariant warnings. Exit 125 alone also occurs on runtime failures.
+
+The matching rules live in `scripts/win16-startup/pfe-evidence.psm1`. The
+result and console also retain warnings for uncalled imports.
 
 `source-unavailable`, `source-rejected`, `compatibility-gap`, `guest-fault`, `timeout`, `output-limit`,
 `early-exit-inconclusive`, missing evidence and harness failures all fail the
 diagnostic step. Do not turn them into a compatibility pass with
 `continue-on-error` or a baseline of arbitrary failure messages.
 
-Even the successful prefix does not demonstrate a working main window, text
-rendering, opening/saving a file, normal application exit, or compatibility of
-the editor as a whole. Those require separate observable acceptance criteria
-after inspecting a real run. No unattended PFE macro/quit syntax is assumed.
+A successful run covers startup and message handling for the observed window.
+Text rendering, opening and saving files, and normal editor exit each need a
+separate observation.
 
 ## Evidence artifacts
 
-The step writes a `results-directory` value to `GITHUB_OUTPUT`, including on most
-failures after preflight. The workflow uploads an exact text-file allowlist from
-that directory on success or failure, provided the directory output exists,
-and retains it for three days. The allowlist contains `result.json`, stdout/stderr,
-the bounded failure trace and service trace. The result records architecture,
+The PFE script writes a `results-directory` value to `GITHUB_OUTPUT`, including on most
+failures after preflight. The default Windows workflow produces no PFE artifacts. For a separate
+PFE run, the evidence files are `result.json`, stdout/stderr, the bounded
+failure trace and the service trace when available. The result records architecture,
 source commit, hashes, outcome, limits, exit status, warnings and cleanup status.
 After output-size validation, complete recorded InitTask rows and warnings are
 extracted for every stop reason, including timeout. Observing those rows does
-not turn timeout or output-limit termination into startup-prefix success.
+not turn timeout or output-limit termination into message-loop success.
 Source attempt receipts include the exact URL, time and typed failure classification;
 original network exception text is omitted because it can contain proxy details.
 `sourceTransportObservation` records the bounded redacted routing observations
@@ -169,7 +166,6 @@ was attempted. `sourceVerified` records completion of all fixture checks;
 `executionAttempted` stays false for source-only failures. A true execution-attempt
 flag means the harness entered its launch attempt, not that guest instructions
 ran. A source retrieval failure provides no evidence about Win16 compatibility.
-Artifacts are named by architecture and run attempt. Preflight failures before
-the output exists remain visible in the step log; no empty upload path is used.
+Preflight failures before the results directory exists are reported in the step log.
 Never upload the parent directory, arbitrary app-created files, or guest-memory
 dumps. Review traces before sharing them beyond the authorized repository.

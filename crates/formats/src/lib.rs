@@ -34,7 +34,7 @@ pub use ne_load::{
     FarAddress, NeImportTarget, NeImportValue, NeLoadResolver, NeLoadedModule, NeLoadedSegment,
 };
 pub use ne_icon_table::{NeCursorResourceTable, NeIconResourceTable};
-pub use ne_menu::{parse_win16_menu, NeMenuResourceTable, Win16Menu, Win16MenuItem};
+pub use ne_menu::{parse_win16_menu, NeMenuResourceTable, Win16Menu, Win16MenuItem, Win16MenuLayout};
 pub use ne_string_table::NeStringTable;
 pub use ne_text_profile::{collect_ne_text_profile, NeTextProfile};
 pub use pe32::{

@@ -12,8 +12,8 @@
 //!
 //! Callers must select this parser using the NE target version; version-0 bytes
 //! alone cannot reliably distinguish every pre-3.0 menu from a 3.0+ template.
-//! This parser does not support the pre-3.0 byte-flag layout or version-1
-//! extended templates.
+//! Pre-3.0 resources begin directly with a byte-flag item list. See Wine
+//! `dlls/user.exe16/user.c`, LoadMenuIndirect16 and parse_menu_resource.
 //!
 //! [`MENUITEMTEMPLATEHEADER`]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-menuitemtemplateheader
 //! [`MENUITEMTEMPLATE`]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-menuitemtemplate
@@ -36,7 +36,7 @@ const MF_END: u16 = 0x0080;
 const MF_SEPARATOR: u16 = 0x0800;
 const RT_MENU: u16 = 4;
 
-/// An owned menu tree decoded from a version-0 standard Win16 `RT_MENU`.
+/// An owned menu tree decoded from a Win16 `RT_MENU`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Win16Menu {
     pub items: Vec<Win16MenuItem>,
@@ -58,9 +58,7 @@ pub enum Win16MenuItem {
         id: u16,
         text: Vec<u8>,
     },
-    /// A separator identified by `MF_SEPARATOR`. The serialized command ID is
-    /// retained although the menu API ignores it. Pre-3.0 empty-label/ID-zero
-    /// patterns are not inferred because that layout is unsupported here.
+    /// A separator, retaining the serialized command ID.
     Separator {
         flags: u16,
         id: u16,
@@ -76,6 +74,7 @@ pub enum Win16MenuItem {
 /// its expected Windows version predates 3.0.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct NeMenuResourceTable {
+    layout: Win16MenuLayout,
     resources: Vec<StoredMenuResource>,
 }
 
@@ -85,19 +84,28 @@ struct StoredMenuResource {
     bytes: Result<Vec<u8>, FormatError>,
 }
 
+/// Win16 menu resource layout selected by the expected Windows version.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Win16MenuLayout {
+    ByteFlags,
+    #[default]
+    WordFlags,
+}
+
+impl Win16MenuLayout {
+    pub fn for_version(version: u16) -> Self {
+        if version < 0x0300 { Self::ByteFlags } else { Self::WordFlags }
+    }
+}
+
 impl NeMenuResourceTable {
     /// Copy each distinct numeric or named `RT_MENU` resource from `image`.
     ///
-    /// Standard menu parsing is selected only when
-    /// `module.header.expected_windows_version` is at least `0x0300`. For
-    /// older targets, querying a present menu returns an explicit unsupported
-    /// format error; construction itself still succeeds so an application that
-    /// never uses its menu can continue loading. Resource-range errors are
-    /// retained until that resource is requested. Allocation failures while
-    /// constructing this table are returned immediately.
+    /// The owning module selects the layout. Range and decoding errors are
+    /// reported when the resource is requested.
     pub fn from_module(image: &[u8], module: &NeModule) -> Result<Self, FormatError> {
         let mut resources = Vec::new();
-        let supports_standard_menu = module.header.expected_windows_version >= 0x0300;
+        let layout = Win16MenuLayout::for_version(module.header.expected_windows_version);
 
         for resource_type in &module.resource_types {
             if resource_type.id != NeResourceId::Numeric(RT_MENU) {
@@ -114,11 +122,7 @@ impl NeMenuResourceTable {
 
                 resources.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
                 let id = try_clone_resource_id(&resource.id)?;
-                let bytes = if !supports_standard_menu {
-                    Err(FormatError::UnsupportedNeFeature(
-                        "pre-3.0 RT_MENU byte-flag template",
-                    ))
-                } else if resource.byte_length > MAX_MENU_RESOURCE_BYTES {
+                let bytes = if resource.byte_length > MAX_MENU_RESOURCE_BYTES {
                     Err(FormatError::InvalidNe(
                         "RT_MENU resource exceeds the 1 MiB parser limit",
                     ))
@@ -134,7 +138,7 @@ impl NeMenuResourceTable {
             }
         }
 
-        Ok(Self { resources })
+        Ok(Self { resources, layout })
     }
 
     /// Parse and return an owned menu by numeric resource ID or raw ANSI name.
@@ -153,7 +157,7 @@ impl NeMenuResourceTable {
         };
 
         let bytes = resource.bytes.as_ref().map_err(|error| error.clone())?;
-        parse_win16_menu(bytes).map(Some)
+        self.layout.parse(bytes).map(Some)
     }
 }
 
@@ -194,41 +198,52 @@ pub(super) fn resource_ids_match(left: &NeResourceId, right: &NeResourceId) -> b
 /// checked. Parsing stops at the outer list's `MF_END`; any trailing resource
 /// bytes are ignored.
 pub fn parse_win16_menu(bytes: &[u8]) -> Result<Win16Menu, FormatError> {
-    if bytes.len() > MAX_MENU_RESOURCE_BYTES {
-        return Err(FormatError::InvalidNe(
-            "RT_MENU resource exceeds the 1 MiB parser limit",
-        ));
-    }
+    Win16MenuLayout::WordFlags.parse(bytes)
+}
 
-    let mut parser = MenuParser {
-        bytes,
-        offset: 0,
-        total_items: 0,
-    };
+impl Win16MenuLayout {
+    pub fn parse(self, bytes: &[u8]) -> Result<Win16Menu, FormatError> {
+        if bytes.len() > MAX_MENU_RESOURCE_BYTES {
+            return Err(FormatError::InvalidNe(
+                "RT_MENU resource exceeds the 1 MiB parser limit",
+            ));
+        }
 
-    let version = parser.read_u16("RT_MENU template version")?;
-    let extension_length = usize::from(parser.read_u16("RT_MENU header size")?);
-    if version != 0 {
-        return Err(FormatError::UnsupportedNeFeature(
-            "nonzero RT_MENU template version",
-        ));
-    }
-    let items_offset = MENU_HEADER_LENGTH
-        .checked_add(extension_length)
-        .ok_or(FormatError::ArithmeticOverflow)?;
-    if items_offset > bytes.len() {
-        return Err(FormatError::Truncated {
-            context: "RT_MENU header extension",
-            offset: MENU_HEADER_LENGTH,
-            needed: extension_length,
-        });
-    }
-    parser.offset = items_offset;
+        let mut parser = MenuParser {
+            bytes,
+            offset: 0,
+            total_items: 0,
+            layout: self,
+        };
 
-    parser.parse_menu(0)
+        if self == Self::ByteFlags {
+            return parser.parse_menu(0);
+        }
+        let version = parser.read_u16("RT_MENU template version")?;
+        let extension_length = usize::from(parser.read_u16("RT_MENU header size")?);
+        if version != 0 {
+            return Err(FormatError::UnsupportedNeFeature(
+                "nonzero RT_MENU template version",
+            ));
+        }
+        let items_offset = MENU_HEADER_LENGTH
+            .checked_add(extension_length)
+            .ok_or(FormatError::ArithmeticOverflow)?;
+        if items_offset > bytes.len() {
+            return Err(FormatError::Truncated {
+                context: "RT_MENU header extension",
+                offset: MENU_HEADER_LENGTH,
+                needed: extension_length,
+            });
+        }
+        parser.offset = items_offset;
+
+        parser.parse_menu(0)
+    }
 }
 
 struct MenuParser<'a> {
+    layout: Win16MenuLayout,
     bytes: &'a [u8],
     offset: usize,
     total_items: usize,
@@ -244,7 +259,14 @@ impl MenuParser<'_> {
 
         let mut items = Vec::new();
         loop {
-            let serialized_flags = self.read_u16("RT_MENU item flags")?;
+            let serialized_flags = match self.layout {
+                Win16MenuLayout::WordFlags => self.read_u16("RT_MENU item flags")?,
+                Win16MenuLayout::ByteFlags => {
+                    let byte = crate::ne_checked::read_u8(self.bytes, self.offset, "RT_MENU item flags")?;
+                    self.offset += 1;
+                    u16::from(byte)
+                }
+            };
             let ends_menu = serialized_flags & MF_END != 0;
             let flags = serialized_flags & !MF_END;
 
@@ -268,7 +290,12 @@ impl MenuParser<'_> {
             } else {
                 let id = self.read_u16("RT_MENU command ID")?;
                 let text = self.read_string("RT_MENU item label")?;
-                if flags & MF_SEPARATOR != 0 {
+                // Windows 3.1 SDK, vol. 4, p. 89: RC emits zero flags, zero ID
+                // and an empty label for MENUITEM SEPARATOR. MF_END is structural.
+                if flags & MF_SEPARATOR != 0
+                    || (id == 0 && text.is_empty()
+                        && (flags == 0 || self.layout == Win16MenuLayout::ByteFlags))
+                {
                     Win16MenuItem::Separator { flags, id }
                 } else {
                     Win16MenuItem::Item { flags, id, text }

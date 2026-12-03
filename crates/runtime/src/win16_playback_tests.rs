@@ -982,6 +982,44 @@ fn midi_out_open_failure_leaves_the_handle() {
 }
 
 #[test]
+fn failed_midi_opens_do_not_exhaust_guest_handles() {
+    let (mut runtime, selector) = fixture();
+    let handle = far(selector, 0);
+    let open = win16_abi::Win16MidiRequest::Open {
+        direction: win16_abi::Win16MidiDirection::Output,
+        output_far: handle,
+        device_id: u16::MAX,
+        callback: 0,
+        instance: 0,
+        flags: 0,
+    };
+    let mut host = PlaybackHost {
+        midi_open_result: u32::from(MMSYSERR_BADDEVICEID),
+        ..PlaybackHost::default()
+    };
+    let state = runtime.win16.as_mut().unwrap();
+    for _ in 0..u16::MAX {
+        assert_eq!(
+            state.midi_api(open.clone(), &mut runtime.memory, &mut host).unwrap(),
+            u32::from(MMSYSERR_BADDEVICEID)
+        );
+    }
+    assert_eq!(read_bytes(&runtime, 0, 2), vec![SENTINEL; 2]);
+
+    host.midi_open_result = 0;
+    assert_eq!(
+        invoke(&mut runtime, &mut host, 204, &[
+            &dword(handle), &word(u16::MAX), &dword(0), &dword(0), &dword(0),
+        ]).unwrap(),
+        0
+    );
+    assert_eq!(host.calls.len(), usize::from(u16::MAX) + 1);
+    let device = u16::from_le_bytes(read_bytes(&runtime, 0, 2).try_into().unwrap());
+    assert_eq!(invoke(&mut runtime, &mut host, 208, &[&word(device), &dword(0)]).unwrap(), 0);
+    assert_eq!(host.calls.last(), Some(&"midi-short"));
+}
+
+#[test]
 fn midi_out_short_long_and_reset_use_documented_failures() {
     let (mut runtime, selector) = fixture();
     let header = far(selector, 0x140);

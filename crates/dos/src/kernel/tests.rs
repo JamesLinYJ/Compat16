@@ -200,6 +200,7 @@ impl DosHost for TestHost {
     fn write_stdout(&mut self, input: &[u8]) -> Result<usize, DosHostError> { self.stdout.extend_from_slice(input); Ok(input.len()) }
     fn write_stderr(&mut self, input: &[u8]) -> Result<usize, DosHostError> { self.stderr.extend_from_slice(input); Ok(input.len()) }
     fn flush_stdin(&mut self) -> Result<(), DosHostError> { self.input.clear(); Ok(()) }
+    fn stdin_has_console_buffer(&self) -> bool { !self.redirected_standard_streams }
 
     fn file_create(&mut self, path: &[u8], attributes: u8) -> Result<DosHostFile, DosHostError> {
         self.attributes.insert(path.to_vec(), attributes);
@@ -834,6 +835,68 @@ fn invalid_read_buffer_does_not_advance_host_file() {
 }
 
 #[test]
+fn buffered_input_echoes_return_and_keeps_line_feed_out_of_the_buffer() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers { ds: 0x1000, ..Default::default() };
+    regs.set_ax(0x0a00);
+    regs.set_dx(0x0100);
+    // Room for exactly two characters followed by CR.
+    memory.put(0x10100, &[3, 0, 0xcc, 0xcc, 0xcc, 0xa5]);
+    host.input.extend(b"\n\nA\nB\n\rZ");
+
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(!regs.carry());
+    assert_eq!(&memory.0[0x10100..0x10106], &[3, 2, b'A', b'B', b'\r', 0xa5]);
+    assert_eq!(host.stdout, b"\r\nA\r\nB\r\n\r");
+    assert_eq!(host.input.front(), Some(&b'Z'));
+}
+
+#[test]
+fn zero_capacity_buffered_input_preserves_count_and_input() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    host.input.push_back(b'x');
+    dos.pending_input = Some(b'p');
+    let mut memory = TestMemory::new();
+    memory.put(0x10100, &[0, 0xa5]);
+    let mut regs = Registers::default();
+    regs.ds = 0x1000;
+    regs.set_dx(0x0100);
+    regs.set_ah(0x0a);
+
+    let action = dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(action, DosAction::Continue);
+    assert!(!regs.carry());
+    assert_eq!(memory.0[0x10101], 0xa5);
+    assert_eq!(dos.pending_input, Some(b'p'));
+    assert_eq!(host.input.front(), Some(&b'x'));
+    assert!(host.stdout.is_empty());
+}
+
+#[test]
+fn flush_then_zero_capacity_buffered_input_needs_no_output_space() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    host.input.push_back(b'x');
+    dos.pending_input = Some(b'p');
+    let mut memory = TestMemory::new();
+    // Only the maximum-length byte is mapped.
+    let mut regs = Registers::default();
+    regs.ds = 0x1fff;
+    regs.set_dx(0x000f);
+    regs.set_ax(0x0c0a);
+
+    let action = dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(action, DosAction::Continue);
+    assert!(!regs.carry());
+    assert_eq!(dos.pending_input, None);
+    assert!(host.input.is_empty());
+    assert!(host.stdout.is_empty());
+}
+
+#[test]
 fn buffered_input_checks_full_guest_output_before_consuming_console_input() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
@@ -1323,7 +1386,7 @@ fn character_input_follows_forced_duplicate_without_consuming_console_cache() {
             let mut result = [0; 3];
             memory.read(PhysAddr(0x10101), &mut result).unwrap();
             assert_eq!(result, [1, 0, b'\r']);
-            assert_eq!(host.stdout, b"\0\r\n");
+            assert_eq!(host.stdout, b"\0\r");
         } else {
             assert_eq!(regs.al(), 0); // NUL is data, not EOF.
             assert_eq!(host.stdout.as_slice(), if service == 0x01 { b"\0".as_slice() } else { b"".as_slice() });

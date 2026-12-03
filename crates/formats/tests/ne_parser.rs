@@ -142,6 +142,9 @@ fn resource_table_parses_numeric_type_and_resource_ids() {
 #[path = "ne_parser/text_profile.rs"]
 mod text_profile;
 
+#[path = "ne_parser/string_table.rs"]
+mod string_table;
+
 fn minimal_ne() -> Vec<u8> {
     let mut bytes = vec![0_u8; 0x180];
     bytes[0..2].copy_from_slice(b"MZ");

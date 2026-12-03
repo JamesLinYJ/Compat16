@@ -1,6 +1,7 @@
 //! USER clipboard format marshalling and guest-handle lifetime.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 use guest_core::memory::Memory;
@@ -29,14 +30,14 @@ const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 /// The native adapter owns a separate copy of the bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GuestClipboardOwnership {
-    TransferredToClipboard,
+    TransferredToClipboard { placement_sequence: Option<NonZeroU32> },
     BorrowedFromClipboard,
 }
 
 impl GuestClipboardOwnership {
     pub(super) fn cleanup_context(self) -> &'static str {
         match self {
-            Self::TransferredToClipboard =>
+            Self::TransferredToClipboard { .. } =>
                 "retiring guest HGLOBAL transferred to the native clipboard",
             Self::BorrowedFromClipboard =>
                 "retiring guest copy of native clipboard data",
@@ -364,16 +365,15 @@ impl Win16State {
         use ClipboardCompletion as Completion;
         use ClipboardResult as ResultValue;
 
-        // Only a sequence returned with this operation can support the wider
-        // text-prefix match. A remembered sequence may already be stale.
-        let sequence_was_reported = matches!(&result, ResultValue::Sequenced { .. });
-        let (sequence, result) = match result {
+        let (reported_sequence, result) = match result {
             ResultValue::Sequenced { sequence, result } => {
                 self.clipboard_state.observe_native_sequence(sequence);
                 (Some(sequence), *result)
             }
-            result => (self.clipboard_state.native_sequence, result),
+            result => (None, result),
         };
+        let sequence = reported_sequence.or(self.clipboard_state.native_sequence);
+        let confirmed_sequence = reported_sequence.and_then(NonZeroU32::new);
 
         match (completion, result) {
             (Completion::Plain, ResultValue::Bool(value)) => Ok(u32::from(value)),
@@ -420,7 +420,9 @@ impl Win16State {
                 if !succeeded { return Ok(0); }
                 let replacement = GuestClipboardEntry {
                     handle, identity,
-                    ownership: GuestClipboardOwnership::TransferredToClipboard,
+                    ownership: GuestClipboardOwnership::TransferredToClipboard {
+                        placement_sequence: confirmed_sequence,
+                    },
                     bytes,
                     native_sequence: sequence,
                 };
@@ -451,10 +453,9 @@ impl Win16State {
                 if let Some(entry) = self.clipboard_state.get(format) {
                     let unchanged = entry.bytes.as_deref().is_some_and(|stored| {
                         stored == bytes.as_slice()
-                            || (sequence_was_reported
-                                && sequence.is_some_and(|value| value != 0)
-                                && entry.native_sequence == sequence
-                                && clipboard_payload_matches(format, stored, &bytes))
+                            || confirmed_sequence.is_some_and(|observed|
+                                entry.native_sequence == Some(observed.get())
+                                    && clipboard_payload_matches(format, entry.ownership, observed, stored, &bytes))
                     });
                     if unchanged {
                         if let (Some(handle), Some(identity)) = (entry.handle, entry.identity) {
@@ -589,14 +590,25 @@ fn is_clipboard_text_format(format: u16) -> bool {
     format == 1 || format == 7
 }
 
-fn clipboard_payload_matches(format: u16, stored: &[u8], retrieved: &[u8]) -> bool {
+fn clipboard_payload_matches(
+    format: u16,
+    ownership: GuestClipboardOwnership,
+    observed: NonZeroU32,
+    stored: &[u8],
+    retrieved: &[u8],
+) -> bool {
     if is_clipboard_text_format(format) {
         match (nul_terminated_prefix(stored), nul_terminated_prefix(retrieved)) {
             (Some(stored), Some(retrieved)) => stored == retrieved,
             _ => false,
         }
     } else {
-        stored == retrieved
+        // SetClipboardData copies our bytes into a GMEM_ZEROINIT allocation.
+        // GlobalSize on readback can include padding beyond that copy.
+        matches!(ownership, GuestClipboardOwnership::TransferredToClipboard {
+            placement_sequence: Some(placed),
+        } if placed == observed)
+            && retrieved.strip_prefix(stored).is_some_and(|tail| tail.iter().all(|&byte| byte == 0))
     }
 }
 
@@ -604,3 +616,7 @@ fn nul_terminated_prefix(bytes: &[u8]) -> Option<&[u8]> {
     let end = bytes.iter().position(|byte| *byte == 0)?;
     Some(&bytes[..end])
 }
+
+#[cfg(test)]
+#[path = "win16_user_services_clipboard_tests.rs"]
+mod tests;

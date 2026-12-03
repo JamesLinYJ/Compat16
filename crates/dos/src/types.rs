@@ -173,6 +173,9 @@ pub trait DosHost {
     fn write_stdout(&mut self, input: &[u8]) -> Result<usize, DosHostError>;
     fn write_stderr(&mut self, input: &[u8]) -> Result<usize, DosHostError>;
     fn flush_stdin(&mut self) -> Result<(), DosHostError>;
+    /// Whether standard input currently has a console keyboard buffer.
+    /// Hosts that can inherit redirected standard input override this.
+    fn stdin_has_console_buffer(&self) -> bool { true }
 
     fn file_create(&mut self, path: &[u8], attributes: u8) -> Result<DosHostFile, DosHostError>;
     /// Atomically create a new read/write file in compatibility sharing mode.

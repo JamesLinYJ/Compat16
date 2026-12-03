@@ -850,6 +850,9 @@ impl DosHost for WindowsHost {
     fn write_stderr(&mut self, input: &[u8]) -> Result<usize, DosHostError> {
         self.output(input, true)
     }
+    fn stdin_has_console_buffer(&self) -> bool {
+        self.original_input_mode.is_some()
+    }
     fn flush_stdin(&mut self) -> Result<(), DosHostError> {
         if self.original_input_mode.is_none() {
             return Err(invalid(DosErrorCode::InvalidFunction));
