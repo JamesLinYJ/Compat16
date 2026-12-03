@@ -199,6 +199,11 @@ fn translate_keyboard_message(
         return Ok(false);
     };
     let (native_message_id, native_w_param, l_param) = match message.l_param {
+        Win16MessageParam::DdeTerminateRetired { .. } => return Ok(false),
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, hwnd, message, peer) else { return Ok(false) };
+            (super::win16_public_dde::TERMINATE, from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?
@@ -278,6 +283,11 @@ pub(super) fn dispatch_message(
     }
     let native_message_id = u32::from(message.message);
     let (native_w_param, native_l_param) = match message.l_param {
+        Win16MessageParam::DdeTerminateRetired { .. } => return Ok(Win16WindowResult::Dispatched(0)),
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, hwnd, message, peer) else { return Ok(Win16WindowResult::Dispatched(0)) };
+            (from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?
@@ -418,6 +428,7 @@ pub(super) fn dispatch_message(
         && message.message < WM_USER as u16
         && !matches!(message.l_param, Win16MessageParam::WindowInput(_))
         && !matches!(message.l_param, Win16MessageParam::Mdi(_))
+        && !matches!(message.l_param, Win16MessageParam::DdeTerminate { .. })
         && !matches!(
             message.l_param,
             Win16MessageParam::ActivationApp(_) | Win16MessageParam::ParentNotification(_)

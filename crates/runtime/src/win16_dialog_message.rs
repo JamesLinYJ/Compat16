@@ -29,7 +29,12 @@ pub(super) fn prepare(
         None if message.hwnd == 0 => None,
         None => return Ok(Win16UserFamilyPreparation::immediate(0, return_kind)),
     };
-    let parameter = if Win16WindowInputMessage::accepts(message.message) {
+    let parameter = if message.message == crate::WM_DDE_TERMINATE {
+        let Some(parameter) = state.public_dde_terminate_dispatch(&message) else {
+            return Ok(Win16UserFamilyPreparation::immediate(0, return_kind));
+        };
+        parameter
+    } else if Win16WindowInputMessage::accepts(message.message) {
         // Includes WM_NEXTDLGCTL. Its low word chooses a control HWND16 or a
         // direction word; an unmapped nonzero control fails closed below.
         let Some(input) = state.window_input_from_guest(
@@ -102,7 +107,7 @@ pub(super) fn prepare(
                 source: Win16MessageSource::GuestMessage,
                 window,
                 message: message.message,
-                w_param: message.w_param,
+                w_param: if matches!(parameter, Win16MessageParam::DdeTerminate { .. }) { 0 } else { message.w_param },
                 l_param: parameter,
                 time: message.time,
                 point: Win16HostPoint {

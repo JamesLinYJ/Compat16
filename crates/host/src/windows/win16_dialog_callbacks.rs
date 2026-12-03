@@ -533,6 +533,10 @@ fn copy_dialog_message(
         )));
     }
     let (copied, original_nonclient_position, original_native_high_flags) = match message {
+        super::win16_public_dde::TERMINATE => {
+            let peer = super::win16_public_dde::terminate_callback_peer(state, route.window, w_param, l_param)?;
+            return Ok(peer.map(|peer| (Win16HostDialogMessage::Message(Win16HostMessage::DdeTerminate { peer }), None, None)));
+        }
         msg if super::win16_public_dde::is_handshake_message(msg) => {
             let payload = super::win16_public_dde::capture(state, route.window, msg, w_param, l_param)?;
             return Ok(payload.map(|p| (Win16HostDialogMessage::Message(p), None, None)));

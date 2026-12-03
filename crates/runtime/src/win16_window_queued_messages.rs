@@ -17,6 +17,14 @@ impl Win16HostQueuedMessage {
         use Win16MessageParam as Param;
         use Win16MessageSource as Source;
 
+        if self.message == crate::WM_DDE_TERMINATE || matches!(self.l_param, Param::DdeTerminate { .. } | Param::DdeTerminateRetired { .. }) {
+            return match (self.source, self.message, self.window, self.w_param, self.l_param) {
+                (Source::NativeQueue, crate::WM_DDE_TERMINATE, Some(window), 0, Param::DdeTerminate { peer } | Param::DdeTerminateRetired { peer })
+                    if window.0 != 0 && peer.0 != 0 => Ok(None),
+                _ => Err(RuntimeError::new(Kind::InternalInvariant,
+                    "queued WM_DDE_TERMINATE requires a native target and a typed sender")),
+            };
+        }
         match (self.source, self.l_param) {
             (Source::GuestNotification, Param::GuestNotification { provenance, .. }) => {
                 if provenance.source.id == 0 || provenance.source.generation == 0
@@ -138,6 +146,8 @@ impl Win16State {
             // Resolve a retained timer before looking up a live HWND. A
             // queued generation must not allocate a new guest window token.
             (None, Some((owner, _, _))) => owner,
+            (None, None) if message.message == crate::WM_DDE_TERMINATE =>
+                message.dde_terminate_receiver(&self.window_handles, &self.owned_window_handles)?,
             (None, None) if mdi_receiver_guest.is_some() => mdi_receiver_guest.unwrap(),
             (None, None) => match message.window {
                 Some(native) => self.map_window_handle(native, false)?,
@@ -145,6 +155,15 @@ impl Win16State {
             },
         };
         let l_param = match message.l_param {
+            Win16MessageParam::DdeTerminateRetired { peer } => {
+                w_param = self.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
+                    "retired DDE reply has no proven guest sender alias"))?;
+                0
+            }
+            Win16MessageParam::DdeTerminate { peer } => {
+                w_param = self.map_window_handle(peer, false)?;
+                0
+            }
             Win16MessageParam::ActivationApp(input) => {
                 if message.source != Win16MessageSource::NativeQueue
                     || message.message != 0x001c
@@ -267,6 +286,7 @@ impl Win16State {
         };
         output_message.write_to(&self.selectors, memory, output)
             .map_err(crate::runtime_error)?;
+        self.terminate_receipts.observed(&message, output_message);
         if get {
             Ok(u32::from(message.message != 0x0012))
         } else {

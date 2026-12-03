@@ -70,13 +70,13 @@ pub(super) fn delete(atom: u16) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-pub(super) fn get_name(
+pub(super) fn query_name(
     codec: GuestTextCodec,
     atom: u16,
     capacity: u16,
-) -> Result<(Vec<u8>, u16), RuntimeError> {
+) -> Result<Option<(Vec<u8>, u16)>, RuntimeError> {
     if capacity == 0 {
-        return Ok((Vec::new(), 0));
+        return Ok(None);
     }
     let mut wide = Vec::new();
     wide.try_reserve_exact(MAX_ATOM_NAME_BYTES + 1)
@@ -95,7 +95,7 @@ pub(super) fn get_name(
     let full_length =
         unsafe { GlobalGetAtomNameW(atom, wide.as_mut_ptr(), (MAX_ATOM_NAME_BYTES + 1) as i32) };
     if full_length == 0 {
-        return Ok((Vec::new(), 0));
+        return Ok(None);
     }
     let full_length = usize::try_from(full_length).map_err(|_| {
         RuntimeError::new(
@@ -109,10 +109,18 @@ pub(super) fn get_name(
             "Windows atom name exceeded the native buffer",
         ));
     }
+    encode_found_name(codec, &wide[..full_length], capacity).map(Some)
+}
+
+fn encode_found_name(
+    codec: GuestTextCodec,
+    wide: &[u16],
+    capacity: u16,
+) -> Result<(Vec<u8>, u16), RuntimeError> {
     let guest_capacity = usize::from(capacity)
         .saturating_sub(1)
         .min(MAX_ATOM_NAME_BYTES);
-    let output = match codec.from_wide_bounded(&wide[..full_length], guest_capacity) {
+    let output = match codec.from_wide_bounded(wide, guest_capacity) {
         Ok(output) => output,
         Err(error) if guest_text_failure(&error) => return Ok((Vec::new(), 0)),
         Err(error) => return Err(error),

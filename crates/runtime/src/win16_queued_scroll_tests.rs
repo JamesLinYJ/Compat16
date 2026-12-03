@@ -55,9 +55,10 @@ impl RuntimeHost for QueueHost {
         });
         let result = match operation {
             Win16WindowOperation::PeekMessage { filter, flags } => {
-                assert_eq!(flags, 0);
+                assert!(matches!(flags, 0 | 1));
                 assert_eq!(filter.task_queue, Some(Win16HostTaskQueue(13)));
                 assert!(!self.removed);
+                self.removed = flags == 1;
                 Win16WindowResult::QueuedMessage(Win16HostQueuedDelivery::message(self.message))
             }
             Win16WindowOperation::GetMessage { filter } => {
@@ -65,6 +66,18 @@ impl RuntimeHost for QueueHost {
                 assert!(!self.removed);
                 self.removed = true;
                 Win16WindowResult::QueuedMessage(Win16HostQueuedDelivery::message(self.message))
+            }
+            Win16WindowOperation::TranslateMessage { message } => {
+                self.dispatched = Some(message);
+                Win16WindowResult::Translated(false)
+            }
+            Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostMessage {
+                window, message, w_param, l_param, ..
+            }) => {
+                self.dispatched = Some(Win16HostQueuedMessage {
+                    source: Win16MessageSource::GuestMessage, window: Some(window), message, w_param, l_param, ..self.message
+                });
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::Boolean(true))
             }
             Win16WindowOperation::DispatchMessage { message } => {
                 assert!(self.removed);
@@ -125,6 +138,15 @@ impl crate::RuntimeNetbiosHost for QueueHost {}
 
 // Each gate uses the same guest output buffer; fetch and dispatch use its actual bytes.
 fn call(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], far: u32) -> u16 {
+    let mut arguments = Vec::new();
+    if name == b"PeekMessage" { arguments.extend_from_slice(&0u16.to_le_bytes()); }
+    if matches!(name, b"GetMessage" | b"PeekMessage") { arguments.extend_from_slice(&[0; 6]); }
+    arguments.extend_from_slice(&far.to_le_bytes());
+    call_with_args(runtime, host, name, &arguments)
+}
+
+// Win16 Pascal arguments are already in their on-stack order.
+fn call_with_args(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], arguments: &[u8]) -> u16 {
     let export = lookup_export(b"USER", ExportLookupTarget::Name(name)).unwrap();
     let Win16ExportStackCleanup::Fixed(cleanup) = export.stack_cleanup else {
         unreachable!()
@@ -135,14 +157,7 @@ fn call(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], far: u32) -> u
     let state = runtime.win16.as_mut().unwrap();
     let mut bytes = Vec::from(0x12u16.to_le_bytes());
     bytes.extend_from_slice(&regs.cs.to_le_bytes());
-    // Win16 Pascal arguments go on the stack in reverse argument order.
-    if name == b"PeekMessage" {
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-    }
-    if name != b"DispatchMessage" {
-        bytes.extend_from_slice(&[0; 6]);
-    }
-    bytes.extend_from_slice(&far.to_le_bytes());
+    bytes.extend_from_slice(arguments);
     assert_eq!(usize::from(cleanup.callee_pop_bytes) + 4, bytes.len());
     let pointer = state
         .selectors
@@ -308,3 +323,6 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
         }
     }
 }
+
+#[path = "win16_public_dde_terminate_tests.rs"]
+mod terminate_tests;

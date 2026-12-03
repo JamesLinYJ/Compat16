@@ -118,6 +118,31 @@ pub struct Win16ClassicDdeAdviseOptions {
     pub acknowledge_each_update: bool,
 }
 
+impl Win16ClassicDdeAdviseOptions {
+    /// Decode the fixed header of the full DDEADVISE allocation.
+    pub fn decode_block(bytes: &[u8]) -> Result<(Self, u16), crate::RuntimeError> {
+        let header = win16_abi::dde_abi::DdeAdvise16::decode_prefix(bytes).ok_or_else(|| {
+            crate::RuntimeError::new(crate::DiagnosticKind::InvalidInput,
+                "DDEADVISE block is shorter than its four-byte header")
+        })?;
+        Ok((Self {
+            raw_flags: header.flags,
+            unused_bits: header.reserved_bits(),
+            defer_updates: header.defer_updates(),
+            acknowledge_each_update: header.acknowledge_each_update(),
+        }, header.format))
+    }
+
+    /// The copied header and typed view describe the same protocol transfer.
+    pub fn validate_block(self, format: u16, bytes: &[u8]) -> Result<(), crate::RuntimeError> {
+        if Self::decode_block(bytes)? != (self, format) {
+            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InvalidInput,
+                "DDEADVISE options or format disagree with the global block"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Win16ClassicDdeDataFlags {
     pub raw_flags: u16,

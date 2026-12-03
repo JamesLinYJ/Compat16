@@ -27,7 +27,7 @@ fn packed(atoms: Win16DdeAtomPair) -> u32 {
     u32::from(atoms.application) | (u32::from(atoms.topic) << 16)
 }
 
-fn preparing(runtime: &mut Runtime, window: u16, native_window: Win16HostWindow, dialog: bool) {
+pub(in crate::win16_runtime) fn preparing(runtime: &mut Runtime, window: u16, native_window: Win16HostWindow, dialog: bool) {
     let state = runtime.win16.as_mut().unwrap();
     let id = 1 + state.window_callbacks.len() as u64;
     let callback = Win16HostCallback(id);

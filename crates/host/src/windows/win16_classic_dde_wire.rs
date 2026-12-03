@@ -23,9 +23,6 @@ const DDE_FIXED_HEADER_BYTES: usize = 4;
 // DDE.H `DDEADVISE`, `DDEDATA`, and `DDEPOKE` definitions. In particular,
 // DDEPOKE's fRelease is bit 13; the older reversed interpretation mentioned
 // by that header is intentionally not used.
-const DDEADVISE_DEFER_UPDATES: u16 = 0x4000;
-const DDEADVISE_ACK_REQUESTED: u16 = 0x8000;
-const DDEADVISE_UNUSED_MASK: u16 = 0x3fff;
 const DDEDATA_RESPONSE: u16 = 0x1000;
 const DDEDATA_RELEASE: u16 = 0x2000;
 const DDEDATA_RESERVED: u16 = 0x4000;
@@ -472,14 +469,6 @@ pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeE
     Ok(bytes)
 }
 
-/// Parse the exact four-byte DDEADVISE wire header; trailing bytes are retained
-/// by the caller's whole-block snapshot and never inferred as a value length.
-pub(super) fn parse_advise_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError> {
-    let flags = first_word(bytes, "DDEADVISE")?;
-    let format = word_at(bytes, 2, "DDEADVISE")?;
-    Ok((format, flags))
-}
-
 pub(super) fn parse_data_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError> {
     let flags = first_word(bytes, "DDEDATA")?;
     let format = word_at(bytes, 2, "DDEDATA")?;
@@ -490,15 +479,6 @@ pub(super) fn parse_poke_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError
     let flags = first_word(bytes, "DDEPOKE")?;
     let format = word_at(bytes, 2, "DDEPOKE")?;
     Ok((format, flags))
-}
-
-pub(super) fn advise_options(raw_flags: u16) -> runtime::Win16ClassicDdeAdviseOptions {
-    runtime::Win16ClassicDdeAdviseOptions {
-        raw_flags,
-        unused_bits: raw_flags & DDEADVISE_UNUSED_MASK,
-        defer_updates: raw_flags & DDEADVISE_DEFER_UPDATES != 0,
-        acknowledge_each_update: raw_flags & DDEADVISE_ACK_REQUESTED != 0,
-    }
 }
 
 pub(super) fn data_flags(raw_flags: u16) -> runtime::Win16ClassicDdeDataFlags {

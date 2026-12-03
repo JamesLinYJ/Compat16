@@ -31,6 +31,7 @@ pub use exports::{
 pub use exports::{NF_NORMAL, NF_TASKSWITCH, NF_RIP};
 pub mod comm_abi;
 pub mod commdlg_abi;
+pub mod dde_abi;
 pub mod exports;
 pub mod gdi_abi;
 pub mod gdi_dib;

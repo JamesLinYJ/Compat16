@@ -77,6 +77,48 @@ fn discard(runtime: &mut Runtime, handle: u16) {
     api(runtime, 16, &args).unwrap();
 }
 
+#[test]
+fn global_flags_reports_discard_state_and_locks_for_dde_shared_data() {
+    use win16_abi::global::{GMEM_DDESHARE, GMEM_INVALID_HANDLE, GMEM_ZEROINIT};
+
+    let (mut runtime, _) = fixture();
+    for discardable in [0, GMEM_DISCARDABLE] {
+        let flags = GMEM_MOVEABLE | GMEM_ZEROINIT | GMEM_DDESHARE | discardable;
+        let mut arguments = 4_u32.to_le_bytes().to_vec();
+        arguments.extend_from_slice(&flags.to_le_bytes());
+        api(&mut runtime, 15, &arguments).unwrap();
+        let handle = runtime.cpu.regs.ax();
+        assert_ne!(handle, 0);
+        let argument = handle.to_le_bytes();
+        let state = runtime.win16.as_ref().unwrap();
+        let block = state.heap.info(state.global_handles[&handle]).unwrap();
+        assert_eq!(block.allocation_flags & GMEM_DDESHARE, GMEM_DDESHARE);
+
+        // UINT occupies AX. The runtime preserves DX for a word return.
+        runtime.cpu.regs.set_dx(0x5aa5);
+        api(&mut runtime, 22, &argument).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), discardable);
+        assert_eq!(runtime.cpu.regs.dx(), 0x5aa5);
+        api(&mut runtime, 18, &argument).unwrap();
+        assert_ne!(runtime.cpu.regs.dx(), 0);
+        api(&mut runtime, 22, &argument).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), discardable | u16::from(discardable != 0));
+        api(&mut runtime, 19, &argument).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), 0);
+
+        if discardable != 0 {
+            discard(&mut runtime, handle);
+            assert_eq!(runtime.cpu.regs.ax(), handle);
+            api(&mut runtime, 22, &argument).unwrap();
+            assert_eq!(runtime.cpu.regs.ax(), GMEM_DISCARDABLE | GMEM_DISCARDED);
+        }
+        api(&mut runtime, 17, &argument).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), 0);
+        api(&mut runtime, 22, &argument).unwrap();
+        assert_eq!(runtime.cpu.regs.ax(), GMEM_INVALID_HANDLE);
+    }
+}
+
 fn parameter(runtime: &Runtime) -> u16 {
     let state = runtime.win16.as_ref().unwrap();
     let pointer = state

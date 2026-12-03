@@ -192,7 +192,7 @@ name = "GlobalFlags"
 decl = { attributes = [] }
 binding = { rust_id = "KernelGlobalFlags", id_value = 582, constant = "KERNEL_GLOBAL_FLAGS" }
 [exports.call]
-returns = "dword"
+returns = "word"
 params = [
   { name = "handle", type = "U16" },
 ]

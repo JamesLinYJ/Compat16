@@ -181,6 +181,7 @@ pub enum Win16MessageCallResult {
 /// timer-ID translation belong to the Win16 ABI, not USER's native handle.
 #[derive(Debug)]
 pub(crate) enum Win16MessageCallContinuation {
+    DdeTerminatePost { sender: Win16HostWindow, recipient: Win16HostWindow, guest_peer: u16 },
     Yield,
     Boolean { return_kind: win16_abi::Win16ReturnKind },
     /// Keep queue waits distinct so guest work cannot complete a BOOL call.

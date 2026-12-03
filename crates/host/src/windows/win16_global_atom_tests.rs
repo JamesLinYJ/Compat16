@@ -1,5 +1,5 @@
 //! Exercise Add and process teardown through the production Windows host.
-use super::{GuestTextCodec, Win16HostAtomName, delete, find, get_name};
+use super::{GuestTextCodec, Win16HostAtomName, delete, encode_found_name, find, query_name};
 use crate::windows::{ConsolePolicy, WindowsHost};
 use runtime::RuntimeHost;
 use std::process::Command;
@@ -63,11 +63,19 @@ fn global_atom_references_survive_the_adding_applications_exit() {
     assert!(status.success());
     let atom = lookup();
     assert!(atom >= 0xc000, "the other application has already exited");
-    let (spelling, copied) = get_name(codec, atom, 256).unwrap();
+    let (spelling, copied) = query_name(codec, atom, 256).unwrap().unwrap();
     assert_eq!(&spelling[..usize::from(copied)], name.as_bytes());
 
     delete(atom).unwrap();
     assert_eq!(lookup(), atom);
     delete(atom).unwrap();
     assert_eq!(lookup(), 0);
+}
+
+#[test]
+fn confirmed_global_atom_encoding_failure_has_no_guest_write() {
+    let codec = GuestTextCodec::new(65001).unwrap();
+    assert_eq!(encode_found_name(codec, &[0xd800], 16).unwrap(), (vec![], 0));
+    // A valid character that requires two UTF-8 bytes leaves room only for NUL.
+    assert_eq!(encode_found_name(codec, &[0x00e9], 2).unwrap(), (vec![0], 0));
 }

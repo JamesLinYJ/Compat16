@@ -450,6 +450,14 @@ fn message_with_invocation(
                 source,
             )
         }
+        Win16HostMessage::DdeTerminate { peer } => {
+            let Some(frame) = live else { return Ok(None) };
+            if frame.native_message_context != Some(NativeCallbackContext::DdeTerminate { peer })
+                || frame.l_param != 0 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND) {
+                return Ok(None);
+            }
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
+        }
         Win16HostMessage::DdeInitiate { client: peer, atoms }
         | Win16HostMessage::DdeInitiateAck { server: peer, atoms } => {
             let Some(frame) = live else { return Ok(None); };
@@ -1488,6 +1496,7 @@ fn message_id(message: &Win16HostMessage) -> Option<u32> {
         }
         Win16HostMessage::SetText(_) => WM_SETTEXT,
         Win16HostMessage::DdeInitiate { .. } => u32::from(runtime::WM_DDE_INITIATE),
+        Win16HostMessage::DdeTerminate { .. } => super::win16_public_dde::TERMINATE,
         Win16HostMessage::DdeInitiateAck { .. } => u32::from(runtime::WM_DDE_ACK),
         Win16HostMessage::SettingChange { kind, .. } => u32::from(kind.message_id()),
         Win16HostMessage::GetText { .. } => WM_GETTEXT,

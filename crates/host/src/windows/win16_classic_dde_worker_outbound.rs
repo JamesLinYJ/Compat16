@@ -731,7 +731,7 @@ pub(super) fn prepare_outbound_packet(
             options,
             global: block,
         } => {
-            validate_wire_header(&block.bytes, options.raw_flags, *format, "DDEADVISE")?;
+            options.validate_block(*format, &block.bytes)?;
             let (native_item, lease) = wire::create_native_atom(guest_item.as_ref(), codec)?;
             if let Some(lease) = lease {
                 atom_leases.push(lease);

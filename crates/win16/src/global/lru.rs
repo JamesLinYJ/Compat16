@@ -19,12 +19,12 @@ impl GlobalHeap {
         Ok(())
     }
 
-    /// Stored state for the Win16 GlobalFlags result: persistent allocation
-    /// attributes plus the current low-byte lock count and discarded bit.
+    /// GlobalFlags reports the ordinary data block's discard state and lock
+    /// count. Allocation policies such as GMEM_DDESHARE stay in the heap record.
     pub fn global_flags(&self, handle: GlobalHandle) -> Result<u16, Win16Error> {
         let block = self.lookup(handle)?;
         let lock_count = block.guest_lock_count().min(GMEM_LOCKCOUNT_MASK);
-        Ok((block.allocation_flags & !(GMEM_DISCARDED | GMEM_LOCKCOUNT_MASK))
+        Ok((block.allocation_flags & GMEM_DISCARDABLE)
             | lock_count | if block.discarded { GMEM_DISCARDED } else { 0 })
     }
 

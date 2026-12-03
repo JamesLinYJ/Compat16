@@ -1,4 +1,4 @@
-//! USER's synchronous WM_DDE_INITIATE exchange. Data-stage ACKs have a different layout.
+//! USER's typed DDE initiation and termination routes. Data-stage ACKs have a different layout.
 use super::Win16State;
 use super::window_payloads::GuestWindowPayload;
 use super::windows::{
@@ -101,6 +101,9 @@ impl Win16State {
         }
         let atoms = atom_pair(source.l_param);
         match message {
+            crate::WM_DDE_TERMINATE if source.l_param == 0 => {
+                Some(Win16HostMessage::DdeTerminate { peer })
+            }
             WM_DDE_INITIATE => Some(Win16HostMessage::DdeInitiate {
                 client: peer,
                 atoms,
@@ -193,15 +196,33 @@ impl Win16State {
             }
             _ => return Err(invalid()),
         }
+        self.public_dde_payload(
+            peer,
+            message,
+            u32::from(atoms.application) | (u32::from(atoms.topic) << 16),
+        )
+    }
+
+    fn public_dde_payload(
+        &mut self,
+        peer: Win16HostWindow,
+        message: u16,
+        l_param: u32,
+    ) -> Result<GuestWindowPayload, RuntimeError> {
         let alias = self.map_window_handle(peer, false)?;
         self.window_callbacks
             .last_mut()
-            .ok_or_else(invalid)?
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "typed DDE callback lost its window frame",
+                )
+            })?
             .public_dde_peer = Some(peer);
         Ok(GuestWindowPayload {
             message,
             w_param: alias,
-            l_param: u32::from(atoms.application) | (u32::from(atoms.topic) << 16),
+            l_param,
             allocation: None,
             output: None,
             callback_dc: None,
@@ -212,6 +233,12 @@ impl Win16State {
     }
 }
 
+#[path = "win16_public_dde_terminate_receipts.rs"]
+mod terminate_receipts;
+pub(super) use terminate_receipts::{TerminateReceipts, Replay as TerminateReplay};
+#[path = "win16_public_dde_terminate.rs"]
+mod terminate;
+
 #[cfg(test)]
 #[path = "win16_public_dde_tests.rs"]
-mod tests;
+pub(in crate::win16_runtime) mod tests;

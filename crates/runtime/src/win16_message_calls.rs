@@ -111,6 +111,8 @@ impl Win16State {
                     window, message, w_param, l_param, true,
                 ) {
                     Some(call)
+                } else if message == crate::WM_DDE_TERMINATE {
+                    self.public_dde_terminate_post(window, w_param, l_param)
                 } else if window == HWND_BROADCAST {
                     broadcast::prepare_broadcast_call(self, message, w_param, l_param, host, false)
                 } else {
@@ -124,11 +126,12 @@ impl Win16State {
                         registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word,
                     );
                 };
-                self.begin_message_call(
-                    registers, memory, host, call, Win16MessageCallContinuation::Boolean {
-                        return_kind: Win16ReturnKind::Word,
-                    }, return_to,
-                )
+                let continuation = match &call {
+                    Win16MessageCall::PostMessage { window: recipient, l_param: Win16MessageParam::DdeTerminate { peer: sender }, .. } =>
+                        Win16MessageCallContinuation::DdeTerminatePost { sender: *sender, recipient: *recipient, guest_peer: window },
+                    _ => Win16MessageCallContinuation::Boolean { return_kind: Win16ReturnKind::Word },
+                };
+                self.begin_message_call(registers, memory, host, call, continuation, return_to)
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::PostAppMessage {

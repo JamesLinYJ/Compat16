@@ -257,6 +257,7 @@ pub(in crate::windows::win16_windows) struct LiveCallback {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::windows::win16_windows) enum NativeCallbackContext {
+    DdeTerminate { peer: Win16HostWindow },
     PublicDde {
         peer: Win16HostWindow,
         atoms: runtime::Win16DdeAtomPair,
@@ -408,6 +409,8 @@ pub(in crate::windows) struct WorkerState {
         HashMap<usize, runtime::Win16HostClassicDdeEndpoint>,
     pub(in crate::windows::win16_windows) classic_dde_quiescing_owners:
         HashMap<guest_core::OwnerId, NativeClassicDdeQuiescence>,
+    pub(in crate::windows::win16_windows) public_dde_terminations:
+        super::super::win16_public_dde::TerminationPosts,
     pub(in crate::windows::win16_windows) public_dde_sends:
         Vec<super::super::win16_public_dde::NativeSend>,
     pub(in crate::windows::win16_windows) active_classic_dde_operations:

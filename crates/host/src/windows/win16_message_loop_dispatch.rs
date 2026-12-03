@@ -115,6 +115,12 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
+    if native.message == super::super::win16_public_dde::TERMINATE {
+        if let Some(message) = super::super::win16_public_dde::queued_terminate(state, &native, removed)? {
+            return Ok(Some(Win16HostQueuedDelivery::message(message)));
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
     if let Some(message) = mdi_queue::capture_native_queued_message(state, &native)? {
         return Ok(Some(Win16HostQueuedDelivery::message(message)));
     }

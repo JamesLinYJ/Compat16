@@ -366,6 +366,10 @@ pub struct Win16GuestNotificationProvenance {
 /// DispatchMessage must never treat it as a host pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MessageParam {
+    /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
+    DdeTerminate { peer: Win16HostWindow },
+    /// Queue-only, host-proven reply from a peer that has since been destroyed.
+    DdeTerminateRetired { peer: Win16HostWindow },
     WindowInput(crate::Win16WindowInputMessage),
     ActivationApp(Win16HostActivationApp),
     ParentNotification(Win16HostParentNotification),

@@ -169,14 +169,22 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        let (w_param, l_param) = if message.message == crate::WM_DDE_TERMINATE {
+            let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
+                return self.complete_return(registers, return_to.0, return_to.1,
+                    return_to.2, 0, Win16ReturnKind::Word);
+            };
+            (0, parameter)
+        } else {
+            // TranslateMessage reads message fields without dereferencing LPARAM.
+            (message.w_param, Win16MessageParam::GuestBits(message.l_param))
+        };
         let queued = Win16HostQueuedMessage {
             source: Win16MessageSource::GuestMessage,
             window: resolved.native(),
             message: message.message,
-            w_param: message.w_param,
-            // TranslateMessage reads only message fields; it does not
-            // dereference LPARAM. Preserve guest bits as an integer.
-            l_param: Win16MessageParam::GuestBits(message.l_param),
+            w_param,
+            l_param,
             time: message.time,
             point: crate::Win16HostPoint {
                 x: i32::from(message.pt.x),
@@ -210,6 +218,19 @@ impl Win16State {
                 0,
                 Win16ReturnKind::Dword,
             );
+        }
+        if message.message == crate::WM_DDE_TERMINATE {
+            use super::public_dde::TerminateReplay;
+            let replay = self.dde_terminate_replay(&message);
+            if replay == TerminateReplay::Retired
+                || replay == TerminateReplay::Observed && (self.window_procedures.contains_key(&message.hwnd)
+                    || self.dialog_procedures.contains_key(&message.hwnd)
+                    || self.native_subclass_procedure(message.hwnd).is_some())
+            {
+                // Dispatch an observed MSG to its own guest procedure. Its numerical
+                // sender remains Win16 message data if the peer has since exited.
+                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+            }
         }
         if message.message == WM_DROPFILES {
             if self.queued_drop_global_for_dispatch(message)?.is_none() {
@@ -331,6 +352,13 @@ impl Win16State {
             None
         };
         let typed_message = match message.message {
+            crate::WM_DDE_TERMINATE => {
+                let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
+                    return self.complete_return(registers, return_to.0, return_to.1,
+                        return_to.2, 0, Win16ReturnKind::Dword);
+                };
+                Some(parameter)
+            }
             number if message.hwnd != 0 && crate::Win16RegisteredMessageId::registered_zero(
                 &self.registered_window_messages, number, message.w_param, message.l_param,
             ).is_some() => Some(Win16MessageParam::Scalar(0)),
@@ -495,7 +523,7 @@ impl Win16State {
             source: Win16MessageSource::GuestMessage,
             window: resolved.native(),
             message: message.message,
-            w_param: message.w_param,
+            w_param: if matches!(l_param, Win16MessageParam::DdeTerminate { .. }) { 0 } else { message.w_param },
             l_param,
             time: message.time,
             point: crate::Win16HostPoint {

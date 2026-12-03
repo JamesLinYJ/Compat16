@@ -113,6 +113,7 @@ pub(super) fn worker_main(
         classic_dde_endpoints_by_native: HashMap::new(),
         classic_dde_quiescing_owners: HashMap::new(),
         public_dde_sends: Vec::new(),
+        public_dde_terminations: Default::default(),
         active_classic_dde_operations: Vec::new(),
         pending_classic_dde_ingress: std::collections::VecDeque::new(),
         classic_dde_native_peers: HashMap::new(),
@@ -755,6 +756,7 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     state.retired_window_tokens.insert(token);
     state.deferred_native_messages.retire_window(token);
     state.windows.remove(&token);
+    state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
     state.window_creation_instances.remove(&token);
     state.drop_accepting_windows.remove(&token);
     if drop_file_ledger_retired {

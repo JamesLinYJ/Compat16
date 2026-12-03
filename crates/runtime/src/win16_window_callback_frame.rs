@@ -107,7 +107,7 @@ pub(in crate::win16_runtime) struct WindowCallbackFrame {
     pub(in crate::win16_runtime) entry_phase: WindowCallbackEntryPhase,
     pub(in crate::win16_runtime) setup: WindowCallbackSetupJournal,
     pub(in crate::win16_runtime) guest_notification: Option<Win16GuestNotification>,
-    /// Original peer token of a typed INITIATE or initiation ACK delivered to this WndProc.
+    /// Original peer token of a typed DDE initiation, initiation ACK or termination callback.
     pub(in crate::win16_runtime) public_dde_peer: Option<crate::Win16HostWindow>,
     /// Exact WM_MDICREATE child payload that owns this native WndProc callback.
     /// DefWindowProc/DefMDIChildProc can forward its checked guest edits only

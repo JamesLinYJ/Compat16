@@ -185,6 +185,38 @@ fn append_terminator(bytes: &mut Vec<u8>) -> Result<(), RuntimeError> {
     Ok(())
 }
 
+pub(super) fn bounded_class_name(
+    name: &[u8], capacity: u16, host: &mut impl RuntimeHost,
+) -> Result<(u16, Vec<u8>), RuntimeError> {
+    if capacity == 0 { return Ok((0, Vec::new())); }
+    let copied = bounded_ansi_prefix_len(name, usize::from(capacity - 1), host)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(copied + 1).map_err(|error|
+        RuntimeError::with_source(Kind::ResourceExhausted,
+            "copy Win16 class name to guest output", error))?;
+    bytes.extend_from_slice(&name[..copied]);
+    bytes.push(0);
+    Ok((copied as u16, bytes))
+}
+
+/// Largest prefix of a registered ANSI name that fits without splitting an
+/// encoded character. Keep the original spelling and byte representation.
+fn bounded_ansi_prefix_len(
+    name: &[u8], limit: usize, host: &mut impl RuntimeHost,
+) -> Result<usize, RuntimeError> {
+    if name.len() <= limit { return Ok(name.len()); }
+    let mut offset = 0;
+    while offset < limit {
+        let width = probe_next_character(
+            |index| Ok(name.get(offset + index).copied().unwrap_or(0)),
+            |source| host.win16_ansi_next_probe(source),
+        )?;
+        if width == 0 || width > limit - offset { break; }
+        offset += width;
+    }
+    Ok(offset)
+}
+
 /// Each requested byte is read once. Keeping this loop independent of the
 /// selector reader also lets tests count actual reads without timing claims.
 fn probe_next_character(

@@ -844,6 +844,7 @@ pub(crate) struct Win16State {
     window_classes: classes::GuestWindowClasses,
     // Native USER assigns IDs across applications. This state records successful
     // registrations eligible for generic zero-parameter delivery in this runtime.
+    terminate_receipts: public_dde::TerminateReceipts,
     registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,
     window_handles: BTreeMap<u16, crate::Win16HostWindow>,
     /// System-class role retained per live guest HWND. In particular, only an

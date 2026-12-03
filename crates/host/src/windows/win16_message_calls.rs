@@ -169,6 +169,12 @@ pub(super) fn execute(
             Ok(Win16MessageCallResult::Long(result as i32))
         }
         Win16MessageCall::PostMessage {
+            window, message, w_param, l_param: Win16MessageParam::DdeTerminate { peer }, ..
+        } => Ok(Win16MessageCallResult::Boolean(
+            message == runtime::WM_DDE_TERMINATE && w_param == 0 &&
+                super::win16_public_dde::post_terminate(state, window, peer),
+        )),
+        Win16MessageCall::PostMessage {
             window,
             message,
             w_param,
@@ -269,6 +275,8 @@ pub(super) fn execute(
                 // Other HWND-bearing payloads require a receiving window.
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
+                | Win16MessageParam::DdeTerminate { .. }
+                | Win16MessageParam::DdeTerminateRetired { .. }
                 | Win16MessageParam::ParentNotification(_)
                 | Win16MessageParam::ControlColor(_)
                 | Win16MessageParam::ActivationApp(_)
@@ -775,6 +783,7 @@ fn message_arguments(
             (native_w, native_l)
         }
         Win16MessageParam::ControlColor(_) => return Ok(None),
+        Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
         Win16MessageParam::Scalar(value) => {
             // A nonzero paint WPARAM is an HDC, requiring the synchronous
             // typed route and a lease spanning any reentrant callbacks.

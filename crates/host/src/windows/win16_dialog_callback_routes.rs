@@ -352,6 +352,9 @@ pub(super) fn copy_native_queued_message(
     let Ok(message) = u16::try_from(native.message) else {
         return Ok(None);
     };
+    if native.message == super::super::win16_public_dde::TERMINATE {
+        return super::super::win16_public_dde::queued_terminate(state, native, false);
+    }
     let window = if native.hwnd.is_null() {
         None
     } else {

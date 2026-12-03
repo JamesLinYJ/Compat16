@@ -72,6 +72,7 @@ impl Win16SettingChange {
 /// creation data remains in the guest CREATESTRUCT for the guest WndProc.
 #[derive(Clone, Debug)]
 pub enum Win16HostMessage {
+    DdeTerminate { peer: crate::Win16HostWindow },
     /// Synchronous standard-control request, decoded using its checked family.
     Control(crate::Win16HostControlCall),
     DdeInitiate { client: Win16HostWindow, atoms: crate::Win16DdeAtomPair },

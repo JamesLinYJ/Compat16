@@ -74,17 +74,20 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
         let Some(output_buffer) = output_buffer else { return Ok(0); };
-        if let Some(name) = self.registered_class_name(atom) {
-            let copied = name.len().min(usize::from(output_buffer.capacity).saturating_sub(1));
-            let mut bytes = name[..copied].to_vec();
-            bytes.push(0);
-            self.write_output(memory, output_buffer, &bytes)?;
-            return Ok(copied as u16);
+        if output_buffer.capacity == 0 { return Ok(0); }
+        let class_name = self.registered_class_name(atom);
+        match host.win16_query_global_atom_name(atom, output_buffer.capacity) {
+            Ok(Some((bytes, copied))) => {
+                self.write_output(memory, output_buffer, &bytes)?;
+                return Ok(copied);
+            }
+            Ok(None) => {}
+            Err(error) if error.kind() == DiagnosticKind::CompatibilityGap && class_name.is_some() => {}
+            Err(error) => return Err(error),
         }
-        let (bytes, copied) = host.win16_global_get_atom_name(atom, output_buffer.capacity)?;
-        if !bytes.is_empty() {
-            self.write_output(memory, output_buffer, &bytes)?;
-        }
+        let Some(name) = class_name else { return Ok(0); };
+        let (copied, bytes) = super::text::bounded_class_name(name, output_buffer.capacity, host)?;
+        self.write_output(memory, output_buffer, &bytes)?;
         Ok(copied)
     }
 }

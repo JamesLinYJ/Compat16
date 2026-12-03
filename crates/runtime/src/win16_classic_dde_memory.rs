@@ -5,7 +5,7 @@
 //! caused its allocation; stale guest WORD reuse is never freed as cleanup.
 
 use guest_core::{memory::Memory, OwnerId};
-use win16_abi::global::{GMEM_MOVEABLE, GMEM_ZEROINIT};
+use win16_abi::global::{GMEM_DDESHARE, GMEM_MOVEABLE, GMEM_ZEROINIT};
 
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ClassicDdeEventId,
@@ -83,6 +83,9 @@ impl Win16State {
             // materialize as a guest HGLOBAL.
             return Ok(None);
         }
+        if let Win16ClassicDdeMessage::Advise { options, format, global, .. } = &event.message {
+            options.validate_block(*format, &global.bytes)?;
+        }
         let owner = event.owner;
         let endpoint = event.endpoint;
         let worker_generation = event.worker_generation;
@@ -145,7 +148,14 @@ impl Win16State {
                 .ok_or_else(|| dde_global_invariant(
                     "retryable classic DDE HGLOBAL generation disappeared"))?)
         } else {
-            let handle = self.global_alloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size, memory, host)?;
+            // The local copy is allocated by the guest's built-in KERNEL on
+            // behalf of the DDE transport. Keep the allocation's module owner
+            // separate from the task and event that track its retirement.
+            let caller = self.modules.by_name(b"KERNEL")
+                .map(super::global_memory::GlobalMemoryCaller::BuiltinModule);
+            let handle = self.global_alloc_with_context(
+                GMEM_MOVEABLE | GMEM_DDESHARE | GMEM_ZEROINIT, size, caller, memory, host,
+            )?;
             if handle == 0 {
                 return Err(RuntimeError::new(Kind::ResourceExhausted,
                     "GlobalAlloc could not materialize a classic DDE guest transfer"));
@@ -321,3 +331,7 @@ fn global_block_mut(message: &mut Win16ClassicDdeMessage) -> Option<&mut Win16Cl
 fn dde_global_invariant(message: &'static str) -> RuntimeError {
     RuntimeError::new(Kind::InternalInvariant, message)
 }
+
+#[cfg(test)]
+#[path = "win16_classic_dde_global_tests.rs"]
+mod tests;

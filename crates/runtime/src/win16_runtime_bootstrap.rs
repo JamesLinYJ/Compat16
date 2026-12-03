@@ -283,6 +283,7 @@ impl Win16State {
             window_creations: BTreeMap::new(),
             guest_menus: menu::GuestMenus::new(),
             timers: message_calls::Win16TimerRegistrations::default(),
+            terminate_receipts: Default::default(),
             registered_window_messages: BTreeSet::new(),
             window_handles: BTreeMap::new(), next_window_handle: 1, next_window_creation: 1,
             window_parents: BTreeMap::new(),

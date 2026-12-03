@@ -852,6 +852,10 @@ pub(super) fn is_message(
         None => return Ok(Win16HostDialogResult::MessageHandled(false)),
     };
     let (native_message, w_param, l_param) = match message.l_param {
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, window, message, peer) else { return Ok(Win16HostDialogResult::MessageHandled(false)) };
+            (super::win16_public_dde::TERMINATE, from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?

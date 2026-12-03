@@ -217,7 +217,9 @@ impl Win16State {
                 *child != native && *parent != Some(native)
             });
         }
-        self.window_handles.remove(&guest);
+        if let Some(native) = self.window_handles.remove(&guest) {
+            self.terminate_receipts.retire_receiver(native);
+        }
         self.window_system_classes.remove(&guest);
         self.mdi_children.remove(&guest);
         if self.sysmodal_window == Some(guest) {

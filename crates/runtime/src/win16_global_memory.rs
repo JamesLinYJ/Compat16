@@ -187,8 +187,7 @@ impl Win16State {
         }
     }
 
-    /// Returns the stored Win16 memory attributes plus the live lock/discard
-    /// state. The historical invalid-handle result is GMEM_INVALID_HANDLE.
+    /// Returns the Win16 discard flags and lock count for a guest HGLOBAL.
     pub(super) fn kernel_global_flags(&self, guest_handle: u16) -> u32 {
         if let Some(block) = self.dos_global_blocks.get(&guest_handle) {
             return u32::from(block.fix_count.saturating_add(block.wire_count)

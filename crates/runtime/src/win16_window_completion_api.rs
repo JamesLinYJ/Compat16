@@ -363,6 +363,8 @@ pub(super) fn finish_queued_message(
             0
         }
         (None, Some((timer_window, _, _))) => timer_window,
+        (None, None) if message.message == crate::WM_DDE_TERMINATE =>
+            message.dde_terminate_receiver(access.window_handles, access.owned_window_handles)?,
         (None, None) if mdi_receiver_guest.is_some() => mdi_receiver_guest.unwrap(),
         (None, None) => match message.window {
             Some(native) => access.map_window_handle(native, false)?,
@@ -370,6 +372,15 @@ pub(super) fn finish_queued_message(
         },
     };
     let l_param = match message.l_param {
+        Param::DdeTerminateRetired { peer } => {
+            w_param = access.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
+                "retired DDE reply has no proven guest sender alias"))?;
+            0
+        }
+        Param::DdeTerminate { peer } => {
+            w_param = access.map_window_handle(peer, false)?;
+            0
+        }
         Param::ActivationApp(input) => {
             if message.source != Source::NativeQueue || message.message != 0x001c {
                 return Err(RuntimeError::new(Kind::InternalInvariant,
@@ -487,6 +498,7 @@ pub(super) fn finish_queued_message(
         super::super::guest_ranges::commit_guest_output_with_selectors(
             access.selectors, memory, output, &output_message.encode(),
         )?;
+        access.terminate_receipts.observed(&message, *output_message);
         owner.phase = Phase::OutputCommitted;
     }
     if !owner.owner_bookkeeping_committed {
@@ -522,6 +534,10 @@ pub(super) fn finish_message_call(
     }
     if *phase == Phase::Ready {
         let projected = match (continuation, result) {
+            (Call::DdeTerminatePost { sender, recipient, guest_peer }, ResultValue::Boolean(posted)) => {
+                if *posted { access.terminate_receipts.posted(*sender, *recipient, *guest_peer); }
+                (u32::from(*posted), Win16ReturnKind::Word)
+            }
             (Call::Yield, ResultValue::Yielded) => (0, Win16ReturnKind::Void),
             (Call::Boolean { return_kind } | Call::WaitMessage { return_kind },
                 ResultValue::Boolean(result)) => (u32::from(*result), *return_kind),
@@ -918,10 +934,10 @@ pub(super) fn finish_window_call(
                 count, bytes, registered_class,
             }) => {
                 let (count, output) = if let Some(class) = registered_class {
-                    access.window_classes.class_name_for_host_class(*class)
-                        .map(|name| bounded_class_name(name, *capacity))
-                        .transpose()?
-                        .unwrap_or((0, Vec::new()))
+                    let (copied, bytes) = access.window_classes.class_name_for_host_class(*class)
+                        .map(|name| super::super::text::bounded_class_name(name, *capacity, host))
+                        .transpose()?.unwrap_or_default();
+                    (i32::from(copied), bytes)
                 } else {
                     if *count < 0 || bytes.len() > usize::from(*capacity)
                         || bytes.len() > range.length()
@@ -971,17 +987,6 @@ fn signed_point16(point: &crate::Win16HostPoint) -> Option<win16_abi::Point16> {
         x: i16::try_from(point.x).ok()?,
         y: i16::try_from(point.y).ok()?,
     })
-}
-
-fn bounded_class_name(name: &[u8], capacity: u16) -> Result<(i32, Vec<u8>), RuntimeError> {
-    let count = name.len().min(usize::from(capacity).saturating_sub(1));
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(count.saturating_add(1)).map_err(|error|
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "retain Win16 GetClassName output", error))?;
-    bytes.extend_from_slice(&name[..count]);
-    bytes.push(0);
-    Ok((count as i32, bytes))
 }
 
 fn copy_output_bytes(bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {

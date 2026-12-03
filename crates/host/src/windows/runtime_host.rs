@@ -998,7 +998,14 @@ impl RuntimeHost for WindowsHost {
         atom: u16,
         capacity: u16,
     ) -> Result<(Vec<u8>, u16), RuntimeError> {
-        win16_atoms::get_name(self.win16_dcs.text_codec(), atom, capacity)
+        Ok(self.win16_query_global_atom_name(atom, capacity)?.unwrap_or_default())
+    }
+    fn win16_query_global_atom_name(
+        &mut self,
+        atom: u16,
+        capacity: u16,
+    ) -> Result<Option<(Vec<u8>, u16)>, RuntimeError> {
+        win16_atoms::query_name(self.win16_dcs.text_codec(), atom, capacity)
     }
     fn win16_message_box(
         &mut self,

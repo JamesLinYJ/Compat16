@@ -1836,6 +1836,17 @@ pub trait RuntimeHost:
             "host Win16 global atom name lookup is unavailable",
         ))
     }
+    /// With a positive capacity, Some confirms the public atom was found.
+    /// Its byte vector is exactly the guest write, which can be empty after
+    /// an encoding failure. A successful empty prefix contains a terminator.
+    fn win16_query_global_atom_name(
+        &mut self,
+        atom: u16,
+        capacity: u16,
+    ) -> Result<Option<(Vec<u8>, u16)>, RuntimeError> {
+        let output = self.win16_global_get_atom_name(atom, capacity)?;
+        Ok((!output.0.is_empty()).then_some(output))
+    }
     fn win16_wnet_get_caps(&mut self, _index: u16) -> Result<u16, RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,

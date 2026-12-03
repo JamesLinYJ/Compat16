@@ -18,6 +18,137 @@ use super::win16_window_worker::{WorkerState, token_for_native};
 
 const INITIATE: u32 = runtime::WM_DDE_INITIATE as u32;
 const ACK: u32 = runtime::WM_DDE_ACK as u32;
+pub(super) const TERMINATE: u32 = runtime::WM_DDE_TERMINATE as u32;
+
+#[path = "win16_public_dde_termination.rs"]
+mod termination;
+pub(super) use termination::TerminationPosts;
+
+pub(super) fn post_terminate(
+    state: &Rc<RefCell<WorkerState>>,
+    recipient: Win16HostWindow,
+    sender: Win16HostWindow,
+) -> bool {
+    let Some(to) = live_window(state, recipient) else {
+        return false;
+    };
+    let Some(from) = owned_window(state, sender) else {
+        return false;
+    };
+    let Some(route) = termination::Route::new(state, sender, from, recipient, to) else {
+        return false;
+    };
+    if !state
+        .borrow_mut()
+        .public_dde_terminations
+        .reserve_post(route)
+    {
+        return false;
+    }
+    // SAFETY: Both arguments are checked HWNDs. WM_DDE_TERMINATE has no buffer or packed LPARAM.
+    let posted = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(to, TERMINATE, from as usize, 0)
+            != 0
+    };
+    if posted {
+        state.borrow_mut().public_dde_terminations.posted(route);
+    }
+    posted
+}
+
+pub(super) fn terminate_peer(
+    state: &Rc<RefCell<WorkerState>>,
+    sender: usize,
+    l_param: isize,
+) -> Result<Option<Win16HostWindow>, RuntimeError> {
+    if sender == 0 || l_param != 0 {
+        return Ok(None);
+    }
+    capture_peer(state, sender as HWND)
+}
+
+pub(super) fn terminate_callback_peer(
+    state: &Rc<RefCell<WorkerState>>,
+    receiver: Win16HostWindow,
+    sender: usize,
+    l_param: isize,
+) -> Result<Option<Win16HostWindow>, RuntimeError> {
+    if sender == 0 || l_param != 0 {
+        return Ok(None);
+    }
+    let Some(hwnd) = owned_window(state, receiver) else {
+        return Ok(None);
+    };
+    // Only a live peer enters a native callback. A historical peer is
+    // consumed through the receiver's guest MSG16 path.
+    Ok(
+        match termination::queued_peer(state, receiver, hwnd, sender, false)? {
+            Some(runtime::Win16MessageParam::DdeTerminate { peer }) => Some(peer),
+            _ => None,
+        },
+    )
+}
+
+pub(super) fn queued_terminate(
+    state: &Rc<RefCell<WorkerState>>,
+    native: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+    removed: bool,
+) -> Result<Option<runtime::Win16HostQueuedMessage>, RuntimeError> {
+    if native.message != TERMINATE || native.wParam == 0 || native.lParam != 0 {
+        return Ok(None);
+    }
+    let window = {
+        let worker = state.borrow();
+        if worker
+            .classic_dde_endpoints_by_native
+            .contains_key(&(native.hwnd as usize))
+        {
+            return Ok(None);
+        }
+        worker
+            .windows_by_native
+            .get(&(native.hwnd as usize))
+            .map(|id| id.window)
+    };
+    let Some(window) = window else {
+        return Ok(None);
+    };
+    if owned_window(state, window) != Some(native.hwnd) {
+        return Ok(None);
+    }
+    let Some(parameter) =
+        termination::queued_peer(state, window, native.hwnd, native.wParam, removed)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(runtime::Win16HostQueuedMessage {
+        source: runtime::Win16MessageSource::NativeQueue,
+        window: Some(window),
+        message: runtime::WM_DDE_TERMINATE,
+        w_param: 0,
+        l_param: parameter,
+        time: native.time,
+        point: runtime::Win16HostPoint {
+            x: native.pt.x,
+            y: native.pt.y,
+        },
+    }))
+}
+
+pub(super) fn replay_terminate(
+    state: &Rc<RefCell<WorkerState>>,
+    hwnd: HWND,
+    msg: runtime::Win16HostQueuedMessage,
+    peer: Win16HostWindow,
+) -> Option<usize> {
+    if msg.message != runtime::WM_DDE_TERMINATE
+        || msg.w_param != 0
+        || owned_window(state, msg.window?)? != hwnd
+    {
+        return None;
+    }
+    live_window(state, peer).map(|from| from as usize)
+}
 
 pub(super) const fn is_handshake_message(message: u32) -> bool {
     matches!(message, INITIATE | ACK)
@@ -214,17 +345,12 @@ pub(super) fn capture(
     if !sent_by_worker && flags & (ISMEX_SEND | ISMEX_REPLIED) != ISMEX_SEND {
         return Ok(None);
     }
-    if identity::native_owner_identity(sender).is_none() || !live_atoms(atoms) {
+    if !live_atoms(atoms) {
         return Ok(None);
     }
-    let peer = match token_for_native(state, sender) {
-        Ok(peer) => peer,
-        Err(error) if error.kind() == DiagnosticKind::InvalidInput => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(peer) = capture_peer(state, sender)? else {
+        return Ok(None);
     };
-    if live_window(state, peer) != Some(sender) {
-        return Ok(None);
-    }
     Ok(Some(if message == INITIATE {
         Win16HostMessage::DdeInitiate {
             client: peer,
@@ -236,4 +362,19 @@ pub(super) fn capture(
             atoms,
         }
     }))
+}
+
+fn capture_peer(
+    state: &Rc<RefCell<WorkerState>>,
+    sender: HWND,
+) -> Result<Option<Win16HostWindow>, RuntimeError> {
+    if identity::native_owner_identity(sender).is_none() {
+        return Ok(None);
+    }
+    let peer = match token_for_native(state, sender) {
+        Ok(peer) => peer,
+        Err(error) if error.kind() == DiagnosticKind::InvalidInput => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok((live_window(state, peer) == Some(sender)).then_some(peer))
 }
