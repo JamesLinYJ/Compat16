@@ -1,6 +1,8 @@
 //! Host-independent Win16 service-gate test fixtures.
 
 use crate::{RuntimeError, RuntimeHost};
+use std::{cell::{Cell, RefCell}, rc::Rc};
+use guest_core::{MemoryError, memory::MemoryStorage};
 use devices::{keyboard::KeyStroke, video::ConsoleSnapshot};
 use dos_kernel::{
     DosDirectoryEntry, DosFileAccess, DosFileSharing, DosHost, DosHostError,
@@ -46,7 +48,7 @@ macro_rules! reject_dos_host_calls {
         }
     };
 }
-pub(super) use reject_dos_host_calls;
+pub(crate) use reject_dos_host_calls;
 
 reject_dos_host_calls!(NoHost);
 
@@ -100,4 +102,29 @@ pub(super) fn tiny_ne_executable() -> Vec<u8> {
     bytes[0x90] = 0;
     bytes[0x91] = 0;
     bytes
+}
+
+pub(crate) struct FailingStorage {
+    pub(crate) bytes: Rc<RefCell<Vec<u8>>>,
+    pub(crate) failure_address: Rc<Cell<Option<u32>>>,
+    pub(crate) failed_writes: Rc<Cell<u32>>,
+}
+
+impl MemoryStorage for FailingStorage {
+    fn len(&self) -> u32 { self.bytes.borrow().len() as u32 }
+    fn read(&self, offset: u32, output: &mut [u8]) -> Result<(), MemoryError> {
+        output.copy_from_slice(&self.bytes.borrow()[offset as usize..offset as usize + output.len()]);
+        Ok(())
+    }
+    fn write(&mut self, offset: u32, input: &[u8]) -> Result<(), MemoryError> {
+        if self.failure_address.get() == Some(offset) {
+            self.failed_writes.set(self.failed_writes.get() + 1);
+            self.bytes.borrow_mut()[offset as usize] = input[0];
+            return Err(MemoryError::StorageAccess {
+                address: offset, length: input.len(), transferred: 1, write: true, os_error: None,
+            });
+        }
+        self.bytes.borrow_mut()[offset as usize..offset as usize + input.len()].copy_from_slice(input);
+        Ok(())
+    }
 }

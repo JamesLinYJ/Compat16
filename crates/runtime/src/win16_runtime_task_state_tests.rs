@@ -3,9 +3,9 @@
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 use super::*;
-use super::super::{ImportBinding, test_support::{NoHost, tiny_ne_executable}, WIN16_MEMORY_END};
+use super::super::{ImportBinding, test_support::{FailingStorage, NoHost, tiny_ne_executable}, WIN16_MEMORY_END};
 use crate::Runtime;
-use guest_core::{OwnerId, PhysAddr, MemoryError, io::NoPorts, memory::MemoryStorage};
+use guest_core::{OwnerId, PhysAddr, MemoryError, io::NoPorts};
 use win16_abi::{AccessRights, AllocationFlags, ExportLookupTarget, SelectorRef, TaskDatabase,
     TASK_DATABASE_PREFIX_SIZE, Win16ExportId, Win16ReturnKind, lookup_export};
 
@@ -212,31 +212,6 @@ fn post_event_preserves_existing_saturation_policy_in_registry_and_tdb() {
     dispatch(&mut runtime).unwrap();
     assert_eq!(runtime.win16.as_ref().unwrap().tasks.pending_events(owner).unwrap(), u16::MAX);
     assert_eq!(count(&runtime, handle), u16::MAX);
-}
-
-struct FailingStorage {
-    bytes: Rc<RefCell<Vec<u8>>>,
-    failure_address: Rc<Cell<Option<u32>>>,
-    failed_writes: Rc<Cell<u32>>,
-}
-
-impl MemoryStorage for FailingStorage {
-    fn len(&self) -> u32 { self.bytes.borrow().len() as u32 }
-    fn read(&self, offset: u32, output: &mut [u8]) -> Result<(), MemoryError> {
-        output.copy_from_slice(&self.bytes.borrow()[offset as usize..offset as usize + output.len()]);
-        Ok(())
-    }
-    fn write(&mut self, offset: u32, input: &[u8]) -> Result<(), MemoryError> {
-        if self.failure_address.get() == Some(offset) {
-            self.failed_writes.set(self.failed_writes.get() + 1);
-            self.bytes.borrow_mut()[offset as usize] = input[0];
-            return Err(MemoryError::StorageAccess {
-                address: offset, length: input.len(), transferred: 1, write: true, os_error: None,
-            });
-        }
-        self.bytes.borrow_mut()[offset as usize..offset as usize + input.len()].copy_from_slice(input);
-        Ok(())
-    }
 }
 
 #[test]

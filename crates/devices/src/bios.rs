@@ -135,11 +135,29 @@ impl BiosDevices {
         }
 
         memory.write(PhysAddr(BDA_BASE), &bda)?;
+        self.keyboard.mark_bda_initialized();
         self.video.sync_to_guest(memory)?;
         Ok(())
     }
 
+    /// Stage a key through the offline view. A host with access to guest
+    /// memory can deliver directly with push_key_to_bda.
     pub fn push_key(&mut self, key: KeyStroke) -> bool { self.keyboard.push(key) }
+
+    /// Query the current guest queue, including direct changes to the BIOS data area.
+    pub fn keys_empty(&mut self, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
+        self.keyboard.keys_empty(memory)
+    }
+
+    /// Check room and write access before dequeuing a key from the host.
+    pub fn can_accept_host_key(&mut self, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
+        self.keyboard.can_accept_host_key(memory)
+    }
+
+    /// Deliver a host keystroke to the current guest-selected AT buffer.
+    pub fn push_key_to_bda(&mut self, key: KeyStroke, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
+        self.keyboard.push_to_bda(key, memory)
+    }
 
     pub fn sync_keyboard_bda(&self, memory: &mut impl GuestMemory) -> Result<(), DeviceError> {
         self.keyboard.sync_bda(memory)?;
