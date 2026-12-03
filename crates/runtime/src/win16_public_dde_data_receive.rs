@@ -38,6 +38,7 @@ struct DataReceipt {
     callback: Option<CallbackFrameId>,
     processed: bool,
     native_accepted: bool,
+    guest_only: bool,
     reply: Option<bool>,
     free_requested: bool,
     retired: bool,
@@ -321,6 +322,7 @@ impl Win16State {
                 callback: None,
                 processed: false,
                 native_accepted: false,
+                guest_only: false,
                 reply: None,
                 free_requested: false,
                 retired: false,
@@ -329,7 +331,11 @@ impl Win16State {
         Ok((guest, client, server, item, acknowledge))
     }
 
-    fn received_data_for_dispatch(&self, msg: &Msg16) -> Option<Id> {
+    fn received_data_for_dispatch(
+        &self,
+        msg: &Msg16,
+        guest_procedure: bool,
+    ) -> Option<(Id, Vec<Id>)> {
         let mut candidates = self.received_dde_data.active.iter().filter_map(|(&id, r)| {
             let Win16MessageParam::DdeData { peer, .. } = r.source.l_param else {
                 return None;
@@ -349,10 +355,28 @@ impl Win16State {
                 && self.window_handles.get(&msg.w_param) == Some(&peer)
                 && r.allocation
                     .is_none_or(|a| self.global_handles.get(&(msg.l_param as u16)) == Some(&a)))
-            .then_some(id)
+            .then_some((id, r))
         });
-        let first = candidates.next()?;
-        candidates.next().is_none().then_some(first)
+        let (id, first) = candidates.next()?;
+        // Equal removed warm notifications have the same Win16 WndProc arguments.
+        // With equal ACK policy, each supplies one callback without selecting an
+        // original native envelope or consuming any item's ACK authority.
+        if !guest_procedure && first.guest_only {
+            return None;
+        }
+        let warm_callback = guest_procedure && first.removed && first.allocation.is_none();
+        let mut interchangeable = Vec::new();
+        for (other, r) in candidates {
+            if !warm_callback
+                || !r.removed
+                || r.allocation.is_some()
+                || r.acknowledge != first.acknowledge
+            {
+                return None;
+            }
+            interchangeable.push(other);
+        }
+        Some((id, interchangeable))
     }
 
     pub(super) fn dispatch_received_dde_data(
@@ -363,7 +387,11 @@ impl Win16State {
         msg: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        let Some(id) = self.received_data_for_dispatch(&msg) else {
+        let guest_procedure = self.window_procedures.contains_key(&msg.hwnd)
+            || self.dialog_procedures.contains_key(&msg.hwnd)
+            || self.native_subclass_procedure(msg.hwnd).is_some();
+        let Some((id, interchangeable)) = self.received_data_for_dispatch(&msg, guest_procedure)
+        else {
             return self.complete_return(
                 registers,
                 return_to.0,
@@ -373,10 +401,7 @@ impl Win16State {
                 Win16ReturnKind::Dword,
             );
         };
-        if !self.window_procedures.contains_key(&msg.hwnd)
-            && !self.dialog_procedures.contains_key(&msg.hwnd)
-            && self.native_subclass_procedure(msg.hwnd).is_none()
-        {
+        if !guest_procedure {
             let entry = &self.received_dde_data.active[&id];
             if !entry.removed {
                 return self.complete_return(
@@ -425,6 +450,16 @@ impl Win16State {
         }
         let old = self.window_callbacks.last().map(|f| f.callback_id);
         let value = self.begin_guest_dispatch_callback(registers, memory, msg, false, return_to)?;
+        // A counted callback proves only that one of these guest-identical
+        // deliveries ran. Removing a subclass later must not turn the surviving
+        // receipt into proof of which native envelope remains.
+        if !interchangeable.is_empty() {
+            for receipt in std::iter::once(id).chain(interchangeable) {
+                if let Some(record) = self.received_dde_data.active.get_mut(&receipt) {
+                    record.guest_only = true;
+                }
+            }
+        }
         let callback = self
             .window_callbacks
             .last()
@@ -685,7 +720,8 @@ mod tests {
         }
         assert_eq!(state.global_handles.len(), count);
         let (msg, ..) = take(state, src, payload.clone()).unwrap();
-        assert!(state.received_data_for_dispatch(&msg).is_none()); // The output has not been committed.
+        assert!(state.received_data_for_dispatch(&msg, false).is_none());
+        assert!(state.received_data_for_dispatch(&msg, true).is_none()); // The output has not been committed.
         assert!(
             take(
                 state,

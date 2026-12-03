@@ -578,8 +578,11 @@ pub(super) fn post_payload(
         }
         if ownership.acknowledge
             && (worker
-                .public_dde_requests
+                .public_dde_unadvises
                 .has_outgoing(sender, receiver, item)
+                || worker
+                    .public_dde_requests
+                    .has_outgoing(sender, receiver, item)
                 || worker
                     .public_dde_advise
                     .outgoing_id(sender, receiver, item)

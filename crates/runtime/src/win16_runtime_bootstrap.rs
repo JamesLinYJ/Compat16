@@ -289,7 +289,7 @@ impl Win16State {
             posted_dde_requests: Default::default(),
             terminate_receipts: Default::default(),
             received_dde_advise: Default::default(),
-            received_dde_requests: Default::default(),
+            received_scalar_dde: Default::default(),
             received_dde_data: Default::default(),
             registered_window_messages: BTreeSet::new(),
             window_handles: BTreeMap::new(), next_window_handle: 1, next_window_creation: 1,

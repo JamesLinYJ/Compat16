@@ -252,15 +252,35 @@ unsafe extern "system" fn count_request(hwnd: HWND, msg: u32, w: usize, l: isize
 #[test]
 #[ignore = "uses two directed hidden windows and unique global atom names"]
 fn request_retirement_releases_unseen_deferred_atom_and_preserves_an_exposed_reference() {
+    retire_items::<WM_DDE_REQUEST>();
+}
+
+#[test]
+#[ignore = "uses two directed hidden windows and unique global atom names"]
+fn unadvise_retirement_releases_only_an_unseen_item_even_after_the_previewed_item_is_rebound() {
+    retire_items::<{ runtime::WM_DDE_UNADVISE }>();
+}
+
+fn retire_items<const MESSAGE: u16>() {
     on_worker(|state| {
         let class = RegisteredClass::new(Some(capture_window));
         let mut windows = HiddenWindows::new(state);
         let (client, _) = windows.create(class.0.as_ptr());
         let (server, s) = windows.create(class.0.as_ptr());
+        let post = |item| {
+            if MESSAGE == WM_DDE_REQUEST {
+                request::post(state, server, client, item, 1)
+            } else {
+                request::post_unadvise(state, server, client, item, 1)
+            }
+        };
         let names = ["unseen", "peeked"].map(|suffix| {
-            format!("Compat16.Request.{}.{suffix}\0", std::process::id())
-                .encode_utf16()
-                .collect::<Vec<_>>()
+            format!(
+                "Compat16.Scalar.{}.{MESSAGE}.{suffix}\0",
+                std::process::id()
+            )
+            .encode_utf16()
+            .collect::<Vec<_>>()
         });
         // SAFETY: Each name is NUL-terminated and each operation acquires one native reference.
         let [unseen, peeked] = names
@@ -268,18 +288,14 @@ fn request_retirement_releases_unseen_deferred_atom_and_preserves_an_exposed_ref
             .map(|n| unsafe { GlobalAddAtomW(n.as_ptr()) });
         assert_ne!(unseen, 0);
         assert_ne!(peeked, 0);
-        request::post(state, server, client, unseen, 1)
-            .unwrap()
-            .unwrap();
-        let raw = read(s, WM_DDE_REQUEST, true);
+        post(unseen).unwrap().unwrap();
+        let raw = read(s, MESSAGE, true);
         deferred::reserve_slot(state)
             .unwrap()
             .defer(raw, Some(server))
             .unwrap();
-        request::post(state, server, client, peeked, 1)
-            .unwrap()
-            .unwrap();
-        let raw = read(s, WM_DDE_REQUEST, false);
+        post(peeked).unwrap().unwrap();
+        let raw = read(s, MESSAGE, false);
         assert!(request::queued(state, &raw, false).unwrap().is_some());
         // The guest is entitled to delete the transferred atom after peeking.
         // A fresh reference acquired afterward must survive discard of that preview.

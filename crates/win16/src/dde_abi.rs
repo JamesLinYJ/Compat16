@@ -2,14 +2,17 @@
 
 use zerocopy::{FromBytes, byteorder::little_endian::U16};
 
-/// Windows 3.1 SDK WM_DDE_REQUEST carries cfFormat in LOWORD and aItem in HIWORD.
+/// WM_DDE_REQUEST and WM_DDE_UNADVISE carry cfFormat in LOWORD and aItem in HIWORD.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DdeRequest16 {
+pub struct DdeItemFormat16 {
     pub format: u16,
     pub item: u16,
 }
 
-impl DdeRequest16 {
+/// Format and item of a Win16 data request.
+pub type DdeRequest16 = DdeItemFormat16;
+
+impl DdeItemFormat16 {
     pub const fn from_lparam(raw: u32) -> Self {
         Self {
             format: raw as u16,
@@ -19,6 +22,13 @@ impl DdeRequest16 {
 
     pub const fn to_lparam(self) -> u32 {
         (self.item as u32) << 16 | self.format as u32
+    }
+
+    /// Windows 3.1 SDK, vol. 3, p. 117. A null item stops every link
+    /// on this conversation, even when cfFormat is nonzero. For a named
+    /// item the caller compares atom identities across their lifetimes.
+    pub const fn selects_unadvise_link(self, same_item: bool, link_format: u16) -> bool {
+        self.item == 0 || (same_item && (self.format == 0 || self.format == link_format))
     }
 }
 
@@ -117,7 +127,7 @@ impl DdeData16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DdeAdvise16, DdeData16, DdeRequest16};
+    use super::{DdeAdvise16, DdeData16, DdeItemFormat16, DdeRequest16};
 
     #[test]
     fn request_parameter_preserves_high_format_and_atom_words_independently() {
@@ -138,6 +148,21 @@ mod tests {
                 assert_eq!(DdeRequest16::from_lparam(raw), request);
                 assert_eq!(request.to_lparam(), raw);
             }
+        }
+    }
+
+    #[test]
+    fn unadvise_null_item_takes_precedence_over_format() {
+        for format in 0..=u16::MAX {
+            let all = DdeItemFormat16 { format, item: 0 };
+            assert!(all.selects_unadvise_link(false, !format));
+            let named = DdeItemFormat16 {
+                format,
+                item: 0xc020,
+            };
+            assert!(named.selects_unadvise_link(true, format));
+            assert_eq!(named.selects_unadvise_link(true, !format), format == 0);
+            assert!(!named.selects_unadvise_link(false, format));
         }
     }
 

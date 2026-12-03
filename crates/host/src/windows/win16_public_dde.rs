@@ -54,6 +54,7 @@ pub(super) fn post_terminate(
         let mut worker = state.borrow_mut();
         worker.public_dde_terminations.posted(route);
         worker.public_dde_requests.retire_pair(sender, recipient);
+        worker.public_dde_unadvises.retire_pair(sender, recipient);
         worker
             .public_dde_advise
             .links
@@ -93,6 +94,10 @@ pub(super) fn terminate_callback_peer(
                 state
                     .borrow_mut()
                     .public_dde_requests
+                    .retire_pair(receiver, peer);
+                state
+                    .borrow_mut()
+                    .public_dde_unadvises
                     .retire_pair(receiver, peer);
                 state
                     .borrow_mut()
@@ -155,6 +160,10 @@ pub(super) fn queued_terminate(
         state
             .borrow_mut()
             .public_dde_requests
+            .retire_pair(window, peer);
+        state
+            .borrow_mut()
+            .public_dde_unadvises
             .retire_pair(window, peer);
         state
             .borrow_mut()
@@ -421,34 +430,4 @@ pub(super) fn capture_peer(
         Err(error) => return Err(error),
     };
     Ok((live_window(state, peer) == Some(sender)).then_some(peer))
-}
-
-/// An observed UNADVISE may stop any format/item on this pair. Until a later
-/// confirmed ADVISE is observed, its old warm policy cannot authorize an ACK.
-pub(super) fn observe_removed_unadvise(
-    state: &Rc<RefCell<WorkerState>>,
-    native: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
-) {
-    if native.message != u32::from(runtime::WM_DDE_UNADVISE) || native.wParam == 0 {
-        return;
-    }
-    let Some(receiver) = public_receiver(state, native) else {
-        return;
-    };
-    let Ok((format, item)) = super::super::win16_classic_dde_wire::unpack_without_free(
-        runtime::WM_DDE_UNADVISE,
-        native.lParam,
-    ) else {
-        return;
-    };
-    if u16::try_from(format).is_err() || u16::try_from(item).is_err() {
-        return;
-    }
-    if let Ok(Some(sender)) = capture_peer(state, native.wParam as HWND) {
-        state
-            .borrow_mut()
-            .public_dde_advise
-            .links
-            .retire_pair(receiver, sender);
-    }
 }

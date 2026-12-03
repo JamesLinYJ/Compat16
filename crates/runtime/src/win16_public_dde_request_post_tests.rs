@@ -1,6 +1,6 @@
 use super::*;
 
-fn request(
+pub(super) fn request(
     r: &mut Runtime,
     host: &mut SenderHost,
     server: u16,

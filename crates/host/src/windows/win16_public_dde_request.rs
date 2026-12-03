@@ -1,32 +1,75 @@
-//! WM_DDE_REQUEST has two WORDs and one transferred item atom. Its positive
-//! response is DATA of the requested format; a negative ACK omits the format.
+//! REQUEST and UNADVISE share the USER queue representation: two WORDs,
+//! an optional transferred item atom, and no separately allocated LPARAM.
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_public_dde::{capture_peer, live_window, owned_window, public_receiver};
-use super::win16_public_dde_links::Item;
+use super::win16_public_dde_links::{Cancellation, Item};
 use super::win16_window_worker::WorkerState;
 use runtime::{
-    DiagnosticKind, RuntimeError, WM_DDE_REQUEST, Win16ClassicDdeTransferId as Id,
+    DiagnosticKind, RuntimeError, WM_DDE_REQUEST, WM_DDE_UNADVISE, Win16ClassicDdeTransferId as Id,
     Win16DdeRequestMatch, Win16HostPoint, Win16HostQueuedMessage, Win16HostWindow as Window,
     Win16MessageParam, Win16MessageSource,
 };
 use std::{cell::RefCell, rc::Rc};
-use win16_abi::dde_abi::DdeData16;
+use win16_abi::dde_abi::{DdeData16, DdeItemFormat16};
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PostMessageW};
 
 type Worker = Rc<RefCell<WorkerState>>;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Family {
+    Request,
+    Unadvise,
+}
+impl Family {
+    fn number(self) -> u16 {
+        match self {
+            Self::Request => WM_DDE_REQUEST,
+            Self::Unadvise => WM_DDE_UNADVISE,
+        }
+    }
+    fn from_message(value: u32) -> Option<Self> {
+        match value {
+            v if v == u32::from(WM_DDE_REQUEST) => Some(Self::Request),
+            v if v == u32::from(WM_DDE_UNADVISE) => Some(Self::Unadvise),
+            _ => None,
+        }
+    }
+    fn capture_item(self, format: u16, item: u16) -> Option<Option<Item>> {
+        if self == Self::Unadvise && item == 0 {
+            return Some(None);
+        }
+        if self == Self::Request && format == 0 {
+            return None;
+        }
+        Item::capture(item).map(Some)
+    }
+    fn ledger(self, worker: &mut WorkerState) -> &mut RequestState {
+        match self {
+            Self::Request => &mut worker.public_dde_requests,
+            Self::Unadvise => &mut worker.public_dde_unadvises,
+        }
+    }
+}
+
 struct Request {
+    family: Family,
+    cancellation: Option<Cancellation>,
     client: Window,
     server: Window,
     format: u16,
     original_item: u16,
-    item: Item,
+    item: Option<Item>,
     id: Id,
 }
 
 impl Request {
     fn matches(&self, client: Window, server: Window, item: u16) -> bool {
-        self.client == client && self.server == server && self.item.matches(item)
+        self.client == client
+            && self.server == server
+            && self
+                .item
+                .as_ref()
+                .map_or(item == 0, |name| name.matches(item))
     }
     fn reply(&self) -> Win16DdeRequestMatch {
         Win16DdeRequestMatch {
@@ -38,7 +81,7 @@ impl Request {
 
 struct Outgoing {
     request: Request,
-    nack_observed: bool,
+    observed_ack: Option<bool>,
 }
 struct Incoming {
     request: Request,
@@ -62,14 +105,23 @@ impl Incoming {
         Win16HostQueuedMessage {
             source: Win16MessageSource::NativeQueue,
             window: Some(self.request.server),
-            message: WM_DDE_REQUEST,
+            message: self.request.family.number(),
             w_param: 0,
-            l_param: Win16MessageParam::DdeRequest {
-                peer: self.request.client,
-                item: self.request.original_item,
-                format: self.request.format,
-                receipt: self.request.id,
-                native_removed: self.removed,
+            l_param: match self.request.family {
+                Family::Request => Win16MessageParam::DdeRequest {
+                    peer: self.request.client,
+                    item: self.request.original_item,
+                    format: self.request.format,
+                    receipt: self.request.id,
+                    native_removed: self.removed,
+                },
+                Family::Unadvise => Win16MessageParam::DdeUnadvise {
+                    peer: self.request.client,
+                    item: self.request.original_item,
+                    format: self.request.format,
+                    receipt: self.request.id,
+                    native_removed: self.removed,
+                },
             },
             time: self.native.time,
             point: Win16HostPoint {
@@ -164,15 +216,15 @@ impl RequestState {
         id: Id,
         positive: bool,
     ) -> bool {
-        if positive || self.outgoing_id(client, server, item) != Some(id) {
+        if self.outgoing_id(client, server, item) != Some(id) {
             return false;
         }
-        if let Some(r) = self
-            .outgoing
-            .iter_mut()
-            .find(|r| r.request.id == id && !r.nack_observed)
-        {
-            r.nack_observed = true;
+        if let Some(r) = self.outgoing.iter_mut().find(|r| {
+            r.request.id == id
+                && r.observed_ack.is_none()
+                && (!positive || r.request.family == Family::Unadvise)
+        }) {
+            r.observed_ack = Some(positive);
             return true;
         }
         false
@@ -185,11 +237,19 @@ impl RequestState {
         id: Id,
         positive: bool,
     ) -> Result<(), RuntimeError> {
-        if positive {
-            return Err(invalid_receipt());
-        }
-        // A preview pins the request identity. The guest may have deleted/recreated
-        // the response atom or its sender may have closed before the real REMOVE.
+        self.finish_outgoing(client, server, item, id, positive)
+            .map(|_| ())
+    }
+    fn finish_outgoing(
+        &mut self,
+        client: Window,
+        server: Window,
+        item: u16,
+        id: Id,
+        positive: bool,
+    ) -> Result<Option<Cancellation>, RuntimeError> {
+        // The initial observation pins the native ACK even if its atom or peer
+        // retires before the later REMOVE.
         let index = self
             .outgoing
             .iter()
@@ -197,11 +257,14 @@ impl RequestState {
                 r.request.client == client
                     && r.request.server == server
                     && r.request.id == id
-                    && (r.nack_observed || self.outgoing_id(client, server, item) == Some(id))
+                    && (!positive || r.request.family == Family::Unadvise)
+                    && match r.observed_ack {
+                        Some(old) => old == positive,
+                        None => self.outgoing_id(client, server, item) == Some(id),
+                    }
             })
             .ok_or_else(invalid_receipt)?;
-        self.outgoing.swap_remove(index);
-        Ok(())
+        Ok(self.outgoing.swap_remove(index).request.cancellation)
     }
     fn answered(&mut self, index: usize) {
         if self.incoming[index].removed {
@@ -218,23 +281,32 @@ impl RequestState {
         id: Id,
         positive: bool,
     ) -> Result<(), RuntimeError> {
-        // The physical ACK has already been posted with this prevalidated
-        // receipt. The client could already have deleted or renumbered the atom.
-        if positive {
-            return Err(invalid_receipt());
-        }
+        self.finish_incoming(server, client, id, positive)
+            .map(|_| ())
+    }
+    fn finish_incoming(
+        &mut self,
+        server: Window,
+        client: Window,
+        id: Id,
+        positive: bool,
+    ) -> Result<Option<Cancellation>, RuntimeError> {
+        // A successful native post can already have delivered the returned atom.
+        // Only use the prevalidated receipt and both endpoints here.
         let index = self
             .incoming
             .iter()
             .position(|r| {
                 !r.answered
                     && r.request.id == id
-                    && r.request.server == server
                     && r.request.client == client
+                    && r.request.server == server
+                    && (!positive || r.request.family == Family::Unadvise)
             })
             .ok_or_else(invalid_receipt)?;
+        let cancellation = self.incoming[index].request.cancellation.take();
         self.answered(index);
-        Ok(())
+        Ok(cancellation)
     }
     fn incoming_response(
         &self,
@@ -270,7 +342,7 @@ impl RequestState {
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| {
-                    !r.nack_observed
+                    r.observed_ack.is_none()
                         && r.request.format == header.format
                         && r.request.matches(client, server, item)
                 })
@@ -280,7 +352,7 @@ impl RequestState {
     }
     pub(super) fn retire_window(&mut self, window: Window) {
         self.outgoing.retain(|r| {
-            r.request.client != window && (r.request.server != window || r.nack_observed)
+            r.request.client != window && (r.request.server != window || r.observed_ack.is_some())
         });
         self.incoming.retain_mut(|r| {
             if r.request.server == window {
@@ -298,7 +370,7 @@ impl RequestState {
             (r.client == first && r.server == second) || (r.client == second && r.server == first)
         };
         self.outgoing
-            .retain(|r| !pair(&r.request) || r.nack_observed);
+            .retain(|r| !pair(&r.request) || r.observed_ack.is_some());
         self.incoming.retain_mut(|r| {
             if !pair(&r.request) {
                 return true;
@@ -318,6 +390,62 @@ impl RequestState {
     }
 }
 
+pub(super) fn observe_unadvise(
+    worker: &mut WorkerState,
+    client: Window,
+    server: Window,
+    item: u16,
+    id: Id,
+    positive: bool,
+) -> bool {
+    let ledger = &mut worker.public_dde_unadvises;
+    if !ledger.observe_outgoing(client, server, item, id, positive) {
+        return false;
+    }
+    if let Some(c) = ledger
+        .outgoing
+        .iter_mut()
+        .find(|r| r.request.id == id)
+        .and_then(|r| r.request.cancellation.take())
+        && positive
+    {
+        worker.public_dde_advise.links.cancel(c);
+    }
+    true
+}
+pub(super) fn settle_unadvise_outgoing(
+    worker: &mut WorkerState,
+    client: Window,
+    server: Window,
+    item: u16,
+    id: Id,
+    positive: bool,
+) -> Result<(), RuntimeError> {
+    let c = worker
+        .public_dde_unadvises
+        .finish_outgoing(client, server, item, id, positive)?;
+    if positive && let Some(c) = c {
+        worker.public_dde_advise.links.cancel(c);
+    }
+    Ok(())
+}
+pub(super) fn settle_unadvise_incoming(
+    worker: &mut WorkerState,
+    server: Window,
+    client: Window,
+    _item: u16,
+    id: Id,
+    positive: bool,
+) -> Result<(), RuntimeError> {
+    let c = worker
+        .public_dde_unadvises
+        .finish_incoming(server, client, id, positive)?;
+    if positive && let Some(c) = c {
+        worker.public_dde_advise.links.cancel(c);
+    }
+    Ok(())
+}
+
 pub(super) fn post(
     state: &Worker,
     server: Window,
@@ -325,16 +453,32 @@ pub(super) fn post(
     item: u16,
     format: u16,
 ) -> Result<Option<Id>, RuntimeError> {
+    post_words(state, server, client, item, format, Family::Request)
+}
+pub(super) fn post_unadvise(
+    state: &Worker,
+    server: Window,
+    client: Window,
+    item: u16,
+    format: u16,
+) -> Result<Option<Id>, RuntimeError> {
+    post_words(state, server, client, item, format, Family::Unadvise)
+}
+fn post_words(
+    state: &Worker,
+    server: Window,
+    client: Window,
+    item: u16,
+    format: u16,
+    family: Family,
+) -> Result<Option<Id>, RuntimeError> {
     let Some(to) = live_window(state, server) else {
         return Ok(None);
     };
     let Some(from) = owned_window(state, client) else {
         return Ok(None);
     };
-    if format == 0 {
-        return Ok(None);
-    }
-    let Some(name) = Item::capture(item) else {
+    let Some(name) = family.capture_item(format, item) else {
         return Ok(None);
     };
     let request = {
@@ -353,7 +497,33 @@ pub(super) fn post(
         {
             return Ok(None);
         }
-        let ledger = &mut worker.public_dde_requests;
+        if worker
+            .public_dde_unadvises
+            .has_outgoing(client, server, item)
+            || family == Family::Unadvise
+                && worker
+                    .public_dde_requests
+                    .has_outgoing(client, server, item)
+        {
+            return Ok(None);
+        }
+        let cancellation = if family == Family::Unadvise {
+            Some(
+                worker
+                    .public_dde_advise
+                    .links
+                    .capture_cancellation(
+                        client,
+                        server,
+                        DdeItemFormat16 { item, format },
+                        name.as_ref(),
+                    )
+                    .map_err(reserve_error)?,
+            )
+        } else {
+            None
+        };
+        let ledger = family.ledger(&mut worker);
         if ledger
             .outgoing
             .iter()
@@ -363,6 +533,8 @@ pub(super) fn post(
         }
         ledger.outgoing.try_reserve(1).map_err(reserve_error)?;
         Request {
+            family,
+            cancellation,
             client,
             server,
             format,
@@ -373,19 +545,18 @@ pub(super) fn post(
     };
     let id = request.id;
     let mut packed =
-        wire::PackedDdeLParam::new(WM_DDE_REQUEST, usize::from(format), usize::from(item))?;
+        wire::PackedDdeLParam::new(family.number(), usize::from(format), usize::from(item))?;
     // SAFETY: Both endpoints are verified and WM_DDE_REQUEST contains two WORDs.
-    if unsafe { PostMessageW(to, WM_DDE_REQUEST.into(), from as usize, packed.value()) } == 0 {
+    if unsafe { PostMessageW(to, family.number().into(), from as usize, packed.value()) } == 0 {
         return Ok(None);
     }
     packed.transfer_to_receiver();
-    state
-        .borrow_mut()
-        .public_dde_requests
+    family
+        .ledger(&mut state.borrow_mut())
         .outgoing
         .push(Outgoing {
             request,
-            nack_observed: false,
+            observed_ack: None,
         });
     Ok(Some(id))
 }
@@ -395,7 +566,10 @@ pub(super) fn queued(
     native: &MSG,
     removed: bool,
 ) -> Result<Option<Win16HostQueuedMessage>, RuntimeError> {
-    if native.message != u32::from(WM_DDE_REQUEST) || native.wParam == 0 {
+    let Some(family) = Family::from_message(native.message) else {
+        return Ok(None);
+    };
+    if native.wParam == 0 {
         return Ok(None);
     }
     let Some(server) = public_receiver(state, native) else {
@@ -403,7 +577,7 @@ pub(super) fn queued(
     };
     {
         let mut worker = state.borrow_mut();
-        let ledger = &mut worker.public_dde_requests;
+        let ledger = family.ledger(&mut worker);
         if let Some(i) = ledger
             .incoming
             .iter()
@@ -420,22 +594,37 @@ pub(super) fn queued(
     let Some(client) = capture_peer(state, native.wParam as _)? else {
         return Ok(None);
     };
-    let Ok((format, item)) = wire::unpack_without_free(WM_DDE_REQUEST, native.lParam) else {
+    let Ok((format, item)) = wire::unpack_without_free(family.number(), native.lParam) else {
         return Ok(None);
     };
     let (Ok(format), Ok(item)) = (u16::try_from(format), u16::try_from(item)) else {
         return Ok(None);
     };
-    if format == 0 {
-        return Ok(None);
-    }
-    let Some(name) = Item::capture(item) else {
+    let Some(name) = family.capture_item(format, item) else {
         return Ok(None);
     };
     let mut worker = state.borrow_mut();
-    let ledger = &mut worker.public_dde_requests;
+    let cancellation = if family == Family::Unadvise {
+        Some(
+            worker
+                .public_dde_advise
+                .links
+                .capture_cancellation(
+                    client,
+                    server,
+                    DdeItemFormat16 { item, format },
+                    name.as_ref(),
+                )
+                .map_err(reserve_error)?,
+        )
+    } else {
+        None
+    };
+    let ledger = family.ledger(&mut worker);
     ledger.incoming.try_reserve(1).map_err(reserve_error)?;
     let request = Request {
+        family,
+        cancellation,
         client,
         server,
         format,
@@ -491,15 +680,22 @@ pub(super) fn post_response(
 }
 
 pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage) -> Option<i32> {
-    let Win16MessageParam::DdeRequest {
-        peer: client,
-        item,
-        format,
-        receipt,
-        native_removed: true,
-    } = message.l_param
-    else {
-        return None;
+    let (family, client, item, format, receipt) = match message.l_param {
+        Win16MessageParam::DdeRequest {
+            peer,
+            item,
+            format,
+            receipt,
+            native_removed: true,
+        } => (Family::Request, peer, item, format, receipt),
+        Win16MessageParam::DdeUnadvise {
+            peer,
+            item,
+            format,
+            receipt,
+            native_removed: true,
+        } => (Family::Unadvise, peer, item, format, receipt),
+        _ => return None,
     };
     let server = message.window?;
     let to = owned_window(state, server)?;
@@ -508,14 +704,15 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
     }
     let from = live_window(state, client)?;
     if message.source != Win16MessageSource::GuestMessage
-        || message.message != WM_DDE_REQUEST
+        || message.message != family.number()
         || message.w_param != 0
     {
         return None;
     }
     let native = {
         let mut worker = state.borrow_mut();
-        let incoming = &mut worker.public_dde_requests.incoming;
+        let ledger = family.ledger(&mut worker);
+        let incoming = &mut ledger.incoming;
         let Some(i) = incoming.iter().position(|r| {
             r.removed
                 && !r.answered
@@ -532,7 +729,19 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
         }) else {
             return None;
         };
-        incoming.swap_remove(i).native
+        let entry = incoming.swap_remove(i);
+        if let Some(cancellation) = entry.request.cancellation
+            && !ledger
+                .outgoing
+                .iter()
+                .any(|r| r.request.format == format && r.request.matches(client, server, item))
+        {
+            // An external client may consume the native procedure's ACK without
+            // this worker seeing it. The selected old policies can no longer
+            // certify unsolicited NULL DATA, irrespective of the unknown result.
+            worker.public_dde_advise.links.cancel(cancellation);
+        }
+        entry.native
     };
     // SAFETY: The original removed MSG is transferred once to its registered recipient.
     Some(unsafe { DispatchMessageW(&native) } as i32)

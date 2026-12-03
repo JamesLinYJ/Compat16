@@ -57,6 +57,15 @@ impl ItemAcks {
             .any(|(kind, id)| matches!(kind, ItemKind::Request { .. }) && *id == transfer)
     }
 
+    pub(in crate::win16_runtime) fn has_received_unadvise_transfer(
+        &self,
+        transfer: Transfer,
+    ) -> bool {
+        self.requests
+            .keys()
+            .any(|(kind, id)| matches!(kind, ItemKind::Unadvise { .. }) && *id == transfer)
+    }
+
     fn answer(&mut self, route: Route, id: ItemTransfer) -> bool {
         let Some(entries) = self.unanswered.get_mut(&route) else {
             return false;
@@ -117,6 +126,31 @@ impl Win16State {
                 item,
                 (
                     ItemKind::Request {
+                        original_item: item,
+                    },
+                    transfer,
+                ),
+            );
+        }
+    }
+
+    pub(in crate::win16_runtime) fn observe_public_dde_unadvise_for_ack(
+        &mut self,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+        transfer: Transfer,
+    ) {
+        if !self
+            .public_dde_item_acks
+            .has_received_unadvise_transfer(transfer)
+        {
+            self.observe_public_dde_item_for_ack(
+                server,
+                client,
+                item,
+                (
+                    ItemKind::Unadvise {
                         original_item: item,
                     },
                     transfer,
@@ -206,40 +240,54 @@ impl Win16State {
             ack_sender,
             item,
         };
-        let mut pending = self.public_dde_item_acks.pending(route);
-        if let Some(request) = self.received_dde_request_for_ack(ack_sender, ack_recipient, item)
-            && request.original_item != item
-        {
-            // A replacement atom carries its current word on the wire. The host
-            // must confirm its original spelling before committing this candidate.
-            if self.public_dde_item_acks.unanswered.contains_key(&route) {
-                return None;
-            }
-            pending = self.public_dde_item_acks.pending(Route {
-                item: request.original_item,
+        let (kind, transfer) = if self.public_dde_item_acks.unanswered.contains_key(&route) {
+            self.public_dde_item_acks.pending(route)?
+        } else {
+            // A replacement string atom may have a different number. Name identity is
+            // verified by the host before posting. Never choose between two candidates.
+            let request = self
+                .received_dde_request_for_ack(ack_sender, ack_recipient, item)
+                .map(|r| {
+                    (
+                        ItemKind::Request {
+                            original_item: r.original_item,
+                        },
+                        r.transfer,
+                    )
+                });
+            let unadvise = self
+                .received_dde_unadvise_for_ack(ack_sender, ack_recipient, item)
+                .map(|r| {
+                    (
+                        ItemKind::Unadvise {
+                            original_item: r.original_item,
+                        },
+                        r.transfer,
+                    )
+                });
+            let candidate = match (request, unadvise) {
+                (Some(r), None) | (None, Some(r)) => r,
+                _ => return None,
+            };
+            if self.public_dde_item_acks.pending(Route {
+                item: candidate.0.original_item(item),
                 ..route
-            });
-            if pending
-                != Some((
-                    ItemKind::Request {
-                        original_item: request.original_item,
-                    },
-                    request.transfer,
-                ))
+            }) != Some(candidate)
             {
                 return None;
             }
-        }
-        let (kind, transfer) = pending?;
+            candidate
+        };
         let family = match kind {
             ItemKind::Data => DdeDispatchKind::Data,
             ItemKind::Advise => DdeDispatchKind::Advise,
             ItemKind::Request { .. } => DdeDispatchKind::Request,
+            ItemKind::Unadvise { .. } => DdeDispatchKind::Unadvise,
         };
         if self.dde_native_dispatch_pending(family, transfer) {
             return None;
         }
-        if matches!(kind, ItemKind::Request { .. }) && status & 0x8000 != 0 {
+        if !kind.accepts_fields(item, status) {
             return None;
         }
         let ack = Win16DdeItemAck {
@@ -258,21 +306,38 @@ impl Win16State {
         })
     }
 
+    fn observed_dde_item_acks<'a>(
+        &'a self,
+        msg: &'a Msg16,
+    ) -> impl Iterator<Item = &'a (Route, ItemTransfer)> {
+        let owner = self.tasks.current();
+        let client = self.owned_dde_window(msg.hwnd);
+        self.public_dde_item_acks
+            .observed
+            .iter()
+            .filter_map(move |(key, observed)| {
+                (Some(key.0.owner) == owner
+                    && Some(key.0.ack_recipient) == client
+                    && observed == msg)
+                    .then_some(key)
+            })
+    }
+
+    pub(in crate::win16_runtime) fn can_dispatch_dde_item_ack_to_guest(&self, msg: &Msg16) -> bool {
+        let peer = self.window_handles.get(&msg.w_param).copied();
+        // A local WndProc consumes only these guest-visible words. Distinct
+        // transactions can produce identical MSG16 values, including time/pt.
+        self.observed_dde_item_acks(msg)
+            .any(|(route, _)| peer.is_none_or(|current| current == route.ack_sender))
+    }
+
     pub(in crate::win16_runtime) fn public_dde_item_ack_for_dispatch(
         &self,
         msg: &Msg16,
     ) -> Option<Win16MessageParam> {
-        let owner = self.tasks.current()?;
-        let client = self.owned_dde_window(msg.hwnd)?;
         let binding = self.window_handles.get(&msg.w_param).copied();
-        let mut matches =
-            self.public_dde_item_acks
-                .observed
-                .iter()
-                .filter(|((route, _), observed)| {
-                    route.owner == owner && route.ack_recipient == client && **observed == *msg
-                });
-        let (&(route, (kind, transfer)), _) = matches.next()?;
+        let mut matches = self.observed_dde_item_acks(msg);
+        let &(route, (kind, transfer)) = matches.next()?;
         if matches.next().is_some() || binding.is_some_and(|window| window != route.ack_sender) {
             return None;
         }
@@ -316,10 +381,7 @@ impl Win16State {
                     owner: *owner,
                     ack_recipient: *recipient,
                     ack_sender: ack.peer,
-                    item: match ack.kind {
-                        ItemKind::Request { original_item } => original_item,
-                        _ => ack.item,
-                    },
+                    item: ack.kind.original_item(ack.item),
                 };
                 if posted
                     && self
@@ -334,6 +396,9 @@ impl Win16State {
                         ItemKind::Data => self.retire_received_dde_data(ack.transfer, positive)?,
                         ItemKind::Request { .. } => {
                             self.retire_received_dde_request(ack.transfer)?
+                        }
+                        ItemKind::Unadvise { .. } => {
+                            self.retire_received_dde_unadvise(ack.transfer)?
                         }
                     }
                 }
@@ -387,7 +452,7 @@ impl Win16State {
             status,
             transfer,
         } = message.l_param.dde_item_ack().ok_or_else(invalid_ack)?;
-        if matches!(kind, ItemKind::Request { .. }) && status & 0x8000 != 0 {
+        if !kind.accepts_fields(item, status) {
             return Err(invalid_ack());
         }
         message.checked_queue_target(&self.registered_window_messages)?;
@@ -403,25 +468,30 @@ impl Win16State {
         let key = (route, (kind, transfer));
         let existing = self.public_dde_item_acks.observed.get(&key).copied();
         if existing.is_none() {
-            let unique = match kind {
+            let original = kind.original_item(item);
+            let exact = match kind {
                 ItemKind::Advise => {
-                    self.posted_dde_advise_matches(recipient, peer, item, transfer)
-                        && !self.posted_dde_data_route_pending(recipient, peer, item)
-                        && !self.posted_dde_request_route_pending(recipient, peer, item)
+                    self.posted_dde_advise_matches(recipient, peer, original, transfer)
                 }
-                ItemKind::Data => {
-                    self.posted_dde_data_matches(recipient, peer, item, transfer)
-                        && !self.posted_dde_advise_route_pending(recipient, peer, item)
-                        && !self.posted_dde_request_route_pending(recipient, peer, item)
+                ItemKind::Data => self.posted_dde_data_matches(recipient, peer, original, transfer),
+                ItemKind::Request { .. } => {
+                    self.posted_dde_request_matches(recipient, peer, original, transfer)
                 }
-                ItemKind::Request { original_item } => {
-                    self.posted_dde_request_matches(recipient, peer, original_item, transfer)
-                        && [item, original_item].into_iter().all(|word| {
-                            !self.posted_dde_advise_route_pending(recipient, peer, word)
-                                && !self.posted_dde_data_route_pending(recipient, peer, word)
-                        })
+                ItemKind::Unadvise { .. } => {
+                    self.posted_dde_unadvise_matches(recipient, peer, original, transfer)
                 }
             };
+            let unique = exact
+                && [item, original].into_iter().all(|word| {
+                    (kind == ItemKind::Advise
+                        || !self.posted_dde_advise_route_pending(recipient, peer, word))
+                        && (kind == ItemKind::Data
+                            || !self.posted_dde_data_route_pending(recipient, peer, word))
+                        && (matches!(kind, ItemKind::Request { .. })
+                            || !self.posted_dde_request_route_pending(recipient, peer, word))
+                        && (matches!(kind, ItemKind::Unadvise { .. })
+                            || !self.posted_dde_unadvise_route_pending(recipient, peer, word))
+                });
             if !unique {
                 return Err(invalid_ack());
             }
@@ -461,6 +531,9 @@ impl Win16State {
                 }
                 ItemKind::Request { original_item } => {
                     self.reject_posted_dde_request(recipient, peer, original_item, transfer)
+                }
+                ItemKind::Unadvise { original_item } => {
+                    self.settle_posted_dde_unadvise(recipient, peer, original_item, transfer)
                 }
             };
             if !settled {

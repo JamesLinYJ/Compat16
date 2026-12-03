@@ -1,9 +1,9 @@
 use super::dde_data_receive_tests::read;
 use super::*;
-use guest_core::GuestMemory;
 use crate::{
     WM_DDE_DATA, WM_DDE_REQUEST, Win16ClassicDdeTransferId as Id, Win16DdeRequestMatch as Bind,
 };
+use guest_core::GuestMemory;
 
 const SERVER: Win16HostWindow = Win16HostWindow(8765);
 const CLIENT: Win16HostWindow = Win16HostWindow(8567);
@@ -11,7 +11,7 @@ const ITEM: u16 = 0xc123;
 const FORMAT: u16 = 0xc354;
 const ID: Id = Id(71);
 
-fn setup() -> (Runtime, QueueHost, u32) {
+pub(super) fn setup() -> (Runtime, QueueHost, u32) {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"REQUEST.EXE").unwrap();
     runtime
         .win16
@@ -48,7 +48,7 @@ fn setup() -> (Runtime, QueueHost, u32) {
     (runtime, host, far)
 }
 
-fn ack(runtime: &mut Runtime, host: &mut QueueHost, msg: Msg16, status: u16) -> u16 {
+pub(super) fn ack(runtime: &mut Runtime, host: &mut QueueHost, msg: Msg16, status: u16) -> u16 {
     let mut args = Vec::from(((msg.l_param & 0xffff_0000) | u32::from(status)).to_le_bytes());
     args.extend_from_slice(&msg.hwnd.to_le_bytes());
     args.extend_from_slice(&crate::WM_DDE_ACK.to_le_bytes());
@@ -73,6 +73,29 @@ fn public_dde_request_receive_peek_and_get_keep_format_and_atom_and_dispatch_gue
     assert_eq!(state.global_handles.len(), globals);
     assert_eq!(state.window_handles[&msg.w_param], CLIENT);
     assert!(!state.owned_window_handles.contains(&msg.w_param));
+    run_window_proc(&mut runtime, &mut host, far, msg, |state| {
+        assert_eq!(
+            state.received_dde_request_for_response(SERVER, CLIENT, ITEM, FORMAT),
+            Some(Bind {
+                original_item: ITEM,
+                transfer: ID
+            })
+        );
+    });
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(
+        runtime.win16.as_ref().unwrap().global_handles.len(),
+        globals
+    );
+}
+
+pub(super) fn run_window_proc(
+    runtime: &mut Runtime,
+    host: &mut QueueHost,
+    far: u32,
+    msg: Msg16,
+    during_callback: impl FnOnce(&crate::win16_runtime::Win16State),
+) {
     let code = u32::from(runtime.cpu.regs.cs) << 16 | 0x60;
     let state = runtime.win16.as_mut().unwrap();
     let pointer = state.selectors.pointer_from_far(code).unwrap();
@@ -89,13 +112,7 @@ fn public_dde_request_receive_peek_and_get_keep_format_and_atom_and_dispatch_gue
             instance: runtime.cpu.regs.ds,
         },
     );
-    let caller_sp = enter_with_args(
-        &mut runtime,
-        &mut host,
-        b"DispatchMessage",
-        &far.to_le_bytes(),
-    )
-    .unwrap();
+    let caller_sp = enter_with_args(runtime, host, b"DispatchMessage", &far.to_le_bytes()).unwrap();
     let state = runtime.win16.as_ref().unwrap();
     let frame = state.window_callbacks.last().unwrap();
     assert_eq!(
@@ -106,17 +123,7 @@ fn public_dde_request_receive_peek_and_get_keep_format_and_atom_and_dispatch_gue
         ),
         (msg.message, msg.w_param, msg.l_param)
     );
-    assert_eq!(
-        runtime
-            .win16
-            .as_ref()
-            .unwrap()
-            .received_dde_request_for_response(SERVER, CLIENT, ITEM, FORMAT),
-        Some(Bind {
-            original_item: ITEM,
-            transfer: ID
-        })
-    );
+    during_callback(state);
     let state = runtime.win16.as_mut().unwrap();
     let segments = crate::win16_loader::Win16Segments {
         selectors: &state.selectors,
@@ -139,24 +146,19 @@ fn public_dde_request_receive_peek_and_get_keep_format_and_atom_and_dispatch_gue
         )
         .unwrap();
     state
-        .finish_window_callback(&mut runtime.cpu.regs, &mut runtime.memory, &mut host)
+        .finish_window_callback(&mut runtime.cpu.regs, &mut runtime.memory, host)
         .unwrap();
     state
         .drive_pending_window_completion(
             &mut runtime.cpu,
             &mut runtime.memory,
             &mut runtime.dos,
-            &mut host,
+            host,
         )
         .unwrap();
     assert_eq!(
         (runtime.cpu.regs.sp(), runtime.cpu.regs.ax()),
         (caller_sp, 0x3456)
-    );
-    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
-    assert_eq!(
-        runtime.win16.as_ref().unwrap().global_handles.len(),
-        globals
     );
 }
 
@@ -241,7 +243,15 @@ fn response_setup(proof: Option<Bind>, flags: u8) -> (Runtime, QueueHost, u32) {
     state.map_window_handle(CLIENT, true).unwrap();
     state
         .posted_dde_requests
-        .record(state.tasks.current().unwrap(), CLIENT, SERVER, ITEM, 1, ID)
+        .record(
+            crate::win16_host_message_calls::DdeScalarPost::Request,
+            state.tasks.current().unwrap(),
+            CLIENT,
+            SERVER,
+            ITEM,
+            1,
+            ID,
+        )
         .unwrap();
     host.message.window = Some(CLIENT);
     host.message.message = WM_DDE_DATA;

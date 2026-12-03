@@ -211,7 +211,7 @@ impl Win16State {
             self.retire_queued_drop_files_for_window(native)?;
             self.retire_window_dde_advise(native)?;
             self.retire_window_dde_data(native)?;
-            self.retire_window_dde_requests(native);
+            self.retire_window_scalar_dde(native);
             for jobs in self.network_print_jobs.values_mut() {
                 jobs.record_retired_window(guest, native)?;
             }

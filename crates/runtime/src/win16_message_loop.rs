@@ -159,7 +159,7 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST) {
+        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
             // This non-keyboard message cannot produce a character.
             return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
                 0, Win16ReturnKind::Word);
@@ -219,16 +219,19 @@ impl Win16State {
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
         if message.message == crate::WM_DDE_ACK {
-            let Some(parameter) = self.public_dde_item_ack_for_dispatch(&message) else {
-                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
-            };
             if self.window_procedures.contains_key(&message.hwnd) || self.dialog_procedures.contains_key(&message.hwnd)
                 || self.native_subclass_procedure(message.hwnd).is_some()
             {
-                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+                if self.can_dispatch_dde_item_ack_to_guest(&message) {
+                    return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+                }
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
             }
-            // An observed MSG may survive its sender. Deliver its historical
-            // HWND16 to its Win16 procedure, never resolve it as a native HWND.
+            // Native dispatch needs one exact envelope and a live peer; identical
+            // guest-visible words do not identify a particular native transaction.
+            let Some(parameter) = self.public_dde_item_ack_for_dispatch(&message) else {
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            };
             if !parameter.dde_item_ack().is_some_and(|ack| self.window_handles.get(&message.w_param) == Some(&ack.peer)) {
                 return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
             }
@@ -241,8 +244,8 @@ impl Win16State {
                 Win16WindowOperation::DispatchMessage { message: queued },
                 WindowReturn::DispatchMessage { mdi_output: None }, return_to);
         }
-        if message.message == crate::WM_DDE_REQUEST {
-            return self.dispatch_received_dde_request(registers, memory, host, message, return_to);
+        if matches!(message.message, crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+            return self.dispatch_received_scalar_dde(registers, memory, host, message, return_to);
         }
         if message.message == crate::WM_DDE_DATA {
             return self.dispatch_received_dde_data(registers, memory, host, message, return_to);

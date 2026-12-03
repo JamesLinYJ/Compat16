@@ -4,7 +4,7 @@
 use std::rc::{Rc, Weak};
 
 use runtime::Win16HostWindow as Window;
-use win16_abi::dde_abi::DdeAdvise16;
+use win16_abi::dde_abi::{DdeAdvise16, DdeItemFormat16};
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 use windows_sys::Win32::System::DataExchange::{GlobalFindAtomW, GlobalGetAtomNameW};
 
@@ -84,7 +84,13 @@ impl Link {
 
 pub(super) struct Proposal(Rc<Link>);
 
+/// A stop selects the exact active links and older outstanding proposals at
+/// its observation point. Weak identities cannot retain a rejected proposal
+/// or match a later incarnation of the same logical subscription.
+pub(super) struct Cancellation(Rc<Vec<Weak<Link>>>);
+
 struct Confirmed {
+    active: bool,
     link: Rc<Link>,
     // Old unconsumed warm notifications have no session or format marker.
     // Keep an ambiguity if two accepted policies for this format disagree.
@@ -96,6 +102,7 @@ struct Confirmed {
 pub(super) struct Subscriptions {
     pending: Vec<Weak<Link>>,
     confirmed: Vec<Confirmed>,
+    stopping: Vec<Weak<Vec<Weak<Link>>>>,
 }
 
 impl Subscriptions {
@@ -156,8 +163,10 @@ impl Subscriptions {
                 entry.previous_warm = Some(ack);
             }
             entry.link = link;
+            entry.active = true;
         } else {
             self.confirmed.push(Confirmed {
+                active: true,
                 previous_warm: link.warm_policy(),
                 conflicting_warm: false,
                 link,
@@ -177,7 +186,18 @@ impl Subscriptions {
                 }
                 prior = Some(ack);
             }
-            if let Some(ack) = entry.link.warm_policy() {
+            if entry.active
+                && let Some(ack) = entry.link.warm_policy()
+            {
+                // A server may have already stopped this link before attempting
+                // its ACK. The old record remains available after a negative ACK.
+                if self.stopping.iter().filter_map(Weak::upgrade).any(|scope| {
+                    scope
+                        .iter()
+                        .any(|w| std::ptr::eq(w.as_ptr(), Rc::as_ptr(&entry.link)))
+                }) {
+                    return None;
+                }
                 current = Some(ack);
             }
         }
@@ -193,13 +213,66 @@ impl Subscriptions {
             }
             if link.warm_policy().is_none()
                 && self.confirmed.iter().any(|entry| {
-                    entry.link.same_format(&link) && entry.link.warm_policy().is_some()
+                    entry.active
+                        && entry.link.same_format(&link)
+                        && entry.link.warm_policy().is_some()
                 })
             {
                 return None;
             }
         }
         Some(ack)
+    }
+
+    pub(super) fn capture_cancellation(
+        &mut self,
+        client: Window,
+        server: Window,
+        selector: DdeItemFormat16,
+        item: Option<&Item>,
+    ) -> Result<Cancellation, std::collections::TryReserveError> {
+        let selected = |l: &Link| {
+            l.client == client
+                && l.server == server
+                && selector
+                    .selects_unadvise_link(item.is_some_and(|i| l.item.same(i)), l.options.format)
+        };
+        let mut links = Vec::new();
+        for entry in self
+            .confirmed
+            .iter()
+            .filter(|entry| entry.active && selected(&entry.link))
+        {
+            links.try_reserve(1)?;
+            links.push(Rc::downgrade(&entry.link));
+        }
+        for weak in self
+            .pending
+            .iter()
+            .filter(|weak| weak.upgrade().is_some_and(|link| selected(&link)))
+        {
+            links.try_reserve(1)?;
+            links.push(weak.clone());
+        }
+        self.stopping.retain(|s| s.strong_count() != 0);
+        self.stopping.try_reserve(1)?;
+        let scope = Rc::new(links);
+        self.stopping.push(Rc::downgrade(&scope));
+        Ok(Cancellation(scope))
+    }
+
+    pub(super) fn cancel(&mut self, cancellation: Cancellation) {
+        let selected = |p: *const Link| cancellation.0.iter().any(|w| std::ptr::eq(w.as_ptr(), p));
+        self.pending
+            .retain(|w| w.strong_count() != 0 && !selected(w.as_ptr()));
+        self.confirmed.retain_mut(|entry| {
+            if selected(Rc::as_ptr(&entry.link)) {
+                entry.active = false;
+            }
+            // An old, still unread warm notification has no generation or format.
+            // Preserve its policy for cross-generation conflict detection.
+            entry.active || entry.previous_warm.is_some()
+        });
     }
 
     pub(super) fn retire_pair(&mut self, a: Window, b: Window) {
@@ -349,3 +422,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "win16_public_dde_unadvise_link_tests.rs"]
+mod unadvise_tests;

@@ -196,6 +196,10 @@ pub(super) fn execute(
             let result = unsafe { SendMessageW(hwnd, native_message, native_w, native_l) };
             Ok(Win16MessageCallResult::Long(result as i32))
         }
+        Win16MessageCall::PostDdeUnadvise { window, sender, item, format } => {
+            let posted = super::win16_public_dde_request::post_unadvise(state, window, sender, item, format);
+            public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeUnadvisePosted)
+        }
         Win16MessageCall::PostDdeRequest { window, sender, item, format } => {
             let posted = super::win16_public_dde_request::post(state, window, sender, item, format);
             public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeRequestPosted)
@@ -323,9 +327,9 @@ pub(super) fn execute(
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
                 | Win16MessageParam::DdeTerminate { .. }
-                | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeData { .. }
+                | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeData { .. }
                 | Win16MessageParam::DdeAdvise { .. }
-                | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. }
+                | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. }
                 | Win16MessageParam::DdeTerminateRetired { .. }
                 | Win16MessageParam::ParentNotification(_)
                 | Win16MessageParam::ControlColor(_)
@@ -833,7 +837,7 @@ fn message_arguments(
             (native_w, native_l)
         }
         Win16MessageParam::ControlColor(_) => return Ok(None),
-        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. }
+        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. }
         | Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
         Win16MessageParam::Scalar(value) => {
             // A nonzero paint WPARAM is an HDC, requiring the synchronous

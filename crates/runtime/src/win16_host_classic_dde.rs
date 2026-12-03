@@ -183,7 +183,8 @@ pub enum Win16ClassicDdeMessage {
     },
     Unadvise {
         item: Option<Win16ClassicDdeAtom>,
-        /// WM_DDE_UNADVISE carries a reserved low WORD, not cfFormat.
+        /// Win16 cfFormat in LOWORD, retained under its original API field name.
+        /// A null item selects all links on this conversation regardless of format.
         reserved: u16,
     },
     Request {

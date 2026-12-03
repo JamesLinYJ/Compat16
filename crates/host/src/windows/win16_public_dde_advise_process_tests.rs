@@ -5,7 +5,9 @@ use super::super::super::super::{
 };
 use super::*;
 use crate::windows::win16_classic_dde_wire as wire;
-use runtime::{WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, Win16DdeItemAckKind};
+use runtime::{
+    WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, WM_DDE_UNADVISE, Win16DdeItemAckKind,
+};
 use std::{
     fs,
     path::Path,
@@ -20,6 +22,7 @@ const CONTROL_DIR: &str = "COMPAT16_DDE_TEST_CONTROL_DIR";
 const ADVISE_NAME: &str = "public_advise_roundtrips_across_windows_processes";
 const DATA_NAME: &str = "public_data_roundtrips_across_windows_processes";
 const REQUEST_NAME: &str = "public_request_roundtrips_across_windows_processes";
+const UNADVISE_NAME: &str = "public_unadvise_roundtrips_across_windows_processes";
 const ITEM: u16 = 37;
 const STATUSES: [u16; 2] = [0x8105, 0x4031];
 const OPTIONS: [u8; 6] = [0, 0x80, 0x37, 0xc0, 0xab, 0xcd];
@@ -88,6 +91,31 @@ fn run_native_server<const MESSAGE: u16>(state: &Rc<RefCell<WorkerState>>) {
             window.parse::<usize>().ok()? as HWND,
         ))
     });
+    if MESSAGE == WM_DDE_UNADVISE {
+        // Establish an actual warm link first; the peer's later outcomes are
+        // computed from this state, including the second cancellation of an absent link.
+        let setup = remove(receiver, WM_DDE_ADVISE, deadline);
+        assert_eq!(setup.wParam, expected_client as usize);
+        assert_eq!(
+            super::super::super::super::win16_window_identity::native_owner_identity(
+                expected_client
+            )
+            .unwrap()
+            .0,
+            parent_pid
+        );
+        let (block, item) = wire::unpack_and_free(WM_DDE_ADVISE, setup.lParam).unwrap();
+        assert_eq!(item, usize::from(ITEM));
+        assert!(
+            wire::snapshot_global_block(block as HGLOBAL)
+                .unwrap()
+                .starts_with(&[0, 0xc0, 1, 0])
+        );
+        send_native_item_ack(&setup, 0x8000, item);
+        // SAFETY: The positive native ACK transfers these ADVISE options to the accepting server.
+        assert!(unsafe { GlobalFree(block as HGLOBAL) }.is_null());
+    }
+    let mut subscribed = MESSAGE == WM_DDE_UNADVISE;
     for status in STATUSES {
         let native = remove(receiver, MESSAGE, deadline);
         assert_eq!(native.hwnd, receiver);
@@ -99,6 +127,17 @@ fn run_native_server<const MESSAGE: u16>(state: &Rc<RefCell<WorkerState>>) {
                 .0,
             parent_pid
         );
+        if MESSAGE == WM_DDE_UNADVISE {
+            let (format, item) = wire::unpack_without_free(WM_DDE_UNADVISE, native.lParam).unwrap();
+            assert_eq!((format, item), (0, 0));
+            let status = if std::mem::take(&mut subscribed) {
+                0x8000
+            } else {
+                0
+            };
+            send_native_item_ack(&native, status, item);
+            continue;
+        }
         if MESSAGE == WM_DDE_REQUEST {
             reply_to_request(&native, status);
             continue;
@@ -151,6 +190,29 @@ fn public_request_roundtrips_across_windows_processes() {
     run_pair::<WM_DDE_REQUEST>();
 }
 
+#[test]
+#[ignore = "uses an independently running server which actually installs and removes a warm link"]
+fn public_unadvise_roundtrips_across_windows_processes() {
+    run_pair::<WM_DDE_UNADVISE>();
+}
+
+fn send_native_item_ack(native: &MSG, status: u16, item: usize) {
+    let mut ack = wire::PackedDdeLParam::new(WM_DDE_ACK, usize::from(status), item).unwrap();
+    // SAFETY: This test verified both the peer HWND and its process before replying.
+    assert_ne!(
+        unsafe {
+            PostMessageW(
+                native.wParam as HWND,
+                WM_DDE_ACK.into(),
+                native.hwnd as usize,
+                ack.value(),
+            )
+        },
+        0
+    );
+    ack.transfer_to_receiver();
+}
+
 fn reply_to_request(native: &MSG, status: u16) {
     let (format, item) = wire::unpack_without_free(WM_DDE_REQUEST, native.lParam).unwrap();
     assert_eq!((format, item), (1, usize::from(ITEM)));
@@ -190,6 +252,7 @@ fn run_pair<const MESSAGE: u16>() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path();
         let name = match MESSAGE {
+            WM_DDE_UNADVISE => UNADVISE_NAME,
             WM_DDE_REQUEST => REQUEST_NAME,
             WM_DDE_DATA => DATA_NAME,
             _ => ADVISE_NAME,
@@ -232,7 +295,59 @@ fn run_pair<const MESSAGE: u16>() {
             "client",
             &format!("{} {}", std::process::id(), local as usize),
         );
+        if MESSAGE == WM_DDE_UNADVISE {
+            let proposal = advise::post(state, server, client, ITEM, &[0, 0xc0, 1, 0])
+                .unwrap()
+                .unwrap();
+            let ack = ack::queued(state, &remove(local, WM_DDE_ACK, deadline), true)
+                .unwrap()
+                .unwrap()
+                .l_param
+                .dde_item_ack()
+                .unwrap();
+            assert_eq!(
+                (ack.kind, ack.transfer, ack.status),
+                (Win16DdeItemAckKind::Advise, proposal, 0x8000)
+            );
+            assert_eq!(
+                state
+                    .borrow()
+                    .public_dde_advise
+                    .links
+                    .warm_ack(server, client, ITEM),
+                Some(true)
+            );
+        }
         for status in STATUSES {
+            if MESSAGE == WM_DDE_UNADVISE {
+                let id = request::post_unadvise(state, server, client, 0, 0)
+                    .unwrap()
+                    .unwrap();
+                let ack = ack::queued(state, &remove(local, WM_DDE_ACK, deadline), true)
+                    .unwrap()
+                    .unwrap()
+                    .l_param
+                    .dde_item_ack()
+                    .unwrap();
+                assert_eq!(
+                    (ack.kind, ack.item, ack.transfer, ack.status),
+                    (
+                        Win16DdeItemAckKind::Unadvise { original_item: 0 },
+                        0,
+                        id,
+                        status & 0x8000
+                    )
+                );
+                assert_eq!(
+                    state
+                        .borrow()
+                        .public_dde_advise
+                        .links
+                        .warm_ack(server, client, ITEM),
+                    None
+                );
+                continue;
+            }
             if MESSAGE == WM_DDE_REQUEST {
                 let id = request::post(state, server, client, ITEM, 1)
                     .unwrap()

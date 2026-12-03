@@ -24,7 +24,7 @@ impl Win16State {
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),
         }
-        match self.project_received_dde_request(frame_id, memory) {
+        match self.project_received_scalar_dde(frame_id, memory) {
             Ok(Some(value)) => return Ok(value),
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),

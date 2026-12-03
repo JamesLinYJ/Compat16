@@ -65,6 +65,7 @@ pub struct Win16DdeRequestMatch {
 /// A USER operation executed on the dedicated native window thread.
 #[derive(Clone, Debug)]
 pub enum Win16MessageCall {
+    PostDdeUnadvise { window: Win16HostWindow, sender: Win16HostWindow, item: u16, format: u16 },
     PostDdeRequest { window: Win16HostWindow, sender: Win16HostWindow, item: u16, format: u16 },
     /// DATA response carrying the server worker's exact received-request receipt.
     PostDdeRequestResponse { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8>, request: Win16DdeRequestMatch },
@@ -183,6 +184,7 @@ pub enum Win16MessageCallResult {
     /// post supplies a nonzero sender-worker transaction identity.
     DdeAdvisePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeDataPosted(Option<crate::Win16ClassicDdeTransferId>),
+    DdeUnadvisePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeRequestPosted(Option<crate::Win16ClassicDdeTransferId>),
     /// The accepted warm subscription requested an ACK. A NULL hData alone
     /// provides no such information.
@@ -199,12 +201,16 @@ pub enum Win16MessageCallResult {
     KeyboardState { succeeded: bool, state: [u8; 256] },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DdeScalarPost { Request, Unadvise }
+
 /// Guest-side bookkeeping required to finish an asynchronous Win16 call.
 /// This is intentionally separate from the host operation: return width and
 /// timer-ID translation belong to the Win16 ABI, not USER's native handle.
 #[derive(Debug)]
 pub(crate) enum Win16MessageCallContinuation {
-    DdeRequestPost {
+    DdeScalarPost {
+        kind: DdeScalarPost,
         owner: guest_core::OwnerId, client: Win16HostWindow, server: Win16HostWindow, item: u16, format: u16,
     },
     DdeDataPost {

@@ -1,4 +1,4 @@
-//! Receive public WM_DDE_REQUEST in an ordinary guest USER queue. The only
+//! Receive public WM_DDE_REQUEST and WM_DDE_UNADVISE in a guest USER queue. The only
 //! message data are two WORDs; neither an atom nor a receipt owns an HGLOBAL.
 use super::{
     CallbackFrameId, Win16State, guest_ranges,
@@ -12,10 +12,16 @@ use crate::{
 };
 use guest_core::{Registers, memory::Memory};
 use std::collections::BTreeMap;
-use win16_abi::{Msg16, Point16, Win16ReturnKind, dde_abi::DdeRequest16};
+use win16_abi::{Msg16, Point16, Win16ReturnKind, dde_abi::DdeItemFormat16};
 
 #[derive(Default)]
-pub(super) struct ReceivedRequests {
+pub(super) struct ReceivedScalarDde {
+    requests: ScalarQueue,
+    unadvises: ScalarQueue,
+}
+
+#[derive(Default)]
+struct ScalarQueue {
     active: BTreeMap<Id, Receipt>,
     completed: CompletedQueueReceipts,
 }
@@ -26,7 +32,7 @@ struct Receipt {
     queue: Win16HostTaskQueue,
     server: Win16HostWindow,
     client: Win16HostWindow,
-    request: DdeRequest16,
+    request: DdeItemFormat16,
     guest: Msg16,
     removed: bool,
     answered: bool,
@@ -38,7 +44,44 @@ fn invalid(reason: &'static str) -> RuntimeError {
     RuntimeError::new(Kind::InternalInvariant, reason)
 }
 
-impl ReceivedRequests {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Family {
+    Request,
+    Unadvise,
+}
+
+impl Family {
+    fn dispatch_kind(self) -> DdeDispatchKind {
+        match self {
+            Self::Request => DdeDispatchKind::Request,
+            Self::Unadvise => DdeDispatchKind::Unadvise,
+        }
+    }
+    fn from_message(message: u16) -> Option<Self> {
+        match message {
+            crate::WM_DDE_REQUEST => Some(Self::Request),
+            crate::WM_DDE_UNADVISE => Some(Self::Unadvise),
+            _ => None,
+        }
+    }
+}
+
+impl ReceivedScalarDde {
+    fn queue(&self, family: Family) -> &ScalarQueue {
+        match family {
+            Family::Request => &self.requests,
+            Family::Unadvise => &self.unadvises,
+        }
+    }
+    fn queue_mut(&mut self, family: Family) -> &mut ScalarQueue {
+        match family {
+            Family::Request => &mut self.requests,
+            Family::Unadvise => &mut self.unadvises,
+        }
+    }
+}
+
+impl ScalarQueue {
     fn complete(&mut self, id: Id) {
         if let Some(r) = self.active.remove(&id) {
             self.completed.insert(r.queue, id);
@@ -47,7 +90,7 @@ impl ReceivedRequests {
 }
 
 impl Win16State {
-    pub(super) fn project_received_dde_request(
+    pub(super) fn project_received_scalar_dde(
         &mut self,
         id: u64,
         memory: &mut Memory,
@@ -66,11 +109,17 @@ impl Win16State {
         let Some(mut message) = delivery.message else {
             return Ok(None);
         };
-        if message.message != crate::WM_DDE_REQUEST
-            && !matches!(message.l_param, Win16MessageParam::DdeRequest { .. })
-        {
+        let Some(family) = Family::from_message(message.message) else {
+            if matches!(
+                message.l_param,
+                Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. }
+            ) {
+                return Err(invalid(
+                    "typed DDE scalar parameter has a different message ID",
+                ));
+            }
             return Ok(None);
-        }
+        };
         let (output, remove, queue) = match &completion.continuation {
             WindowReturn::GetMessage { output, queue } => (output, true, *queue),
             WindowReturn::PeekMessage {
@@ -78,30 +127,52 @@ impl Win16State {
                 queue,
                 remove,
             } => (output, *remove, *queue),
-            _ => return Err(invalid("WM_DDE_REQUEST did not complete a USER queue read")),
+            _ => return Err(invalid("DDE scalar did not complete a USER queue read")),
         };
-        let (
-            Some(server),
-            Win16MessageParam::DdeRequest {
-                peer: client,
-                format,
-                item,
-                receipt,
-                native_removed,
-            },
-        ) = (message.window, message.l_param)
-        else {
-            return Err(invalid(
-                "queued WM_DDE_REQUEST has no typed receiver, sender or item",
-            ));
+        let Some(server) = message.window else {
+            return Err(invalid("DDE scalar has no receiving window"));
         };
-        if message.message != crate::WM_DDE_REQUEST
-            || message.source != Win16MessageSource::NativeQueue
+        let (client, format, item, receipt, native_removed) = match (family, &mut message.l_param) {
+            (
+                Family::Request,
+                Win16MessageParam::DdeRequest {
+                    peer,
+                    format,
+                    item,
+                    receipt,
+                    native_removed,
+                },
+            )
+            | (
+                Family::Unadvise,
+                Win16MessageParam::DdeUnadvise {
+                    peer,
+                    format,
+                    item,
+                    receipt,
+                    native_removed,
+                },
+            ) => {
+                // Removal is the only mutable property of the queue envelope.
+                (
+                    *peer,
+                    *format,
+                    *item,
+                    *receipt,
+                    std::mem::replace(native_removed, false),
+                )
+            }
+            _ => {
+                return Err(invalid(
+                    "DDE scalar message lost its matching typed parameter",
+                ));
+            }
+        };
+        if message.source != Win16MessageSource::NativeQueue
             || message.w_param != 0
             || server.0 == 0
             || client.0 == 0
-            || item == 0
-            || format == 0
+            || (family == Family::Request && (item == 0 || format == 0))
             || receipt.0 == 0
             || native_removed != remove
             || delivery.drop_files.is_some()
@@ -111,22 +182,14 @@ impl Win16State {
             || !completion.journal.owns_return(&completion.continuation)
         {
             return Err(invalid(
-                "WM_DDE_REQUEST fields do not belong to this queue read",
+                "DDE scalar fields do not belong to this queue read",
             ));
         }
-        // Every other field, including time and point, is immutable for a receipt.
-        message.l_param = Win16MessageParam::DdeRequest {
-            peer: client,
-            format,
-            item,
-            receipt,
-            native_removed: false,
-        };
         let task = self.received_dde_task_queue(queue)?;
         output.is_live(self, memory)?;
         let output = output.try_clone()?;
-        let request = DdeRequest16 { format, item };
-        let guest = if let Some(r) = self.received_dde_requests.active.get(&receipt) {
+        let request = DdeItemFormat16 { format, item };
+        let guest = if let Some(r) = self.received_scalar_dde.queue(family).active.get(&receipt) {
             if r.source != message
                 || r.task != task
                 || r.removed
@@ -134,21 +197,27 @@ impl Win16State {
                 || self.window_handles.get(&r.guest.w_param) != Some(&client)
             {
                 return Err(invalid(
-                    "WM_DDE_REQUEST receipt has changed or already left the queue",
+                    "DDE scalar receipt has changed or already left the queue",
                 ));
             }
             r.guest
         } else {
             if self
-                .received_dde_requests
+                .received_scalar_dde
+                .queue(family)
                 .completed
                 .contains(queue, receipt)
-                || self
-                    .public_dde_item_acks
-                    .has_received_request_transfer(receipt)
+                || match family {
+                    Family::Request => self
+                        .public_dde_item_acks
+                        .has_received_request_transfer(receipt),
+                    Family::Unadvise => self
+                        .public_dde_item_acks
+                        .has_received_unadvise_transfer(receipt),
+                }
             {
                 return Err(invalid(
-                    "WM_DDE_REQUEST receipt already belongs to an earlier transaction",
+                    "DDE scalar receipt already belongs to an earlier transaction",
                 ));
             }
             let hwnd = self
@@ -156,11 +225,11 @@ impl Win16State {
                 .iter()
                 .copied()
                 .find(|h| self.window_handles.get(h) == Some(&server))
-                .ok_or_else(|| invalid("WM_DDE_REQUEST target is not an owned server window"))?;
+                .ok_or_else(|| invalid("DDE scalar target is not an owned server window"))?;
             let w_param = self.map_window_handle(client, false)?;
             Msg16 {
                 hwnd,
-                message: crate::WM_DDE_REQUEST,
+                message: message.message,
                 w_param,
                 l_param: request.to_lparam(),
                 time: message.time,
@@ -172,7 +241,8 @@ impl Win16State {
         };
         guest_ranges::commit_guest_output(self, memory, &output, &guest.encode())?;
         let r = self
-            .received_dde_requests
+            .received_scalar_dde
+            .queue_mut(family)
             .active
             .entry(receipt)
             .or_insert(Receipt {
@@ -190,16 +260,23 @@ impl Win16State {
             });
         r.removed |= remove;
         if !r.answered {
-            self.observe_public_dde_request_for_ack(server, client, item, receipt);
+            match family {
+                Family::Request => {
+                    self.observe_public_dde_request_for_ack(server, client, item, receipt)
+                }
+                Family::Unadvise => {
+                    self.observe_public_dde_unadvise_for_ack(server, client, item, receipt)
+                }
+            }
         } else if remove {
-            self.received_dde_requests.complete(receipt);
+            self.received_scalar_dde.queue_mut(family).complete(receipt);
         }
         let completion = self
             .window_operations
             .last_mut()
             .filter(|f| f.id == id)
             .and_then(|f| f.completion.as_mut())
-            .ok_or_else(|| invalid("WM_DDE_REQUEST queue frame disappeared after projection"))?;
+            .ok_or_else(|| invalid("DDE scalar queue frame disappeared after projection"))?;
         let return_kind = Win16ReturnKind::Word;
         completion.journal.phase = WindowOperationCompletionPhase::GuestProjected {
             value: 1,
@@ -216,7 +293,7 @@ impl Win16State {
             && self.window_handles.get(&r.guest.w_param) == Some(&r.client)
     }
 
-    pub(super) fn dispatch_received_dde_request(
+    pub(super) fn dispatch_received_scalar_dde(
         &mut self,
         registers: &mut Registers,
         memory: &mut Memory,
@@ -224,24 +301,35 @@ impl Win16State {
         msg: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        let mut matches = self
-            .received_dde_requests
-            .active
-            .iter()
-            .filter_map(|(&id, r)| {
-                (!r.dispatched
-                    && r.guest == msg
-                    && self.live_received_request(r)
-                    && !self.dde_native_dispatch_pending(DdeDispatchKind::Request, id))
-                .then_some(id)
-            });
-        let id = matches.next().filter(|_| matches.next().is_none());
+        let family = Family::from_message(msg.message)
+            .ok_or_else(|| invalid("expected a queued scalar DDE message"))?;
         let guest_procedure = self.window_procedures.contains_key(&msg.hwnd)
             || self.dialog_procedures.contains_key(&msg.hwnd)
             || self.native_subclass_procedure(msg.hwnd).is_some();
-        let Some(id) =
-            id.filter(|id| guest_procedure || self.received_dde_requests.active[id].removed)
-        else {
+        let mut matches = self
+            .received_scalar_dde
+            .queue(family)
+            .active
+            .iter()
+            .filter_map(|(&id, r)| {
+                ((!guest_procedure || !r.dispatched)
+                    && r.guest == msg
+                    && self.live_received_request(r)
+                    && !self.dde_native_dispatch_pending(family.dispatch_kind(), id))
+                .then_some(id)
+            });
+        // Identical guest MSGs call the same live Win16 procedure with the same
+        // arguments. Each observed delivery supplies one dispatch; the opaque
+        // native envelope and any item ACK still require their own identity.
+        let id = matches
+            .next()
+            .filter(|_| guest_procedure || matches.next().is_none());
+        let Some(id) = id.filter(|id| {
+            let receipt = &self.received_scalar_dde.queue(family).active[id];
+            // Guest credits do not prove which native envelope remains. Include
+            // all open matches when deciding whether native replay is unique.
+            guest_procedure || (receipt.removed && !receipt.dispatched)
+        }) else {
             return self.complete_return(
                 registers,
                 return_to.0,
@@ -252,16 +340,16 @@ impl Win16State {
             );
         };
         if !guest_procedure {
-            let r = &self.received_dde_requests.active[&id];
+            let r = &self.received_scalar_dde.queue(family).active[&id];
+            let mut parameter = r.source.l_param;
+            match &mut parameter {
+                Win16MessageParam::DdeRequest { native_removed, .. }
+                | Win16MessageParam::DdeUnadvise { native_removed, .. } => *native_removed = true,
+                _ => return Err(invalid("scalar DDE dispatch lost its original parameter")),
+            }
             let queued = Win16HostQueuedMessage {
                 source: Win16MessageSource::GuestMessage,
-                l_param: Win16MessageParam::DdeRequest {
-                    peer: r.client,
-                    item: r.request.item,
-                    format: r.request.format,
-                    receipt: id,
-                    native_removed: true,
-                },
+                l_param: parameter,
                 point: crate::Win16HostPoint {
                     x: msg.pt.x.into(),
                     y: msg.pt.y.into(),
@@ -274,7 +362,7 @@ impl Win16State {
                 host,
                 crate::Win16WindowOperation::DispatchMessage { message: queued },
                 WindowReturn::DdeDispatch {
-                    kind: DdeDispatchKind::Request,
+                    kind: family.dispatch_kind(),
                     receipt: id,
                 },
                 return_to,
@@ -288,31 +376,34 @@ impl Win16State {
             .map(|f| f.callback_id)
             .filter(|new| Some(*new) != old);
         let r = self
-            .received_dde_requests
+            .received_scalar_dde
+            .queue_mut(family)
             .active
             .get_mut(&id)
-            .ok_or_else(|| invalid("WM_DDE_REQUEST dispatch lost its receipt"))?;
+            .ok_or_else(|| invalid("DDE scalar dispatch lost its receipt"))?;
         r.dispatched = true;
         r.callback = callback;
         Ok(value)
     }
 
-    fn received_dde_request_candidate(
+    fn received_scalar_dde_candidate(
         &self,
+        family: Family,
         server: Win16HostWindow,
         client: Win16HostWindow,
         item: u16,
         format: Option<u16>,
     ) -> Option<Win16DdeRequestMatch> {
-        if item == 0 {
+        if item == 0 && family == Family::Request {
             return None;
         }
         let candidates = || {
-            self.received_dde_requests
+            self.received_scalar_dde
+                .queue(family)
                 .active
                 .iter()
                 .filter(move |(id, r)| {
-                    !self.dde_native_dispatch_pending(DdeDispatchKind::Request, **id)
+                    !self.dde_native_dispatch_pending(family.dispatch_kind(), **id)
                         && r.server == server
                         && r.client == client
                         && format.is_none_or(|fmt| fmt == r.request.format)
@@ -362,7 +453,7 @@ impl Win16State {
         item: u16,
         format: u16,
     ) -> Option<Win16DdeRequestMatch> {
-        self.received_dde_request_candidate(server, client, item, Some(format))
+        self.received_scalar_dde_candidate(Family::Request, server, client, item, Some(format))
     }
 
     pub(super) fn received_dde_request_for_ack(
@@ -371,44 +462,72 @@ impl Win16State {
         client: Win16HostWindow,
         item: u16,
     ) -> Option<Win16DdeRequestMatch> {
-        self.received_dde_request_candidate(server, client, item, None)
+        self.received_scalar_dde_candidate(Family::Request, server, client, item, None)
+    }
+
+    pub(super) fn received_dde_unadvise_for_ack(
+        &self,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+    ) -> Option<Win16DdeRequestMatch> {
+        self.received_scalar_dde_candidate(Family::Unadvise, server, client, item, None)
+    }
+
+    fn answer_received_scalar_dde(&mut self, family: Family, id: Id) {
+        let queue = self.received_scalar_dde.queue_mut(family);
+        if let Some(r) = queue.active.get_mut(&id) {
+            r.answered = true;
+            if r.removed {
+                queue.complete(id);
+            }
+        }
     }
 
     pub(super) fn retire_received_dde_request(&mut self, id: Id) -> Result<(), RuntimeError> {
-        let Some(r) = self.received_dde_requests.active.get_mut(&id) else {
-            return Ok(());
-        };
-        r.answered = true;
-        if r.removed {
-            self.received_dde_requests.complete(id);
-        }
+        self.answer_received_scalar_dde(Family::Request, id);
         Ok(())
     }
 
-    pub(super) fn finish_native_dde_request_dispatch(
+    pub(super) fn retire_received_dde_unadvise(&mut self, id: Id) -> Result<(), RuntimeError> {
+        self.answer_received_scalar_dde(Family::Unadvise, id);
+        Ok(())
+    }
+
+    pub(super) fn finish_native_scalar_dde_dispatch(
         &mut self,
+        kind: DdeDispatchKind,
         id: Id,
         accepted: bool,
     ) -> Result<(), RuntimeError> {
-        if accepted && let Some(r) = self.received_dde_requests.active.get(&id) {
-            let kind = crate::Win16DdeItemAckKind::Request {
-                original_item: r.request.item,
+        let family = match kind {
+            DdeDispatchKind::Request => Family::Request,
+            DdeDispatchKind::Unadvise => Family::Unadvise,
+            _ => return Err(invalid("expected scalar DDE dispatch completion")),
+        };
+        if accepted && let Some(r) = self.received_scalar_dde.queue(family).active.get(&id) {
+            let original_item = r.request.item;
+            let ack_kind = match family {
+                Family::Request => crate::Win16DdeItemAckKind::Request { original_item },
+                Family::Unadvise => crate::Win16DdeItemAckKind::Unadvise { original_item },
             };
-            self.retire_native_dde_item_ack(kind, id);
-            self.retire_received_dde_request(id)?;
+            self.retire_native_dde_item_ack(ack_kind, id);
+            self.answer_received_scalar_dde(family, id);
         }
         Ok(())
     }
 
-    pub(super) fn retire_window_dde_requests(&mut self, window: Win16HostWindow) {
-        let ids: Vec<_> = self
-            .received_dde_requests
-            .active
-            .iter()
-            .filter_map(|(&id, r)| (r.server == window || r.client == window).then_some(id))
-            .collect();
-        for id in ids {
-            self.received_dde_requests.complete(id);
+    pub(super) fn retire_window_scalar_dde(&mut self, window: Win16HostWindow) {
+        for family in [Family::Request, Family::Unadvise] {
+            let queue = self.received_scalar_dde.queue_mut(family);
+            let ids: Vec<_> = queue
+                .active
+                .iter()
+                .filter_map(|(&id, r)| (r.server == window || r.client == window).then_some(id))
+                .collect();
+            for id in ids {
+                queue.complete(id);
+            }
         }
     }
 }

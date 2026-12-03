@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::win16_runtime) enum DdeDispatchKind {
     Request,
+    Unadvise,
     Advise,
     Data,
 }

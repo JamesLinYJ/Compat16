@@ -32,11 +32,10 @@ super::super::test_support::reject_dos_host_calls!(QueueHost);
 
 impl QueueHost {
     fn delivery(&self) -> Win16HostQueuedDelivery {
-        if let Win16MessageParam::DdeRequest { peer, format, item, receipt, .. } = self.message.l_param {
-            return Win16HostQueuedDelivery::message(Win16HostQueuedMessage {
-                l_param: Win16MessageParam::DdeRequest { peer, format, item, receipt, native_removed: self.removed },
-                ..self.message
-            });
+        let mut scalar = self.message;
+        if let Win16MessageParam::DdeRequest { native_removed, .. } | Win16MessageParam::DdeUnadvise { native_removed, .. } = &mut scalar.l_param {
+            *native_removed = self.removed;
+            return Win16HostQueuedDelivery::message(scalar);
         }
         if let Win16MessageParam::DdeData { receipt, .. } = self.message.l_param {
             return Win16HostQueuedDelivery::dde_data(self.message, crate::Win16HostQueuedDdeData {
@@ -94,6 +93,14 @@ impl RuntimeHost for QueueHost {
                 self.removed = true;
                 Win16WindowResult::QueuedMessage(self.delivery())
             }
+            Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeUnadvise {
+                window, sender, item, format,
+            }) => {
+                let Win16MessageParam::DdeUnadviseAck {peer, original_item, transfer, ..} = self.message.l_param
+                    else {panic!("expected cancellation status")};
+                assert_eq!((Some(sender), window, item, format), (self.message.window, peer, original_item, 0xfff0));
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeUnadvisePosted(Some(transfer)))
+            }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeRequest {
                 window, sender, item, format,
             }) => {
@@ -144,7 +151,7 @@ impl RuntimeHost for QueueHost {
             Win16WindowOperation::DispatchMessage { message } => {
                 assert!(self.removed);
                 self.dispatched = Some(message);
-                if matches!(message.l_param, Win16MessageParam::DdeRequest {..}
+                if matches!(message.l_param, Win16MessageParam::DdeRequest {..} | Win16MessageParam::DdeUnadvise {..}
                     | Win16MessageParam::DdeAdvise {..} | Win16MessageParam::DdeData {..}) {
                     Win16WindowResult::DdeDispatched((!std::mem::take(&mut self.fail_next_ack)).then_some(0))
                 } else {
@@ -421,3 +428,6 @@ mod dde_data_receive_tests;
 
 #[path = "win16_public_dde_request_receive_tests.rs"]
 mod dde_request_receive_tests;
+
+#[path = "win16_public_dde_unadvise_receive_tests.rs"]
+mod dde_unadvise_receive_tests;

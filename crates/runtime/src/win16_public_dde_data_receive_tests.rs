@@ -275,6 +275,7 @@ fn public_dde_data_native_dispatch_requires_exact_removed_response_and_retires_s
     state
         .posted_dde_requests
         .record(
+            crate::win16_host_message_calls::DdeScalarPost::Request,
             state.tasks.current().unwrap(),
             CLIENT,
             SERVER,
@@ -365,4 +366,51 @@ fn public_dde_data_native_dispatch_warm_receipt_is_one_shot_and_forwards_without
     let before = host.operations;
     assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
     assert_eq!(host.operations, before);
+}
+
+#[test]
+fn public_dde_data_identical_removed_warm_notifications_each_reach_guest_proc_without_selecting_an_ack()
+ {
+    for acknowledges in [false, true] {
+        let (mut runtime, mut host, far) = setup(None);
+        host.acknowledge_notification = acknowledges;
+        let msg = read(&mut runtime, &mut host, far, true);
+        host.removed = false;
+        let Win16MessageParam::DdeData { receipt, .. } = &mut host.message.l_param else {
+            unreachable!()
+        };
+        receipt.0 += 1;
+        assert_eq!(read(&mut runtime, &mut host, far, true), msg);
+        let calls = host.operations;
+        // Native dispatch needs one actual envelope. Two matches cannot identify it.
+        assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+        assert_eq!(host.operations, calls);
+        for callback in 0..2 {
+            if callback == 1 {
+                runtime
+                    .win16
+                    .as_mut()
+                    .unwrap()
+                    .window_procedures
+                    .remove(&msg.hwnd);
+                assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+                assert_eq!(host.operations, calls);
+            }
+            super::dde_request_receive_tests::run_window_proc(
+                &mut runtime,
+                &mut host,
+                far,
+                msg,
+                |state| {
+                    assert!(
+                        state
+                            .public_dde_item_ack_post(msg.w_param, msg.hwnd, msg.l_param | 0x8000)
+                            .is_none()
+                    );
+                },
+            );
+        }
+        assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+        assert_eq!(host.operations, calls);
+    }
 }

@@ -857,7 +857,7 @@ pub(crate) struct Win16State {
     posted_dde_data: public_dde::PostedDdeData,
     posted_dde_requests: public_dde::PostedDdeRequests,
     terminate_receipts: public_dde::TerminateReceipts,
-    received_dde_requests: public_dde_request_receive::ReceivedRequests,
+    received_scalar_dde: public_dde_request_receive::ReceivedScalarDde,
     received_dde_data: public_dde_data_receive::ReceivedData,
     received_dde_advise: BTreeMap<crate::Win16ClassicDdeTransferId, public_dde_advise_receive::ReceivedAdvise>,
     registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,

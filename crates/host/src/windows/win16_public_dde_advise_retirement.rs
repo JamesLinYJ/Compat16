@@ -2,7 +2,9 @@
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_window_worker::WorkerState;
 use super::{win16_deferred_native_messages, win16_guest_notifications, win16_public_dde};
-use runtime::{RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, Win16HostWindow};
+use runtime::{
+    RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, WM_DDE_UNADVISE, Win16HostWindow,
+};
 use std::{cell::RefCell, rc::Rc};
 use windows_sys::Win32::Foundation::{HGLOBAL, HWND};
 use windows_sys::Win32::System::DataExchange::GlobalDeleteAtom;
@@ -13,12 +15,12 @@ pub(super) fn discard(state: &Rc<RefCell<WorkerState>>, native: &MSG) {
 }
 
 fn discard_owned(state: &mut WorkerState, native: &MSG) {
-    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA | WM_DDE_REQUEST)) =
+    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA | WM_DDE_REQUEST | WM_DDE_UNADVISE)) =
         u16::try_from(native.message)
     else {
         return;
     };
-    if native.lParam == 0 {
+    if native.lParam == 0 && message != WM_DDE_UNADVISE {
         return;
     }
     if win16_guest_notifications::is_carrier_message(
@@ -35,8 +37,13 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
     {
         return;
     }
-    if message == WM_DDE_REQUEST {
-        if !state.public_dde_requests.discard_preview(native)
+    if matches!(message, WM_DDE_REQUEST | WM_DDE_UNADVISE) {
+        let ledger = if message == WM_DDE_UNADVISE {
+            &mut state.public_dde_unadvises
+        } else {
+            &mut state.public_dde_requests
+        };
+        if !ledger.discard_preview(native)
             && let Ok((_, high)) = wire::unpack_without_free(message, native.lParam)
             && let Ok(item) = u16::try_from(high)
             && item >= 0xc000
@@ -108,6 +115,7 @@ pub(super) fn retire(
         u32::from(WM_DDE_ADVISE),
         u32::from(WM_DDE_DATA),
         u32::from(WM_DDE_REQUEST),
+        u32::from(WM_DDE_UNADVISE),
     ] {
         while win16_public_dde::owned_window(state, window) == Some(hwnd) {
             let slot = win16_deferred_native_messages::reserve_slot(state)?;

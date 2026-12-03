@@ -32,9 +32,8 @@ const DDEPOKE_RELEASE: u16 = 0x2000;
 const DDEPOKE_RESERVED_MASK: u16 = 0xc000;
 const DDEPOKE_UNUSED_MASK: u16 = 0x1fff;
 
-/// DDE lParams backed by PackDDElParam. Ownership transfers to USER/receiver
-/// only after the corresponding native send/post call has been entered and
-/// accepted. On preflight or failed PostMessage, Drop frees the exact block.
+/// A message-specific PackDDElParam result. USER owns the result after a
+/// successful post. Some message types encode two inline WORDs.
 pub(super) struct PackedDdeLParam {
     message: u32,
     value: LPARAM,
@@ -166,11 +165,13 @@ fn last_error(context: &'static str) -> RuntimeError {
 
 impl PackedDdeLParam {
     pub(super) fn new(message: u16, low: usize, high: usize) -> Result<Self, RuntimeError> {
+        let all_links = message == runtime::WM_DDE_UNADVISE && low == 0 && high == 0;
         let message = u32::from(message);
-        // SAFETY: PackDDElParam receives the exact documented DDE message ID
-        // and two scalar DDE words/handles. It creates the opaque LPARAM block.
+        // SAFETY: The message ID selects the representation of these DDE words/handles.
         let value = unsafe { PackDDElParam(message, low, high) };
-        if value == 0 {
+        // A scalar WM_DDE_UNADVISE with two zero WORDs has the valid LPARAM 0.
+        // ACK, even a wildcard NACK with both fields zero, requires an envelope.
+        if value == 0 && !all_links {
             return Err(RuntimeError::new(
                 Kind::ResourceExhausted,
                 "PackDDElParam could not allocate a native DDE parameter",
@@ -179,7 +180,7 @@ impl PackedDdeLParam {
         Ok(Self {
             message,
             value,
-            owned: true,
+            owned: value != 0,
         })
     }
 
@@ -555,7 +556,18 @@ fn word_at(bytes: &[u8], offset: usize, kind: &'static str) -> Result<u16, Runti
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeGlobalBlockLease, snapshot_global_block};
+    use super::{NativeGlobalBlockLease, PackedDdeLParam, snapshot_global_block, unpack_without_free};
+
+    #[test]
+    fn all_links_unadvise_and_zero_status_ack_round_trip_with_their_own_message_types() {
+        for message in [runtime::WM_DDE_UNADVISE, runtime::WM_DDE_ACK] {
+            let parameter = PackedDdeLParam::new(message, 0, 0).unwrap();
+            assert_eq!(unpack_without_free(message, parameter.value()).unwrap(), (0, 0));
+            if message == runtime::WM_DDE_ACK {
+                assert_ne!(parameter.value(), 0);
+            }
+        }
+    }
 
     #[test]
     fn copied_dde_block_initializes_every_byte_visible_through_global_size() {

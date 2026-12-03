@@ -101,39 +101,44 @@ pub(super) fn post_item(
     let Some(from) = public::owned_window(state, peer) else {
         return Ok(false);
     };
+    if !kind.accepts_fields(item, status) {
+        return Ok(false);
+    }
     let unique = {
         let worker = state.borrow();
-        match kind {
+        let original = kind.original_item(item);
+        let matched = match kind {
             ItemKind::Advise => {
                 worker.public_dde_advise.incoming_id(peer, recipient, item) == Some(transfer)
-                    && !worker.public_dde_data.has_incoming(peer, recipient, item)
-                    && !worker
-                        .public_dde_requests
-                        .has_incoming(peer, recipient, item)
             }
             ItemKind::Data => {
                 worker.public_dde_data.incoming_id(peer, recipient, item) == Some(transfer)
-                    && !worker.public_dde_advise.has_incoming(peer, recipient, item)
-                    && !worker
-                        .public_dde_requests
-                        .has_incoming(peer, recipient, item)
             }
-            ItemKind::Request { original_item } => {
-                status & 0x8000 == 0
-                    && worker
-                        .public_dde_requests
-                        .incoming_id(peer, recipient, item)
-                        == Some(transfer)
-                    && worker
-                        .public_dde_requests
-                        .incoming_original_item(peer, transfer)
-                        == Some(original_item)
-                    && [item, original_item].into_iter().all(|word| {
-                        !worker.public_dde_advise.has_incoming(peer, recipient, word)
-                            && !worker.public_dde_data.has_incoming(peer, recipient, word)
-                    })
+            ItemKind::Request { .. } | ItemKind::Unadvise { .. } => {
+                let ledger = if matches!(kind, ItemKind::Request { .. }) {
+                    &worker.public_dde_requests
+                } else {
+                    &worker.public_dde_unadvises
+                };
+                ledger.incoming_id(peer, recipient, item) == Some(transfer)
+                    && ledger.incoming_original_item(peer, transfer) == Some(original)
             }
-        }
+        };
+        matched
+            && [item, original].into_iter().all(|word| {
+                (kind == ItemKind::Advise
+                    || !worker.public_dde_advise.has_incoming(peer, recipient, word))
+                    && (kind == ItemKind::Data
+                        || !worker.public_dde_data.has_incoming(peer, recipient, word))
+                    && (matches!(kind, ItemKind::Request { .. })
+                        || !worker
+                            .public_dde_requests
+                            .has_incoming(peer, recipient, word))
+                    && (matches!(kind, ItemKind::Unadvise { .. })
+                        || !worker
+                            .public_dde_unadvises
+                            .has_incoming(peer, recipient, word))
+            })
     };
     if !unique {
         return Ok(false);
@@ -167,6 +172,14 @@ pub(super) fn post_item(
         ItemKind::Request { .. } => worker
             .public_dde_requests
             .settle_incoming(peer, recipient, item, transfer, false)?,
+        ItemKind::Unadvise { .. } => super::win16_public_dde_request::settle_unadvise_incoming(
+            &mut worker,
+            peer,
+            recipient,
+            item,
+            transfer,
+            positive,
+        )?,
     }
     Ok(true)
 }
@@ -210,26 +223,42 @@ pub(super) fn queued(
     };
     let (kind, transfer) = {
         let worker = state.borrow();
+        let request = worker
+            .public_dde_requests
+            .has_outgoing(client, server, item);
+        let unadvise = worker
+            .public_dde_unadvises
+            .has_outgoing(client, server, item);
         match (
             worker.public_dde_advise.outgoing_id(client, server, item),
             worker.public_dde_data.outgoing_id(client, server, item),
-            worker
-                .public_dde_requests
-                .has_outgoing(client, server, item),
+            request,
+            unadvise,
         ) {
-            (Some(id), None, false) => (ItemKind::Advise, id),
-            (None, Some(id), false) => (ItemKind::Data, id),
-            (None, None, true) if status & 0x8000 == 0 => {
-                let requests = &worker.public_dde_requests;
-                let Some(id) = requests.outgoing_id(client, server, item) else {
+            (Some(id), None, false, false) if item != 0 => (ItemKind::Advise, id),
+            (None, Some(id), false, false) if item != 0 => (ItemKind::Data, id),
+            (None, None, true, false) | (None, None, false, true) => {
+                let (selected, other) = if request {
+                    (&worker.public_dde_requests, &worker.public_dde_unadvises)
+                } else {
+                    (&worker.public_dde_unadvises, &worker.public_dde_requests)
+                };
+                let Some(id) = selected.outgoing_id(client, server, item) else {
                     return Ok(None);
                 };
-                let Some(original_item) = requests.outgoing_item(client, id) else {
+                let Some(original_item) = selected.outgoing_item(client, id) else {
                     return Ok(None);
                 };
-                // Other item-ACK families retain their original numeric atom.
-                // A replacement REQUEST atom cannot disambiguate an older grant
-                // registered with the previous number on the same route.
+                let kind = if request {
+                    ItemKind::Request { original_item }
+                } else {
+                    ItemKind::Unadvise { original_item }
+                };
+                // A positive REQUEST ACK is invalid, and an all-items UNADVISE
+                // cannot be answered with a particular item (or vice versa).
+                if !kind.accepts_fields(item, status) {
+                    return Ok(None);
+                }
                 if original_item != item
                     && (worker
                         .public_dde_advise
@@ -238,11 +267,12 @@ pub(super) fn queued(
                         || worker
                             .public_dde_data
                             .outgoing_id(client, server, original_item)
-                            .is_some())
+                            .is_some()
+                        || other.has_outgoing(client, server, original_item))
                 {
                     return Ok(None);
                 }
-                (ItemKind::Request { original_item }, id)
+                (kind, id)
             }
             _ => return Ok(None),
         }
@@ -283,7 +313,7 @@ pub(super) fn queued(
         if !removed {
             receipts.previews.try_reserve(1).map_err(capacity_error)?;
         }
-        if !removed || matches!(kind, ItemKind::Request { .. }) {
+        if !removed || matches!(kind, ItemKind::Request { .. } | ItemKind::Unadvise { .. }) {
             let positive = status & 0x8000 != 0;
             let observed = match kind {
                 ItemKind::Advise => worker
@@ -295,6 +325,14 @@ pub(super) fn queued(
                 ItemKind::Request { .. } => worker
                     .public_dde_requests
                     .observe_outgoing(client, server, item, transfer, false),
+                ItemKind::Unadvise { .. } => super::win16_public_dde_request::observe_unadvise(
+                    &mut worker,
+                    client,
+                    server,
+                    item,
+                    transfer,
+                    positive,
+                ),
             };
             if !observed {
                 return Ok(None);
@@ -361,6 +399,14 @@ fn complete_removal(
         ItemKind::Request { .. } => worker
             .public_dde_requests
             .settle_outgoing(key.client, peer, item, transfer, false),
+        ItemKind::Unadvise { .. } => super::win16_public_dde_request::settle_unadvise_outgoing(
+            &mut worker,
+            key.client,
+            peer,
+            item,
+            transfer,
+            positive,
+        ),
     }
 }
 

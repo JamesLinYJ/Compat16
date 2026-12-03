@@ -86,7 +86,8 @@ impl Win16State {
             if self.posted_dde_advises.holds(global)
                 || (header.acknowledge_requested()
                     && (self.posted_dde_advise_route_pending(server, client, item)
-                        || self.posted_dde_request_route_pending(server, client, item)))
+                        || self.posted_dde_request_route_pending(server, client, item)
+                        || self.posted_dde_unadvise_route_pending(server, client, item)))
                 || self
                     .posted_dde_data
                     .conflicts(global, header.release_after_receive())

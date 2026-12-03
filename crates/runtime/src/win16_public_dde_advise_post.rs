@@ -84,6 +84,7 @@ impl Win16State {
         if item == 0
             || self.posted_dde_data_route_pending(client, server, item)
             || self.posted_dde_request_route_pending(client, server, item)
+            || self.posted_dde_unadvise_route_pending(client, server, item)
         {
             return Ok(None);
         }

@@ -401,19 +401,39 @@ fn public_request_ack_negative_reply_keeps_original_item_across_failed_post() {
     host.message.window = Some(SERVER);
     host.message.message = crate::WM_DDE_REQUEST;
     host.message.l_param = Win16MessageParam::DdeRequest {
-        peer: CLIENT, item: ITEM, format: 1, receipt: ID, native_removed: true,
+        peer: CLIENT,
+        item: ITEM,
+        format: 1,
+        receipt: ID,
+        native_removed: true,
     };
     assert_eq!(call(&mut runtime, &mut host, b"GetMessage", far), 1);
     let operations = host.operations;
     let replacement = ITEM + 1;
-    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x8000), 0);
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, replacement, 0x8000),
+        0
+    );
     assert_eq!(host.operations, operations);
     host.fail_next_ack = true;
-    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x401e), 0);
-    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x401e), 1);
-    assert_eq!(host.dispatched.take().unwrap().l_param, Win16MessageParam::DdeRequestAck {
-        peer: SERVER, item: replacement, original_item: ITEM, status: 0x401e, transfer: ID,
-    });
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, replacement, 0x401e),
+        0
+    );
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, replacement, 0x401e),
+        1
+    );
+    assert_eq!(
+        host.dispatched.take().unwrap().l_param,
+        Win16MessageParam::DdeRequestAck {
+            peer: SERVER,
+            item: replacement,
+            original_item: ITEM,
+            status: 0x401e,
+            transfer: ID,
+        }
+    );
     assert_eq!(post(&mut runtime, &mut host, client, server, ITEM, 0), 0);
     assert_eq!(host.operations, operations + 2);
 }
@@ -429,23 +449,244 @@ fn public_request_ack_requester_observes_returned_atom_and_consumes_only_one_rep
     let status = 0x40d1;
     let replacement = ITEM + 3;
     host.message.l_param = Win16MessageParam::DdeRequestAck {
-        peer: SERVER, item: replacement, original_item: ITEM, status, transfer: ID,
+        peer: SERVER,
+        item: replacement,
+        original_item: ITEM,
+        status,
+        transfer: ID,
     };
-    let args: Vec<_> = [1, ITEM, client, crate::WM_DDE_REQUEST, server].into_iter()
-        .flat_map(u16::to_le_bytes).collect();
-    assert_eq!(call_with_args(&mut runtime, &mut host, b"PostMessage", &args), 1);
-    assert!(runtime.win16.as_ref().unwrap().posted_dde_request_matches(CLIENT, SERVER, ITEM, ID));
+    let args: Vec<_> = [1, ITEM, client, crate::WM_DDE_REQUEST, server]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(
+        call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+        1
+    );
+    assert!(
+        runtime
+            .win16
+            .as_ref()
+            .unwrap()
+            .posted_dde_request_matches(CLIENT, SERVER, ITEM, ID)
+    );
     for name in [b"PeekMessage".as_slice(), b"PeekMessage", b"GetMessage"] {
         assert_eq!(call(&mut runtime, &mut host, name, far), 1);
         let state = runtime.win16.as_ref().unwrap();
         let mut bytes = [0; Msg16::SIZE];
-        state.selectors.read(&runtime.memory, state.selectors.pointer_from_far(far).unwrap(), &mut bytes).unwrap();
+        state
+            .selectors
+            .read(
+                &runtime.memory,
+                state.selectors.pointer_from_far(far).unwrap(),
+                &mut bytes,
+            )
+            .unwrap();
         let msg = Msg16::decode(&bytes);
-        assert_eq!((msg.hwnd, msg.w_param, msg.message, msg.l_param),
-            (client, server, WM_DDE_ACK, u32::from(replacement) << 16 | u32::from(status)));
+        assert_eq!(
+            (msg.hwnd, msg.w_param, msg.message, msg.l_param),
+            (
+                client,
+                server,
+                WM_DDE_ACK,
+                u32::from(replacement) << 16 | u32::from(status)
+            )
+        );
         assert!(!state.posted_dde_request_matches(CLIENT, SERVER, ITEM, ID));
-        assert_eq!(state.public_dde_item_ack_for_dispatch(&msg), Some(host.message.l_param));
+        assert_eq!(
+            state.public_dde_item_ack_for_dispatch(&msg),
+            Some(host.message.l_param)
+        );
     }
     assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 17);
-    assert_eq!(host.dispatched.take().unwrap().l_param, host.message.l_param);
+    assert_eq!(
+        host.dispatched.take().unwrap().l_param,
+        host.message.l_param
+    );
+}
+
+#[test]
+fn public_unadvise_ack_server_checks_wildcard_and_commits_only_successful_post() {
+    for (item, actual, status) in [
+        (0, 0, 0x80e5),
+        (0, 0, 0x4017),
+        (ITEM, ITEM + 1, 0x805a),
+        (41, 41, 0x4042),
+    ] {
+        let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"UNADVSRV.NE").unwrap();
+        let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+        let state = runtime.win16.as_mut().unwrap();
+        let client = state.map_window_handle(CLIENT, false).unwrap();
+        let server = state.map_window_handle(SERVER, true).unwrap();
+        let mut host = queue(0);
+        host.message.window = Some(SERVER);
+        host.message.message = crate::WM_DDE_UNADVISE;
+        host.message.l_param = Win16MessageParam::DdeUnadvise {
+            peer: CLIENT,
+            item,
+            format: 0xfff0,
+            receipt: ID,
+            native_removed: true,
+        };
+        assert_eq!(call(&mut runtime, &mut host, b"GetMessage", far), 1);
+        let operations = host.operations;
+        let wrong = if item == 0 { 41 } else { 0 };
+        assert_eq!(
+            post(&mut runtime, &mut host, client, server, wrong, status),
+            0
+        );
+        assert_eq!(host.operations, operations);
+        host.fail_next_ack = true;
+        assert_eq!(
+            post(&mut runtime, &mut host, client, server, actual, status),
+            0
+        );
+        assert_eq!(
+            post(&mut runtime, &mut host, client, server, actual, status),
+            1
+        );
+        assert_eq!(
+            host.dispatched.take().unwrap().l_param,
+            Win16MessageParam::DdeUnadviseAck {
+                peer: SERVER,
+                item: actual,
+                original_item: item,
+                status,
+                transfer: ID,
+            }
+        );
+        assert_eq!(
+            post(&mut runtime, &mut host, client, server, item, status),
+            0
+        );
+        assert_eq!(host.operations, operations + 2);
+    }
+}
+
+#[test]
+fn public_unadvise_ack_client_gets_actual_status_and_atom_with_one_settlement() {
+    for (original, item, status) in [(0, 0, 0x8019u16), (0, 0, 0x400f), (ITEM, ITEM + 3, 0x8007)] {
+        let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"UNADVCLI.NE").unwrap();
+        let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+        let state = runtime.win16.as_mut().unwrap();
+        let client = state.map_window_handle(CLIENT, true).unwrap();
+        let server = state.map_window_handle(SERVER, false).unwrap();
+        let mut host = queue(0);
+        host.message.l_param = Win16MessageParam::DdeUnadviseAck {
+            peer: SERVER,
+            item,
+            status,
+            transfer: ID,
+            original_item: original,
+        };
+        let args: Vec<_> = [0xfff0, original, client, crate::WM_DDE_UNADVISE, server]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+            1
+        );
+        assert!(
+            runtime
+                .win16
+                .as_ref()
+                .unwrap()
+                .posted_dde_unadvise_matches(CLIENT, SERVER, original, ID)
+        );
+        for name in [b"PeekMessage".as_slice(), b"PeekMessage", b"GetMessage"] {
+            assert_eq!(call(&mut runtime, &mut host, name, far), 1);
+            let state = runtime.win16.as_ref().unwrap();
+            assert!(!state.posted_dde_unadvise_matches(CLIENT, SERVER, original, ID));
+            let mut bytes = [0; Msg16::SIZE];
+            state
+                .selectors
+                .read(
+                    &runtime.memory,
+                    state.selectors.pointer_from_far(far).unwrap(),
+                    &mut bytes,
+                )
+                .unwrap();
+            let msg = Msg16::decode(&bytes);
+            assert_eq!(
+                (msg.hwnd, msg.w_param, msg.message, msg.l_param),
+                (
+                    client,
+                    server,
+                    WM_DDE_ACK,
+                    u32::from(item) << 16 | u32::from(status)
+                )
+            );
+            assert_eq!(
+                state.public_dde_item_ack_for_dispatch(&msg),
+                Some(host.message.l_param)
+            );
+        }
+        assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 17);
+    }
+}
+
+#[test]
+fn public_unadvise_ack_identical_to_prior_advise_ack_dispatches_both_to_guest() {
+    use super::dde_data_receive_tests::read;
+    use super::dde_request_receive_tests::run_window_proc;
+
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"ACKS.NE").unwrap();
+    let far = u32::from(runtime.cpu.regs.ds) << 16 | 0x10;
+    let state = runtime.win16.as_mut().unwrap();
+    let client = state.map_window_handle(CLIENT, true).unwrap();
+    let server = state.map_window_handle(SERVER, false).unwrap();
+    let options = state
+        .global_alloc_with_caller(
+            GMEM_DDESHARE | GMEM_MOVEABLE | GMEM_ZEROINIT,
+            4,
+            runtime.cpu.regs.cs,
+            &mut runtime.memory,
+            &mut NoHost,
+        )
+        .unwrap();
+    let token = Win16ClassicDdeGuestGlobal {
+        owner: state.tasks.current().unwrap(),
+        handle: options,
+        generation: state.global_handles[&options].generation(),
+    };
+    state
+        .posted_dde_advises
+        .record(CLIENT, SERVER, ITEM, token, ID)
+        .unwrap();
+    let mut host = queue(0x8000);
+    let first = read(&mut runtime, &mut host, far, true);
+    run_window_proc(&mut runtime, &mut host, far, first, |_| {});
+
+    host.removed = false;
+    host.message.l_param = Win16MessageParam::DdeUnadviseAck {
+        peer: SERVER,
+        item: ITEM,
+        status: 0x8000,
+        transfer: Transfer(72),
+        original_item: ITEM,
+    };
+    let args: Vec<_> = [0xfff0, ITEM, client, crate::WM_DDE_UNADVISE, server]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(
+        call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+        1
+    );
+    assert_eq!(read(&mut runtime, &mut host, far, false), first);
+    let second = read(&mut runtime, &mut host, far, true);
+    assert_eq!(first, second);
+    run_window_proc(&mut runtime, &mut host, far, second, |_| {});
+
+    let state = runtime.win16.as_mut().unwrap();
+    assert!(state.public_dde_item_ack_for_dispatch(&second).is_none());
+    assert!(!state.can_dispatch_dde_item_ack_to_guest(&Msg16 {
+        time: second.time + 1,
+        ..second
+    }));
+    state.window_procedures.remove(&client);
+    let calls = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, calls);
 }

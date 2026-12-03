@@ -401,6 +401,27 @@ pub enum Win16DdeItemAckKind {
     Data,
     /// A negative REQUEST response. The wire can carry a newly created atom for the same name.
     Request { original_item: u16 },
+    /// Status reply to a link cancellation. The all-items selector is echoed as zero.
+    Unadvise { original_item: u16 },
+}
+
+impl Win16DdeItemAckKind {
+    pub fn accepts_fields(self, item: u16, status: u16) -> bool {
+        let original = self.original_item(item);
+        let same_or_renamed = item == original || (item >= 0xc000 && original >= 0xc000);
+        match self {
+            Self::Unadvise { .. } => same_or_renamed,
+            Self::Request { .. } => same_or_renamed && item != 0 && status & 0x8000 == 0,
+            Self::Advise | Self::Data => item != 0,
+        }
+    }
+
+    pub fn original_item(self, wire_item: u16) -> u16 {
+        match self {
+            Self::Request { original_item } | Self::Unadvise { original_item } => original_item,
+            Self::Advise | Self::Data => wire_item,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -420,6 +441,8 @@ impl Win16DdeItemAck {
             Win16DdeItemAckKind::Data => Win16MessageParam::DdeDataAck { peer, item, status, transfer },
             Win16DdeItemAckKind::Request { original_item } =>
                 Win16MessageParam::DdeRequestAck { peer, item, status, transfer, original_item },
+            Win16DdeItemAckKind::Unadvise { original_item } =>
+                Win16MessageParam::DdeUnadviseAck { peer, item, status, transfer, original_item },
         }
     }
 }
@@ -433,6 +456,8 @@ impl Win16MessageParam {
                 (Win16DdeItemAckKind::Data, peer, item, status, transfer),
             Self::DdeRequestAck { peer, item, status, transfer, original_item } =>
                 (Win16DdeItemAckKind::Request { original_item }, peer, item, status, transfer),
+            Self::DdeUnadviseAck { peer, item, status, transfer, original_item } =>
+                (Win16DdeItemAckKind::Unadvise { original_item }, peer, item, status, transfer),
             _ => return None,
         };
         Some(Win16DdeItemAck { kind, peer, item, status, transfer })
@@ -445,8 +470,12 @@ impl Win16MessageParam {
 /// DispatchMessage must never treat it as a host pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MessageParam {
-    /// REQUEST carries a format and an atom, never an HGLOBAL. The receiving
-    /// worker preserves its delivery receipt from the first peek through removal.
+    /// UNADVISE preserves both scalar words, including zero wildcard values.
+    /// The receiving worker keeps the same receipt through queue removal.
+    DdeUnadvise { peer: Win16HostWindow, format: u16, item: u16,
+        receipt: crate::Win16ClassicDdeTransferId, native_removed: bool },
+    /// REQUEST carries a format and an atom. The receiving worker preserves
+    /// its delivery receipt from the first peek through removal.
     DdeRequest { peer: Win16HostWindow, format: u16, item: u16,
         receipt: crate::Win16ClassicDdeTransferId, native_removed: bool },
     /// Queue-only DATA envelope. Native HGLOBALs are never embedded in MSG16.
@@ -464,6 +493,8 @@ pub enum Win16MessageParam {
     DdeDataAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId },
     /// Negative REQUEST reply; item is the actual atom returned to the guest.
     DdeRequestAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
+    /// Positive or negative status for the exact pending UNADVISE selector.
+    DdeUnadviseAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
     /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
     DdeTerminate { peer: Win16HostWindow },
     /// Queue-only, host-proven reply from a peer that has since been destroyed.

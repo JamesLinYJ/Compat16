@@ -372,9 +372,9 @@ pub(super) fn finish_queued_message(
         },
     };
     let l_param = match message.l_param {
-        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } | Param::DdeRequestAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } | Param::DdeRequestAck { .. } | Param::DdeUnadviseAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
             "posted DDE advisory ACK requires its pending transfer and receiver")),
-        Param::DdeRequest { .. } | Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+        Param::DdeUnadvise {..} | Param::DdeRequest { .. } | Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
             "WM_DDE_ADVISE options bypassed its owning queue projection")),
         Param::DdeTerminateRetired { peer } => {
             w_param = access.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
@@ -529,7 +529,7 @@ pub(super) fn finish_message_call(
     access: &mut WindowProjectionAccess<'_>,
     memory: &mut Memory,
 ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
-    use crate::win16_host_message_calls::Win16MessageCallContinuation as Call;
+    use crate::win16_host_message_calls::{DdeScalarPost, Win16MessageCallContinuation as Call};
     use crate::Win16MessageCallResult as ResultValue;
     use MessageCallProjectionPhase as Phase;
 
@@ -538,8 +538,13 @@ pub(super) fn finish_message_call(
     }
     if *phase == Phase::Ready {
         let projected = match (continuation, result) {
-            (Call::DdeRequestPost { owner, client, server, item, format }, ResultValue::DdeRequestPosted(transfer)) => {
-                if let Some(id) = transfer { access.posted_dde_requests.record(*owner, *client, *server, *item, *format, *id)?; }
+            (Call::DdeScalarPost { kind: kind @ DdeScalarPost::Request, owner, client, server, item, format }, ResultValue::DdeRequestPosted(transfer))
+            | (Call::DdeScalarPost { kind: kind @ DdeScalarPost::Unadvise, owner, client, server, item, format }, ResultValue::DdeUnadvisePosted(transfer)) => {
+                // A callback may have destroyed the original posting window before USER returned.
+                if let Some(id) = transfer
+                    && access.owned_window_handles.iter().any(|hwnd| access.window_handles.get(hwnd) == Some(client)) {
+                    access.posted_dde_requests.record(*kind, *owner, *client, *server, *item, *format, *id)?;
+                }
                 (u32::from(transfer.is_some()), Win16ReturnKind::Word)
             }
             (Call::DdeAdvisePost { client, server, item, options }, ResultValue::DdeAdvisePosted(transfer)) => {
