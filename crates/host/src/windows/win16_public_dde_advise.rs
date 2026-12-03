@@ -83,6 +83,7 @@ struct Outgoing {
 }
 
 struct Incoming {
+    request: Option<runtime::Win16DdeRequestMatch>,
     proposal: Option<Proposal>,
     id: Id,
     route: Route,
@@ -145,6 +146,7 @@ impl Incoming {
             return Win16HostQueuedDelivery::dde_data(
                 message,
                 Win16HostQueuedDdeData {
+                    request: self.request,
                     receipt: self.id,
                     bytes: (!self.options.is_null()).then(|| self.bytes.clone()),
                     native_removed: self.removed,
@@ -576,9 +578,12 @@ pub(super) fn post_payload(
         }
         if ownership.acknowledge
             && (worker
-                .public_dde_advise
-                .outgoing_id(sender, receiver, item)
-                .is_some()
+                .public_dde_requests
+                .has_outgoing(sender, receiver, item)
+                || worker
+                    .public_dde_advise
+                    .outgoing_id(sender, receiver, item)
+                    .is_some()
                 || worker
                     .public_dde_data
                     .outgoing_id(sender, receiver, item)
@@ -768,8 +773,22 @@ pub(super) fn queued(
         )
     })?;
     let id = ledger.next_id()?;
+    let request = if family == Family::Data {
+        bytes
+            .as_deref()
+            .and_then(DdeData16::decode_inline)
+            .and_then(|header| {
+                worker
+                    .public_dde_requests
+                    .receive_response(receiver, sender, item, header)
+            })
+    } else {
+        None
+    };
+    let ledger = family.ledger(&mut worker);
     let index = ledger.incoming.len();
     ledger.incoming.push(Incoming {
+        request,
         id,
         proposal,
         route: Route {
@@ -815,10 +834,8 @@ impl AdviseState {
     }
 }
 
-pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize {
-    let Some(server) = message.window else {
-        return 0;
-    };
+pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage) -> Option<i32> {
+    let server = message.window?;
     let (family, client, item, receipt) = match message.l_param {
         Win16MessageParam::DdeAdvise {
             peer,
@@ -830,19 +847,18 @@ pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize
             item,
             receipt,
         } => (Family::Data, peer, item, receipt),
-        _ => return 0,
+        _ => return None,
     };
-    let Some(to) = owned_window(state, server) else {
-        return 0;
-    };
-    let Some(from) = live_window(state, client) else {
-        return 0;
-    };
+    let to = owned_window(state, server)?;
+    if super::win16_public_dde_data::has_guest_receiver(state, server, to) {
+        return None;
+    }
+    let from = live_window(state, client)?;
     if message.message != family.message()
         || message.w_param != 0
         || message.source != Win16MessageSource::GuestMessage
     {
-        return 0;
+        return None;
     }
     let route = Route {
         sender: client,
@@ -864,13 +880,18 @@ pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize
                 && i32::from(r.native.pt.x as i16) == message.point.x
                 && i32::from(r.native.pt.y as i16) == message.point.y
         }) else {
-            return 0;
+            return None;
         };
         // The recipient inherits the original packed LPARAM when dispatched.
         incoming.swap_remove(index).native
     };
     // SAFETY: This is the exact removed native MSG. The registered receiver now owns its envelope.
-    unsafe { DispatchMessageW(&native) }
+    Some(unsafe { DispatchMessageW(&native) } as i32)
+}
+
+#[cfg(test)]
+pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize {
+    dispatch_original(state, message).unwrap_or(0) as isize
 }
 
 #[cfg(all(test, windows))]

@@ -1,6 +1,26 @@
-//! Little-endian headers of Win16 DDE subscription and data blocks.
+//! Win16 classic DDE message parameters and global-memory headers.
 
 use zerocopy::{FromBytes, byteorder::little_endian::U16};
+
+/// Windows 3.1 SDK WM_DDE_REQUEST carries cfFormat in LOWORD and aItem in HIWORD.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DdeRequest16 {
+    pub format: u16,
+    pub item: u16,
+}
+
+impl DdeRequest16 {
+    pub const fn from_lparam(raw: u32) -> Self {
+        Self {
+            format: raw as u16,
+            item: (raw >> 16) as u16,
+        }
+    }
+
+    pub const fn to_lparam(self) -> u32 {
+        (self.item as u32) << 16 | self.format as u32
+    }
+}
 
 /// Windows 3.1 SDK, Programmer's Reference, Volume 3, p. 271.
 /// The first WORD contains the bitfields. The next carries the clipboard format,
@@ -97,7 +117,29 @@ impl DdeData16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DdeAdvise16, DdeData16};
+    use super::{DdeAdvise16, DdeData16, DdeRequest16};
+
+    #[test]
+    fn request_parameter_preserves_high_format_and_atom_words_independently() {
+        for word in 0..=u16::MAX {
+            for request in [
+                DdeRequest16 {
+                    format: word,
+                    item: 0xc123,
+                },
+                DdeRequest16 {
+                    format: 0xc082,
+                    item: word,
+                },
+            ] {
+                let [fmt_lo, fmt_hi] = request.format.to_le_bytes();
+                let [item_lo, item_hi] = request.item.to_le_bytes();
+                let raw = u32::from_le_bytes([fmt_lo, fmt_hi, item_lo, item_hi]);
+                assert_eq!(DdeRequest16::from_lparam(raw), request);
+                assert_eq!(request.to_lparam(), raw);
+            }
+        }
+    }
 
     #[test]
     fn data_flags_and_format_keep_every_guest_bit() {

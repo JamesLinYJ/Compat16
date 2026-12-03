@@ -1,4 +1,4 @@
-//! A posted item ACK has no native tag distinguishing ADVISE from DATA.
+//! A posted item ACK has no native tag distinguishing ADVISE, DATA, and a refused REQUEST.
 //! Bind it to exactly one directed request before settling either transfer.
 use super::super::win16_classic_dde_wire::{PackedDdeLParam, unpack_without_free};
 use super::{win16_public_dde as public, win16_window_worker::WorkerState};
@@ -107,10 +107,31 @@ pub(super) fn post_item(
             ItemKind::Advise => {
                 worker.public_dde_advise.incoming_id(peer, recipient, item) == Some(transfer)
                     && !worker.public_dde_data.has_incoming(peer, recipient, item)
+                    && !worker
+                        .public_dde_requests
+                        .has_incoming(peer, recipient, item)
             }
             ItemKind::Data => {
                 worker.public_dde_data.incoming_id(peer, recipient, item) == Some(transfer)
                     && !worker.public_dde_advise.has_incoming(peer, recipient, item)
+                    && !worker
+                        .public_dde_requests
+                        .has_incoming(peer, recipient, item)
+            }
+            ItemKind::Request { original_item } => {
+                status & 0x8000 == 0
+                    && worker
+                        .public_dde_requests
+                        .incoming_id(peer, recipient, item)
+                        == Some(transfer)
+                    && worker
+                        .public_dde_requests
+                        .incoming_original_item(peer, transfer)
+                        == Some(original_item)
+                    && [item, original_item].into_iter().all(|word| {
+                        !worker.public_dde_advise.has_incoming(peer, recipient, word)
+                            && !worker.public_dde_data.has_incoming(peer, recipient, word)
+                    })
             }
         }
     };
@@ -143,6 +164,9 @@ pub(super) fn post_item(
         ItemKind::Data => worker
             .public_dde_data
             .settle_incoming(peer, recipient, item, transfer, positive)?,
+        ItemKind::Request { .. } => worker
+            .public_dde_requests
+            .settle_incoming(peer, recipient, item, transfer, false)?,
     }
     Ok(true)
 }
@@ -189,9 +213,37 @@ pub(super) fn queued(
         match (
             worker.public_dde_advise.outgoing_id(client, server, item),
             worker.public_dde_data.outgoing_id(client, server, item),
+            worker
+                .public_dde_requests
+                .has_outgoing(client, server, item),
         ) {
-            (Some(id), None) => (ItemKind::Advise, id),
-            (None, Some(id)) => (ItemKind::Data, id),
+            (Some(id), None, false) => (ItemKind::Advise, id),
+            (None, Some(id), false) => (ItemKind::Data, id),
+            (None, None, true) if status & 0x8000 == 0 => {
+                let requests = &worker.public_dde_requests;
+                let Some(id) = requests.outgoing_id(client, server, item) else {
+                    return Ok(None);
+                };
+                let Some(original_item) = requests.outgoing_item(client, id) else {
+                    return Ok(None);
+                };
+                // Other item-ACK families retain their original numeric atom.
+                // A replacement REQUEST atom cannot disambiguate an older grant
+                // registered with the previous number on the same route.
+                if original_item != item
+                    && (worker
+                        .public_dde_advise
+                        .outgoing_id(client, server, original_item)
+                        .is_some()
+                        || worker
+                            .public_dde_data
+                            .outgoing_id(client, server, original_item)
+                            .is_some())
+                {
+                    return Ok(None);
+                }
+                (ItemKind::Request { original_item }, id)
+            }
             _ => return Ok(None),
         }
     };
@@ -230,6 +282,8 @@ pub(super) fn queued(
         receipts.observed.try_reserve(1).map_err(capacity_error)?;
         if !removed {
             receipts.previews.try_reserve(1).map_err(capacity_error)?;
+        }
+        if !removed || matches!(kind, ItemKind::Request { .. }) {
             let positive = status & 0x8000 != 0;
             let observed = match kind {
                 ItemKind::Advise => worker
@@ -238,10 +292,15 @@ pub(super) fn queued(
                 ItemKind::Data => worker
                     .public_dde_data
                     .observe_outgoing(client, server, item, transfer, positive),
+                ItemKind::Request { .. } => worker
+                    .public_dde_requests
+                    .observe_outgoing(client, server, item, transfer, false),
             };
             if !observed {
                 return Ok(None);
             }
+        }
+        if !removed {
             worker
                 .public_dde_advise_acks
                 .previews
@@ -283,7 +342,9 @@ fn complete_removal(
     let mut worker = state.borrow_mut();
     // The original was decoded when its receipt was bound. REMOVE already
     // committed delivery; only release of this exact native envelope may retry.
-    worker.public_dde_advise.release_removed_parameter(WM_DDE_ACK, native.lParam);
+    worker
+        .public_dde_advise
+        .release_removed_parameter(WM_DDE_ACK, native.lParam);
     let receipts = &mut worker.public_dde_advise_acks;
     receipts.previews.remove(&key);
     if let Some(receipt) = receipts.observed.get_mut(&(key.client, kind, transfer)) {
@@ -297,6 +358,9 @@ fn complete_removal(
         ItemKind::Data => worker
             .public_dde_data
             .settle_outgoing(key.client, peer, item, transfer, positive),
+        ItemKind::Request { .. } => worker
+            .public_dde_requests
+            .settle_outgoing(key.client, peer, item, transfer, false),
     }
 }
 

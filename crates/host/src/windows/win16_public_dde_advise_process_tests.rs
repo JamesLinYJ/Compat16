@@ -1,11 +1,11 @@
-//! Real USER32 cross-process ADVISE or DATA with positive and negative ACKs without broadcasting to the desktop.
+//! Directed cross-process exchanges with independently owned Windows USER endpoints.
 use super::super::super::super::{
     win16_public_dde_advise as advise, win16_public_dde_advise_ack as ack,
-    win16_public_dde_data as data,
+    win16_public_dde_data as data, win16_public_dde_request as request,
 };
 use super::*;
 use crate::windows::win16_classic_dde_wire as wire;
-use runtime::{WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, Win16DdeItemAckKind};
+use runtime::{WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, Win16DdeItemAckKind};
 use std::{
     fs,
     path::Path,
@@ -19,6 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW};
 const CONTROL_DIR: &str = "COMPAT16_DDE_TEST_CONTROL_DIR";
 const ADVISE_NAME: &str = "public_advise_roundtrips_across_windows_processes";
 const DATA_NAME: &str = "public_data_roundtrips_across_windows_processes";
+const REQUEST_NAME: &str = "public_request_roundtrips_across_windows_processes";
 const ITEM: u16 = 37;
 const STATUSES: [u16; 2] = [0x8105, 0x4031];
 const OPTIONS: [u8; 6] = [0, 0x80, 0x37, 0xc0, 0xab, 0xcd];
@@ -58,8 +59,8 @@ impl Drop for TestChild {
     }
 }
 
-fn payload<const DATA: bool>(status: u16) -> Vec<u8> {
-    if !DATA {
+fn payload<const MESSAGE: u16>(status: u16) -> Vec<u8> {
+    if MESSAGE == WM_DDE_ADVISE {
         return OPTIONS.to_vec();
     }
     // On refusal the sender retains hData. On acceptance this block gives
@@ -72,7 +73,7 @@ fn payload<const DATA: bool>(status: u16) -> Vec<u8> {
     bytes
 }
 
-fn run_native_server<const DATA: bool>(state: &Rc<RefCell<WorkerState>>) {
+fn run_native_server<const MESSAGE: u16>(state: &Rc<RefCell<WorkerState>>) {
     let deadline = Instant::now() + Duration::from_secs(14);
     let directory = std::path::PathBuf::from(std::env::var_os(CONTROL_DIR).unwrap());
     let class = RegisteredClass::new(Some(capture_window));
@@ -88,8 +89,7 @@ fn run_native_server<const DATA: bool>(state: &Rc<RefCell<WorkerState>>) {
         ))
     });
     for status in STATUSES {
-        let message = if DATA { WM_DDE_DATA } else { WM_DDE_ADVISE };
-        let native = remove(receiver, message, deadline);
+        let native = remove(receiver, MESSAGE, deadline);
         assert_eq!(native.hwnd, receiver);
         let from = native.wParam as HWND;
         assert_eq!(from, expected_client);
@@ -99,10 +99,14 @@ fn run_native_server<const DATA: bool>(state: &Rc<RefCell<WorkerState>>) {
                 .0,
             parent_pid
         );
-        let (allocation, item) = wire::unpack_and_free(message, native.lParam).unwrap();
+        if MESSAGE == WM_DDE_REQUEST {
+            reply_to_request(&native, status);
+            continue;
+        }
+        let (allocation, item) = wire::unpack_and_free(MESSAGE, native.lParam).unwrap();
         assert_eq!(item, usize::from(ITEM));
         let bytes = wire::snapshot_global_block(allocation as HGLOBAL).unwrap();
-        let expected = payload::<DATA>(status);
+        let expected = payload::<MESSAGE>(status);
         assert!(bytes.starts_with(&expected));
         let mut packed = wire::PackedDdeLParam::new(WM_DDE_ACK, usize::from(status), item).unwrap();
         // SAFETY: Reply only to the client identified by the native request.
@@ -132,25 +136,64 @@ fn run_native_server<const DATA: bool>(state: &Rc<RefCell<WorkerState>>) {
 #[test]
 #[ignore = "requires Windows USER; runs isolated native client and server in separate processes"]
 fn public_advise_roundtrips_across_windows_processes() {
-    run_pair::<false>();
+    run_pair::<WM_DDE_ADVISE>();
 }
 
 #[test]
 #[ignore = "requires Windows USER; runs real DATA and both ACKs between two isolated processes"]
 fn public_data_roundtrips_across_windows_processes() {
-    run_pair::<true>();
+    run_pair::<WM_DDE_DATA>();
 }
 
-fn run_pair<const DATA: bool>() {
+#[test]
+#[ignore = "uses an independent native server to return DATA and a negative ACK"]
+fn public_request_roundtrips_across_windows_processes() {
+    run_pair::<WM_DDE_REQUEST>();
+}
+
+fn reply_to_request(native: &MSG, status: u16) {
+    let (format, item) = wire::unpack_without_free(WM_DDE_REQUEST, native.lParam).unwrap();
+    assert_eq!((format, item), (1, usize::from(ITEM)));
+    let bytes = [0, 0x30, 1, 0, b'R', b'1', 0];
+    let mut data =
+        (status & 0x8000 != 0).then(|| wire::NativeGlobalBlockLease::copy_from(&bytes).unwrap());
+    let (message, low) = match &data {
+        Some(block) => (WM_DDE_DATA, block.handle() as usize),
+        None => (WM_DDE_ACK, usize::from(status)),
+    };
+    let mut packed = wire::PackedDdeLParam::new(message, low, item).unwrap();
+    // SAFETY: Only the parent PID/HWND already checked by the test receives this reply.
+    assert_ne!(
+        unsafe {
+            PostMessageW(
+                native.wParam as HWND,
+                message.into(),
+                native.hwnd as usize,
+                packed.value(),
+            )
+        },
+        0
+    );
+    packed.transfer_to_receiver();
+    if let Some(block) = &mut data {
+        block.transfer_to_receiver();
+    }
+}
+
+fn run_pair<const MESSAGE: u16>() {
     if std::env::var_os(CONTROL_DIR).is_some() {
-        on_worker(run_native_server::<DATA>);
+        on_worker(run_native_server::<MESSAGE>);
         return;
     }
     on_worker(|state| {
         let deadline = Instant::now() + Duration::from_secs(14);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path();
-        let name = if DATA { DATA_NAME } else { ADVISE_NAME };
+        let name = match MESSAGE {
+            WM_DDE_REQUEST => REQUEST_NAME,
+            WM_DDE_DATA => DATA_NAME,
+            _ => ADVISE_NAME,
+        };
         let test_module = module_path!().split_once("::").unwrap().1;
         let mut child = TestChild(
             Command::new(std::env::current_exe().unwrap())
@@ -190,8 +233,65 @@ fn run_pair<const DATA: bool>() {
             &format!("{} {}", std::process::id(), local as usize),
         );
         for status in STATUSES {
-            let bytes = payload::<DATA>(status);
-            let source = if DATA {
+            if MESSAGE == WM_DDE_REQUEST {
+                let id = request::post(state, server, client, ITEM, 1)
+                    .unwrap()
+                    .unwrap();
+                if status & 0x8000 != 0 {
+                    let native = remove(local, WM_DDE_DATA, deadline);
+                    let received = advise::queued(state, &native, true)
+                        .unwrap()
+                        .unwrap()
+                        .dde_data
+                        .unwrap();
+                    assert_eq!(
+                        received.request,
+                        Some(runtime::Win16DdeRequestMatch {
+                            transfer: id,
+                            original_item: ITEM
+                        })
+                    );
+                    assert!(
+                        received
+                            .bytes
+                            .unwrap()
+                            .starts_with(&[0, 0x30, 1, 0, b'R', b'1', 0])
+                    );
+                } else {
+                    let native = remove(local, WM_DDE_ACK, deadline);
+                    let received = ack::queued(state, &native, true)
+                        .unwrap()
+                        .unwrap()
+                        .l_param
+                        .dde_item_ack()
+                        .unwrap();
+                    assert_eq!(
+                        (
+                            received.kind,
+                            received.peer,
+                            received.transfer,
+                            received.status
+                        ),
+                        (
+                            Win16DdeItemAckKind::Request {
+                                original_item: ITEM
+                            },
+                            server,
+                            id,
+                            status
+                        )
+                    );
+                }
+                assert!(
+                    !state
+                        .borrow()
+                        .public_dde_requests
+                        .has_outgoing(client, server, ITEM)
+                );
+                continue;
+            }
+            let bytes = payload::<MESSAGE>(status);
+            let source = if MESSAGE == WM_DDE_DATA {
                 let (id, warm) = data::post(state, server, client, ITEM, Some(&bytes))
                     .unwrap()
                     .unwrap();
@@ -208,7 +308,7 @@ fn run_pair<const DATA: bool>() {
             let reply = queued.l_param.dde_item_ack().unwrap();
             assert_eq!(
                 reply.kind,
-                if DATA {
+                if MESSAGE == WM_DDE_DATA {
                     Win16DdeItemAckKind::Data
                 } else {
                     Win16DdeItemAckKind::Advise
@@ -219,7 +319,7 @@ fn run_pair<const DATA: bool>() {
                 (server, ITEM, status, source)
             );
             let worker = state.borrow();
-            let ledger = if DATA {
+            let ledger = if MESSAGE == WM_DDE_DATA {
                 &worker.public_dde_data
             } else {
                 &worker.public_dde_advise

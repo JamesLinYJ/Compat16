@@ -116,6 +116,16 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
+    if native.message == u32::from(runtime::WM_DDE_REQUEST) {
+        match super::super::win16_public_dde_request::queued(state, &native, removed) {
+            Ok(Some(message)) => return Ok(Some(Win16HostQueuedDelivery::message(message))),
+            Err(error) => {
+                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                return Err(error);
+            }
+            Ok(None) => return dispatch_native(state, native, filter, peek_flags, from_deferred),
+        }
+    }
     if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA)) {
         match super::super::win16_public_dde_advise::queued(state, &native, removed) {
             Ok(Some(delivery)) => return Ok(Some(delivery)),
@@ -715,7 +725,7 @@ fn dispatch_native(
         }
         native = actual;
     }
-    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA));
+    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST));
     let rejected_public = public_dde && (crate::windows::win32_safe::is_window(native.hwnd) == 0
         || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(|window| {
             native.message == u32::from(runtime::WM_DDE_ADVISE)

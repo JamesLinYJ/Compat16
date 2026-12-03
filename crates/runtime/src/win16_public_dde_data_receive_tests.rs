@@ -17,6 +17,7 @@ fn setup(bytes: Option<Vec<u8>>) -> (Runtime, QueueHost, u32) {
         .unwrap();
     let far = (u32::from(runtime.cpu.regs.ds) << 16) | 0x10;
     let host = QueueHost {
+        request: None,
         acknowledge_notification: false,
         data: bytes,
         fail_next_ack: false,
@@ -41,7 +42,7 @@ fn setup(bytes: Option<Vec<u8>>) -> (Runtime, QueueHost, u32) {
     (runtime, host, far)
 }
 
-fn read(runtime: &mut Runtime, host: &mut QueueHost, far: u32, remove: bool) -> Msg16 {
+pub(super) fn read(runtime: &mut Runtime, host: &mut QueueHost, far: u32, remove: bool) -> Msg16 {
     let name = if remove {
         b"GetMessage".as_slice()
     } else {
@@ -61,7 +62,11 @@ fn read(runtime: &mut Runtime, host: &mut QueueHost, far: u32, remove: bool) -> 
     Msg16::decode(&bytes)
 }
 
-fn start_dispatch(runtime: &mut Runtime, host: &mut QueueHost, msg: Msg16) -> CallbackFrameId {
+pub(super) fn start_dispatch(
+    runtime: &mut Runtime,
+    host: &mut QueueHost,
+    msg: Msg16,
+) -> CallbackFrameId {
     let state = runtime.win16.as_mut().unwrap();
     state.window_procedures.insert(
         msg.hwnd,
@@ -85,12 +90,16 @@ fn start_dispatch(runtime: &mut Runtime, host: &mut QueueHost, msg: Msg16) -> Ca
             frame.payload.w_param,
             frame.payload.l_param
         ),
-        (WM_DDE_DATA, msg.w_param, msg.l_param)
+        (msg.message, msg.w_param, msg.l_param)
     );
     frame.callback_id
 }
 
-fn finish_dispatch(runtime: &mut Runtime, host: &mut QueueHost, callback: CallbackFrameId) {
+pub(super) fn finish_dispatch(
+    runtime: &mut Runtime,
+    host: &mut QueueHost,
+    callback: CallbackFrameId,
+) {
     let state = runtime.win16.as_mut().unwrap();
     let frame = state.window_callbacks.last().unwrap();
     assert_eq!(frame.callback_id, callback);
@@ -251,4 +260,109 @@ fn public_dde_data_receive_proven_warm_subscription_can_post_a_data_ack_without_
         runtime.win16.as_ref().unwrap().global_handles.len(),
         initial
     );
+}
+
+#[test]
+fn public_dde_data_native_dispatch_requires_exact_removed_response_and_retires_shadow_after_zero_return()
+ {
+    let original = [0, 0xb0, 1, 0, b'7', 0]; // response, release, acknowledgment requested
+    let (mut runtime, mut host, far) = setup(Some(original.to_vec()));
+    let request = crate::Win16DdeRequestMatch {
+        transfer: Id(71),
+        original_item: 42,
+    };
+    let state = runtime.win16.as_mut().unwrap();
+    state
+        .posted_dde_requests
+        .record(
+            state.tasks.current().unwrap(),
+            CLIENT,
+            SERVER,
+            42,
+            1,
+            request.transfer,
+        )
+        .unwrap();
+    host.request = Some(request);
+    // The Win16 MSG sees signed WORDs. The host restores the original native
+    // coordinates only after matching this narrowed pair against its receipt.
+    host.message.point = Win16HostPoint {
+        x: 65543,
+        y: -32769,
+    };
+    let preview = read(&mut runtime, &mut host, far, false);
+    let before = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before);
+    let msg = read(&mut runtime, &mut host, far, true);
+    assert_eq!(preview, msg);
+    assert_eq!((msg.pt.x, msg.pt.y), (7, 32767));
+    let handle = msg.l_param as u16;
+    let state = runtime.win16.as_mut().unwrap();
+    assert!(!state.posted_dde_request_matches(CLIENT, SERVER, 42, request.transfer));
+    let saved = state.global_handles[&handle];
+    let change = state.global_lock(handle, &runtime.memory).unwrap();
+    let ptr = state.selectors.pointer_from_far(change).unwrap();
+    state
+        .write_text_bytes(&mut runtime.memory, ptr, &[0, 0xb0, 1, 0, b'8', 0])
+        .unwrap();
+    state.global_unlock(handle).unwrap();
+    let before = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before);
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .write_text_bytes(&mut runtime.memory, ptr, &original)
+        .unwrap();
+
+    host.fail_next_ack = true;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before + 1);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.global_handles.get(&handle), Some(&saved));
+    assert!(
+        state
+            .public_dde_item_ack_post(msg.w_param, msg.hwnd, 42 << 16 | 0x8000)
+            .is_some()
+    );
+
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before + 2);
+    let sent = host.dispatched.unwrap();
+    assert_eq!(sent.source, Win16MessageSource::GuestMessage);
+    assert_eq!(sent.window, Some(CLIENT));
+    assert_eq!(sent.point, Win16HostPoint { x: 7, y: 32767 });
+    assert_eq!(sent.l_param, host.message.l_param);
+    let state = runtime.win16.as_ref().unwrap();
+    assert!(!state.global_handles.contains_key(&handle));
+    assert!(
+        state
+            .public_dde_item_ack_post(msg.w_param, msg.hwnd, 42 << 16 | 0x8000)
+            .is_none()
+    );
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before + 2);
+}
+
+#[test]
+fn public_dde_data_native_dispatch_warm_receipt_is_one_shot_and_forwards_without_guest_global() {
+    let (mut runtime, mut host, far) = setup(None);
+    host.acknowledge_notification = true;
+    let count = runtime.win16.as_ref().unwrap().global_handles.len();
+    let msg = read(&mut runtime, &mut host, far, true);
+    assert_eq!(msg.l_param, 42 << 16);
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.dispatched.unwrap().l_param, host.message.l_param);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.global_handles.len(), count);
+    assert!(
+        state
+            .public_dde_item_ack_post(msg.w_param, msg.hwnd, 42 << 16 | 0x8000)
+            .is_none()
+    );
+    let before = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, before);
 }

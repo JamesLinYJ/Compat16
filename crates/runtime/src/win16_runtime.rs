@@ -174,6 +174,10 @@ mod public_dde;
 mod public_dde_advise_receive;
 #[path = "win16_public_dde_data_receive.rs"]
 mod public_dde_data_receive;
+#[path = "win16_public_dde_native_dispatch.rs"]
+mod public_dde_native_dispatch;
+#[path = "win16_public_dde_request_receive.rs"]
+mod public_dde_request_receive;
 #[path = "win16_classic_dde_atoms.rs"]
 mod classic_dde_atoms;
 #[path = "win16_classic_dde_memory.rs"]
@@ -851,7 +855,9 @@ pub(crate) struct Win16State {
     public_dde_item_acks: public_dde::ItemAcks,
     posted_dde_advises: public_dde::PostedDdeAdvises,
     posted_dde_data: public_dde::PostedDdeData,
+    posted_dde_requests: public_dde::PostedDdeRequests,
     terminate_receipts: public_dde::TerminateReceipts,
+    received_dde_requests: public_dde_request_receive::ReceivedRequests,
     received_dde_data: public_dde_data_receive::ReceivedData,
     received_dde_advise: BTreeMap<crate::Win16ClassicDdeTransferId, public_dde_advise_receive::ReceivedAdvise>,
     registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,

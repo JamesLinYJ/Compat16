@@ -111,7 +111,7 @@ impl std::error::Error for WorkerCleanupPair {
 
 impl Drop for WorkerState {
     fn drop(&mut self) {
-        super::super::win16_public_dde_advise_retirement::discard_deferred_at_shutdown(self);
+        super::super::win16_public_dde_advise_retirement::discard_deferred(self, None);
         let retention = Arc::clone(&self.toolbar_bitmap_retention);
         if let Err(error) = super::super::win16_common_controls_dc_retention::retry_list(
             &mut self.pending_toolbar_dc_releases,

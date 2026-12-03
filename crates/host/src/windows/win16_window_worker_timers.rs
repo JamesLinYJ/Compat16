@@ -117,6 +117,7 @@ pub(super) fn worker_main(
         public_dde_terminations: Default::default(),
         public_dde_advise: Default::default(),
         public_dde_data: Default::default(),
+        public_dde_requests: Default::default(),
         active_classic_dde_operations: Vec::new(),
         pending_classic_dde_ingress: std::collections::VecDeque::new(),
         classic_dde_native_peers: HashMap::new(),
@@ -760,12 +761,14 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     // Every real token reserves this tombstone capacity before publication,
     // so recording retirement cannot allocate after the native HWND is gone.
     state.retired_window_tokens.insert(token);
+    super::super::win16_public_dde_advise_retirement::discard_deferred(&mut state, Some(token));
     state.deferred_native_messages.retire_window(token);
     state.windows.remove(&token);
     state.public_dde_advise_acks.retire_window(token);
     state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
     state.public_dde_advise.retire_window(token);
     state.public_dde_data.retire_window(token);
+    state.public_dde_requests.retire_window(token);
     state.window_creation_instances.remove(&token);
     state.drop_accepting_windows.remove(&token);
     if drop_file_ledger_retired {

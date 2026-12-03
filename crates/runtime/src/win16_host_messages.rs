@@ -204,6 +204,9 @@ pub struct Win16HostQueuedDdeAdvise {
 /// Full native DDEDATA snapshot; None denotes the SDK's null-hData warm notification.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Win16HostQueuedDdeData {
+    /// Binding proved by the receiving worker for this response DATA. The
+    /// transmitted item may be a freshly added atom with the same name.
+    pub request: Option<crate::Win16DdeRequestMatch>,
     /// For null hData only: the worker proved the accepted warm subscription
     /// for this receiving window, sender and item requested acknowledgments.
     pub acknowledge_notification: bool,
@@ -393,7 +396,12 @@ pub struct Win16GuestNotificationProvenance {
 /// The message answered by a posted item/status ACK. Its native wire fields
 /// have no message-kind tag; the kind comes from a uniquely pending transfer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum Win16DdeItemAckKind { Advise, Data }
+pub enum Win16DdeItemAckKind {
+    Advise,
+    Data,
+    /// A negative REQUEST response. The wire can carry a newly created atom for the same name.
+    Request { original_item: u16 },
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Win16DdeItemAck {
@@ -410,6 +418,8 @@ impl Win16DdeItemAck {
         match kind {
             Win16DdeItemAckKind::Advise => Win16MessageParam::DdeAdviseAck { peer, item, status, transfer },
             Win16DdeItemAckKind::Data => Win16MessageParam::DdeDataAck { peer, item, status, transfer },
+            Win16DdeItemAckKind::Request { original_item } =>
+                Win16MessageParam::DdeRequestAck { peer, item, status, transfer, original_item },
         }
     }
 }
@@ -421,6 +431,8 @@ impl Win16MessageParam {
                 (Win16DdeItemAckKind::Advise, peer, item, status, transfer),
             Self::DdeDataAck { peer, item, status, transfer } =>
                 (Win16DdeItemAckKind::Data, peer, item, status, transfer),
+            Self::DdeRequestAck { peer, item, status, transfer, original_item } =>
+                (Win16DdeItemAckKind::Request { original_item }, peer, item, status, transfer),
             _ => return None,
         };
         Some(Win16DdeItemAck { kind, peer, item, status, transfer })
@@ -433,6 +445,10 @@ impl Win16MessageParam {
 /// DispatchMessage must never treat it as a host pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MessageParam {
+    /// REQUEST carries a format and an atom, never an HGLOBAL. The receiving
+    /// worker preserves its delivery receipt from the first peek through removal.
+    DdeRequest { peer: Win16HostWindow, format: u16, item: u16,
+        receipt: crate::Win16ClassicDdeTransferId, native_removed: bool },
     /// Queue-only DATA envelope. Native HGLOBALs are never embedded in MSG16.
     DdeData { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
     /// Queue-only. The sidecar owns the full DDEADVISE allocation.
@@ -446,6 +462,8 @@ pub enum Win16MessageParam {
     },
     /// Posted confirmation of a non-null DATA transfer that requested an ACK.
     DdeDataAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId },
+    /// Negative REQUEST reply; item is the actual atom returned to the guest.
+    DdeRequestAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
     /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
     DdeTerminate { peer: Win16HostWindow },
     /// Queue-only, host-proven reply from a peer that has since been destroyed.
@@ -982,6 +1000,9 @@ pub enum Win16WindowResult {
     MessageError,
     Translated(bool),
     Dispatched(i32),
+    /// Checked public DDE dispatch. A zero WndProc return is still delivery.
+    /// None means the worker refused to transfer its removed queue entry.
+    DdeDispatched(Option<i32>),
     /// Native dispatch may retire exact window incarnations and invalidate
     /// menus while processing this message, including MDI descendants.
     DispatchedMdi {

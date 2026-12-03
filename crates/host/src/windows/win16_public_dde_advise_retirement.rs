@@ -2,7 +2,7 @@
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_window_worker::WorkerState;
 use super::{win16_deferred_native_messages, win16_guest_notifications, win16_public_dde};
-use runtime::{RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, Win16HostWindow};
+use runtime::{RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, Win16HostWindow};
 use std::{cell::RefCell, rc::Rc};
 use windows_sys::Win32::Foundation::{HGLOBAL, HWND};
 use windows_sys::Win32::System::DataExchange::GlobalDeleteAtom;
@@ -13,7 +13,9 @@ pub(super) fn discard(state: &Rc<RefCell<WorkerState>>, native: &MSG) {
 }
 
 fn discard_owned(state: &mut WorkerState, native: &MSG) {
-    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA)) = u16::try_from(native.message) else {
+    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA | WM_DDE_REQUEST)) =
+        u16::try_from(native.message)
+    else {
         return;
     };
     if native.lParam == 0 {
@@ -31,6 +33,17 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
         .classic_dde_endpoints_by_native
         .contains_key(&(native.hwnd as usize))
     {
+        return;
+    }
+    if message == WM_DDE_REQUEST {
+        if !state.public_dde_requests.discard_preview(native)
+            && let Ok((_, high)) = wire::unpack_without_free(message, native.lParam)
+            && let Ok(item) = u16::try_from(high)
+            && item >= 0xc000
+        {
+            // SAFETY: This undelivered, removed request transferred its item to the window.
+            unsafe { GlobalDeleteAtom(item) };
+        }
         return;
     }
     let ledger = if message == WM_DDE_DATA {
@@ -66,8 +79,10 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
     }
 }
 
-pub(super) fn discard_deferred_at_shutdown(state: &mut WorkerState) {
-    while let Some(native) = state.deferred_native_messages.take_dde_payload(None) {
+pub(super) fn discard_deferred(state: &mut WorkerState, window: Option<Win16HostWindow>) {
+    // A saved queue entry belongs to its recorded recipient incarnation even if
+    // the HWND is already gone. It must be examined before generic queue retirement.
+    while let Some(native) = state.deferred_native_messages.take_dde_payload(window) {
         discard_owned(state, &native);
     }
 }
@@ -86,17 +101,14 @@ pub(super) fn retire(
     }
     // The COM/STA pump may have already removed the physical message while the
     // virtual USER queue still owns it. Take only entries carrying this incarnation.
-    loop {
-        let native = state
-            .borrow_mut()
-            .deferred_native_messages
-            .take_dde_payload(Some(window));
-        let Some(native) = native else { break };
-        discard(state, &native);
-    }
+    discard_deferred(&mut state.borrow_mut(), Some(window));
     // An HWND filter can include its children and WM_QUIT. Preserve either in
     // the normal virtual queue instead of dropping or dispatching it here.
-    for message in [u32::from(WM_DDE_ADVISE), u32::from(WM_DDE_DATA)] {
+    for message in [
+        u32::from(WM_DDE_ADVISE),
+        u32::from(WM_DDE_DATA),
+        u32::from(WM_DDE_REQUEST),
+    ] {
         while win16_public_dde::owned_window(state, window) == Some(hwnd) {
             let slot = win16_deferred_native_messages::reserve_slot(state)?;
             let mut native = MSG::default();

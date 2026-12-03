@@ -12,6 +12,7 @@ const ITEM: u16 = 0xc321;
 #[derive(Default)]
 struct SenderHost {
     calls: Vec<(Win16HostWindow, Win16HostWindow, u16, Vec<u8>)>,
+    request_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, u16)>,
     data_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, Option<Vec<u8>>)>,
     warm_ack: bool,
     reply: Option<Transfer>,
@@ -26,6 +27,15 @@ impl RuntimeHost for SenderHost {
     ) -> Result<Win16WindowStep, RuntimeError> {
         let kind = operation.native_operation_kind();
         let result = match operation {
+            Win16WindowOperation::MessageCall(Win16MessageCall::PostDdeRequest {
+                window,
+                sender,
+                item,
+                format,
+            }) => {
+                self.request_calls.push((window, sender, item, format));
+                Win16MessageCallResult::DdeRequestPosted(self.reply)
+            }
             Win16WindowOperation::MessageCall(Win16MessageCall::PostDdeAdvise {
                 window,
                 sender,
@@ -50,8 +60,9 @@ impl RuntimeHost for SenderHost {
             }
             _ => panic!("unexpected USER operation"),
         };
-        let operation_id =
-            Win16HostWindowOperationId((self.calls.len() + self.data_calls.len()) as u64);
+        let operation_id = Win16HostWindowOperationId(
+            (self.calls.len() + self.data_calls.len() + self.request_calls.len()) as u64,
+        );
         let proof = Arc::new(Win16WindowSourceRetiredProof {
             operation: Win16NativeWindowOperationProof { operation_id, kind },
             worker_generation: 1,
@@ -450,3 +461,6 @@ fn public_dde_advise_post_retired_client_drops_only_its_receipt_and_keeps_origin
 
 #[path = "win16_public_dde_data_post_tests.rs"]
 mod data;
+
+#[path = "win16_public_dde_request_post_tests.rs"]
+mod request;

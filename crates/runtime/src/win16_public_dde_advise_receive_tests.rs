@@ -16,6 +16,7 @@ fn setup() -> (Runtime, QueueHost, u32) {
         .map_window_handle(SERVER, true)
         .unwrap();
     let host = QueueHost {
+        request: None,
         acknowledge_notification: false,
         data: None,
         fail_next_ack: false,
@@ -191,4 +192,64 @@ fn public_dde_advise_receive_reject_defers_locked_copy_until_last_page_unlock() 
     assert!(!state.can_dispatch_received_dde_advise(&msg));
     assert_eq!(state.kernel_global_page_unlock(selector).unwrap(), 0);
     assert!(!state.global_handles.contains_key(&handle));
+}
+
+#[test]
+fn public_dde_advise_native_dispatch_requires_removal_and_retires_only_accepted_options() {
+    let (mut runtime, mut host, far) = setup();
+    assert_eq!(call(&mut runtime, &mut host, b"PeekMessage", far), 1);
+    let msg = read_msg(&runtime, far);
+    let handle = msg.l_param as u16;
+    let operations = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, operations);
+    assert_eq!(call(&mut runtime, &mut host, b"GetMessage", far), 1);
+    let state = runtime.win16.as_mut().unwrap();
+    let generation = state.global_handles[&handle];
+    let selector = state.global_selectors[&handle].raw().0;
+    assert_eq!(state.kernel_global_page_lock(selector).unwrap(), 1);
+    let base = state.heap.info(generation).unwrap().base;
+    use guest_core::GuestMemory;
+    let operations = host.operations;
+    for (offset, original) in [(1, 0x80), (5, 0x5a)] {
+        let address = guest_core::PhysAddr(base.0 + offset);
+        runtime.memory.write(address, &[!original]).unwrap();
+        assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+        assert_eq!(host.operations, operations);
+        assert!(host.dispatched.is_none());
+        runtime.memory.write(address, &[original]).unwrap();
+    }
+    host.fail_next_ack = true;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    let actual = host.dispatched.take().unwrap();
+    assert_eq!(actual.l_param, host.message.l_param);
+    assert_eq!(actual.w_param, 0);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.global_handles[&handle], generation);
+    assert!(
+        state
+            .public_dde_item_ack_post(msg.w_param, msg.hwnd, msg.l_param & 0xffff_0000)
+            .is_some()
+    );
+
+    // The WndProc can genuinely return zero. Its confirmed transfer retires
+    // the guest's reply right and shadow, even with an identical DX:AX result.
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(
+        host.dispatched.take().unwrap().l_param,
+        host.message.l_param
+    );
+    let state = runtime.win16.as_mut().unwrap();
+    assert!(!state.can_dispatch_received_dde_advise(&msg));
+    assert!(
+        state
+            .public_dde_item_ack_post(msg.w_param, msg.hwnd, msg.l_param & 0xffff_0000)
+            .is_none()
+    );
+    assert_eq!(state.global_handles[&handle], generation);
+    assert_eq!(state.kernel_global_page_unlock(selector).unwrap(), 0);
+    assert!(!state.global_handles.contains_key(&handle));
+    let operations = host.operations;
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
+    assert_eq!(host.operations, operations);
 }

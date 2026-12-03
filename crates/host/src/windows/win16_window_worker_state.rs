@@ -409,6 +409,7 @@ pub(in crate::windows) struct WorkerState {
         HashMap<usize, runtime::Win16HostClassicDdeEndpoint>,
     pub(in crate::windows::win16_windows) classic_dde_quiescing_owners:
         HashMap<guest_core::OwnerId, NativeClassicDdeQuiescence>,
+    pub(in crate::windows::win16_windows) public_dde_requests: super::super::win16_public_dde_request::RequestState,
     pub(in crate::windows::win16_windows) public_dde_data: super::super::win16_public_dde_advise::AdviseState,
     pub(in crate::windows::win16_windows) public_dde_advise: super::super::win16_public_dde_advise::AdviseState,
     pub(in crate::windows::win16_windows) public_dde_advise_acks:

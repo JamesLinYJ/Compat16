@@ -372,9 +372,9 @@ pub(super) fn finish_queued_message(
         },
     };
     let l_param = match message.l_param {
-        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } | Param::DdeRequestAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
             "posted DDE advisory ACK requires its pending transfer and receiver")),
-        Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+        Param::DdeRequest { .. } | Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
             "WM_DDE_ADVISE options bypassed its owning queue projection")),
         Param::DdeTerminateRetired { peer } => {
             w_param = access.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
@@ -538,6 +538,10 @@ pub(super) fn finish_message_call(
     }
     if *phase == Phase::Ready {
         let projected = match (continuation, result) {
+            (Call::DdeRequestPost { owner, client, server, item, format }, ResultValue::DdeRequestPosted(transfer)) => {
+                if let Some(id) = transfer { access.posted_dde_requests.record(*owner, *client, *server, *item, *format, *id)?; }
+                (u32::from(transfer.is_some()), Win16ReturnKind::Word)
+            }
             (Call::DdeAdvisePost { client, server, item, options }, ResultValue::DdeAdvisePosted(transfer)) => {
                 if let Some(transfer) = transfer {
                     access.posted_dde_advises.record(*client, *server, *item, *options, *transfer)?;

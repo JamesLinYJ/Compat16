@@ -102,6 +102,8 @@ mod win16_public_dde_advise_ack;
 mod win16_public_dde;
 #[path = "win16_public_dde_advise.rs"]
 mod win16_public_dde_advise;
+#[path = "win16_public_dde_request.rs"]
+mod win16_public_dde_request;
 #[path = "win16_public_dde_data.rs"]
 mod win16_public_dde_data;
 #[path = "win16_public_dde_links.rs"]

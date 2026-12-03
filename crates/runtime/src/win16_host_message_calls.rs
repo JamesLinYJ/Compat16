@@ -54,9 +54,20 @@ impl Win16DdeAtomPair {
     }
 }
 
+/// Correlation of a DATA or negative ACK with an earlier WM_DDE_REQUEST.
+/// The reply can contain a new global atom number for the same item name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Win16DdeRequestMatch {
+    pub transfer: crate::Win16ClassicDdeTransferId,
+    pub original_item: u16,
+}
+
 /// A USER operation executed on the dedicated native window thread.
 #[derive(Clone, Debug)]
 pub enum Win16MessageCall {
+    PostDdeRequest { window: Win16HostWindow, sender: Win16HostWindow, item: u16, format: u16 },
+    /// DATA response carrying the server worker's exact received-request receipt.
+    PostDdeRequestResponse { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8>, request: Win16DdeRequestMatch },
     /// None carries a warm notification. Some contains a complete shared DDEDATA snapshot.
     PostDdeData { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Option<Vec<u8>> },
     /// Full GlobalSize bytes of a shared Win16 DDEADVISE options block.
@@ -172,6 +183,7 @@ pub enum Win16MessageCallResult {
     /// post supplies a nonzero sender-worker transaction identity.
     DdeAdvisePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeDataPosted(Option<crate::Win16ClassicDdeTransferId>),
+    DdeRequestPosted(Option<crate::Win16ClassicDdeTransferId>),
     /// The accepted warm subscription requested an ACK. A NULL hData alone
     /// provides no such information.
     DdeWarmDataAckRequested(crate::Win16ClassicDdeTransferId),
@@ -192,7 +204,11 @@ pub enum Win16MessageCallResult {
 /// timer-ID translation belong to the Win16 ABI, not USER's native handle.
 #[derive(Debug)]
 pub(crate) enum Win16MessageCallContinuation {
+    DdeRequestPost {
+        owner: guest_core::OwnerId, client: Win16HostWindow, server: Win16HostWindow, item: u16, format: u16,
+    },
     DdeDataPost {
+        request: Option<Win16DdeRequestMatch>,
         owner: guest_core::OwnerId, server: Win16HostWindow, client: Win16HostWindow, item: u16,
         block: Option<(crate::Win16ClassicDdeGuestGlobal, win16_abi::dde_abi::DdeData16)>,
     },

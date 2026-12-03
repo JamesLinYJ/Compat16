@@ -9,12 +9,22 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
+        match self.project_native_dde_dispatch(frame_id) {
+            Ok(Some(result)) => return Ok(result),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
         match self.project_dde_data_post(frame_id) {
             Ok(Some(result)) => return Ok(result),
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),
         }
         match self.project_public_dde_item_ack(frame_id, memory) {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
+        match self.project_received_dde_request(frame_id, memory) {
             Ok(Some(value)) => return Ok(value),
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),
@@ -131,6 +141,7 @@ impl Win16State {
                 window_classes,
                 timers,
                 clipboard_state,
+                posted_dde_requests,
                 posted_dde_advises,
                 terminate_receipts,
                 registered_window_messages,
@@ -168,6 +179,7 @@ impl Win16State {
                 guest_menus,
                 timers,
                 clipboard_state,
+                posted_dde_requests,
                 posted_dde_advises,
                 terminate_receipts,
                 registered_window_messages,

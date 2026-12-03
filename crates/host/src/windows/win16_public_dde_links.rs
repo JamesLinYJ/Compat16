@@ -9,13 +9,13 @@ use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 use windows_sys::Win32::System::DataExchange::{GlobalFindAtomW, GlobalGetAtomNameW};
 
 #[derive(PartialEq)]
-enum Item {
+pub(super) enum Item {
     Integer(u16),
     Name(Vec<u16>),
 }
 
 impl Item {
-    fn capture(atom: u16) -> Option<Self> {
+    pub(super) fn capture(atom: u16) -> Option<Self> {
         if atom < 0xc000 {
             return (atom != 0).then_some(Self::Integer(atom));
         }
@@ -34,7 +34,7 @@ impl Item {
         Some(Self::Name(owned))
     }
 
-    fn matches(&self, atom: u16) -> bool {
+    pub(super) fn matches(&self, atom: u16) -> bool {
         match self {
             Self::Integer(value) => *value == atom,
             Self::Name(name) if atom >= 0xc000 => {

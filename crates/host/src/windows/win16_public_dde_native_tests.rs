@@ -19,6 +19,8 @@ mod advise;
 mod advise_process;
 #[path = "win16_public_dde_data_native_tests.rs"]
 mod data;
+#[path = "win16_public_dde_request_native_tests.rs"]
+mod request;
 #[path = "win16_public_dde_terminate_native_tests.rs"]
 mod terminate;
 

@@ -63,8 +63,17 @@ impl Win16State {
         if item == 0 {
             return Ok(None);
         }
-        let (bytes, block) = if handle == 0 {
-            (None, None)
+        let (call, block, request) = if handle == 0 {
+            (
+                Win16MessageCall::PostDdeData {
+                    window: client,
+                    sender: server,
+                    item,
+                    bytes: None,
+                },
+                None,
+                None,
+            )
         } else {
             let Some((global, bytes)) =
                 self.copy_public_dde_block(handle, DdeData16::SIZE, memory)?
@@ -76,23 +85,40 @@ impl Win16State {
             };
             if self.posted_dde_advises.holds(global)
                 || (header.acknowledge_requested()
-                    && self.posted_dde_advise_route_pending(server, client, item))
+                    && (self.posted_dde_advise_route_pending(server, client, item)
+                        || self.posted_dde_request_route_pending(server, client, item)))
                 || self
                     .posted_dde_data
                     .conflicts(global, header.release_after_receive())
             {
                 return Ok(None);
             }
-            (Some(bytes), Some((global, header)))
+            let request = if header.response() {
+                self.received_dde_request_for_response(server, client, item, header.format)
+            } else {
+                None
+            };
+            let call = match request {
+                Some(request) => Win16MessageCall::PostDdeRequestResponse {
+                    window: client,
+                    sender: server,
+                    item,
+                    bytes,
+                    request,
+                },
+                None => Win16MessageCall::PostDdeData {
+                    window: client,
+                    sender: server,
+                    item,
+                    bytes: Some(bytes),
+                },
+            };
+            (call, Some((global, header)), request)
         };
         Ok(Some((
-            Win16MessageCall::PostDdeData {
-                window: client,
-                sender: server,
-                item,
-                bytes,
-            },
+            call,
             Win16MessageCallContinuation::DdeDataPost {
+                request,
                 owner,
                 server,
                 client,
@@ -179,6 +205,7 @@ impl Win16State {
             return Ok(None);
         };
         let WindowReturn::MessageCall(Win16MessageCallContinuation::DdeDataPost {
+            request,
             owner,
             server,
             client,
@@ -198,7 +225,8 @@ impl Win16State {
                 ) if block.is_none() => (Some(*id), true),
                 _ => return Err(invalid_data_post()),
             };
-        let (owner, server, client, item, block) = (*owner, *server, *client, *item, *block);
+        let (owner, server, client, item, block, request) =
+            (*owner, *server, *client, *item, *block, *request);
         if let Some(id) = transfer {
             if id.0 == 0 || self.posted_dde_data.pending.contains_key(&id) {
                 return Err(invalid_data_post());
@@ -206,6 +234,15 @@ impl Win16State {
             let ack = warm_ack || block.is_some_and(|(_, header)| header.acknowledge_requested());
             let release = block.is_some_and(|(_, header)| header.release_after_receive());
             let global = block.map(|(global, _)| global);
+            if let Some(request) = request {
+                self.retire_received_dde_request(request.transfer)?;
+                self.answer_public_dde_request_with_data(
+                    server,
+                    client,
+                    request.original_item,
+                    request.transfer,
+                );
+            }
             if ack {
                 self.posted_dde_data.pending.insert(
                     id,

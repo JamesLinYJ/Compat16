@@ -107,11 +107,11 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_ADVISE) {
-                    let post = if message == crate::WM_DDE_DATA {
-                        self.prepare_public_dde_data_post(window, w_param, l_param, memory)?
-                    } else {
-                        self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?
+                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_ADVISE | crate::WM_DDE_REQUEST) {
+                    let post = match message {
+                        crate::WM_DDE_REQUEST => self.prepare_public_dde_request_post(window, w_param, l_param),
+                        crate::WM_DDE_DATA => self.prepare_public_dde_data_post(window, w_param, l_param, memory)?,
+                        _ => self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?,
                     };
                     let Some((call, continuation)) = post else {
                         return self.complete_return(registers, return_to.0, return_to.1, return_to.2,

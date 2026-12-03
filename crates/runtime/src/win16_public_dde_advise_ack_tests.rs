@@ -10,6 +10,7 @@ const ID: Transfer = Transfer(71);
 
 fn queue(status: u16) -> QueueHost {
     QueueHost {
+        request: None,
         acknowledge_notification: false,
         data: None,
         fail_next_ack: false,
@@ -387,4 +388,64 @@ fn public_data_ack_confirmed_warm_subscription_settles_without_an_hglobal() {
     let state = runtime.win16.as_ref().unwrap();
     assert!(!state.posted_dde_data_matches(SERVER, CLIENT, ITEM, ID));
     assert_eq!(state.global_handles, original_globals);
+}
+
+#[test]
+fn public_request_ack_negative_reply_keeps_original_item_across_failed_post() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"RQREPLY.NE").unwrap();
+    let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+    let state = runtime.win16.as_mut().unwrap();
+    let client = state.map_window_handle(CLIENT, false).unwrap();
+    let server = state.map_window_handle(SERVER, true).unwrap();
+    let mut host = queue(0);
+    host.message.window = Some(SERVER);
+    host.message.message = crate::WM_DDE_REQUEST;
+    host.message.l_param = Win16MessageParam::DdeRequest {
+        peer: CLIENT, item: ITEM, format: 1, receipt: ID, native_removed: true,
+    };
+    assert_eq!(call(&mut runtime, &mut host, b"GetMessage", far), 1);
+    let operations = host.operations;
+    let replacement = ITEM + 1;
+    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x8000), 0);
+    assert_eq!(host.operations, operations);
+    host.fail_next_ack = true;
+    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x401e), 0);
+    assert_eq!(post(&mut runtime, &mut host, client, server, replacement, 0x401e), 1);
+    assert_eq!(host.dispatched.take().unwrap().l_param, Win16MessageParam::DdeRequestAck {
+        peer: SERVER, item: replacement, original_item: ITEM, status: 0x401e, transfer: ID,
+    });
+    assert_eq!(post(&mut runtime, &mut host, client, server, ITEM, 0), 0);
+    assert_eq!(host.operations, operations + 2);
+}
+
+#[test]
+fn public_request_ack_requester_observes_returned_atom_and_consumes_only_one_reply() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"RQCLIENT.NE").unwrap();
+    let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+    let state = runtime.win16.as_mut().unwrap();
+    let client = state.map_window_handle(CLIENT, true).unwrap();
+    let server = state.map_window_handle(SERVER, false).unwrap();
+    let mut host = queue(0);
+    let status = 0x40d1;
+    let replacement = ITEM + 3;
+    host.message.l_param = Win16MessageParam::DdeRequestAck {
+        peer: SERVER, item: replacement, original_item: ITEM, status, transfer: ID,
+    };
+    let args: Vec<_> = [1, ITEM, client, crate::WM_DDE_REQUEST, server].into_iter()
+        .flat_map(u16::to_le_bytes).collect();
+    assert_eq!(call_with_args(&mut runtime, &mut host, b"PostMessage", &args), 1);
+    assert!(runtime.win16.as_ref().unwrap().posted_dde_request_matches(CLIENT, SERVER, ITEM, ID));
+    for name in [b"PeekMessage".as_slice(), b"PeekMessage", b"GetMessage"] {
+        assert_eq!(call(&mut runtime, &mut host, name, far), 1);
+        let state = runtime.win16.as_ref().unwrap();
+        let mut bytes = [0; Msg16::SIZE];
+        state.selectors.read(&runtime.memory, state.selectors.pointer_from_far(far).unwrap(), &mut bytes).unwrap();
+        let msg = Msg16::decode(&bytes);
+        assert_eq!((msg.hwnd, msg.w_param, msg.message, msg.l_param),
+            (client, server, WM_DDE_ACK, u32::from(replacement) << 16 | u32::from(status)));
+        assert!(!state.posted_dde_request_matches(CLIENT, SERVER, ITEM, ID));
+        assert_eq!(state.public_dde_item_ack_for_dispatch(&msg), Some(host.message.l_param));
+    }
+    assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 17);
+    assert_eq!(host.dispatched.take().unwrap().l_param, host.message.l_param);
 }

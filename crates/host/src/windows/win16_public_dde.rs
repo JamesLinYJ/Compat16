@@ -53,6 +53,7 @@ pub(super) fn post_terminate(
     if posted {
         let mut worker = state.borrow_mut();
         worker.public_dde_terminations.posted(route);
+        worker.public_dde_requests.retire_pair(sender, recipient);
         worker
             .public_dde_advise
             .links
@@ -89,6 +90,10 @@ pub(super) fn terminate_callback_peer(
     Ok(
         match termination::queued_peer(state, receiver, hwnd, sender, false)? {
             Some(runtime::Win16MessageParam::DdeTerminate { peer }) => {
+                state
+                    .borrow_mut()
+                    .public_dde_requests
+                    .retire_pair(receiver, peer);
                 state
                     .borrow_mut()
                     .public_dde_advise
@@ -147,6 +152,10 @@ pub(super) fn queued_terminate(
         && let runtime::Win16MessageParam::DdeTerminate { peer }
         | runtime::Win16MessageParam::DdeTerminateRetired { peer } = parameter
     {
+        state
+            .borrow_mut()
+            .public_dde_requests
+            .retire_pair(window, peer);
         state
             .borrow_mut()
             .public_dde_advise

@@ -9,7 +9,7 @@ use super::super::user_services_controls::Win16WindowCreationObservation;
 use super::super::window_guest_work::{
     PendingModalGuestWork as ModalGuestWork, PendingWindowGuestWork,
 };
-use super::WindowReturn;
+use super::{DdeDispatchKind, WindowReturn};
 use crate::{
     RuntimeError, Win16HostWindowOperationId, Win16NativeCallbackCancellation,
     Win16NativeModalCancellation, Win16NativeWindowOperationKind, Win16NativeWindowOperationState,
@@ -336,6 +336,7 @@ pub(in crate::win16_runtime) enum WindowApiProjectionJournal {
     GetMessage(QueuedMessageProjection),
     PeekMessage(QueuedMessageProjection),
     TranslateMessage(SimpleReturnProjectionPhase),
+    DdeDispatch(DdeDispatchKind, crate::Win16ClassicDdeTransferId),
     DispatchMessage(SimpleReturnProjectionPhase),
     GuestDispatch(SimpleReturnProjectionPhase),
     GuestNotificationPost(SimpleReturnProjectionPhase),
@@ -663,6 +664,7 @@ impl WindowApiProjectionJournal {
             Return::DispatchMessage { .. } => {
                 Self::DispatchMessage(SimpleReturnProjectionPhase::Ready)
             }
+            Return::DdeDispatch {kind, receipt} => Self::DdeDispatch(*kind, *receipt),
             Return::GuestDispatch => Self::GuestDispatch(SimpleReturnProjectionPhase::Ready),
             Return::GuestNotificationPost => {
                 Self::GuestNotificationPost(SimpleReturnProjectionPhase::Ready)
@@ -836,6 +838,9 @@ impl WindowCompletionJournal {
 impl WindowApiProjectionJournal {
     pub(in crate::win16_runtime) fn owns_return(&self, continuation: &WindowReturn) -> bool {
         use WindowApiProjectionJournal as Journal;
+        if let Journal::DdeDispatch(kind, receipt) = self {
+            return matches!(continuation, WindowReturn::DdeDispatch {kind:k,receipt:r} if k==kind && r==receipt);
+        }
         use WindowReturn as Return;
 
         matches!(

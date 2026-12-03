@@ -68,6 +68,7 @@ fn a_removed_data_envelope_retries_independently_of_the_released_global_block() 
     let value = envelope.value();
     let id = ledger.next_id().unwrap();
     ledger.incoming.push(Incoming {
+        request: None,
         proposal: None,
         id,
         route: Route {

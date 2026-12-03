@@ -236,6 +236,9 @@ impl Win16State {
 #[path = "win16_public_dde_advise_ack.rs"]
 mod advise_ack;
 pub(super) use advise_ack::ItemAcks;
+#[path = "win16_public_dde_request_post.rs"]
+mod request_post;
+pub(super) use request_post::PostedDdeRequests;
 #[path = "win16_public_dde_data_post.rs"]
 mod data_post;
 pub(super) use data_post::PostedDdeData;

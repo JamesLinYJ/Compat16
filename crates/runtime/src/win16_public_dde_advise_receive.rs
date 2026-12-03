@@ -7,7 +7,7 @@ use win16_abi::{
     global::{GMEM_DDESHARE, GMEM_MOVEABLE},
 };
 
-use super::windows::{WindowOperationCompletionPhase, WindowReturn};
+use super::windows::{DdeDispatchKind, WindowOperationCompletionPhase, WindowReturn};
 use super::{Win16State, guest_ranges};
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ClassicDdeTransferId,
@@ -246,7 +246,10 @@ impl Win16State {
     }
 
     pub(super) fn copy_received_dde_global(
-        &mut self, bytes: &[u8], memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        bytes: &[u8],
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
     ) -> Result<(u16, GlobalHandle), RuntimeError> {
         let size = u32::try_from(bytes.len())
             .map_err(|_| invalid("DDE block exceeds GlobalAlloc size"))?;
@@ -267,18 +270,15 @@ impl Win16State {
                 "no guest HGLOBAL available for incoming DDE",
             ));
         }
-        let allocation = *self.global_handles.get(&handle).ok_or_else(|| {
-            invalid("GlobalAlloc returned a DDE handle without an allocation")
-        })?;
+        let allocation = *self
+            .global_handles
+            .get(&handle)
+            .ok_or_else(|| invalid("GlobalAlloc returned a DDE handle without an allocation"))?;
         let write = self
             .heap
             .info(allocation)
             .map_err(crate::runtime_error)
-            .and_then(|info| {
-                memory
-                    .write(info.base, bytes)
-                    .map_err(crate::runtime_error)
-            });
+            .and_then(|info| memory.write(info.base, bytes).map_err(crate::runtime_error));
         if let Err(error) = write {
             self.global_free(handle)?;
             return Err(error);
@@ -286,13 +286,16 @@ impl Win16State {
         Ok((handle, allocation))
     }
 
-    pub(super) fn can_dispatch_received_dde_advise(&self, message: &Msg16) -> bool {
+    fn received_dde_advise_for_dispatch(
+        &self,
+        message: &Msg16,
+    ) -> Option<Win16ClassicDdeTransferId> {
         let handle = message.l_param as u16;
-        self.received_dde_advise.values().any(|entry| {
+        let mut candidates = self.received_dde_advise.iter().filter_map(|(&id, entry)| {
             let Win16MessageParam::DdeAdvise { peer, .. } = entry.source.l_param else {
-                return false;
+                return None;
             };
-            entry.published
+            (entry.published
                 && !entry.answered
                 && !entry.free_requested
                 && self.validate_guest_notification_target(entry.queue)
@@ -301,7 +304,91 @@ impl Win16State {
                 && self.owned_window_handles.contains(&message.hwnd)
                 && self.window_handles.get(&message.w_param) == Some(&peer)
                 && self.global_handles.get(&handle) == Some(&entry.allocation)
-        })
+                && !self.dde_native_dispatch_pending(DdeDispatchKind::Advise, id))
+            .then_some(id)
+        });
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first)
+    }
+
+    #[cfg(test)]
+    pub(super) fn can_dispatch_received_dde_advise(&self, msg: &Msg16) -> bool {
+        self.received_dde_advise_for_dispatch(msg).is_some()
+    }
+
+    pub(super) fn dispatch_received_dde_advise(
+        &mut self,
+        registers: &mut guest_core::Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
+        msg: Msg16,
+        return_to: (u16, u16, u32),
+    ) -> Result<Option<u8>, RuntimeError> {
+        let Some(id) = self.received_dde_advise_for_dispatch(&msg) else {
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                Win16ReturnKind::Dword,
+            );
+        };
+        if self.window_procedures.contains_key(&msg.hwnd)
+            || self.dialog_procedures.contains_key(&msg.hwnd)
+            || self.native_subclass_procedure(msg.hwnd).is_some()
+        {
+            return self.begin_guest_dispatch_callback(registers, memory, msg, false, return_to);
+        }
+        let entry = &self.received_dde_advise[&id];
+        let mut native = entry.source;
+        // The native procedure receives its original packed options. A guest
+        // edit (including any trailing bytes) cannot be reproduced by that MSG.
+        if !entry.removed
+            || self
+                .copy_global_bytes(msg.l_param as u16, memory)?
+                .as_deref()
+                != Some(self.received_dde_advise[&id].options.as_slice())
+        {
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                Win16ReturnKind::Dword,
+            );
+        }
+        native.source = Win16MessageSource::GuestMessage;
+        native.point = crate::Win16HostPoint {
+            x: msg.pt.x.into(),
+            y: msg.pt.y.into(),
+        };
+        self.begin_window_operation(
+            registers,
+            memory,
+            host,
+            crate::Win16WindowOperation::DispatchMessage { message: native },
+            WindowReturn::DdeDispatch {
+                kind: DdeDispatchKind::Advise,
+                receipt: id,
+            },
+            return_to,
+        )
+    }
+
+    pub(super) fn finish_native_dde_advise_dispatch(
+        &mut self,
+        receipt: Win16ClassicDdeTransferId,
+        accepted: bool,
+    ) -> Result<(), RuntimeError> {
+        if accepted {
+            self.retire_native_dde_item_ack(crate::Win16DdeItemAckKind::Advise, receipt);
+            // The native recipient owns its original options. The guest has
+            // only the local projection, which the bridge can now reclaim.
+            self.finish_received_dde_advise(receipt, true)?;
+        }
+        Ok(())
     }
 
     pub(super) fn retire_received_dde_advise(
@@ -309,13 +396,21 @@ impl Win16State {
         receipt: Win16ClassicDdeTransferId,
         positive: bool,
     ) -> Result<(), RuntimeError> {
+        self.finish_received_dde_advise(receipt, !positive)
+    }
+
+    fn finish_received_dde_advise(
+        &mut self,
+        receipt: Win16ClassicDdeTransferId,
+        release_shadow: bool,
+    ) -> Result<(), RuntimeError> {
         let Some(entry) = self.received_dde_advise.get_mut(&receipt) else {
             return Ok(());
         };
         entry.answered = true;
         // A positive ACK transfers the copy to the application. A negative ACK
         // leaves its independent local copy with the bridge until release.
-        entry.free_requested |= !positive;
+        entry.free_requested |= release_shadow;
         if entry.removed {
             let handle = entry.guest.l_param as u16;
             let allocation = entry.allocation;

@@ -7,7 +7,7 @@ use win16_abi::{GlobalHandle, Msg16, Point16, Win16ReturnKind, dde_abi::DdeData1
 
 use super::{
     CallbackFrameId, Win16State, guest_ranges,
-    windows::{WindowOperationCompletionPhase, WindowReturn},
+    windows::{DdeDispatchKind, WindowOperationCompletionPhase, WindowReturn},
 };
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ClassicDdeTransferId as Id,
@@ -20,7 +20,7 @@ pub(super) struct ReceivedData {
     active: BTreeMap<Id, DataReceipt>,
     // Worker-local delivery IDs are unique. Merge adjacent completed IDs so a
     // long stream of notifications need not retain historical MSGs and bytes.
-    completed: BTreeMap<Win16HostTaskQueue, BTreeMap<u64, u64>>,
+    completed: CompletedQueueReceipts,
 }
 
 struct DataReceipt {
@@ -30,27 +30,32 @@ struct DataReceipt {
     bytes: Option<Vec<u8>>,
     header: Option<DdeData16>,
     acknowledge: bool,
+    request: Option<crate::Win16DdeRequestMatch>,
     guest: Msg16,
     allocation: Option<GlobalHandle>,
     visible: bool,
     removed: bool,
     callback: Option<CallbackFrameId>,
     processed: bool,
+    native_accepted: bool,
     reply: Option<bool>,
     free_requested: bool,
     retired: bool,
 }
 
-impl ReceivedData {
-    fn completed(&self, queue: Win16HostTaskQueue, id: Id) -> bool {
-        self.completed
+#[derive(Default)]
+pub(super) struct CompletedQueueReceipts(BTreeMap<Win16HostTaskQueue, BTreeMap<u64, u64>>);
+
+impl CompletedQueueReceipts {
+    pub(super) fn contains(&self, queue: Win16HostTaskQueue, id: Id) -> bool {
+        self.0
             .get(&queue)
             .and_then(|ranges| ranges.range(..=id.0).next_back())
             .is_some_and(|(_, &last)| id.0 <= last)
     }
 
-    fn remember_completion(&mut self, queue: Win16HostTaskQueue, id: Id) {
-        let ranges = self.completed.entry(queue).or_default();
+    pub(super) fn insert(&mut self, queue: Win16HostTaskQueue, id: Id) {
+        let ranges = self.0.entry(queue).or_default();
         let mut start = id.0;
         let mut end = id.0;
         if let Some((&before, &last)) = ranges.range(..id.0).next_back() {
@@ -120,6 +125,7 @@ impl Win16State {
             .ok_or_else(|| invalid("WM_DDE_DATA snapshot has no message"))?;
         let payload = payload.clone();
         let receipt = payload.receipt;
+        let request = payload.request;
         let (guest, client, server, item, acknowledge) =
             self.materialize_received_dde_data(msg, payload, queue, task, memory, host)?;
         guest_ranges::commit_guest_output(self, memory, &output, &guest.encode())?;
@@ -128,13 +134,39 @@ impl Win16State {
             .active
             .get_mut(&receipt)
             .ok_or_else(|| invalid("WM_DDE_DATA receipt disappeared during projection"))?;
+        let first = !record.visible;
         record.visible = true;
         if remove {
             record.removed = true;
-            record.bytes = None;
+            // A native-only destination still needs the original bytes to
+            // validate the guest's editable shadow at DispatchMessage.
+            if record.processed
+                || record.callback.is_some()
+                || record.reply.is_some()
+                || record.free_requested
+            {
+                record.bytes = None;
+            }
         }
         if acknowledge && record.reply.is_none() && guest.message == crate::WM_DDE_DATA {
             self.observe_public_dde_data_for_ack(client, server, item, receipt);
+        }
+        if let Some(request) = request.filter(|_| first) {
+            let format = self.received_dde_data.active[&receipt]
+                .header
+                .ok_or_else(|| invalid("request response DATA lost its header"))?
+                .format;
+            if !self.settle_posted_dde_request_data(
+                client,
+                server,
+                request.original_item,
+                format,
+                request.transfer,
+            ) {
+                return Err(invalid(
+                    "request response DATA lost its checked transaction",
+                ));
+            }
         }
         self.settle_received_dde_data(receipt)?;
         let completion = self
@@ -179,7 +211,7 @@ impl Win16State {
             || server.0 == 0
             || receipt.0 == 0
             || payload.receipt != receipt
-            || self.received_dde_data.completed(queue, receipt)
+            || self.received_dde_data.completed.contains(queue, receipt)
         {
             return Err(invalid(
                 "WM_DDE_DATA has invalid or completed delivery provenance",
@@ -202,7 +234,8 @@ impl Win16State {
             h.acknowledge_requested()
         });
         if let Some(record) = self.received_dde_data.active.get(&receipt) {
-            if record.acknowledge != acknowledge
+            if record.request != payload.request
+                || record.acknowledge != acknowledge
                 || record.source != source
                 || record.task != task
                 || record.removed
@@ -222,6 +255,22 @@ impl Win16State {
                 guest.l_param = 0;
             }
             return Ok((guest, client, server, item, acknowledge));
+        }
+        if let Some(request) = payload.request {
+            if !header.is_some_and(|h| {
+                h.response()
+                    && self.posted_dde_request_data_matches(
+                        client,
+                        server,
+                        request.original_item,
+                        h.format,
+                        request.transfer,
+                    )
+            }) {
+                return Err(invalid(
+                    "DATA claimed a REQUEST without a matching request, format, or fResponse",
+                ));
+            }
         }
         if self
             .public_dde_item_acks
@@ -264,12 +313,14 @@ impl Win16State {
                 bytes: payload.bytes,
                 header,
                 acknowledge,
+                request: payload.request,
                 guest,
                 allocation,
                 visible: false,
                 removed: false,
                 callback: None,
                 processed: false,
+                native_accepted: false,
                 reply: None,
                 free_requested: false,
                 retired: false,
@@ -279,12 +330,14 @@ impl Win16State {
     }
 
     fn received_data_for_dispatch(&self, msg: &Msg16) -> Option<Id> {
-        self.received_dde_data.active.iter().find_map(|(&id, r)| {
+        let mut candidates = self.received_dde_data.active.iter().filter_map(|(&id, r)| {
             let Win16MessageParam::DdeData { peer, .. } = r.source.l_param else {
                 return None;
             };
             (r.visible
                 && !r.processed
+                && !r.native_accepted
+                && !self.dde_native_dispatch_pending(DdeDispatchKind::Data, id)
                 && r.callback.is_none()
                 && r.reply.is_none()
                 && !r.free_requested
@@ -297,13 +350,16 @@ impl Win16State {
                 && r.allocation
                     .is_none_or(|a| self.global_handles.get(&(msg.l_param as u16)) == Some(&a)))
             .then_some(id)
-        })
+        });
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first)
     }
 
     pub(super) fn dispatch_received_dde_data(
         &mut self,
         registers: &mut Registers,
         memory: &mut Memory,
+        host: &mut impl RuntimeHost,
         msg: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
@@ -317,6 +373,56 @@ impl Win16State {
                 Win16ReturnKind::Dword,
             );
         };
+        if !self.window_procedures.contains_key(&msg.hwnd)
+            && !self.dialog_procedures.contains_key(&msg.hwnd)
+            && self.native_subclass_procedure(msg.hwnd).is_none()
+        {
+            let entry = &self.received_dde_data.active[&id];
+            if !entry.removed {
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Dword,
+                );
+            }
+            let mut native = entry.source;
+            if entry.allocation.is_some() {
+                // The native procedure receives the original Windows block. A
+                // changed guest-only copy cannot be represented by that envelope.
+                let current = self.copy_global_bytes(msg.l_param as u16, memory)?;
+                if !current.as_ref().is_some_and(|bytes| {
+                    self.received_dde_data.active[&id].bytes.as_ref() == Some(bytes)
+                }) {
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Dword,
+                    );
+                }
+            }
+            native.source = Win16MessageSource::GuestMessage;
+            native.point = crate::Win16HostPoint {
+                x: msg.pt.x.into(),
+                y: msg.pt.y.into(),
+            };
+            return self.begin_window_operation(
+                registers,
+                memory,
+                host,
+                crate::Win16WindowOperation::DispatchMessage { message: native },
+                WindowReturn::DdeDispatch {
+                    kind: DdeDispatchKind::Data,
+                    receipt: id,
+                },
+                return_to,
+            );
+        }
         let old = self.window_callbacks.last().map(|f| f.callback_id);
         let value = self.begin_guest_dispatch_callback(registers, memory, msg, false, return_to)?;
         let callback = self
@@ -330,11 +436,34 @@ impl Win16State {
             .get_mut(&id)
             .ok_or_else(|| invalid("WM_DDE_DATA dispatch lost its receipt"))?;
         r.callback = callback;
+        if r.removed {
+            r.bytes = None;
+        }
         if callback.is_none() {
             r.processed = true;
             self.settle_received_dde_data(id)?;
         }
         Ok(value)
+    }
+
+    pub(super) fn finish_native_dde_data_dispatch(
+        &mut self,
+        id: Id,
+        accepted: bool,
+    ) -> Result<(), RuntimeError> {
+        if !accepted {
+            return self.settle_received_dde_data(id);
+        }
+        self.retire_native_dde_item_ack(crate::Win16DdeItemAckKind::Data, id);
+        if let Some(r) = self.received_dde_data.active.get_mut(&id) {
+            r.native_accepted = true;
+            if let Some(allocation) = r.allocation {
+                let handle = r.guest.l_param as u16;
+                self.release_or_defer_dde_global(handle, allocation)?;
+            }
+            self.complete_received_dde_data(id);
+        }
+        Ok(())
     }
 
     pub(super) fn finish_received_dde_data_callback(
@@ -366,6 +495,9 @@ impl Win16State {
                 ));
             }
             r.reply = Some(positive);
+            if r.removed {
+                r.bytes = None;
+            }
             self.settle_received_dde_data(id)?;
         }
         Ok(())
@@ -402,7 +534,7 @@ impl Win16State {
 
     fn complete_received_dde_data(&mut self, id: Id) {
         if let Some(record) = self.received_dde_data.active.remove(&id) {
-            self.received_dde_data.remember_completion(record.queue, id);
+            self.received_dde_data.completed.insert(record.queue, id);
         }
     }
 
@@ -431,6 +563,14 @@ impl Win16State {
         handle: u16,
         allocation: GlobalHandle,
     ) -> bool {
+        if self.received_dde_data.active.iter().any(|(&id, r)| {
+            !r.native_accepted
+                && r.guest.l_param as u16 == handle
+                && r.allocation == Some(allocation)
+                && self.dde_native_dispatch_pending(DdeDispatchKind::Data, id)
+        }) {
+            return true;
+        }
         let Some(r) = self.received_dde_data.active.values_mut().find(|r| {
             !r.removed && r.guest.l_param as u16 == handle && r.allocation == Some(allocation)
         }) else {
@@ -454,7 +594,9 @@ impl Win16State {
             let r = self.received_dde_data.active.get_mut(&id).unwrap();
             r.retired = true;
             r.removed = true;
-            self.settle_received_dde_data(id)?;
+            if !self.dde_native_dispatch_pending(DdeDispatchKind::Data, id) {
+                self.settle_received_dde_data(id)?;
+            }
         }
         Ok(())
     }
@@ -497,6 +639,7 @@ mod tests {
             point: Win16HostPoint { x: 0, y: 0 },
         };
         let payload = Win16HostQueuedDdeData {
+            request: None,
             bytes: Some(vec![0, 0x80, 1, 0, b'5', 0]),
             acknowledge_notification: false,
             receipt,
@@ -583,10 +726,10 @@ mod tests {
 
     #[test]
     fn public_dde_data_receive_compacts_completed_deliveries_without_suppressing_gaps() {
-        let mut state = ReceivedData::default();
+        let mut state = CompletedQueueReceipts::default();
         let queue = Win16HostTaskQueue(10);
         for id in [4, 1, 3, 6, 5, 8] {
-            state.remember_completion(queue, Id(id));
+            state.insert(queue, Id(id));
         }
         for (id, seen) in [
             (1, true),
@@ -596,11 +739,11 @@ mod tests {
             (7, false),
             (8, true),
         ] {
-            assert_eq!(state.completed(queue, Id(id)), seen);
-            assert!(!state.completed(Win16HostTaskQueue(11), Id(id)));
+            assert_eq!(state.contains(queue, Id(id)), seen);
+            assert!(!state.contains(Win16HostTaskQueue(11), Id(id)));
         }
-        state.remember_completion(queue, Id(2));
-        state.remember_completion(queue, Id(7));
-        assert_eq!(state.completed[&queue], BTreeMap::from([(1, 8)]));
+        state.insert(queue, Id(2));
+        state.insert(queue, Id(7));
+        assert_eq!(state.0[&queue], BTreeMap::from([(1, 8)]));
     }
 }

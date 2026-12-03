@@ -159,7 +159,7 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_DATA) {
+        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST) {
             // This non-keyboard message cannot produce a character.
             return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
                 0, Win16ReturnKind::Word);
@@ -241,15 +241,14 @@ impl Win16State {
                 Win16WindowOperation::DispatchMessage { message: queued },
                 WindowReturn::DispatchMessage { mdi_output: None }, return_to);
         }
+        if message.message == crate::WM_DDE_REQUEST {
+            return self.dispatch_received_dde_request(registers, memory, host, message, return_to);
+        }
         if message.message == crate::WM_DDE_DATA {
-            return self.dispatch_received_dde_data(registers, memory, message, return_to);
+            return self.dispatch_received_dde_data(registers, memory, host, message, return_to);
         }
         if message.message == crate::WM_DDE_ADVISE {
-            if self.can_dispatch_received_dde_advise(&message) {
-                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
-            }
-            return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
-                0, Win16ReturnKind::Dword);
+            return self.dispatch_received_dde_advise(registers, memory, host, message, return_to);
         }
         if message.message == WM_QUIT {
             return self.complete_return(
