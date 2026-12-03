@@ -148,6 +148,7 @@ pub(in super::super) fn expose_native_drop_files(
         message: Some(message),
         drop_files: Some(queued),
         dde_advise: None,
+        dde_data: None,
     }))
 }
 

@@ -1,15 +1,18 @@
-//! Ownership of posted ADVISE requests on an ordinary USER window thread.
+//! Shared ownership and queue routing for public USER ADVISE and DATA transfers.
 
 use std::{cell::RefCell, rc::Rc};
 
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_public_dde::{capture_peer, live_window, owned_window, public_receiver};
+use super::win16_public_dde_links::{Proposal, Subscriptions};
 use super::win16_window_worker::WorkerState;
+use runtime::WM_DDE_DATA;
 use runtime::{
     DiagnosticKind, RuntimeError, WM_DDE_ADVISE, Win16ClassicDdeTransferId as Id, Win16HostPoint,
-    Win16HostQueuedDdeAdvise, Win16HostQueuedDelivery, Win16HostQueuedMessage,
-    Win16HostWindow as Window, Win16MessageParam, Win16MessageSource,
+    Win16HostQueuedDdeAdvise, Win16HostQueuedDdeData, Win16HostQueuedDelivery,
+    Win16HostQueuedMessage, Win16HostWindow as Window, Win16MessageParam, Win16MessageSource,
 };
+use win16_abi::dde_abi::{DdeAdvise16, DdeData16};
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::FreeDDElParam;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PostMessageW};
@@ -17,24 +20,75 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PostMes
 type Worker = Rc<RefCell<WorkerState>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Family {
+    Advise,
+    Data,
+}
+
+#[derive(Clone, Copy)]
+struct Ownership {
+    acknowledge: bool,
+    release: bool,
+}
+
+impl Family {
+    fn message(self) -> u16 {
+        match self {
+            Self::Advise => WM_DDE_ADVISE,
+            Self::Data => WM_DDE_DATA,
+        }
+    }
+
+    fn ledger(self, worker: &mut WorkerState) -> &mut AdviseState {
+        match self {
+            Self::Advise => &mut worker.public_dde_advise,
+            Self::Data => &mut worker.public_dde_data,
+        }
+    }
+
+    fn ownership(self, bytes: Option<&[u8]>) -> Option<Ownership> {
+        match (self, bytes) {
+            (Self::Advise, Some(bytes)) => DdeAdvise16::decode_prefix(bytes).map(|_| Ownership {
+                acknowledge: true,
+                release: true,
+            }),
+            (Self::Advise, None) => None,
+            (Self::Data, None) => Some(Ownership {
+                acknowledge: false,
+                release: false,
+            }),
+            (Self::Data, Some(bytes)) => DdeData16::decode_inline(bytes).map(|header| Ownership {
+                acknowledge: header.acknowledge_requested(),
+                release: header.release_after_receive(),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Route {
-    client: Window,
-    server: Window,
+    sender: Window,
+    receiver: Window,
     item: u16,
 }
 
 struct Outgoing {
+    proposal: Option<Proposal>,
     id: Id,
     route: Route,
     options: HGLOBAL,
+    receiver_releases: bool,
     observed_ack: Option<bool>,
     release_pending: bool,
 }
 
 struct Incoming {
+    proposal: Option<Proposal>,
     id: Id,
     route: Route,
     native: MSG,
+    family: Family,
+    ownership: Ownership,
     options: HGLOBAL,
     bytes: Vec<u8>,
     removed: bool,
@@ -45,7 +99,7 @@ struct Incoming {
 impl Incoming {
     fn matches(&self, server: Window, native: &MSG) -> bool {
         !self.removed
-            && self.route.server == server
+            && self.route.receiver == server
             && self.native.hwnd == native.hwnd
             && self.native.wParam == native.wParam
             && self.native.lParam == native.lParam
@@ -54,16 +108,32 @@ impl Incoming {
             && self.native.pt.y == native.pt.y
     }
 
+    fn release_envelope(&mut self, pending: &mut Vec<(u16, LPARAM)>) {
+        if self.removed {
+            // REMOVE transferred the exact envelope to this worker. Clearing the flag
+            // hands its sole release responsibility to the retry list on failure.
+            self.removed = false;
+            release_or_defer(pending, self.family.message(), self.native.lParam);
+        }
+    }
+
     fn delivery(&self) -> Win16HostQueuedDelivery {
         let message = Win16HostQueuedMessage {
             source: Win16MessageSource::NativeQueue,
-            window: Some(self.route.server),
-            message: WM_DDE_ADVISE,
+            window: Some(self.route.receiver),
+            message: self.family.message(),
             w_param: 0,
-            l_param: Win16MessageParam::DdeAdvise {
-                peer: self.route.client,
-                item: self.route.item,
-                receipt: self.id,
+            l_param: match self.family {
+                Family::Advise => Win16MessageParam::DdeAdvise {
+                    peer: self.route.sender,
+                    item: self.route.item,
+                    receipt: self.id,
+                },
+                Family::Data => Win16MessageParam::DdeData {
+                    peer: self.route.sender,
+                    item: self.route.item,
+                    receipt: self.id,
+                },
             },
             time: self.native.time,
             point: Win16HostPoint {
@@ -71,6 +141,17 @@ impl Incoming {
                 y: self.native.pt.y,
             },
         };
+        if self.family == Family::Data {
+            return Win16HostQueuedDelivery::dde_data(
+                message,
+                Win16HostQueuedDdeData {
+                    receipt: self.id,
+                    bytes: (!self.options.is_null()).then(|| self.bytes.clone()),
+                    native_removed: self.removed,
+                    acknowledge_notification: self.options.is_null() && self.ownership.acknowledge,
+                },
+            );
+        }
         Win16HostQueuedDelivery::dde_advise(
             message,
             Win16HostQueuedDdeAdvise {
@@ -82,23 +163,14 @@ impl Incoming {
     }
 }
 
-impl Drop for Incoming {
-    fn drop(&mut self) {
-        if self.removed {
-            // SAFETY: Only REMOVE transfers this exact original envelope to this record.
-            // Native replay explicitly disarms the record before handing it to DispatchMessageW.
-            unsafe { wire::free_packed_lparam(WM_DDE_ADVISE, self.native.lParam) };
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct AdviseState {
+    pub(super) links: Subscriptions,
     counter: u64,
     outgoing: Vec<Outgoing>,
     incoming: Vec<Incoming>,
     discarded_options: Vec<HGLOBAL>,
-    unposted_parameters: Vec<(u16, LPARAM)>,
+    pending_parameters: Vec<(u16, LPARAM)>,
 }
 
 impl AdviseState {
@@ -114,8 +186,8 @@ impl AdviseState {
 
     pub(super) fn outgoing_id(&self, client: Window, server: Window, item: u16) -> Option<Id> {
         let route = Route {
-            client,
-            server,
+            sender: client,
+            receiver: server,
             item,
         };
         self.outgoing
@@ -133,8 +205,8 @@ impl AdviseState {
         positive: bool,
     ) -> bool {
         let route = Route {
-            client,
-            server,
+            sender: client,
+            receiver: server,
             item,
         };
         let Some(request) = self
@@ -150,19 +222,42 @@ impl AdviseState {
         {
             return false;
         }
+        if let Some(proposal) = request.proposal.take()
+            && positive
+        {
+            self.links.confirm(proposal);
+        }
         request.observed_ack = Some(positive);
         true
     }
 
-    pub(super) fn incoming_id(&self, server: Window, client: Window, item: u16) -> Option<Id> {
+    fn incoming_for_ack(
+        &self,
+        receiver: Window,
+        sender: Window,
+        item: u16,
+    ) -> impl Iterator<Item = &Incoming> {
         let route = Route {
-            client,
-            server,
+            receiver,
+            sender,
             item,
         };
-        let mut matches = self.incoming.iter().filter(|request| {
-            request.answered.is_none() && !request.release_pending && request.route == route
-        });
+        self.incoming.iter().filter(move |entry| {
+            entry.ownership.acknowledge
+                && entry.route == route
+                && entry.answered.is_none()
+                && !entry.release_pending
+        })
+    }
+
+    pub(super) fn has_incoming(&self, receiver: Window, sender: Window, item: u16) -> bool {
+        self.incoming_for_ack(receiver, sender, item)
+            .next()
+            .is_some()
+    }
+
+    pub(super) fn incoming_id(&self, receiver: Window, sender: Window, item: u16) -> Option<Id> {
+        let mut matches = self.incoming_for_ack(receiver, sender, item);
         let first = matches.next()?.id;
         matches.next().is_none().then_some(first)
     }
@@ -176,8 +271,8 @@ impl AdviseState {
         positive: bool,
     ) -> Result<(), RuntimeError> {
         let route = Route {
-            client,
-            server,
+            sender: client,
+            receiver: server,
             item,
         };
         let index = self
@@ -191,7 +286,12 @@ impl AdviseState {
         {
             return Err(missing_receipt());
         }
-        if !positive {
+        if let Some(proposal) = self.outgoing[index].proposal.take()
+            && positive
+        {
+            self.links.confirm(proposal);
+        }
+        if !positive || !self.outgoing[index].receiver_releases {
             self.outgoing[index].release_pending = true;
             if release_options(self.outgoing[index].options).is_err() {
                 // The ACK has already been removed; retain only its cleanup debt.
@@ -211,17 +311,26 @@ impl AdviseState {
         positive: bool,
     ) -> Result<(), RuntimeError> {
         let route = Route {
-            client,
-            server,
+            sender: client,
+            receiver: server,
             item,
         };
         let index = self
             .incoming
             .iter()
             .position(|r| {
-                r.answered.is_none() && !r.release_pending && r.id == id && r.route == route
+                r.ownership.acknowledge
+                    && r.answered.is_none()
+                    && !r.release_pending
+                    && r.id == id
+                    && r.route == route
             })
             .ok_or_else(missing_receipt)?;
+        if let Some(proposal) = self.incoming[index].proposal.take()
+            && positive
+        {
+            self.links.confirm(proposal);
+        }
         self.incoming[index].answered = Some(positive);
         if !self.incoming[index].removed {
             // A guest may answer a PM_NOREMOVE preview. Until USER removes it, keep
@@ -232,20 +341,22 @@ impl AdviseState {
     }
 
     fn finish_incoming(&mut self, index: usize, positive: bool) -> Result<(), RuntimeError> {
-        if positive {
+        if positive && self.incoming[index].ownership.release {
             self.incoming[index].release_pending = true;
             if release_options(self.incoming[index].options).is_err() {
                 // The positive ACK is already queued. Never permit it to be posted again.
                 return Ok(());
             }
         }
-        self.incoming.swap_remove(index);
+        self.incoming
+            .swap_remove(index)
+            .release_envelope(&mut self.pending_parameters);
         Ok(())
     }
 
     pub(super) fn reserve_packed_rollback(&mut self) -> Result<(), RuntimeError> {
         self.retry_releases();
-        self.unposted_parameters.try_reserve(1).map_err(|error| {
+        self.pending_parameters.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(
                 DiagnosticKind::ResourceExhausted,
                 "reserve public DDE envelope rollback",
@@ -259,9 +370,11 @@ impl AdviseState {
         // Transfer the failed post's guard ownership to this worker. Its Drop must not
         // make another unconditional FreeDDElParam attempt after the worker takes over.
         packed.transfer_to_receiver();
-        if !release_parameter(message, value) {
-            self.unposted_parameters.push((message, value));
-        }
+        self.release_removed_parameter(message, value);
+    }
+
+    pub(super) fn release_removed_parameter(&mut self, message: u16, value: LPARAM) {
+        release_or_defer(&mut self.pending_parameters, message, value);
     }
 
     pub(super) fn release_discarded(&mut self, options: HGLOBAL) {
@@ -271,21 +384,26 @@ impl AdviseState {
     }
 
     fn retry_releases(&mut self) {
-        self.unposted_parameters
+        self.pending_parameters
             .retain(|&(message, value)| !release_parameter(message, value));
         self.discarded_options
             .retain(|block| release_options(*block).is_err());
         self.outgoing
             .retain(|r| !r.release_pending || release_options(r.options).is_err());
-        self.incoming
-            .retain(|r| !r.release_pending || release_options(r.options).is_err());
+        self.incoming.retain_mut(|r| {
+            if !r.release_pending || release_options(r.options).is_err() {
+                return true;
+            }
+            r.release_envelope(&mut self.pending_parameters);
+            false
+        });
     }
 
     pub(super) fn discard_preview(&mut self, native: &MSG) -> bool {
         let Some(index) = self
             .incoming
             .iter()
-            .position(|r| r.matches(r.route.server, native))
+            .position(|r| r.matches(r.route.receiver, native))
         else {
             return false;
         };
@@ -299,27 +417,34 @@ impl AdviseState {
     }
 
     pub(super) fn retire_window(&mut self, window: Window) {
+        self.links.retire_window(window);
         // A successful outbound Post has entered the DDE protocol: a server may have
         // freed the options before its reply reached this process. No unconditional
         // client-side GlobalFree is valid during teardown without a negative ACK.
         self.outgoing.retain_mut(|r| {
-            if r.route.client == window && r.observed_ack == Some(false) {
+            if r.route.sender == window
+                && (r.observed_ack == Some(false)
+                    || !r.receiver_releases && r.observed_ack.is_some())
+            {
                 r.release_pending = true;
             }
             r.release_pending
-                || (r.route.client != window
-                    && (r.route.server != window || r.observed_ack.is_some()))
+                || (r.route.sender != window
+                    && (r.route.receiver != window || r.observed_ack.is_some()))
         });
         self.incoming.retain_mut(|r| {
-            if r.route.server != window || r.release_pending {
+            if r.route.receiver != window || r.release_pending {
                 return true;
             }
-            if (r.removed && r.answered.is_none()) || r.answered == Some(true) {
+            if r.ownership.release
+                && ((r.removed && r.answered.is_none()) || r.answered == Some(true))
+            {
                 // This receiver has taken the allocation and never posted a negative ACK.
                 // Closing the receiver discards the transfer instead of returning it to the client.
                 r.release_pending = true;
                 return true;
             }
+            r.release_envelope(&mut self.pending_parameters);
             false
         });
         self.retry_releases();
@@ -329,14 +454,20 @@ impl AdviseState {
 impl Drop for AdviseState {
     fn drop(&mut self) {
         for request in &mut self.outgoing {
-            if request.observed_ack == Some(false) {
+            if request.observed_ack == Some(false)
+                || (!request.receiver_releases && request.observed_ack.is_some())
+            {
                 request.release_pending = true;
             }
         }
         for request in &mut self.incoming {
-            if (request.removed && request.answered.is_none()) || request.answered == Some(true) {
+            if request.ownership.release
+                && ((request.removed && request.answered.is_none())
+                    || request.answered == Some(true))
+            {
                 request.release_pending = true;
             }
+            request.release_envelope(&mut self.pending_parameters);
         }
         self.retry_releases();
     }
@@ -349,16 +480,25 @@ fn missing_receipt() -> RuntimeError {
     )
 }
 
+fn release_or_defer(pending: &mut Vec<(u16, LPARAM)>, message: u16, value: LPARAM) {
+    if !release_parameter(message, value) {
+        pending.push((message, value));
+    }
+}
+
 fn release_parameter(message: u16, value: LPARAM) -> bool {
     #[cfg(all(test, windows))]
     if rollback_tests::fail_parameter(message, value) {
         return false;
     }
-    // SAFETY: This exact PackDDElParam value was never accepted by PostMessageW.
+    // SAFETY: This worker owns this exact envelope after a failed post or queue removal.
     unsafe { FreeDDElParam(u32::from(message), value) != 0 }
 }
 
 fn release_options(block: HGLOBAL) -> Result<(), RuntimeError> {
+    if block.is_null() {
+        return Ok(());
+    }
     #[cfg(all(test, windows))]
     if rollback_tests::fail_options(block) {
         return Err(RuntimeError::new(
@@ -384,14 +524,28 @@ pub(super) fn post(
     item: u16,
     bytes: &[u8],
 ) -> Result<Option<Id>, RuntimeError> {
-    let Some(to) = live_window(state, server) else {
+    post_payload(state, server, client, item, Some(bytes), Family::Advise)
+        .map(|r| r.map(|(id, _)| id))
+}
+
+pub(super) fn post_payload(
+    state: &Worker,
+    receiver: Window,
+    sender: Window,
+    item: u16,
+    bytes: Option<&[u8]>,
+    family: Family,
+) -> Result<Option<(Id, bool)>, RuntimeError> {
+    let Some(to) = live_window(state, receiver) else {
         return Ok(None);
     };
-    let Some(from) = owned_window(state, client) else {
+    let Some(from) = owned_window(state, sender) else {
+        return Ok(None);
+    };
+    let Some(mut ownership) = family.ownership(bytes) else {
         return Ok(None);
     };
     if !valid_item(item)
-        || win16_abi::dde_abi::DdeAdvise16::decode_prefix(bytes).is_none()
         || state
             .borrow()
             .classic_dde_endpoints_by_native
@@ -399,73 +553,116 @@ pub(super) fn post(
     {
         return Ok(None);
     }
+    // With no acknowledgement and fRelease clear, the native sender still owns
+    // a shadow HGLOBAL but has no notification that the receiver finished reading it.
+    if bytes.is_some() && !ownership.acknowledge && !ownership.release {
+        return Ok(None);
+    }
     let route = Route {
-        client,
-        server,
+        sender,
+        receiver,
         item,
     };
-    let id = {
+    let (id, proposal) = {
         let mut worker = state.borrow_mut();
-        let ledger = &mut worker.public_dde_advise;
-        ledger.reserve_packed_rollback()?;
-        // A native posted ACK carries the item, never the clipboard format or transfer ID.
-        if ledger.outgoing_id(client, server, item).is_some() {
+        if family == Family::Data && bytes.is_none() {
+            // A NULL hData carries no flags. Only an established warm subscription
+            // with a definite acknowledgement policy authorizes a positive/negative reply.
+            ownership.acknowledge = worker
+                .public_dde_advise
+                .links
+                .warm_ack(sender, receiver, item)
+                == Some(true);
+        }
+        if ownership.acknowledge
+            && (worker
+                .public_dde_advise
+                .outgoing_id(sender, receiver, item)
+                .is_some()
+                || worker
+                    .public_dde_data
+                    .outgoing_id(sender, receiver, item)
+                    .is_some())
+        {
             return Ok(None);
         }
-        ledger.outgoing.try_reserve(1).map_err(|e| {
-            RuntimeError::with_source(
-                DiagnosticKind::ResourceExhausted,
-                "reserve outgoing public DDE subscription",
-                e,
-            )
-        })?;
-        ledger.discarded_options.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                DiagnosticKind::ResourceExhausted,
-                "reserve public DDE options rollback",
-                error,
-            )
-        })?;
-        ledger.next_id()?
-    };
-    let mut block = wire::NativeGlobalBlockLease::copy_from(bytes)?;
-    let mut packed =
-        match wire::PackedDdeLParam::new(WM_DDE_ADVISE, block.handle() as usize, usize::from(item))
-        {
-            Ok(packed) => packed,
-            Err(error) => {
-                state
-                    .borrow_mut()
-                    .public_dde_advise
-                    .release_discarded(block.transfer_to_ledger());
-                return Err(error);
-            }
+        let ledger = family.ledger(&mut worker);
+        ledger.reserve_packed_rollback()?;
+        if ownership.acknowledge {
+            ledger.outgoing.try_reserve(1).map_err(|e| {
+                RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "reserve outgoing public DDE transfer",
+                    e,
+                )
+            })?;
+        }
+        if bytes.is_some() {
+            ledger.discarded_options.try_reserve(1).map_err(|e| {
+                RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "reserve public DDE global rollback",
+                    e,
+                )
+            })?;
+        }
+        let proposal = if family == Family::Advise {
+            bytes.and_then(|b| ledger.links.capture(sender, receiver, item, b))
+        } else {
+            None
         };
-    // SAFETY: Checked HWNDs; Win32 marshals the protocol-specific envelope across processes.
-    if unsafe { PostMessageW(to, u32::from(WM_DDE_ADVISE), from as usize, packed.value()) } == 0 {
+        (ledger.next_id()?, proposal)
+    };
+    let mut block = bytes
+        .map(wire::NativeGlobalBlockLease::copy_from)
+        .transpose()?;
+    let raw = block.as_ref().map_or(0, |block| block.handle() as usize);
+    let message = family.message();
+    let mut packed = match wire::PackedDdeLParam::new(message, raw, usize::from(item)) {
+        Ok(packed) => packed,
+        Err(error) => {
+            if let Some(block) = &mut block {
+                family
+                    .ledger(&mut state.borrow_mut())
+                    .release_discarded(block.transfer_to_ledger());
+            }
+            return Err(error);
+        }
+    };
+    // SAFETY: The two HWNDs and native protocol envelope are live for this post.
+    if unsafe { PostMessageW(to, u32::from(message), from as usize, packed.value()) } == 0 {
         let mut worker = state.borrow_mut();
-        worker
-            .public_dde_advise
-            .rollback_packed(WM_DDE_ADVISE, &mut packed);
-        worker
-            .public_dde_advise
-            .release_discarded(block.transfer_to_ledger());
+        let ledger = family.ledger(&mut worker);
+        ledger.rollback_packed(message, &mut packed);
+        if let Some(block) = &mut block {
+            ledger.release_discarded(block.transfer_to_ledger());
+        }
         return Ok(None);
     }
     packed.transfer_to_receiver();
-    let options = block.transfer_to_ledger();
-    state
-        .borrow_mut()
-        .public_dde_advise
-        .outgoing
-        .push(Outgoing {
-            id,
-            route,
-            options,
-            observed_ack: None,
-            release_pending: false,
-        });
-    Ok(Some(id))
+    if ownership.acknowledge {
+        let handle = block
+            .as_mut()
+            .map_or(std::ptr::null_mut(), |b| b.transfer_to_ledger());
+        family
+            .ledger(&mut state.borrow_mut())
+            .outgoing
+            .push(Outgoing {
+                id,
+                route,
+                proposal,
+                options: handle,
+                receiver_releases: ownership.release,
+                observed_ack: None,
+                release_pending: false,
+            });
+    } else if let Some(mut block) = block {
+        block.transfer_to_receiver();
+    }
+    Ok(Some((
+        id,
+        family == Family::Data && bytes.is_none() && ownership.acknowledge,
+    )))
 }
 
 fn valid_item(item: u16) -> bool {
@@ -491,87 +688,149 @@ pub(super) fn queued(
     native: &MSG,
     removed: bool,
 ) -> Result<Option<Win16HostQueuedDelivery>, RuntimeError> {
-    if native.message != u32::from(WM_DDE_ADVISE) || native.wParam == 0 || native.lParam == 0 {
+    let family = match native.message {
+        value if value == u32::from(WM_DDE_ADVISE) => Family::Advise,
+        value if value == u32::from(WM_DDE_DATA) => Family::Data,
+        _ => return Ok(None),
+    };
+    if native.wParam == 0 || native.lParam == 0 {
         return Ok(None);
     }
-    let Some(server) = public_receiver(state, native) else {
+    let Some(receiver) = public_receiver(state, native) else {
         return Ok(None);
     };
+    let guest_dispatch = family == Family::Data
+        && super::win16_public_dde_data::has_guest_receiver(state, receiver, native.hwnd);
     {
         let mut worker = state.borrow_mut();
-        let ledger = &mut worker.public_dde_advise;
+        let ledger = family.ledger(&mut worker);
+        ledger.retry_releases();
         if let Some(index) = ledger
             .incoming
             .iter()
-            .position(|r| r.matches(server, native))
+            .position(|r| r.matches(receiver, native))
         {
-            let request = &mut ledger.incoming[index];
-            request.removed = removed;
-            let delivery = request.delivery();
-            if removed && let Some(positive) = request.answered {
-                // The read is committed even if a release must be retried during cleanup.
-                let _ = ledger.finish_incoming(index, positive);
-            }
-            return Ok(Some(delivery));
+            return Ok(Some(ledger.read_incoming(
+                index,
+                removed,
+                guest_dispatch,
+            )?));
         }
     }
-    let Some(client) = capture_peer(state, native.wParam as HWND)? else {
+    let Some(sender) = capture_peer(state, native.wParam as HWND)? else {
         return Ok(None);
     };
-    let Ok((options, atom)) = wire::unpack_without_free(WM_DDE_ADVISE, native.lParam) else {
+    let Ok((raw, atom)) = wire::unpack_without_free(family.message(), native.lParam) else {
         return Ok(None);
     };
     let Ok(item) = u16::try_from(atom) else {
         return Ok(None);
     };
-    let options = options as HGLOBAL;
-    if options.is_null() || !valid_item(item) {
+    if !valid_item(item) {
         return Ok(None);
     }
-    let route = Route {
-        client,
-        server,
-        item,
+    let options = raw as HGLOBAL;
+    let bytes = if options.is_null() {
+        None
+    } else {
+        if family == Family::Data && !super::win16_public_dde_data::has_inline_header(options) {
+            return Ok(None);
+        }
+        match wire::snapshot_global_block(options) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => return Ok(None),
+        }
+    };
+    let Some(mut ownership) = family.ownership(bytes.as_deref()) else {
+        return Ok(None);
     };
     let mut worker = state.borrow_mut();
-    let ledger = &mut worker.public_dde_advise;
-    let bytes = match wire::snapshot_global_block(options) {
-        Ok(bytes) if win16_abi::dde_abi::DdeAdvise16::decode_prefix(&bytes).is_some() => bytes,
-        _ => return Ok(None),
+    if family == Family::Data && bytes.is_none() {
+        ownership.acknowledge = worker
+            .public_dde_advise
+            .links
+            .warm_ack(sender, receiver, item)
+            == Some(true);
+    }
+    let ledger = family.ledger(&mut worker);
+    let proposal = if family == Family::Advise {
+        bytes
+            .as_deref()
+            .and_then(|b| ledger.links.capture(sender, receiver, item, b))
+    } else {
+        None
     };
     ledger.incoming.try_reserve(1).map_err(|e| {
         RuntimeError::with_source(
             DiagnosticKind::ResourceExhausted,
-            "reserve incoming public DDE subscription",
+            "reserve incoming public DDE transfer",
             e,
         )
     })?;
-    let request = Incoming {
-        id: ledger.next_id()?,
-        route,
+    let id = ledger.next_id()?;
+    let index = ledger.incoming.len();
+    ledger.incoming.push(Incoming {
+        id,
+        proposal,
+        route: Route {
+            sender,
+            receiver,
+            item,
+        },
         native: *native,
+        family,
+        ownership,
         options,
-        bytes,
-        removed,
+        bytes: bytes.unwrap_or_default(),
+        removed: false,
         answered: None,
         release_pending: false,
-    };
-    let delivery = request.delivery();
-    ledger.incoming.push(request);
-    Ok(Some(delivery))
+    });
+    Ok(Some(ledger.read_incoming(
+        index,
+        removed,
+        guest_dispatch,
+    )?))
+}
+
+impl AdviseState {
+    fn read_incoming(
+        &mut self,
+        index: usize,
+        removed: bool,
+        guest_dispatch: bool,
+    ) -> Result<Win16HostQueuedDelivery, RuntimeError> {
+        let request = &mut self.incoming[index];
+        request.removed = removed;
+        let delivery = request.delivery();
+        if removed {
+            let finished = request
+                .answered
+                .or_else(|| (!request.ownership.acknowledge && guest_dispatch).then_some(true));
+            if let Some(accepted) = finished {
+                self.finish_incoming(index, accepted)?;
+            }
+        }
+        Ok(delivery)
+    }
 }
 
 pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize {
     let Some(server) = message.window else {
         return 0;
     };
-    let Win16MessageParam::DdeAdvise {
-        peer: client,
-        item,
-        receipt,
-    } = message.l_param
-    else {
-        return 0;
+    let (family, client, item, receipt) = match message.l_param {
+        Win16MessageParam::DdeAdvise {
+            peer,
+            item,
+            receipt,
+        } => (Family::Advise, peer, item, receipt),
+        Win16MessageParam::DdeData {
+            peer,
+            item,
+            receipt,
+        } => (Family::Data, peer, item, receipt),
+        _ => return 0,
     };
     let Some(to) = owned_window(state, server) else {
         return 0;
@@ -579,20 +838,20 @@ pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize
     let Some(from) = live_window(state, client) else {
         return 0;
     };
-    if message.message != WM_DDE_ADVISE
+    if message.message != family.message()
         || message.w_param != 0
         || message.source != Win16MessageSource::GuestMessage
     {
         return 0;
     }
     let route = Route {
-        client,
-        server,
+        sender: client,
+        receiver: server,
         item,
     };
     let native = {
         let mut worker = state.borrow_mut();
-        let incoming = &mut worker.public_dde_advise.incoming;
+        let incoming = &mut family.ledger(&mut worker).incoming;
         let Some(index) = incoming.iter().position(|r| {
             r.removed
                 && r.answered.is_none()
@@ -607,9 +866,8 @@ pub(super) fn dispatch(state: &Worker, message: Win16HostQueuedMessage) -> isize
         }) else {
             return 0;
         };
-        let mut request = incoming.swap_remove(index);
-        request.removed = false;
-        request.native
+        // The recipient inherits the original packed LPARAM when dispatched.
+        incoming.swap_remove(index).native
     };
     // SAFETY: This is the exact removed native MSG. The registered receiver now owns its envelope.
     unsafe { DispatchMessageW(&native) }

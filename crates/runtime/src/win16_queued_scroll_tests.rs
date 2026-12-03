@@ -17,6 +17,8 @@ use std::sync::Arc;
 use win16_abi::{ExportLookupTarget, Msg16, Win16ExportStackCleanup, lookup_export};
 
 struct QueueHost {
+    acknowledge_notification: bool,
+    data: Option<Vec<u8>>,
     fail_next_ack: bool,
     message: Win16HostQueuedMessage,
     removed: bool,
@@ -29,6 +31,12 @@ super::super::test_support::reject_dos_host_calls!(QueueHost);
 
 impl QueueHost {
     fn delivery(&self) -> Win16HostQueuedDelivery {
+        if let Win16MessageParam::DdeData { receipt, .. } = self.message.l_param {
+            return Win16HostQueuedDelivery::dde_data(self.message, crate::Win16HostQueuedDdeData {
+                receipt, bytes: self.data.clone(), native_removed: self.removed,
+                acknowledge_notification: self.acknowledge_notification,
+            });
+        }
         if let Win16MessageParam::DdeAdvise { receipt, .. } = self.message.l_param {
             return Win16HostQueuedDelivery::dde_advise(self.message, crate::Win16HostQueuedDdeAdvise {
                 receipt, options: vec![0x01, 0x80, 1, 0, 0xa5, 0x5a], native_removed: self.removed,
@@ -78,6 +86,20 @@ impl RuntimeHost for QueueHost {
                 assert!(!self.removed);
                 self.removed = true;
                 Win16WindowResult::QueuedMessage(self.delivery())
+            }
+            Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeData {
+                window, sender, item, bytes,
+            }) => {
+                let ack = self.message.l_param.dde_item_ack().unwrap();
+                assert_eq!(ack.kind, crate::Win16DdeItemAckKind::Data);
+                assert_eq!((Some(sender), window, item), (self.message.window, ack.peer, ack.item));
+                let result = if let Some(bytes) = bytes {
+                    assert_eq!(&bytes[2..], &[1, 0, b'X', 0]);
+                    crate::Win16MessageCallResult::DdeDataPosted(Some(ack.transfer))
+                } else {
+                    crate::Win16MessageCallResult::DdeWarmDataAckRequested(ack.transfer)
+                };
+                Win16WindowResult::MessageCall(result)
             }
             Win16WindowOperation::TranslateMessage { message } => {
                 self.dispatched = Some(message);
@@ -217,7 +239,9 @@ fn queued_scroll_peek_get_and_dispatch_preserve_the_thumb_and_control_identity()
             control,
         };
         let mut host = QueueHost {
-            fail_next_ack: false,
+            acknowledge_notification: false,
+        data: None,
+        fail_next_ack: false,
             message: Win16HostQueuedMessage {
                 source: Win16MessageSource::NativeQueue,
                 window,
@@ -349,3 +373,6 @@ mod advise_ack_tests;
 
 #[path = "win16_public_dde_advise_receive_tests.rs"]
 mod dde_advise_receive_tests;
+
+#[path = "win16_public_dde_data_receive_tests.rs"]
+mod dde_data_receive_tests;

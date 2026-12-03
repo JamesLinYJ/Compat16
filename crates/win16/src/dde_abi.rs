@@ -1,4 +1,4 @@
-//! Clipboard format and update flags of a Win16 WM_DDE_ADVISE options block.
+//! Little-endian headers of Win16 DDE subscription and data blocks.
 
 use zerocopy::{FromBytes, byteorder::little_endian::U16};
 
@@ -16,11 +16,8 @@ impl DdeAdvise16 {
 
     /// GlobalSize may exceed sizeof(DDEADVISE). Decode just the fixed header.
     pub fn decode_prefix(bytes: &[u8]) -> Option<Self> {
-        let ([flags, format], _) = <[U16; 2]>::read_from_prefix(bytes).ok()?;
-        Some(Self {
-            flags: flags.get(),
-            format: format.get(),
-        })
+        let (flags, format) = decode_header(bytes)?;
+        Some(Self { flags, format })
     }
 
     pub fn encode(self) -> [u8; Self::SIZE] {
@@ -41,9 +38,106 @@ impl DdeAdvise16 {
     }
 }
 
+fn decode_header(bytes: &[u8]) -> Option<(u16, u16)> {
+    let ([flags, format], _) = <[U16; 2]>::read_from_prefix(bytes).ok()?;
+    Some((flags.get(), format.get()))
+}
+
+/// DDE.H places Value immediately after the flags and cfFormat WORDs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DdeData16 {
+    pub flags: u16,
+    pub format: u16,
+}
+
+impl DdeData16 {
+    pub const SIZE: usize = 4;
+
+    pub fn decode_prefix(bytes: &[u8]) -> Option<Self> {
+        let (flags, format) = decode_header(bytes)?;
+        Some(Self { flags, format })
+    }
+
+    pub fn encode(self) -> [u8; Self::SIZE] {
+        zerocopy::transmute!([U16::new(self.flags), U16::new(self.format)])
+    }
+
+    pub const fn response(self) -> bool {
+        self.flags & 0x1000 != 0
+    }
+
+    pub const fn release_after_receive(self) -> bool {
+        self.flags & 0x2000 != 0
+    }
+
+    pub const fn acknowledge_requested(self) -> bool {
+        self.flags & 0x8000 != 0
+    }
+
+    /// Known byte-stream formats shared by both endpoints. Other formats can
+    /// require translation of embedded GDI or memory handles.
+    pub const fn supports_inline_format(format: u16) -> bool {
+        // CF_TEXT, CF_SYLK, CF_DIF, CF_TIFF, CF_OEMTEXT, CF_RIFF, CF_WAVE.
+        matches!(format, 1 | 4..=7 | 11..=12)
+    }
+
+    /// Validate a transportable block without truncating its payload or padding.
+    /// GlobalSize may exceed the length of the NUL-terminated text.
+    pub fn decode_inline(bytes: &[u8]) -> Option<Self> {
+        let header = Self::decode_prefix(bytes)?;
+        if !Self::supports_inline_format(header.format) {
+            return None;
+        }
+        if matches!(header.format, 1 | 7) && !bytes[Self::SIZE..].contains(&0) {
+            return None;
+        }
+        Some(header)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DdeAdvise16;
+    use super::{DdeAdvise16, DdeData16};
+
+    #[test]
+    fn data_flags_and_format_keep_every_guest_bit() {
+        for bits in 0..=u16::MAX {
+            let header = DdeData16 {
+                flags: bits,
+                format: !bits,
+            };
+            let [lo, hi] = bits.to_le_bytes();
+            let bytes = [lo, hi, !lo, !hi];
+            assert_eq!(header.encode(), bytes);
+            assert_eq!(DdeData16::decode_prefix(&bytes), Some(header));
+            assert_eq!(header.response(), hi & 0x10 != 0);
+            assert_eq!(header.release_after_receive(), hi & 0x20 != 0);
+            assert_eq!(header.acknowledge_requested(), hi & 0x80 != 0);
+            assert_eq!(
+                DdeData16::supports_inline_format(bits),
+                [1, 4, 5, 6, 7, 11, 12].contains(&bits)
+            );
+        }
+    }
+
+    #[test]
+    fn data_inline_text_begins_after_header_and_may_end_before_allocation() {
+        let first = [
+            0, 0xa0, 1, 0, b'3', b'6', b'5', b'6', b'0', b'5', b'6', 13, 10, 0,
+        ];
+        for end in 0..first.len() {
+            assert!(DdeData16::decode_inline(&first[..end]).is_none());
+        }
+        let header = DdeData16::decode_inline(&first).unwrap();
+        assert!(header.release_after_receive() && header.acknowledge_requested());
+        assert!(!header.response());
+        assert!(DdeData16::decode_inline(&[0, 0, 7, 0, 0, 0xbc]).is_some());
+        assert!(DdeData16::decode_inline(&[0, 0, 4, 0, 1, 2, 3]).is_some());
+        for format in [2, 3, 8, 9, 10, 0xc001] {
+            let [lo, hi] = u16::to_le_bytes(format);
+            assert!(DdeData16::decode_inline(&[0, 0, lo, hi, 0, 0]).is_none());
+        }
+    }
 
     #[test]
     fn dde_advise16_decodes_showpop_cf_text_and_ignores_allocation_padding() {

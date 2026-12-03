@@ -210,6 +210,7 @@ impl Win16State {
         if let Some(native) = self.window_handles.get(&guest).copied() {
             self.retire_queued_drop_files_for_window(native)?;
             self.retire_window_dde_advise(native)?;
+            self.retire_window_dde_data(native)?;
             for jobs in self.network_print_jobs.values_mut() {
                 jobs.record_retired_window(guest, native)?;
             }
@@ -220,7 +221,8 @@ impl Win16State {
         }
         if let Some(native) = self.window_handles.remove(&guest) {
             self.posted_dde_advises.retire_client(native);
-            self.public_advise_acks.retire_window(native);
+            self.posted_dde_data.retire_sender(native);
+            self.public_dde_item_acks.retire_window(native);
             self.terminate_receipts.retire_receiver(native);
         }
         self.window_system_classes.remove(&guest);

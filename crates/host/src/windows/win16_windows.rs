@@ -102,6 +102,10 @@ mod win16_public_dde_advise_ack;
 mod win16_public_dde;
 #[path = "win16_public_dde_advise.rs"]
 mod win16_public_dde_advise;
+#[path = "win16_public_dde_data.rs"]
+mod win16_public_dde_data;
+#[path = "win16_public_dde_links.rs"]
+mod win16_public_dde_links;
 #[path = "win16_public_dde_advise_retirement.rs"]
 mod win16_public_dde_advise_retirement;
 #[path = "win16_setting_messages.rs"]

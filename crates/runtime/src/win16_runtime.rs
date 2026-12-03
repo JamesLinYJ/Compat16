@@ -172,6 +172,8 @@ mod classic_dde_operation;
 mod public_dde;
 #[path = "win16_public_dde_advise_receive.rs"]
 mod public_dde_advise_receive;
+#[path = "win16_public_dde_data_receive.rs"]
+mod public_dde_data_receive;
 #[path = "win16_classic_dde_atoms.rs"]
 mod classic_dde_atoms;
 #[path = "win16_classic_dde_memory.rs"]
@@ -846,9 +848,11 @@ pub(crate) struct Win16State {
     window_classes: classes::GuestWindowClasses,
     // Native USER assigns IDs across applications. This state records successful
     // registrations eligible for generic zero-parameter delivery in this runtime.
-    public_advise_acks: public_dde::AdviseAcks,
+    public_dde_item_acks: public_dde::ItemAcks,
     posted_dde_advises: public_dde::PostedDdeAdvises,
+    posted_dde_data: public_dde::PostedDdeData,
     terminate_receipts: public_dde::TerminateReceipts,
+    received_dde_data: public_dde_data_receive::ReceivedData,
     received_dde_advise: BTreeMap<crate::Win16ClassicDdeTransferId, public_dde_advise_receive::ReceivedAdvise>,
     registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,
     window_handles: BTreeMap<u16, crate::Win16HostWindow>,

@@ -16,6 +16,8 @@ fn setup() -> (Runtime, QueueHost, u32) {
         .map_window_handle(SERVER, true)
         .unwrap();
     let host = QueueHost {
+        acknowledge_notification: false,
+        data: None,
         fail_next_ack: false,
         message: Win16HostQueuedMessage {
             source: Win16MessageSource::NativeQueue,

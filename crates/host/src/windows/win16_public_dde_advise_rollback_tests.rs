@@ -45,15 +45,72 @@ fn rollback_keeps_the_exact_options_and_both_message_specific_envelopes_until_re
     FAILED_OPTIONS.set(Some(handle as usize));
     ledger.release_discarded(options.transfer_to_ledger());
     drop((options, advise, ack));
-    assert_eq!(ledger.unposted_parameters, envelopes);
+    assert_eq!(ledger.pending_parameters, envelopes);
     assert_eq!(ledger.discarded_options, [handle]);
     // SAFETY: Both guards have handed the allocation to the live rollback ledger.
     assert!(unsafe { GlobalSize(handle) } >= 4);
     assert!(ledger.outgoing.is_empty());
     ledger.retry_releases();
-    assert!(ledger.unposted_parameters.is_empty());
+    assert!(ledger.pending_parameters.is_empty());
     assert!(ledger.discarded_options.is_empty());
     // SAFETY: GlobalSize only checks a handle, and no new allocation has reused it.
     assert_eq!(unsafe { GlobalSize(handle) }, 0);
+    ledger.retry_releases();
+}
+
+#[test]
+fn a_removed_data_envelope_retries_independently_of_the_released_global_block() {
+    let mut ledger = AdviseState::default();
+    let bytes = vec![0, 0x20, 1, 0, b'x', 0];
+    let mut block = wire::NativeGlobalBlockLease::copy_from(&bytes).unwrap();
+    let options = block.handle();
+    let mut envelope = wire::PackedDdeLParam::new(WM_DDE_DATA, options as usize, 42).unwrap();
+    let value = envelope.value();
+    let id = ledger.next_id().unwrap();
+    ledger.incoming.push(Incoming {
+        proposal: None,
+        id,
+        route: Route {
+            sender: Window(1),
+            receiver: Window(2),
+            item: 42,
+        },
+        native: MSG {
+            lParam: value,
+            ..MSG::default()
+        },
+        family: Family::Data,
+        ownership: Ownership {
+            acknowledge: false,
+            release: true,
+        },
+        options: block.transfer_to_ledger(),
+        bytes: bytes.clone(),
+        removed: false,
+        answered: None,
+        release_pending: false,
+    });
+    envelope.transfer_to_receiver();
+    FAILED_PARAMETER.set(Some((WM_DDE_DATA, value)));
+    let preview = ledger
+        .read_incoming(0, false, true)
+        .unwrap()
+        .dde_data
+        .unwrap();
+    assert_eq!(preview.bytes, Some(bytes));
+    assert!(ledger.pending_parameters.is_empty());
+    let removed = ledger
+        .read_incoming(0, true, true)
+        .unwrap()
+        .dde_data
+        .unwrap();
+    assert!(removed.native_removed);
+    assert_eq!(removed.receipt, preview.receipt);
+    assert!(ledger.incoming.is_empty());
+    assert_eq!(ledger.pending_parameters, [(WM_DDE_DATA, value)]);
+    // SAFETY: GlobalSize checks the previous handle before any subsequent allocation.
+    assert_eq!(unsafe { GlobalSize(options) }, 0);
+    ledger.retry_releases();
+    assert!(ledger.pending_parameters.is_empty());
     ledger.retry_releases();
 }

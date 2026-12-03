@@ -57,6 +57,8 @@ impl Win16DdeAtomPair {
 /// A USER operation executed on the dedicated native window thread.
 #[derive(Clone, Debug)]
 pub enum Win16MessageCall {
+    /// None carries a warm notification. Some contains a complete shared DDEDATA snapshot.
+    PostDdeData { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Option<Vec<u8>> },
     /// Full GlobalSize bytes of a shared Win16 DDEADVISE options block.
     PostDdeAdvise { window: Win16HostWindow, sender: Win16HostWindow, item: u16, options: Vec<u8> },
     /// Receive pending sent messages for this exact task without removing a
@@ -169,6 +171,10 @@ pub enum Win16MessageCallResult {
     /// None means the native queue rejected the transaction. A successful
     /// post supplies a nonzero sender-worker transaction identity.
     DdeAdvisePosted(Option<crate::Win16ClassicDdeTransferId>),
+    DdeDataPosted(Option<crate::Win16ClassicDdeTransferId>),
+    /// The accepted warm subscription requested an ACK. A NULL hData alone
+    /// provides no such information.
+    DdeWarmDataAckRequested(crate::Win16ClassicDdeTransferId),
     Yielded,
     Boolean(bool),
     /// `in_send` is native InSendMessage. Time and point are meaningful only
@@ -186,16 +192,17 @@ pub enum Win16MessageCallResult {
 /// timer-ID translation belong to the Win16 ABI, not USER's native handle.
 #[derive(Debug)]
 pub(crate) enum Win16MessageCallContinuation {
+    DdeDataPost {
+        owner: guest_core::OwnerId, server: Win16HostWindow, client: Win16HostWindow, item: u16,
+        block: Option<(crate::Win16ClassicDdeGuestGlobal, win16_abi::dde_abi::DdeData16)>,
+    },
     DdeAdvisePost {
         client: Win16HostWindow, server: Win16HostWindow, item: u16, options: crate::Win16ClassicDdeGuestGlobal,
     },
-    DdeAdviseAckPost {
+    DdeItemAckPost {
         owner: guest_core::OwnerId,
-        server: Win16HostWindow,
-        client: Win16HostWindow,
-        item: u16,
-        status: u16,
-        transfer: crate::Win16ClassicDdeTransferId,
+        recipient: Win16HostWindow,
+        ack: crate::Win16DdeItemAck,
     },
     DdeTerminatePost { sender: Win16HostWindow, recipient: Win16HostWindow, guest_peer: u16 },
     Yield,

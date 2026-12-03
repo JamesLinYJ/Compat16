@@ -201,6 +201,17 @@ pub struct Win16HostQueuedDdeAdvise {
     pub native_removed: bool,
 }
 
+/// Full native DDEDATA snapshot; None denotes the SDK's null-hData warm notification.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Win16HostQueuedDdeData {
+    /// For null hData only: the worker proved the accepted warm subscription
+    /// for this receiving window, sender and item requested acknowledgments.
+    pub acknowledge_notification: bool,
+    pub receipt: crate::Win16ClassicDdeTransferId,
+    pub bytes: Option<Vec<u8>>,
+    pub native_removed: bool,
+}
+
 /// One GetMessage/PeekMessage result. Drop data is separate from MSG's scalar
 /// fields because Win16 LPARAM is a runtime-owned HGLOBAL, never native HDROP.
 #[derive(Clone, Debug)]
@@ -208,19 +219,24 @@ pub struct Win16HostQueuedDelivery {
     pub message: Option<Win16HostQueuedMessage>,
     pub drop_files: Option<Win16HostQueuedDropFiles>,
     pub dde_advise: Option<Win16HostQueuedDdeAdvise>,
+    pub dde_data: Option<Win16HostQueuedDdeData>,
 }
 
 impl Win16HostQueuedDelivery {
     pub fn message(message: Win16HostQueuedMessage) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: None }
+        Self { message: Some(message), drop_files: None, dde_advise: None, dde_data: None }
     }
 
     pub fn dde_advise(message: Win16HostQueuedMessage, options: Win16HostQueuedDdeAdvise) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: Some(options) }
+        Self { message: Some(message), drop_files: None, dde_advise: Some(options), dde_data: None }
+    }
+
+    pub fn dde_data(message: Win16HostQueuedMessage, data: Win16HostQueuedDdeData) -> Self {
+        Self { message: Some(message), drop_files: None, dde_advise: None, dde_data: Some(data) }
     }
 
     pub fn empty() -> Self {
-        Self { message: None, drop_files: None, dde_advise: None }
+        Self { message: None, drop_files: None, dde_advise: None, dde_data: None }
     }
 }
 
@@ -374,12 +390,51 @@ pub struct Win16GuestNotificationProvenance {
     pub source: Win16GuestNotificationSource,
 }
 
+/// The message answered by a posted item/status ACK. Its native wire fields
+/// have no message-kind tag; the kind comes from a uniquely pending transfer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum Win16DdeItemAckKind { Advise, Data }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Win16DdeItemAck {
+    pub kind: Win16DdeItemAckKind,
+    pub peer: Win16HostWindow,
+    pub item: u16,
+    pub status: u16,
+    pub transfer: crate::Win16ClassicDdeTransferId,
+}
+
+impl Win16DdeItemAck {
+    pub fn parameter(self) -> Win16MessageParam {
+        let Self { kind, peer, item, status, transfer } = self;
+        match kind {
+            Win16DdeItemAckKind::Advise => Win16MessageParam::DdeAdviseAck { peer, item, status, transfer },
+            Win16DdeItemAckKind::Data => Win16MessageParam::DdeDataAck { peer, item, status, transfer },
+        }
+    }
+}
+
+impl Win16MessageParam {
+    pub fn dde_item_ack(self) -> Option<Win16DdeItemAck> {
+        let (kind, peer, item, status, transfer) = match self {
+            Self::DdeAdviseAck { peer, item, status, transfer } =>
+                (Win16DdeItemAckKind::Advise, peer, item, status, transfer),
+            Self::DdeDataAck { peer, item, status, transfer } =>
+                (Win16DdeItemAckKind::Data, peer, item, status, transfer),
+            _ => return None,
+        };
+        Some(Win16DdeItemAck { kind, peer, item, status, transfer })
+    }
+}
+
 /// LPARAM representation for a message operation. `Scalar` is a message
 /// family whose LPARAM is numeric. `GuestBits` preserves guest MSG bits for
 /// APIs such as TranslateMessage that do not dereference LPARAM; native
 /// DispatchMessage must never treat it as a host pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MessageParam {
+    /// Queue-only DATA envelope. Native HGLOBALs are never embedded in MSG16.
+    DdeData { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
     /// Queue-only. The sidecar owns the full DDEADVISE allocation.
     DdeAdvise { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
     /// Packed status and item from one directed asynchronous advisory transfer.
@@ -389,6 +444,8 @@ pub enum Win16MessageParam {
         status: u16,
         transfer: crate::Win16ClassicDdeTransferId,
     },
+    /// Posted confirmation of a non-null DATA transfer that requested an ACK.
+    DdeDataAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId },
     /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
     DdeTerminate { peer: Win16HostWindow },
     /// Queue-only, host-proven reply from a peer that has since been destroyed.

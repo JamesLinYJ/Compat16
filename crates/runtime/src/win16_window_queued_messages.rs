@@ -17,16 +17,19 @@ impl Win16HostQueuedMessage {
         use Win16MessageParam as Param;
         use Win16MessageSource as Source;
 
+        if self.message == crate::WM_DDE_DATA || matches!(self.l_param, Param::DdeData { .. }) {
+            return Err(RuntimeError::new(Kind::InternalInvariant,
+                "queued WM_DDE_DATA requires its checked transfer snapshot"));
+        }
         if self.message == crate::WM_DDE_ADVISE || matches!(self.l_param, Param::DdeAdvise { .. }) {
             return Err(RuntimeError::new(Kind::InternalInvariant,
                 "queued WM_DDE_ADVISE requires its exact options receipt"));
         }
-        if self.message == crate::WM_DDE_ACK || matches!(self.l_param, Param::DdeAdviseAck { .. }) {
-            return match (self.source, self.message, self.window, self.w_param, self.l_param) {
-                (Source::NativeQueue, crate::WM_DDE_ACK, Some(client), 0,
-                    Param::DdeAdviseAck { peer, item, transfer, .. })
-                    if client.0 != 0 && peer.0 != 0 && item != 0 && transfer.0 != 0 => Ok(None),
-                _ => Err(RuntimeError::new(Kind::InvalidInput, "queued WM_DDE_ACK lacks its advisory transfer")),
+        if self.message == crate::WM_DDE_ACK || self.l_param.dde_item_ack().is_some() {
+            return match (self.source, self.message, self.window, self.w_param, self.l_param.dde_item_ack()) {
+                (Source::NativeQueue, crate::WM_DDE_ACK, Some(window), 0, Some(ack))
+                    if window.0 != 0 && ack.peer.0 != 0 && ack.item != 0 && ack.transfer.0 != 0 => Ok(None),
+                _ => Err(RuntimeError::new(Kind::InvalidInput, "queued WM_DDE_ACK lacks its item transfer")),
             };
         }
         if self.message == crate::WM_DDE_TERMINATE || matches!(self.l_param, Param::DdeTerminate { .. } | Param::DdeTerminateRetired { .. }) {
@@ -167,9 +170,9 @@ impl Win16State {
             },
         };
         let l_param = match message.l_param {
-            Win16MessageParam::DdeAdviseAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+            Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
                 "posted DDE advisory ACK requires its pending transfer and receiver")),
-            Win16MessageParam::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+            Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
                 "WM_DDE_ADVISE options bypassed its owning queue projection")),
             Win16MessageParam::DdeTerminateRetired { peer } => {
                 w_param = self.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,

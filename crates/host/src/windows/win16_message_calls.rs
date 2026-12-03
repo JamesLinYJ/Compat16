@@ -118,6 +118,16 @@ pub(super) fn execute(
             let posted = super::win16_public_dde_advise_ack::post(state, window, peer, item, status, transfer);
             public_dde_post_result(state, posted).map(Win16MessageCallResult::Boolean)
         }
+        Win16MessageCall::PostMessage { window, message, w_param, l_param:
+            Win16MessageParam::DdeDataAck { peer, item, status, transfer }, .. } => {
+            if message != runtime::WM_DDE_ACK || w_param != 0 {
+                return Ok(Win16MessageCallResult::Boolean(false));
+            }
+            let posted = super::win16_public_dde_advise_ack::post_item(state, window, runtime::Win16DdeItemAck {
+                kind: runtime::Win16DdeItemAckKind::Data, peer, item, status, transfer,
+            });
+            public_dde_post_result(state, posted).map(Win16MessageCallResult::Boolean)
+        }
         Win16MessageCall::DdeInitiate { server, client, atoms } => {
             super::win16_public_dde::initiate(state, server, client, atoms)
         }
@@ -190,6 +200,13 @@ pub(super) fn execute(
             // SAFETY: SendMessageW runs synchronously on the window thread. Pointer arguments are caller-owned records that stay live for the call and are not guest addresses.
             let result = unsafe { SendMessageW(hwnd, native_message, native_w, native_l) };
             Ok(Win16MessageCallResult::Long(result as i32))
+        }
+        Win16MessageCall::PostDdeData { window, sender, item, bytes } => {
+            let posted = super::win16_public_dde_data::post(state, window, sender, item, bytes.as_deref());
+            public_dde_post_result(state, posted).map(|received| match received {
+                Some((id,true)) => Win16MessageCallResult::DdeWarmDataAckRequested(id),
+                value => Win16MessageCallResult::DdeDataPosted(value.map(|(id,_)|id)),
+            })
         }
         Win16MessageCall::PostDdeAdvise { window, sender, item, options } => {
             let posted = super::win16_public_dde_advise::post(state, window, sender, item, &options);
@@ -303,8 +320,9 @@ pub(super) fn execute(
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
                 | Win16MessageParam::DdeTerminate { .. }
+                | Win16MessageParam::DdeData { .. }
                 | Win16MessageParam::DdeAdvise { .. }
-                | Win16MessageParam::DdeAdviseAck { .. }
+                | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. }
                 | Win16MessageParam::DdeTerminateRetired { .. }
                 | Win16MessageParam::ParentNotification(_)
                 | Win16MessageParam::ControlColor(_)
@@ -812,7 +830,7 @@ fn message_arguments(
             (native_w, native_l)
         }
         Win16MessageParam::ControlColor(_) => return Ok(None),
-        Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. }
+        Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. }
         | Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
         Win16MessageParam::Scalar(value) => {
             // A nonzero paint WPARAM is an HDC, requiring the synchronous

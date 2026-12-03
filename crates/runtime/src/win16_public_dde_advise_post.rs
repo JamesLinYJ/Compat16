@@ -59,7 +59,7 @@ impl PostedDdeAdvises {
         self.pending.retain(|_, posted| posted.client != client);
     }
 
-    fn holds(&self, options: Win16ClassicDdeGuestGlobal) -> bool {
+    pub(super) fn holds(&self, options: Win16ClassicDdeGuestGlobal) -> bool {
         self.pending.values().any(|p| p.options == options)
             || self.deferred_free.get(&options.handle) == Some(&options)
     }
@@ -75,44 +75,23 @@ impl Win16State {
     ) -> Result<Option<(Win16MessageCall, Win16MessageCallContinuation)>, RuntimeError> {
         let item = (l_param >> 16) as u16;
         let handle = l_param as u16;
-        let (Some(client), Some(&server), Some(&identity)) = (
+        let (Some(client), Some(&server)) = (
             self.owned_dde_window(sender),
             self.window_handles.get(&recipient),
-            self.global_handles.get(&handle),
         ) else {
             return Ok(None);
         };
-        if item == 0 {
+        if item == 0 || self.posted_dde_data_route_pending(client, server, item) {
             return Ok(None);
         }
-        let info = match self.heap.info(identity) {
-            Ok(info) => info,
-            Err(win16_abi::Win16Error::InvalidHandle | win16_abi::Win16Error::StaleHandle) => {
-                return Ok(None);
-            }
-            Err(error) => return Err(crate::runtime_error(error)),
+        let Some((options, bytes)) =
+            self.copy_public_dde_block(handle, DdeAdvise16::SIZE, memory)?
+        else {
+            return Ok(None);
         };
-        if Some(info.owner) != self.tasks.current()
-            || info.allocation_flags & GMEM_DDESHARE == 0
-            || info.discarded
-            || info.size < DdeAdvise16::SIZE as u32
-        {
+        if self.posted_dde_advises.holds(options) || self.posted_dde_data.conflicts(options, true) {
             return Ok(None);
         }
-        let options = Win16ClassicDdeGuestGlobal {
-            owner: info.owner,
-            handle,
-            generation: identity.generation(),
-        };
-        if self.posted_dde_advises.holds(options) {
-            return Ok(None);
-        }
-        let bytes = match self.copy_global_bytes(handle, memory) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => return Ok(None),
-            Err(error) if error.kind() == DiagnosticKind::ResourceExhausted => return Ok(None),
-            Err(error) => return Err(error),
-        };
         Ok(Some((
             Win16MessageCall::PostDdeAdvise {
                 window: server,
@@ -127,6 +106,57 @@ impl Win16State {
                 options,
             },
         )))
+    }
+
+    pub(super) fn copy_public_dde_block(
+        &mut self,
+        handle: u16,
+        minimum_size: usize,
+        memory: &Memory,
+    ) -> Result<Option<(Win16ClassicDdeGuestGlobal, Vec<u8>)>, RuntimeError> {
+        let Some(&identity) = self.global_handles.get(&handle) else {
+            return Ok(None);
+        };
+        let info = match self.heap.info(identity) {
+            Ok(info) => info,
+            Err(win16_abi::Win16Error::InvalidHandle | win16_abi::Win16Error::StaleHandle) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(crate::runtime_error(error)),
+        };
+        if Some(info.owner) != self.tasks.current()
+            || info.allocation_flags & GMEM_DDESHARE == 0
+            || info.discarded
+            || info.size < minimum_size as u32
+        {
+            return Ok(None);
+        }
+        let options = Win16ClassicDdeGuestGlobal {
+            owner: info.owner,
+            handle,
+            generation: identity.generation(),
+        };
+        let bytes = match self.copy_global_bytes(handle, memory) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
+            Err(error) if error.kind() == DiagnosticKind::ResourceExhausted => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(Some((options, bytes)))
+    }
+
+    pub(in crate::win16_runtime) fn posted_dde_advise_route_pending(
+        &self,
+        client: Win16HostWindow,
+        server: Win16HostWindow,
+        item: u16,
+    ) -> bool {
+        self.posted_dde_advises.pending.values().any(|p| {
+            p.client == client
+                && p.server == server
+                && p.item == item
+                && Some(p.options.owner) == self.tasks.current()
+        })
     }
 
     pub(in crate::win16_runtime) fn posted_dde_advise_matches(
@@ -166,7 +196,7 @@ impl Win16State {
                 .copied()
                 .filter(|allocation| allocation.generation() == options.generation)
             {
-                self.release_or_defer_dde_advise_global(options.handle, allocation)?;
+                self.release_or_defer_dde_global(options.handle, allocation)?;
             }
         }
         self.posted_dde_advises.pending.remove(&transfer);
@@ -175,7 +205,7 @@ impl Win16State {
 
     /// Release either the sender's original or the recipient's transfer copy.
     /// The caller supplies the allocation identity it acquired for that role.
-    pub(in crate::win16_runtime) fn release_or_defer_dde_advise_global(
+    pub(in crate::win16_runtime) fn release_or_defer_dde_global(
         &mut self,
         handle: u16,
         allocation: win16_abi::GlobalHandle,

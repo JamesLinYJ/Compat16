@@ -107,8 +107,13 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if message == crate::WM_DDE_ADVISE {
-                    let Some((call, continuation)) = self.prepare_public_dde_advise_post(window, w_param, l_param, memory)? else {
+                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_ADVISE) {
+                    let post = if message == crate::WM_DDE_DATA {
+                        self.prepare_public_dde_data_post(window, w_param, l_param, memory)?
+                    } else {
+                        self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?
+                    };
+                    let Some((call, continuation)) = post else {
                         return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
                             0, Win16ReturnKind::Word);
                     };
@@ -119,7 +124,7 @@ impl Win16State {
                 ) {
                     Some(call)
                 } else if message == crate::WM_DDE_ACK {
-                    self.public_dde_advise_ack_post(window, w_param, l_param)
+                    self.public_dde_item_ack_post(window, w_param, l_param)
                 } else if message == crate::WM_DDE_TERMINATE {
                     self.public_dde_terminate_post(window, w_param, l_param)
                 } else if window == HWND_BROADCAST {
@@ -135,16 +140,19 @@ impl Win16State {
                         registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word,
                     );
                 };
-                let continuation = match &call {
-                    Win16MessageCall::PostMessage { window, l_param: Win16MessageParam::DdeAdviseAck {
-                        peer, item, status, transfer,
-                    }, .. } => Win16MessageCallContinuation::DdeAdviseAckPost {
-                        owner: self.tasks.current().ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "posted advisory ACK lost its task"))?,
-                        server: *peer, client: *window, item: *item, status: *status, transfer: *transfer,
-                    },
-                    Win16MessageCall::PostMessage { window: recipient, l_param: Win16MessageParam::DdeTerminate { peer: sender }, .. } =>
-                        Win16MessageCallContinuation::DdeTerminatePost { sender: *sender, recipient: *recipient, guest_peer: window },
-                    _ => Win16MessageCallContinuation::Boolean { return_kind: Win16ReturnKind::Word },
+                let continuation = if let Win16MessageCall::PostMessage { window, l_param, .. } = &call
+                    && let Some(ack) = l_param.dde_item_ack()
+                {
+                    Win16MessageCallContinuation::DdeItemAckPost {
+                        owner: self.tasks.current().ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "posted item ACK lost its task"))?,
+                        recipient: *window, ack,
+                    }
+                } else if let Win16MessageCall::PostMessage {
+                    window: recipient, l_param: Win16MessageParam::DdeTerminate { peer: sender }, ..
+                } = &call {
+                    Win16MessageCallContinuation::DdeTerminatePost { sender: *sender, recipient: *recipient, guest_peer: window }
+                } else {
+                    Win16MessageCallContinuation::Boolean { return_kind: Win16ReturnKind::Word }
                 };
                 self.begin_message_call(registers, memory, host, call, continuation, return_to)
             }

@@ -1,0 +1,244 @@
+//! Preserve the original server-side memory ownership across public USER posts.
+//! The receiver sees an independent copy. The server owns the original after
+//! rejection and whenever fRelease is clear, including after a positive ACK.
+use super::{Kind, RuntimeError, Win16HostWindow, Win16MessageCall, Win16State};
+use crate::win16_host_message_calls::Win16MessageCallContinuation;
+use crate::win16_runtime::windows::{WindowOperationCompletionPhase, WindowReturn};
+use crate::{
+    Win16ClassicDdeGuestGlobal, Win16ClassicDdeTransferId as Transfer, Win16MessageCallResult,
+    Win16WindowResult,
+};
+use guest_core::{OwnerId, memory::Memory};
+use std::collections::BTreeMap;
+use win16_abi::{Win16ReturnKind, dde_abi::DdeData16};
+
+#[derive(Clone, Copy)]
+struct Pending {
+    owner: OwnerId,
+    server: Win16HostWindow,
+    client: Win16HostWindow,
+    item: u16,
+    global: Option<Win16ClassicDdeGuestGlobal>,
+    release: bool,
+}
+
+#[derive(Default)]
+pub(in crate::win16_runtime) struct PostedDdeData {
+    pending: BTreeMap<Transfer, Pending>,
+}
+
+impl PostedDdeData {
+    // Several readers may borrow one original; a transfer that can retire it
+    // on positive acknowledgment needs exclusive ownership of that generation.
+    pub(super) fn conflicts(&self, global: Win16ClassicDdeGuestGlobal, release: bool) -> bool {
+        self.pending
+            .values()
+            .any(|p| p.global == Some(global) && (p.release || release))
+    }
+
+    pub(in crate::win16_runtime) fn retire_sender(&mut self, server: Win16HostWindow) {
+        self.pending.retain(|_, p| p.server != server);
+    }
+}
+
+impl Win16State {
+    pub(in crate::win16_runtime) fn prepare_public_dde_data_post(
+        &mut self,
+        recipient: u16,
+        sender: u16,
+        l_param: u32,
+        memory: &Memory,
+    ) -> Result<Option<(Win16MessageCall, Win16MessageCallContinuation)>, RuntimeError> {
+        let item = (l_param >> 16) as u16;
+        let handle = l_param as u16;
+        let Some(owner) = self.tasks.current() else {
+            return Ok(None);
+        };
+        let (Some(server), Some(&client)) = (
+            self.owned_dde_window(sender),
+            self.window_handles.get(&recipient),
+        ) else {
+            return Ok(None);
+        };
+        if item == 0 {
+            return Ok(None);
+        }
+        let (bytes, block) = if handle == 0 {
+            (None, None)
+        } else {
+            let Some((global, bytes)) =
+                self.copy_public_dde_block(handle, DdeData16::SIZE, memory)?
+            else {
+                return Ok(None);
+            };
+            let Some(header) = DdeData16::decode_inline(&bytes) else {
+                return Ok(None);
+            };
+            if self.posted_dde_advises.holds(global)
+                || (header.acknowledge_requested()
+                    && self.posted_dde_advise_route_pending(server, client, item))
+                || self
+                    .posted_dde_data
+                    .conflicts(global, header.release_after_receive())
+            {
+                return Ok(None);
+            }
+            (Some(bytes), Some((global, header)))
+        };
+        Ok(Some((
+            Win16MessageCall::PostDdeData {
+                window: client,
+                sender: server,
+                item,
+                bytes,
+            },
+            Win16MessageCallContinuation::DdeDataPost {
+                owner,
+                server,
+                client,
+                item,
+                block,
+            },
+        )))
+    }
+
+    pub(in crate::win16_runtime) fn posted_dde_data_route_pending(
+        &self,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+    ) -> bool {
+        self.posted_dde_data.pending.values().any(|p| {
+            p.server == server
+                && p.client == client
+                && p.item == item
+                && Some(p.owner) == self.tasks.current()
+        })
+    }
+
+    pub(in crate::win16_runtime) fn posted_dde_data_matches(
+        &self,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+        transfer: Transfer,
+    ) -> bool {
+        self.posted_dde_data
+            .pending
+            .get(&transfer)
+            .is_some_and(|p| {
+                p.server == server
+                    && p.client == client
+                    && p.item == item
+                    && Some(p.owner) == self.tasks.current()
+            })
+    }
+
+    pub(in crate::win16_runtime) fn acknowledge_posted_dde_data(
+        &mut self,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+        transfer: Transfer,
+        positive: bool,
+    ) -> Result<bool, RuntimeError> {
+        if !self.posted_dde_data_matches(server, client, item, transfer) {
+            return Ok(false);
+        }
+        let p = self.posted_dde_data.pending[&transfer];
+        if let Some(global) = p.global.filter(|_| positive && p.release) {
+            self.retire_sent_dde_data(global)?;
+        }
+        self.posted_dde_data.pending.remove(&transfer);
+        Ok(true)
+    }
+
+    fn retire_sent_dde_data(
+        &mut self,
+        global: Win16ClassicDdeGuestGlobal,
+    ) -> Result<(), RuntimeError> {
+        let Some(&id) = self.global_handles.get(&global.handle) else {
+            return Ok(());
+        };
+        if id.generation() == global.generation {
+            self.release_or_defer_dde_global(global.handle, id)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::win16_runtime) fn project_dde_data_post(
+        &mut self,
+        frame_id: u64,
+    ) -> Result<Option<(u32, Win16ReturnKind)>, RuntimeError> {
+        let Some(completion) = self
+            .window_operations
+            .last()
+            .filter(|frame| frame.id == frame_id)
+            .and_then(|frame| frame.completion.as_ref())
+        else {
+            return Ok(None);
+        };
+        let WindowReturn::MessageCall(Win16MessageCallContinuation::DdeDataPost {
+            owner,
+            server,
+            client,
+            item,
+            block,
+        }) = &completion.continuation
+        else {
+            return Ok(None);
+        };
+        let (transfer, warm_ack) =
+            match &completion.result {
+                Win16WindowResult::MessageCall(Win16MessageCallResult::DdeDataPosted(transfer)) => {
+                    (*transfer, false)
+                }
+                Win16WindowResult::MessageCall(
+                    Win16MessageCallResult::DdeWarmDataAckRequested(id),
+                ) if block.is_none() => (Some(*id), true),
+                _ => return Err(invalid_data_post()),
+            };
+        let (owner, server, client, item, block) = (*owner, *server, *client, *item, *block);
+        if let Some(id) = transfer {
+            if id.0 == 0 || self.posted_dde_data.pending.contains_key(&id) {
+                return Err(invalid_data_post());
+            }
+            let ack = warm_ack || block.is_some_and(|(_, header)| header.acknowledge_requested());
+            let release = block.is_some_and(|(_, header)| header.release_after_receive());
+            let global = block.map(|(global, _)| global);
+            if ack {
+                self.posted_dde_data.pending.insert(
+                    id,
+                    Pending {
+                        owner,
+                        server,
+                        client,
+                        item,
+                        global,
+                        release,
+                    },
+                );
+            } else if let Some(global) = global.filter(|_| release) {
+                self.retire_sent_dde_data(global)?;
+            }
+        }
+        let value = u32::from(transfer.is_some());
+        let return_kind = Win16ReturnKind::Word;
+        let completion = self
+            .window_operations
+            .last_mut()
+            .filter(|frame| frame.id == frame_id)
+            .and_then(|frame| frame.completion.as_mut())
+            .ok_or_else(invalid_data_post)?;
+        completion.journal.phase =
+            WindowOperationCompletionPhase::GuestProjected { value, return_kind };
+        Ok(Some((value, return_kind)))
+    }
+}
+
+fn invalid_data_post() -> RuntimeError {
+    RuntimeError::new(
+        Kind::InternalInvariant,
+        "invalid WM_DDE_DATA post completion or transfer identity",
+    )
+}

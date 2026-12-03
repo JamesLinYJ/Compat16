@@ -436,6 +436,15 @@ impl Drop for NativeGlobalAtomLease {
 /// Copy one live native DDE HGLOBAL using its exact GlobalSize. The caller
 /// decides protocol ownership/freeing; this helper only balances its lock.
 pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeError> {
+    snapshot_global_bytes(handle, None)
+}
+
+/// Inspect only the fixed header before choosing a data-format-specific decoder.
+pub(super) fn snapshot_global_prefix(handle: HGLOBAL, length:usize) -> Result<Vec<u8>, RuntimeError> {
+    snapshot_global_bytes(handle, Some(length))
+}
+
+fn snapshot_global_bytes(handle:HGLOBAL, prefix:Option<usize>) -> Result<Vec<u8>, RuntimeError> {
     if handle.is_null() {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -451,6 +460,10 @@ pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeE
             "GlobalSize returned zero for a required classic DDE block",
         ));
     }
+    if prefix.is_some_and(|length| length > size) {
+        return Err(RuntimeError::new(Kind::InvalidInput,"classic DDE block is shorter than its header"));
+    }
+    let size = prefix.unwrap_or(size);
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(size).map_err(|error| {
         RuntimeError::with_source(

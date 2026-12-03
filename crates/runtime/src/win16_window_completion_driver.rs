@@ -9,7 +9,17 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
-        match self.project_public_advise_ack(frame_id, memory) {
+        match self.project_dde_data_post(frame_id) {
+            Ok(Some(result)) => return Ok(result),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
+        match self.project_public_dde_item_ack(frame_id, memory) {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => {}
+            Err(error) => return self.retain_window_completion_failure(frame_id, error),
+        }
+        match self.project_received_dde_data(frame_id, memory, host) {
             Ok(Some(value)) => return Ok(value),
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),

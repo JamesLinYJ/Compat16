@@ -1,18 +1,19 @@
-//! A posted advisory ACK has a packed status WORD and an item atom. It can
-//! retire an options block only for the matching, directed advisory transfer.
-use super::super::win16_classic_dde_wire::{PackedDdeLParam, unpack_and_free, unpack_without_free};
+//! A posted item ACK has no native tag distinguishing ADVISE from DATA.
+//! Bind it to exactly one directed request before settling either transfer.
+use super::super::win16_classic_dde_wire::{PackedDdeLParam, unpack_without_free};
 use super::{win16_public_dde as public, win16_window_worker::WorkerState};
 use runtime::{
     DiagnosticKind, RuntimeError, WM_DDE_ACK, Win16ClassicDdeTransferId as Transfer,
-    Win16HostPoint, Win16HostQueuedMessage, Win16HostWindow, Win16MessageParam, Win16MessageSource,
+    Win16DdeItemAck, Win16DdeItemAckKind as ItemKind, Win16HostPoint, Win16HostQueuedMessage,
+    Win16HostWindow, Win16MessageSource,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PostMessageW};
 
 #[derive(Default)]
 pub(super) struct AckReceipts {
-    observed: HashMap<(Win16HostWindow, Transfer), NativeAck>,
-    previews: HashMap<Envelope, Transfer>,
+    observed: HashMap<(Win16HostWindow, ItemKind, Transfer), NativeAck>,
+    previews: HashMap<Envelope, (ItemKind, Transfer)>,
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -49,9 +50,14 @@ struct NativeAck {
 impl AckReceipts {
     pub(super) fn retire_window(&mut self, token: Win16HostWindow) {
         self.previews.retain(|key, _| key.client != token);
-        self.observed.retain(|(client, _), receipt| {
-            *client != token && (!receipt.removed ||
-                !matches!(receipt.message.l_param, Win16MessageParam::DdeAdviseAck { peer, .. } if peer == token))
+        self.observed.retain(|(client, _, _), receipt| {
+            *client != token
+                && (!receipt.removed
+                    || !receipt
+                        .message
+                        .l_param
+                        .dde_item_ack()
+                        .is_some_and(|ack| ack.peer == token))
         });
     }
 }
@@ -64,18 +70,51 @@ pub(super) fn post(
     status: u16,
     transfer: Transfer,
 ) -> Result<bool, RuntimeError> {
-    let Some(to) = public::live_window(state, client) else {
+    post_item(
+        state,
+        client,
+        Win16DdeItemAck {
+            kind: ItemKind::Advise,
+            peer: server,
+            item,
+            status,
+            transfer,
+        },
+    )
+}
+
+pub(super) fn post_item(
+    state: &Rc<RefCell<WorkerState>>,
+    recipient: Win16HostWindow,
+    ack: Win16DdeItemAck,
+) -> Result<bool, RuntimeError> {
+    let Win16DdeItemAck {
+        kind,
+        peer,
+        item,
+        status,
+        transfer,
+    } = ack;
+    let Some(to) = public::live_window(state, recipient) else {
         return Ok(false);
     };
-    let Some(from) = public::owned_window(state, server) else {
+    let Some(from) = public::owned_window(state, peer) else {
         return Ok(false);
     };
-    if state
-        .borrow()
-        .public_dde_advise
-        .incoming_id(server, client, item)
-        != Some(transfer)
-    {
+    let unique = {
+        let worker = state.borrow();
+        match kind {
+            ItemKind::Advise => {
+                worker.public_dde_advise.incoming_id(peer, recipient, item) == Some(transfer)
+                    && !worker.public_dde_data.has_incoming(peer, recipient, item)
+            }
+            ItemKind::Data => {
+                worker.public_dde_data.incoming_id(peer, recipient, item) == Some(transfer)
+                    && !worker.public_dde_advise.has_incoming(peer, recipient, item)
+            }
+        }
+    };
+    if !unique {
         return Ok(false);
     }
     // Reserve the cleanup entry before allocating an envelope. Even if USER
@@ -95,13 +134,16 @@ pub(super) fn post(
         return Ok(false);
     }
     packed.transfer_to_receiver();
-    state.borrow_mut().public_dde_advise.settle_incoming(
-        server,
-        client,
-        item,
-        transfer,
-        status & 0x8000 != 0,
-    )?;
+    let positive = status & 0x8000 != 0;
+    let mut worker = state.borrow_mut();
+    match kind {
+        ItemKind::Advise => worker
+            .public_dde_advise
+            .settle_incoming(peer, recipient, item, transfer, positive)?,
+        ItemKind::Data => worker
+            .public_dde_data
+            .settle_incoming(peer, recipient, item, transfer, positive)?,
+    }
     Ok(true)
 }
 
@@ -122,7 +164,7 @@ pub(super) fn queued(
         let acks = &worker.public_dde_advise_acks;
         acks.previews
             .get(&key)
-            .and_then(|transfer| acks.observed.get(&(client, *transfer)))
+            .and_then(|&(kind, transfer)| acks.observed.get(&(client, kind, transfer)))
             .map(|saved| saved.message)
     };
     if let Some(message) = preview {
@@ -142,24 +184,30 @@ pub(super) fn queued(
     let (Ok(status), Ok(item)) = (u16::try_from(low), u16::try_from(high)) else {
         return Ok(None);
     };
-    let Some(transfer) = state
-        .borrow()
-        .public_dde_advise
-        .outgoing_id(client, server, item)
-    else {
-        return Ok(None);
+    let (kind, transfer) = {
+        let worker = state.borrow();
+        match (
+            worker.public_dde_advise.outgoing_id(client, server, item),
+            worker.public_dde_data.outgoing_id(client, server, item),
+        ) {
+            (Some(id), None) => (ItemKind::Advise, id),
+            (None, Some(id)) => (ItemKind::Data, id),
+            _ => return Ok(None),
+        }
     };
     let msg = Win16HostQueuedMessage {
         source: Win16MessageSource::NativeQueue,
         window: Some(client),
         message: WM_DDE_ACK,
         w_param: 0,
-        l_param: Win16MessageParam::DdeAdviseAck {
+        l_param: Win16DdeItemAck {
+            kind,
             peer: server,
             status,
             item,
             transfer,
-        },
+        }
+        .parameter(),
         time: native.time,
         point: Win16HostPoint {
             x: native.pt.x,
@@ -169,7 +217,7 @@ pub(super) fn queued(
     {
         let mut worker = state.borrow_mut();
         let receipts = &mut worker.public_dde_advise_acks;
-        if receipts.observed.contains_key(&(client, transfer)) {
+        if receipts.observed.contains_key(&(client, kind, transfer)) {
             return Ok(None);
         }
         let capacity_error = |e| {
@@ -182,19 +230,25 @@ pub(super) fn queued(
         receipts.observed.try_reserve(1).map_err(capacity_error)?;
         if !removed {
             receipts.previews.try_reserve(1).map_err(capacity_error)?;
-            if !worker.public_dde_advise.observe_outgoing(
-                client,
-                server,
-                item,
-                transfer,
-                status & 0x8000 != 0,
-            ) {
+            let positive = status & 0x8000 != 0;
+            let observed = match kind {
+                ItemKind::Advise => worker
+                    .public_dde_advise
+                    .observe_outgoing(client, server, item, transfer, positive),
+                ItemKind::Data => worker
+                    .public_dde_data
+                    .observe_outgoing(client, server, item, transfer, positive),
+            };
+            if !observed {
                 return Ok(None);
             }
-            worker.public_dde_advise_acks.previews.insert(key, transfer);
+            worker
+                .public_dde_advise_acks
+                .previews
+                .insert(key, (kind, transfer));
         }
         worker.public_dde_advise_acks.observed.insert(
-            (client, transfer),
+            (client, kind, transfer),
             NativeAck {
                 message: msg,
                 removed: false,
@@ -214,40 +268,49 @@ fn complete_removal(
     key: Envelope,
     msg: Win16HostQueuedMessage,
 ) -> Result<(), RuntimeError> {
-    let Win16MessageParam::DdeAdviseAck {
+    let Win16DdeItemAck {
+        kind,
         peer,
         item,
         status,
         transfer,
-    } = msg.l_param
-    else {
-        return Err(RuntimeError::new(
+    } = msg.l_param.dde_item_ack().ok_or_else(|| {
+        RuntimeError::new(
             DiagnosticKind::InternalInvariant,
-            "removed DDE advisory ACK lost its transfer",
-        ));
-    };
-    unpack_and_free(WM_DDE_ACK, native.lParam)?;
+            "removed DDE ACK lost its item transfer",
+        )
+    })?;
     let mut worker = state.borrow_mut();
+    // The original was decoded when its receipt was bound. REMOVE already
+    // committed delivery; only release of this exact native envelope may retry.
+    worker.public_dde_advise.release_removed_parameter(WM_DDE_ACK, native.lParam);
     let receipts = &mut worker.public_dde_advise_acks;
     receipts.previews.remove(&key);
-    if let Some(receipt) = receipts.observed.get_mut(&(key.client, transfer)) {
+    if let Some(receipt) = receipts.observed.get_mut(&(key.client, kind, transfer)) {
         receipt.removed = true;
     }
-    worker
-        .public_dde_advise
-        .settle_outgoing(key.client, peer, item, transfer, status & 0x8000 != 0)
+    let positive = status & 0x8000 != 0;
+    match kind {
+        ItemKind::Advise => worker
+            .public_dde_advise
+            .settle_outgoing(key.client, peer, item, transfer, positive),
+        ItemKind::Data => worker
+            .public_dde_data
+            .settle_outgoing(key.client, peer, item, transfer, positive),
+    }
 }
 
 pub(super) fn dispatch(
     state: &Rc<RefCell<WorkerState>>,
     msg: Win16HostQueuedMessage,
 ) -> Result<i32, RuntimeError> {
-    let Win16MessageParam::DdeAdviseAck {
+    let Some(Win16DdeItemAck {
+        kind,
         peer,
         item,
         status,
         transfer,
-    } = msg.l_param
+    }) = msg.l_param.dde_item_ack()
     else {
         return Ok(0);
     };
@@ -265,7 +328,7 @@ pub(super) fn dispatch(
         let Some(receipt) = worker
             .public_dde_advise_acks
             .observed
-            .get_mut(&(client, transfer))
+            .get_mut(&(client, kind, transfer))
         else {
             return Ok(0);
         };

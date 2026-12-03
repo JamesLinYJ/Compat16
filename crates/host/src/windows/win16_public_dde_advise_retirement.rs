@@ -1,8 +1,8 @@
-//! Retire native ADVISE envelopes only after removing them from a queue.
+//! Retire native ADVISE and DATA envelopes only after removing them from a queue.
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_window_worker::WorkerState;
 use super::{win16_deferred_native_messages, win16_guest_notifications, win16_public_dde};
-use runtime::{RuntimeError, WM_DDE_ADVISE, Win16HostWindow};
+use runtime::{RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, Win16HostWindow};
 use std::{cell::RefCell, rc::Rc};
 use windows_sys::Win32::Foundation::{HGLOBAL, HWND};
 use windows_sys::Win32::System::DataExchange::GlobalDeleteAtom;
@@ -13,7 +13,10 @@ pub(super) fn discard(state: &Rc<RefCell<WorkerState>>, native: &MSG) {
 }
 
 fn discard_owned(state: &mut WorkerState, native: &MSG) {
-    if native.message != u32::from(WM_DDE_ADVISE) || native.lParam == 0 {
+    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA)) = u16::try_from(native.message) else {
+        return;
+    };
+    if native.lParam == 0 {
         return;
     }
     if win16_guest_notifications::is_carrier_message(
@@ -30,12 +33,19 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
     {
         return;
     }
-    if state.public_dde_advise.discard_preview(native) {
+    let ledger = if message == WM_DDE_DATA {
+        &mut state.public_dde_data
+    } else {
+        &mut state.public_dde_advise
+    };
+    if ledger.discard_preview(native) {
         return;
     }
     // This native MSG has been removed and is being discarded without dispatch. Its
     // atom has never been exposed to a guest which could already have deleted it.
-    let Ok((options, high)) = wire::unpack_and_free(WM_DDE_ADVISE, native.lParam) else {
+    let fields = wire::unpack_without_free(message, native.lParam);
+    ledger.release_removed_parameter(message, native.lParam);
+    let Ok((options, high)) = fields else {
         return;
     };
     if let Ok(item) = u16::try_from(high)
@@ -45,13 +55,19 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
         unsafe { GlobalDeleteAtom(item) };
     }
     let options = options as HGLOBAL;
-    if !options.is_null() {
-        state.public_dde_advise.release_discarded(options);
+    if !options.is_null()
+        && (message == WM_DDE_ADVISE
+            || super::win16_public_dde_data::header(options).is_some_and(|data| {
+                data.release_after_receive()
+                    && win16_abi::dde_abi::DdeData16::supports_inline_format(data.format)
+            }))
+    {
+        ledger.release_discarded(options);
     }
 }
 
 pub(super) fn discard_deferred_at_shutdown(state: &mut WorkerState) {
-    while let Some(native) = state.deferred_native_messages.take_advise(None) {
+    while let Some(native) = state.deferred_native_messages.take_dde_payload(None) {
         discard_owned(state, &native);
     }
 }
@@ -74,41 +90,43 @@ pub(super) fn retire(
         let native = state
             .borrow_mut()
             .deferred_native_messages
-            .take_advise(Some(window));
+            .take_dde_payload(Some(window));
         let Some(native) = native else { break };
         discard(state, &native);
     }
     // An HWND filter can include its children and WM_QUIT. Preserve either in
     // the normal virtual queue instead of dropping or dispatching it here.
-    while win16_public_dde::owned_window(state, window) == Some(hwnd) {
-        let slot = win16_deferred_native_messages::reserve_slot(state)?;
-        let mut native = MSG::default();
-        let message = u32::from(WM_DDE_ADVISE);
-        // SAFETY: The output is a live MSG; this exact worker owns the retiring HWND.
-        if unsafe { PeekMessageW(&mut native, hwnd, message, message, PM_REMOVE) } == 0 {
-            break;
-        }
-        if native.hwnd != hwnd || native.message != message {
-            let child = state
-                .borrow()
-                .windows_by_native
-                .get(&(native.hwnd as usize))
-                .map(|record| record.window);
-            slot.defer(native, child)?;
-            if native.message == WM_QUIT {
+    for message in [u32::from(WM_DDE_ADVISE), u32::from(WM_DDE_DATA)] {
+        while win16_public_dde::owned_window(state, window) == Some(hwnd) {
+            let slot = win16_deferred_native_messages::reserve_slot(state)?;
+            let mut native = MSG::default();
+
+            // SAFETY: The output is a live MSG; this exact worker owns the retiring HWND.
+            if unsafe { PeekMessageW(&mut native, hwnd, message, message, PM_REMOVE) } == 0 {
                 break;
             }
-            continue;
-        }
-        if win16_guest_notifications::is_carrier_message(
-            native.hwnd,
-            native.message,
-            native.wParam,
-            native.lParam,
-        ) {
-            let _ = win16_guest_notifications::lookup(state, &native, true)?;
-        } else {
-            discard(state, &native);
+            if native.hwnd != hwnd || native.message != message {
+                let child = state
+                    .borrow()
+                    .windows_by_native
+                    .get(&(native.hwnd as usize))
+                    .map(|record| record.window);
+                slot.defer(native, child)?;
+                if native.message == WM_QUIT {
+                    break;
+                }
+                continue;
+            }
+            if win16_guest_notifications::is_carrier_message(
+                native.hwnd,
+                native.message,
+                native.wParam,
+                native.lParam,
+            ) {
+                let _ = win16_guest_notifications::lookup(state, &native, true)?;
+            } else {
+                discard(state, &native);
+            }
         }
     }
     Ok(())

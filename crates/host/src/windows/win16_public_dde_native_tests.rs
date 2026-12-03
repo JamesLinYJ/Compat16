@@ -17,6 +17,8 @@ const STOP: u32 = WM_APP + 2;
 mod advise;
 #[path = "win16_public_dde_advise_process_tests.rs"]
 mod advise_process;
+#[path = "win16_public_dde_data_native_tests.rs"]
+mod data;
 #[path = "win16_public_dde_terminate_native_tests.rs"]
 mod terminate;
 

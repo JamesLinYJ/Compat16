@@ -64,6 +64,7 @@ impl Win16State {
         if !completion.journal.owns_return(&completion.continuation)
             || completion.journal.phase != WindowOperationCompletionPhase::Received
             || delivery.drop_files.is_some()
+            || delivery.dde_data.is_some()
             || remove != payload.native_removed
         {
             return Err(invalid(
@@ -96,7 +97,7 @@ impl Win16State {
             self.observe_public_dde_advise_for_ack(receiver, peer, item, payload.receipt);
         }
         if free {
-            if let Err(error) = self.release_or_defer_dde_advise_global(handle, allocation) {
+            if let Err(error) = self.release_or_defer_dde_global(handle, allocation) {
                 self.received_dde_advise
                     .get_mut(&payload.receipt)
                     .unwrap()
@@ -201,7 +202,7 @@ impl Win16State {
             }
             return Ok((guest, receiver, peer, item));
         }
-        if self.public_advise_acks.has_received_transfer(receipt) {
+        if self.public_dde_item_acks.has_received_transfer(receipt) {
             return Err(invalid(
                 "WM_DDE_ADVISE queue receipt already belonged to an earlier delivery",
             ));
@@ -215,41 +216,7 @@ impl Win16State {
                 invalid("WM_DDE_ADVISE target is not owned by the receiving Win16 task")
             })?;
         let w_param = self.map_window_handle(peer, false)?;
-        let size = u32::try_from(payload.options.len())
-            .map_err(|_| invalid("WM_DDE_ADVISE options exceed GlobalAlloc size"))?;
-        let caller = self
-            .modules
-            .by_name(b"KERNEL")
-            .map(super::global_memory::GlobalMemoryCaller::BuiltinModule);
-        let handle = self.global_alloc_with_context(
-            GMEM_MOVEABLE | GMEM_DDESHARE,
-            size,
-            caller,
-            memory,
-            host,
-        )?;
-        if handle == 0 {
-            return Err(RuntimeError::new(
-                Kind::ResourceExhausted,
-                "no guest HGLOBAL available for incoming WM_DDE_ADVISE",
-            ));
-        }
-        let allocation = *self.global_handles.get(&handle).ok_or_else(|| {
-            invalid("GlobalAlloc returned a WM_DDE_ADVISE handle without an allocation")
-        })?;
-        let write = self
-            .heap
-            .info(allocation)
-            .map_err(crate::runtime_error)
-            .and_then(|info| {
-                memory
-                    .write(info.base, &payload.options)
-                    .map_err(crate::runtime_error)
-            });
-        if let Err(error) = write {
-            self.global_free(handle)?;
-            return Err(error);
-        }
+        let (handle, allocation) = self.copy_received_dde_global(&payload.options, memory, host)?;
         let guest = Msg16 {
             hwnd,
             message: crate::WM_DDE_ADVISE,
@@ -276,6 +243,47 @@ impl Win16State {
             },
         );
         Ok((guest, receiver, peer, item))
+    }
+
+    pub(super) fn copy_received_dde_global(
+        &mut self, bytes: &[u8], memory: &mut Memory, host: &mut impl RuntimeHost,
+    ) -> Result<(u16, GlobalHandle), RuntimeError> {
+        let size = u32::try_from(bytes.len())
+            .map_err(|_| invalid("DDE block exceeds GlobalAlloc size"))?;
+        let caller = self
+            .modules
+            .by_name(b"KERNEL")
+            .map(super::global_memory::GlobalMemoryCaller::BuiltinModule);
+        let handle = self.global_alloc_with_context(
+            GMEM_MOVEABLE | GMEM_DDESHARE,
+            size,
+            caller,
+            memory,
+            host,
+        )?;
+        if handle == 0 {
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "no guest HGLOBAL available for incoming DDE",
+            ));
+        }
+        let allocation = *self.global_handles.get(&handle).ok_or_else(|| {
+            invalid("GlobalAlloc returned a DDE handle without an allocation")
+        })?;
+        let write = self
+            .heap
+            .info(allocation)
+            .map_err(crate::runtime_error)
+            .and_then(|info| {
+                memory
+                    .write(info.base, bytes)
+                    .map_err(crate::runtime_error)
+            });
+        if let Err(error) = write {
+            self.global_free(handle)?;
+            return Err(error);
+        }
+        Ok((handle, allocation))
     }
 
     pub(super) fn can_dispatch_received_dde_advise(&self, message: &Msg16) -> bool {
@@ -312,7 +320,7 @@ impl Win16State {
             let handle = entry.guest.l_param as u16;
             let allocation = entry.allocation;
             if entry.free_requested {
-                self.release_or_defer_dde_advise_global(handle, allocation)?;
+                self.release_or_defer_dde_global(handle, allocation)?;
             }
             self.received_dde_advise.remove(&receipt);
         }

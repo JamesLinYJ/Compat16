@@ -22,6 +22,7 @@ impl Win16State {
             return Err(RuntimeError::new(Kind::InternalInvariant,
                 "terminal USER callback does not match its exact shared frame identity"));
         }
+        let data_callback = callback.payload.message == crate::WM_DDE_DATA;
         let continuation = callback.continuation;
         let guest_owned = matches!(callback.continuation,
             super::WindowCallbackContinuation::GuestDispatch
@@ -75,6 +76,9 @@ impl Win16State {
                 cancellation,
                 |proof| proof.guest_payload_cleaned = true,
             )?;
+        }
+        if data_callback {
+            self.finish_received_dde_data_callback(callback_id)?;
         }
         if let Err(error) = self.retire_callback_binding(CallbackKind::Window, callback_id) {
             let error = std::sync::Arc::new(error);

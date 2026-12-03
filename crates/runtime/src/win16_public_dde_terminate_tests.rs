@@ -26,6 +26,8 @@ fn queue_message() -> Win16HostQueuedMessage {
 fn dde_terminate_post_peek_get_translate_dispatch_and_dialog_keep_exact_peer() {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"TERM.EXE").unwrap();
     let mut host = QueueHost {
+        acknowledge_notification: false,
+        data: None,
         fail_next_ack: false,
         message: queue_message(),
         removed: false,
@@ -274,6 +276,8 @@ fn dde_terminate_delayed_reply_restores_original_hwnd_only_as_data_at_peek_remov
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"TERM.EXE").unwrap();
     let app_entry = u32::from(runtime.cpu.regs.cs) << 16 | u32::from(runtime.cpu.regs.ip());
     let mut host = QueueHost {
+        acknowledge_notification: false,
+        data: None,
         fail_next_ack: false,
         message: queue_message(),
         removed: false,

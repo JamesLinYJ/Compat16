@@ -10,6 +10,8 @@ const ID: Transfer = Transfer(71);
 
 fn queue(status: u16) -> QueueHost {
     QueueHost {
+        acknowledge_notification: false,
+        data: None,
         fail_next_ack: false,
         message: Win16HostQueuedMessage {
             source: Win16MessageSource::NativeQueue,
@@ -186,12 +188,12 @@ fn public_advise_ack_queue_retains_status_and_item_and_settles_each_generation_o
                 status & 0x8000 == 0
             );
             assert_eq!(
-                state.public_advise_ack_for_dispatch(&msg),
+                state.public_dde_item_ack_for_dispatch(&msg),
                 Some(host.message.l_param)
             );
             assert!(
                 state
-                    .public_advise_ack_for_dispatch(&Msg16 {
+                    .public_dde_item_ack_for_dispatch(&Msg16 {
                         l_param: msg.l_param ^ 1,
                         ..msg
                     })
@@ -219,9 +221,170 @@ fn public_advise_ack_queue_retains_status_and_item_and_settles_each_generation_o
                 .unwrap();
             assert!(
                 state
-                    .public_advise_ack_for_dispatch(&Msg16::decode(&bytes))
+                    .public_dde_item_ack_for_dispatch(&Msg16::decode(&bytes))
                     .is_none()
             );
         }
     }
+}
+
+#[test]
+fn public_data_ack_distinguishes_reverse_direction_equal_ids_and_cross_kind_ambiguity() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"ITEMACK.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    let left = state.map_window_handle(CLIENT, true).unwrap();
+    let right = state.map_window_handle(SERVER, true).unwrap();
+    // The application can play both roles. Both directions can use the same
+    // numeric item and the same ID in independent host transfer namespaces.
+    state.observe_public_dde_advise_for_ack(SERVER, CLIENT, ITEM, ID);
+    state.observe_public_dde_data_for_ack(CLIENT, SERVER, ITEM, ID);
+    let mut host = queue(0);
+    host.fail_next_ack = true;
+    assert_eq!(post(&mut runtime, &mut host, right, left, ITEM, 0x4055), 0);
+    let data = Win16MessageParam::DdeDataAck {
+        peer: CLIENT,
+        item: ITEM,
+        status: 0x4055,
+        transfer: ID,
+    };
+    assert_eq!(host.dispatched.take().unwrap().l_param, data);
+    assert_eq!(post(&mut runtime, &mut host, right, left, ITEM, 0x4055), 1);
+    assert_eq!(host.dispatched.take().unwrap().l_param, data);
+    assert_eq!(post(&mut runtime, &mut host, right, left, ITEM, 0x4055), 0);
+    // Independent path can still answer the advisory request.
+    assert_eq!(post(&mut runtime, &mut host, left, right, ITEM, 0x8007), 1);
+    assert_eq!(
+        host.dispatched.take().unwrap().l_param,
+        Win16MessageParam::DdeAdviseAck {
+            peer: SERVER,
+            item: ITEM,
+            status: 0x8007,
+            transfer: ID,
+        }
+    );
+    let state = runtime.win16.as_mut().unwrap();
+    state.observe_public_dde_data_for_ack(CLIENT, SERVER, ITEM, Transfer(81));
+    state.observe_public_dde_advise_for_ack(CLIENT, SERVER, ITEM, Transfer(81));
+    let before = host.operations;
+    assert_eq!(post(&mut runtime, &mut host, right, left, ITEM, 0x8000), 0);
+    assert_eq!(host.operations, before);
+}
+
+#[test]
+fn public_data_ack_service_gates_preserve_flags_and_settle_only_the_source_generation() {
+    for (release, status) in [
+        (false, 0x80f1u16),
+        (true, 0x80f1),
+        (false, 0x401e),
+        (true, 0x401e),
+    ] {
+        let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"DATAACK.NE").unwrap();
+        let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+        let state = runtime.win16.as_mut().unwrap();
+        let source = state.map_window_handle(SERVER, true).unwrap();
+        let destination = state.map_window_handle(CLIENT, false).unwrap();
+        let handle = state
+            .global_alloc_with_caller(
+                GMEM_MOVEABLE | GMEM_DDESHARE | GMEM_ZEROINIT,
+                6,
+                runtime.cpu.regs.cs,
+                &mut runtime.memory,
+                &mut NoHost,
+            )
+            .unwrap();
+        assert_ne!(handle, 0);
+        let addr = state.global_lock(handle, &runtime.memory).unwrap();
+        let pointer = state.selectors.pointer_from_far(addr).unwrap();
+        state
+            .write_text_bytes(
+                &mut runtime.memory,
+                pointer,
+                &[0, if release { 0xa0 } else { 0x80 }, 1, 0, b'X', 0],
+            )
+            .unwrap();
+        state.global_unlock(handle).unwrap();
+        let mut host = queue(status);
+        host.message.window = Some(SERVER);
+        host.message.l_param = Win16MessageParam::DdeDataAck {
+            peer: CLIENT,
+            item: ITEM,
+            status,
+            transfer: ID,
+        };
+        let mut args = Vec::from(handle.to_le_bytes());
+        for word in [ITEM, source, crate::WM_DDE_DATA, destination] {
+            args.extend_from_slice(&word.to_le_bytes());
+        }
+        assert_eq!(
+            call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+            1
+        );
+        for name in [b"PeekMessage".as_slice(), b"GetMessage"] {
+            assert_eq!(call(&mut runtime, &mut host, name, far), 1);
+            let state = runtime.win16.as_ref().unwrap();
+            let ptr = state.selectors.pointer_from_far(far).unwrap();
+            let mut bytes = [0; Msg16::SIZE];
+            state
+                .selectors
+                .read(&runtime.memory, ptr, &mut bytes)
+                .unwrap();
+            let msg = Msg16::decode(&bytes);
+            assert_eq!(
+                (msg.hwnd, msg.message, msg.w_param, msg.l_param),
+                (
+                    source,
+                    WM_DDE_ACK,
+                    destination,
+                    (u32::from(ITEM) << 16) | u32::from(status)
+                )
+            );
+            assert_eq!(
+                state.public_dde_item_ack_for_dispatch(&msg),
+                Some(host.message.l_param)
+            );
+            assert_eq!(
+                state.global_handles.contains_key(&handle),
+                !release || status & 0x8000 == 0
+            );
+        }
+        assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 17);
+        assert_eq!(host.dispatched.unwrap().l_param, host.message.l_param);
+    }
+}
+
+#[test]
+fn public_data_ack_confirmed_warm_subscription_settles_without_an_hglobal() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"WARMACK.NE").unwrap();
+    let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+    let state = runtime.win16.as_mut().unwrap();
+    let source = state.map_window_handle(SERVER, true).unwrap();
+    let destination = state.map_window_handle(CLIENT, false).unwrap();
+    let original_globals = state.global_handles.clone();
+    let mut host = queue(0x8000);
+    host.message.window = Some(SERVER);
+    host.message.l_param = Win16MessageParam::DdeDataAck {
+        peer: CLIENT,
+        item: ITEM,
+        status: 0x8000,
+        transfer: ID,
+    };
+    let mut args = Vec::from(0u16.to_le_bytes());
+    for word in [ITEM, source, crate::WM_DDE_DATA, destination] {
+        args.extend_from_slice(&word.to_le_bytes());
+    }
+    assert_eq!(
+        call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+        1
+    );
+    assert!(
+        runtime
+            .win16
+            .as_ref()
+            .unwrap()
+            .posted_dde_data_matches(SERVER, CLIENT, ITEM, ID)
+    );
+    assert_eq!(call(&mut runtime, &mut host, b"GetMessage", far), 1);
+    let state = runtime.win16.as_ref().unwrap();
+    assert!(!state.posted_dde_data_matches(SERVER, CLIENT, ITEM, ID));
+    assert_eq!(state.global_handles, original_globals);
 }

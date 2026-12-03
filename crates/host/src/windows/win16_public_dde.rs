@@ -51,7 +51,12 @@ pub(super) fn post_terminate(
             != 0
     };
     if posted {
-        state.borrow_mut().public_dde_terminations.posted(route);
+        let mut worker = state.borrow_mut();
+        worker.public_dde_terminations.posted(route);
+        worker
+            .public_dde_advise
+            .links
+            .retire_pair(sender, recipient);
     }
     posted
 }
@@ -83,7 +88,14 @@ pub(super) fn terminate_callback_peer(
     // consumed through the receiver's guest MSG16 path.
     Ok(
         match termination::queued_peer(state, receiver, hwnd, sender, false)? {
-            Some(runtime::Win16MessageParam::DdeTerminate { peer }) => Some(peer),
+            Some(runtime::Win16MessageParam::DdeTerminate { peer }) => {
+                state
+                    .borrow_mut()
+                    .public_dde_advise
+                    .links
+                    .retire_pair(receiver, peer);
+                Some(peer)
+            }
             _ => None,
         },
     )
@@ -131,6 +143,16 @@ pub(super) fn queued_terminate(
     else {
         return Ok(None);
     };
+    if removed
+        && let runtime::Win16MessageParam::DdeTerminate { peer }
+        | runtime::Win16MessageParam::DdeTerminateRetired { peer } = parameter
+    {
+        state
+            .borrow_mut()
+            .public_dde_advise
+            .links
+            .retire_pair(window, peer);
+    }
     Ok(Some(runtime::Win16HostQueuedMessage {
         source: runtime::Win16MessageSource::NativeQueue,
         window: Some(window),
@@ -390,4 +412,34 @@ pub(super) fn capture_peer(
         Err(error) => return Err(error),
     };
     Ok((live_window(state, peer) == Some(sender)).then_some(peer))
+}
+
+/// An observed UNADVISE may stop any format/item on this pair. Until a later
+/// confirmed ADVISE is observed, its old warm policy cannot authorize an ACK.
+pub(super) fn observe_removed_unadvise(
+    state: &Rc<RefCell<WorkerState>>,
+    native: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+) {
+    if native.message != u32::from(runtime::WM_DDE_UNADVISE) || native.wParam == 0 {
+        return;
+    }
+    let Some(receiver) = public_receiver(state, native) else {
+        return;
+    };
+    let Ok((format, item)) = super::super::win16_classic_dde_wire::unpack_without_free(
+        runtime::WM_DDE_UNADVISE,
+        native.lParam,
+    ) else {
+        return;
+    };
+    if u16::try_from(format).is_err() || u16::try_from(item).is_err() {
+        return;
+    }
+    if let Ok(Some(sender)) = capture_peer(state, native.wParam as HWND) {
+        state
+            .borrow_mut()
+            .public_dde_advise
+            .links
+            .retire_pair(receiver, sender);
+    }
 }

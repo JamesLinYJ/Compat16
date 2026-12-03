@@ -747,7 +747,9 @@ impl Win16State {
             return Ok(guest_handle);
         }
         let Some(&handle) = self.global_handles.get(&guest_handle) else { return Ok(guest_handle); };
-        if self.retain_peeked_advise_on_free(guest_handle, handle) {
+        if self.retain_peeked_advise_on_free(guest_handle, handle)
+            || self.retain_peeked_data_on_free(guest_handle, handle)
+        {
             return Ok(guest_handle);
         }
         let queued_drop = self.queued_drop_files.iter().position(|entry|
@@ -788,6 +790,7 @@ impl Win16State {
         }
         match self.free_runtime_global_on_teardown(handle)? {
             GlobalTeardownResult::Freed => {
+                self.note_dde_data_global_freed(guest_handle, handle);
                 self.queued_drop_files.retain(|entry|
                     entry.guest_handle != guest_handle || entry.allocation != handle);
                 Ok(0)
