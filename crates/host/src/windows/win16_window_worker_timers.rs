@@ -41,6 +41,7 @@ pub(super) fn worker_main(
     identity_source: Arc<AtomicU64>,
     modal_control: Arc<ModalWorkerControl>,
     native_drop_retirements: super::NativeDropRetirementQueueHandle,
+    registered_messages: Arc<crate::windows::win16_registered_names::RegisteredMessages>,
     ready: SyncSender<Result<Win16ComWorkerClient, RuntimeError>>,
 ) {
     struct MarkWorkerExited(Arc<AtomicBool>);
@@ -91,6 +92,7 @@ pub(super) fn worker_main(
         }
     };
     let state = Rc::new(RefCell::new(WorkerState {
+        registered_messages,
         text_codec: dcs.text_codec(),
         oem_text_codec,
         window_text_contexts:
@@ -110,6 +112,7 @@ pub(super) fn worker_main(
         classic_dde_endpoints: BTreeMap::new(),
         classic_dde_endpoints_by_native: HashMap::new(),
         classic_dde_quiescing_owners: HashMap::new(),
+        public_dde_sends: Vec::new(),
         active_classic_dde_operations: Vec::new(),
         pending_classic_dde_ingress: std::collections::VecDeque::new(),
         classic_dde_native_peers: HashMap::new(),

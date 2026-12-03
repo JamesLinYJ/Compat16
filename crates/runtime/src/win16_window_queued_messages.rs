@@ -12,6 +12,7 @@ use crate::{
 impl Win16HostQueuedMessage {
     pub(in crate::win16_runtime) fn checked_queue_target(
         &self,
+        registered: &std::collections::BTreeSet<crate::Win16RegisteredMessageId>,
     ) -> Result<Option<crate::Win16GuestNotificationTarget>, RuntimeError> {
         use Win16MessageParam as Param;
         use Win16MessageSource as Source;
@@ -36,6 +37,15 @@ impl Win16HostQueuedMessage {
                 && !matches!(param, Param::WindowInput(input) if input.message_id() == self.message) =>
                 Err(RuntimeError::new(Kind::InternalInvariant,
                     "native scroll MSG has no matching typed window-input payload")),
+            (Source::NativeQueue, Param::Scalar(value)) if self.message >= 0xc000 => {
+                if self.window.is_none() || crate::Win16RegisteredMessageId::registered_zero(
+                    registered, self.message, self.w_param, value,
+                ).is_none() {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "native registered scalar MSG lacks its window, registration or zero parameters"));
+                }
+                Ok(None)
+            }
             (Source::NativeQueue, _) => Ok(None),
         }
     }
@@ -50,7 +60,7 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
         let Some(message) = message else { return Ok(0); };
-        let notification_target = message.checked_queue_target()?;
+        let notification_target = message.checked_queue_target(&self.registered_window_messages)?;
         let mut w_param = message.w_param;
         let mut output_message_id = message.message;
         let timer_registration = match &message.l_param {

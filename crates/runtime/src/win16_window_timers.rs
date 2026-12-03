@@ -135,6 +135,7 @@ impl Win16State {
             trace_observed: false,
             native_resume_error: None,
             guest_notification: None,
+            public_dde_peer: None,
             mdi_child_creation: None,
             callback_address: procedure,
             class_root,

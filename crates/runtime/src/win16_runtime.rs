@@ -168,6 +168,8 @@ mod dde_guest_context;
 mod classic_dde_dispatch;
 #[path = "win16_classic_dde_operation.rs"]
 mod classic_dde_operation;
+#[path = "win16_public_dde.rs"]
+mod public_dde;
 #[path = "win16_classic_dde_atoms.rs"]
 mod classic_dde_atoms;
 #[path = "win16_classic_dde_memory.rs"]
@@ -840,6 +842,9 @@ pub(crate) struct Win16State {
     mapls_selectors: BTreeMap<u16, selector_ownership::MapLsEntry>,
     mapls_bases: BTreeMap<u32, u16>,
     window_classes: classes::GuestWindowClasses,
+    // Native USER assigns IDs across applications. This state records successful
+    // registrations eligible for generic zero-parameter delivery in this runtime.
+    registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,
     window_handles: BTreeMap<u16, crate::Win16HostWindow>,
     /// System-class role retained per live guest HWND. In particular, only an
     /// HWND created from the exact predefined MDIClient alias may select the

@@ -26,6 +26,8 @@ mod send_message;
 mod scroll_message_tests;
 #[path = "win16_message_calls/broadcast.rs"]
 mod broadcast;
+#[path = "win16_message_calls/registered.rs"]
+mod registered;
 #[path = "win16_message_calls/timers.rs"]
 mod timers;
 pub(super) use timers::{Win16TimerRegistration, Win16TimerRegistrations};
@@ -105,49 +107,27 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if window == HWND_BROADCAST {
-                    let Some(call) = broadcast::prepare_broadcast_call(
-                        self, message, w_param, l_param, host, false,
-                    ) else {
-                        return self.complete_return(
-                            registers, return_to.0, return_to.1, return_to.2,
-                            0, Win16ReturnKind::Word,
-                        );
-                    };
-                    return self.begin_message_call(
-                        registers, memory, host, call,
-                        Win16MessageCallContinuation::Boolean {
-                            return_kind: Win16ReturnKind::Word,
-                        }, return_to,
-                    );
-                }
-                let Some((target, parameter, guest_class)) =
+                let call = if let Some(call) = self.registered_message_call(
+                    window, message, w_param, l_param, true,
+                ) {
+                    Some(call)
+                } else if window == HWND_BROADCAST {
+                    broadcast::prepare_broadcast_call(self, message, w_param, l_param, host, false)
+                } else {
                     self.prepare_message_call(window, message, w_param, l_param, host, false)?
-                else {
+                        .map(|(window, l_param, guest_class)| Win16MessageCall::PostMessage {
+                            window, message, w_param, l_param, guest_class,
+                        })
+                };
+                let Some(call) = call else {
                     return self.complete_return(
-                        registers,
-                        return_to.0,
-                        return_to.1,
-                        return_to.2,
-                        0,
-                        Win16ReturnKind::Word,
+                        registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word,
                     );
                 };
                 self.begin_message_call(
-                    registers,
-                    memory,
-                    host,
-                    Win16MessageCall::PostMessage {
-                        window: target,
-                        message,
-                        w_param,
-                        l_param: parameter,
-                        guest_class,
-                    },
-                    Win16MessageCallContinuation::Boolean {
+                    registers, memory, host, call, Win16MessageCallContinuation::Boolean {
                         return_kind: Win16ReturnKind::Word,
-                    },
-                    return_to,
+                    }, return_to,
                 )
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(

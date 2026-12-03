@@ -132,6 +132,12 @@ mod scroll;
 #[path = "win16_setting_message_native_tests.rs"]
 mod setting;
 
+#[path = "win16_registered_message_native_tests.rs"]
+mod registered;
+
+#[path = "win16_public_dde_native_tests.rs"]
+mod public_dde;
+
 impl Drop for HiddenWindows<'_> {
     fn drop(&mut self) {
         for (token, hwnd) in self.windows.drain(..).rev() {

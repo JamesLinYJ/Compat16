@@ -115,6 +115,7 @@ impl Win16State {
                     w_param: frame.payload.w_param,
                     l_param: frame.payload.l_param,
                     guest_notification: frame.guest_notification,
+                    public_dde_peer: frame.public_dde_peer,
                     class_root: frame.class_root,
                 }
             }

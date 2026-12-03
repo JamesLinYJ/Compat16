@@ -53,8 +53,14 @@ impl Win16State {
     ) -> Result<u16, RuntimeError> {
         if let Win16AtomName::String(bytes) = &name {
             let lower = host.win16_ansi_lower_string(bytes)?;
-            if let Some(atom) = self.registered_class_atom_by_lower_name(&lower) {
-                return Ok(atom);
+            if let Some(class_atom) = self.registered_class_atom_by_lower_name(&lower) {
+                // Windows uses distinct USER and global atom tables. Preserve a live
+                // global atom's identity even when a guest class has the same name.
+                return match host.win16_global_find_atom(host_name(&name)) {
+                    Ok(0) => Ok(class_atom),
+                    Err(error) if error.kind() == DiagnosticKind::CompatibilityGap => Ok(class_atom),
+                    result => result,
+                };
             }
         }
         host.win16_global_find_atom(host_name(&name))

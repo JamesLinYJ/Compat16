@@ -23,6 +23,7 @@ pub(in crate::win16_runtime) struct WindowProjectionAccess<'a> {
     pub(in crate::win16_runtime) guest_menus: &'a mut GuestMenus,
     pub(in crate::win16_runtime) timers: &'a mut Win16TimerRegistrations,
     pub(in crate::win16_runtime) clipboard_state: &'a mut GuestClipboardState,
+    pub(in crate::win16_runtime) registered_window_messages: &'a BTreeSet<crate::Win16RegisteredMessageId>,
     pub(in crate::win16_runtime) window_handles: &'a mut BTreeMap<u16, Win16HostWindow>,
     pub(in crate::win16_runtime) window_parents: &'a mut BTreeMap<u16, u16>,
     pub(in crate::win16_runtime) window_parent_observations:

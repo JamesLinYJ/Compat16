@@ -566,12 +566,12 @@ pub(super) fn expose_or_dispatch(
     }
 
     if native.message >= WM_USER && !native.hwnd.is_null() {
-        let guest_window = {
+        let mapped = {
             let state = state.borrow();
             state
                 .windows_by_native
                 .get(&(native.hwnd as usize))
-                .and_then(|identity| {
+                .map(|identity| {
                     let registered = identity
                         .class
                         .is_some_and(|class| state.classes.contains_key(&class));
@@ -579,28 +579,38 @@ pub(super) fn expose_or_dispatch(
                         .dialog_routes_by_native
                         .get(&(native.hwnd as usize))
                         .is_some_and(|route| route.window == identity.window);
-                    (registered || dialog).then_some(identity.window)
+                    (identity.window, registered || dialog)
                 })
         };
-        if let Some(window) = guest_window {
-            return Ok(Some(Win16HostQueuedDelivery::message(
-                Win16HostQueuedMessage {
-                    source: Win16MessageSource::NativeQueue,
-                    window: Some(window),
-                    message: message_id,
-                    w_param: native.wParam as u16,
-                    // WM_USER and above are application-defined. This HWND is
-                    // served by a registered private guest WndProc, so its guest
-                    // LPARAM is retained as bits and never interpreted as a
-                    // native pointer by the worker.
-                    l_param: Win16MessageParam::GuestBits(native.lParam as u32),
-                    time: native.time,
-                    point: runtime::Win16HostPoint {
-                        x: native.pt.x,
-                        y: native.pt.y,
+        if let Some((window, private_guest_proc)) = mapped {
+            let parameter = if super::super::win16_message_calls::registered_queue_input(
+                state,
+                window,
+                native.hwnd,
+                native.message,
+                native.wParam,
+                native.lParam,
+            ) {
+                Some(Win16MessageParam::Scalar(0))
+            } else {
+                private_guest_proc.then_some(Win16MessageParam::GuestBits(native.lParam as u32))
+            };
+            if let Some(l_param) = parameter {
+                return Ok(Some(Win16HostQueuedDelivery::message(
+                    Win16HostQueuedMessage {
+                        source: Win16MessageSource::NativeQueue,
+                        window: Some(window),
+                        message: message_id,
+                        w_param: native.wParam as u16,
+                        l_param,
+                        time: native.time,
+                        point: runtime::Win16HostPoint {
+                            x: native.pt.x,
+                            y: native.pt.y,
+                        },
                     },
-                },
-            )));
+                )));
+            }
         }
     }
 

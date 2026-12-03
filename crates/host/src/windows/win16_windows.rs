@@ -96,6 +96,8 @@ mod win16_menu_attachment;
 mod win16_menu_worker;
 #[path = "win16_message_calls.rs"]
 mod win16_message_calls;
+#[path = "win16_public_dde.rs"]
+mod win16_public_dde;
 #[path = "win16_setting_messages.rs"]
 mod win16_setting_messages;
 #[path = "win16_message_loop.rs"]
@@ -293,6 +295,16 @@ pub(super) struct Win16Windows {
 }
 
 impl Win16Windows {
+    pub(super) fn register_window_message(&self, name: Option<&[u8]>) -> Result<u16, RuntimeError> {
+        super::win16_registered_names::register_message(
+            self.dcs.text_codec(),
+            name,
+            self.worker
+                .as_ref()
+                .map(|worker| worker.registered_messages.as_ref()),
+        )
+    }
+
     pub(super) fn new(
         dcs: Win16Dcs,
         images: Win16Images,

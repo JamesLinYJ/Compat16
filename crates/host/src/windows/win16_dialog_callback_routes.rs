@@ -436,6 +436,17 @@ pub(super) fn copy_native_queued_message(
             Win16MessageParam::Scalar(native.lParam as u32)
         } else if Win16ScalarMessage::from_raw(message).is_some() {
             Win16MessageParam::Scalar(native.lParam as u32)
+        } else if window.is_some_and(|window| {
+            super::super::win16_message_calls::registered_queue_input(
+                state,
+                window,
+                native.hwnd,
+                native.message,
+                native.wParam,
+                native.lParam,
+            )
+        }) {
+            Win16MessageParam::Scalar(0)
         } else if native.message >= 0x0400 {
             Win16MessageParam::GuestBits(native.lParam as u32)
         } else {

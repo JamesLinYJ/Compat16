@@ -251,6 +251,14 @@ impl RuntimeHost for ClassDataHost {
         self.class_resources.push((class, window, resource));
         Ok(true)
     }
+    fn win16_global_find_atom(&mut self, name: crate::Win16HostAtomName<'_>)
+        -> Result<u16, RuntimeError>
+    {
+        let crate::Win16HostAtomName::String(bytes) = name else { return Ok(0); };
+        Ok(self.atom_name.as_ref()
+            .filter(|(_, native_name)| native_name.eq_ignore_ascii_case(bytes))
+            .map_or(0, |(atom, _)| *atom))
+    }
     fn win16_global_get_atom_name(&mut self, atom: u16, capacity: u16)
         -> Result<(Vec<u8>, u16), RuntimeError>
     {
@@ -926,3 +934,27 @@ mod set_window_text_tests;
 
 #[path = "win16_dispatch_flash_window_tests.rs"]
 mod flash_window_tests;
+
+#[test]
+fn global_find_atom_uses_a_live_global_name_before_the_guest_class_alias() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let info = class_info(&runtime, 0);
+    let class = register(&mut runtime, &mut host, info,
+        Win16ClassName::Name(b"DdePop1".to_vec()));
+    let state = runtime.win16.as_ref().unwrap();
+    let native = 0xd123;
+    assert_ne!(class.atom, native);
+    // A native application may add or delete the public name while the class lives.
+    for (public_name, expected) in [
+        (None, class.atom),
+        (Some((native, b"DDEPOP1".to_vec())), native),
+        (Some((native, b"Other".to_vec())), class.atom),
+        (None, class.atom),
+    ] {
+        host.atom_name = public_name;
+        assert_eq!(state.global_find_atom(
+            win16_abi::Win16AtomName::String(b"DdePop1".to_vec()), &mut host,
+        ).unwrap(), expected);
+    }
+}

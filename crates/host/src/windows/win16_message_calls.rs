@@ -95,7 +95,24 @@ pub(super) fn execute(
         _ => {}
     }
     match call {
+        Win16MessageCall::DdeInitiate { server, client, atoms } => {
+            super::win16_public_dde::initiate(state, server, client, atoms)
+        }
+        Win16MessageCall::DdeInitiateAck { client, server, atoms } => {
+            super::win16_public_dde::acknowledge(state, client, server, atoms)
+        }
         Win16MessageCall::Yield { task_queue } => kernel_yield::execute(state, task_queue),
+        Win16MessageCall::RegisteredMessage {
+            target,
+            post,
+            message,
+        } => Ok(deliver_registered(
+            state,
+            target,
+            post,
+            message.get(),
+            HWND_BROADCAST,
+        )),
         Win16MessageCall::SendSettingBroadcast { kind, name } => {
             super::win16_setting_messages::broadcast(state, HWND_BROADCAST, kind, name.as_deref())
         }
@@ -103,7 +120,7 @@ pub(super) fn execute(
             kind,
             w_param,
             l_param,
-        } => Ok(deliver_broadcast(
+        } => Ok(send_or_post(
             HWND_BROADCAST,
             false,
             broadcast_arguments(state, kind, w_param, l_param)?,
@@ -112,7 +129,7 @@ pub(super) fn execute(
             kind,
             w_param,
             l_param,
-        } => Ok(deliver_broadcast(
+        } => Ok(send_or_post(
             HWND_BROADCAST,
             true,
             broadcast_arguments(state, kind, w_param, l_param)?,
@@ -582,10 +599,72 @@ pub(super) fn deliver_scroll_broadcast(
         control,
     };
     let arguments = super::win16_window_input::encode_window_input(state, input)?;
-    Ok(deliver_broadcast(recipient, post, arguments))
+    Ok(send_or_post(recipient, post, arguments))
 }
 
-fn deliver_broadcast(
+pub(super) fn registered_without_data(
+    state: &Rc<RefCell<WorkerState>>,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> bool {
+    if w != 0 || l != 0 {
+        return false;
+    }
+    let worker = state.borrow();
+    worker.registered_messages.contains(message)
+        && worker.modal_control.guest_work_message() != Some(message)
+}
+
+pub(super) fn registered_queue_input(
+    state: &Rc<RefCell<WorkerState>>,
+    window: Win16HostWindow,
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> bool {
+    registered_without_data(state, message, w, l) && resolve_window(state, window) == Some(hwnd)
+}
+
+pub(super) fn private_callback_input(
+    state: &Rc<RefCell<WorkerState>>,
+    guest_procedure: bool,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> Option<runtime::Win16HostMessage> {
+    if !(u32::from(WM_USER)..=u32::from(u16::MAX)).contains(&message)
+        || (!guest_procedure && !registered_without_data(state, message, w, l))
+    {
+        return None;
+    }
+    Some(runtime::Win16HostMessage::GuestOpaque {
+        message: message as u16,
+        w_param: w as u16,
+        l_param: l as u32,
+    })
+}
+
+pub(super) fn deliver_registered(
+    state: &Rc<RefCell<WorkerState>>,
+    target: runtime::Win16RegisteredMessageTarget,
+    post: bool,
+    message: u16,
+    broadcast_recipient: HWND,
+) -> Win16MessageCallResult {
+    let recipient = match target {
+        runtime::Win16RegisteredMessageTarget::Window(token) => resolve_window(state, token),
+        runtime::Win16RegisteredMessageTarget::Broadcast => Some(broadcast_recipient),
+    };
+    let message = u32::from(message);
+    let arguments = recipient
+        .filter(|_| registered_without_data(state, message, 0, 0))
+        .map(|_| (message, 0, 0));
+    send_or_post(recipient.unwrap_or_default(), post, arguments)
+}
+
+fn send_or_post(
     recipient: HWND,
     post: bool,
     arguments: Option<(u32, WPARAM, LPARAM)>,

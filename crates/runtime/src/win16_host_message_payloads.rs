@@ -74,6 +74,8 @@ impl Win16SettingChange {
 pub enum Win16HostMessage {
     /// Synchronous standard-control request, decoded using its checked family.
     Control(crate::Win16HostControlCall),
+    DdeInitiate { client: Win16HostWindow, atoms: crate::Win16DdeAtomPair },
+    DdeInitiateAck { server: Win16HostWindow, atoms: crate::Win16DdeAtomPair },
     OwnerDraw(crate::Win16OwnerDrawMessage),
     FindReplaceNotification(crate::Win16HostFindReplaceNotification),
     /// A verified native MakeDragList continuation copied out of the live

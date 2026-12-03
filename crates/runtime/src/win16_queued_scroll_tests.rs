@@ -284,7 +284,7 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
             time: 0,
             point: Win16HostPoint { x: 0, y: 0 },
         };
-        assert_eq!(guest_post.checked_queue_target().unwrap(), Some(target));
+        assert_eq!(guest_post.checked_queue_target(&Default::default()).unwrap(), Some(target));
         for l_param in [
             guest_post.l_param,
             Win16MessageParam::GuestBits(0xabcd_8001),
@@ -302,7 +302,7 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
                 ..guest_post
             };
             assert_eq!(
-                native.checked_queue_target().unwrap_err().kind(),
+                native.checked_queue_target(&Default::default()).unwrap_err().kind(),
                 crate::DiagnosticKind::InternalInvariant
             );
         }

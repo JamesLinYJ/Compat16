@@ -314,6 +314,21 @@ pub(super) fn dispatch_message(
                 "callback-scoped control-color HDC reached queued native dispatch",
             ));
         }
+        Win16MessageParam::Scalar(value) if message.message >= 0xc000 => {
+            if !message.window.is_some_and(|window| {
+                super::win16_message_calls::registered_queue_input(
+                    state,
+                    window,
+                    hwnd,
+                    u32::from(message.message),
+                    usize::from(message.w_param),
+                    value as isize,
+                )
+            }) {
+                return Ok(Win16WindowResult::Dispatched(0));
+            }
+            (0, 0)
+        }
         Win16MessageParam::Scalar(value) => {
             let Some(native_w) = super::win16_character_messages::to_native(
                 state,

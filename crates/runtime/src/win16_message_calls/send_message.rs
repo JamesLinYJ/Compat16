@@ -34,6 +34,18 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<SendMessagePreparation, RuntimeError> {
+    if let Some(call) = state.registered_message_call(guest_window, message, w_param, l_param, false) {
+        return Ok(prepared_message_call(call));
+    }
+    if matches!(message, super::super::public_dde::WM_DDE_INITIATE | super::super::public_dde::WM_DDE_ACK) {
+        if let Some(call) = state.public_dde_send(guest_window, message, w_param, l_param) {
+            return Ok(prepared_message_call(call));
+        }
+        if message == super::super::public_dde::WM_DDE_INITIATE {
+            return Ok(immediate_zero());
+        }
+        // A later-stage ACK retains the ordinary message route. Its high word may be an HGLOBAL.
+    }
     if guest_window == super::HWND_BROADCAST {
         let call = if let Some(kind) = crate::Win16SettingChange::from_raw(message) {
             state.setting_name_from_guest(kind, l_param, memory)?
@@ -42,12 +54,7 @@ pub(in crate::win16_runtime) fn prepare_send_message(
             super::broadcast::prepare_broadcast_call(state, message, w_param, l_param, host, true)
         };
         return Ok(match call {
-            Some(call) => SendMessagePreparation::Prepared {
-                operation: Win16WindowOperation::MessageCall(call),
-                continuation: WindowReturn::MessageCall(Win16MessageCallContinuation::Dword {
-                    return_kind: Win16ReturnKind::Dword,
-                }),
-            },
+            Some(call) => prepared_message_call(call),
             None => immediate_zero(),
         });
     }
@@ -184,18 +191,21 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     else {
         return Ok(immediate_zero());
     };
-    Ok(SendMessagePreparation::Prepared {
-        operation: Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
-            window: target,
-            message,
-            w_param,
-            l_param: parameter,
-            guest_class,
-        }),
-        continuation: WindowReturn::MessageCall(Win16MessageCallContinuation::Dword {
-            return_kind: Win16ReturnKind::Dword,
-        }),
-    })
+    Ok(prepared_message_call(Win16MessageCall::SendMessage {
+        window: target, message, w_param, l_param: parameter, guest_class,
+    }))
+}
+
+fn prepared_message_call(call: Win16MessageCall) -> SendMessagePreparation {
+    let continuation = match &call {
+        Win16MessageCall::DdeInitiate { client, atoms, .. } =>
+            Win16MessageCallContinuation::DdeInitiate { client: *client, atoms: *atoms },
+        _ => Win16MessageCallContinuation::Dword { return_kind: Win16ReturnKind::Dword },
+    };
+    SendMessagePreparation::Prepared {
+        operation: Win16WindowOperation::MessageCall(call),
+        continuation: WindowReturn::MessageCall(continuation),
+    }
 }
 
 fn immediate_zero() -> SendMessagePreparation {

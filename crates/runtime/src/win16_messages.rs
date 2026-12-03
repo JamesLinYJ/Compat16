@@ -289,6 +289,10 @@ impl Win16State {
     ) -> Result<Option<(Win16HostMessage, MessageOutput)>, RuntimeError> {
         // Only this exact, innermost synchronous callback can recover native
         // notification provenance. New Send calls use their own message path.
+        if matches!(message, super::public_dde::WM_DDE_INITIATE | super::public_dde::WM_DDE_ACK) {
+            return Ok(self.active_public_dde_message(window, message, w_param, l_param)
+                .map(|payload| (payload, MessageOutput::None)));
+        }
         if let Some(notification) = self.active_guest_notification(
             window, message, w_param, l_param,
         ) {

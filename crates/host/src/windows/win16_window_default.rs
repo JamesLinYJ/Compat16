@@ -450,6 +450,16 @@ fn message_with_invocation(
                 source,
             )
         }
+        Win16HostMessage::DdeInitiate { client: peer, atoms }
+        | Win16HostMessage::DdeInitiateAck { server: peer, atoms } => {
+            let Some(frame) = live else { return Ok(None); };
+            if frame.native_message_context != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
+            {
+                return Ok(None);
+            }
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, frame.l_param)
+        }
         Win16HostMessage::DragListNotification(notification) => {
             let Some(frame) = live else {
                 return Ok(None);
@@ -1477,6 +1487,8 @@ fn message_id(message: &Win16HostMessage) -> Option<u32> {
             }
         }
         Win16HostMessage::SetText(_) => WM_SETTEXT,
+        Win16HostMessage::DdeInitiate { .. } => u32::from(runtime::WM_DDE_INITIATE),
+        Win16HostMessage::DdeInitiateAck { .. } => u32::from(runtime::WM_DDE_ACK),
         Win16HostMessage::SettingChange { kind, .. } => u32::from(kind.message_id()),
         Win16HostMessage::GetText { .. } => WM_GETTEXT,
         Win16HostMessage::GetTextLength => WM_GETTEXTLENGTH,

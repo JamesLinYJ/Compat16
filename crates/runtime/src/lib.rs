@@ -296,7 +296,9 @@ pub use win16_host_gdi_objects::{
     Win16GdiObjectOperation, Win16HostBitmapInfo, Win16HostDib, Win16HostGdiObjectRecord, Win16HostLogBrush,
     Win16HostLogFont, Win16HostLogPen,
 };
-pub use win16_host_message_calls::{Win16MessageCall, Win16MessageCallResult};
+pub use win16_host_message_calls::{
+    Win16DdeAtomPair, Win16MessageCall, Win16MessageCallResult, Win16RegisteredMessageId, Win16RegisteredMessageTarget,
+};
 pub use win16_host_user_services::{
     Win16HostClipboardData, Win16HostClipboardOperation, Win16HostClipboardResult,
     Win16HostDialogAtom, Win16HostDialogControlOperation, Win16HostDialogControlResult,

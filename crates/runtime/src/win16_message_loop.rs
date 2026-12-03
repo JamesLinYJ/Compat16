@@ -331,6 +331,9 @@ impl Win16State {
             None
         };
         let typed_message = match message.message {
+            number if message.hwnd != 0 && crate::Win16RegisteredMessageId::registered_zero(
+                &self.registered_window_messages, number, message.w_param, message.l_param,
+            ).is_some() => Some(Win16MessageParam::Scalar(0)),
             0x001c => match self.activation_queue_for_task(message.l_param as u16) {
                 Ok(other_task_queue) => Some(Win16MessageParam::ActivationApp(
                     crate::Win16HostActivationApp {

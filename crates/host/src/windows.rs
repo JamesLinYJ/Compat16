@@ -258,7 +258,6 @@ pub struct WindowsHost {
     // Drop registered classes before their referenced GDI images/brushes.
     win16_objects: win16_gdi_objects::Win16Objects,
     win16_images: win16_images::Win16Images,
-    win16_atoms: win16_atoms::Win16Atoms,
     win16_registry: win16_registry::RegistryHandles,
     win16_network: win16_network::Win16NetworkHost,
     win16_spool_jobs: win16_spool_jobs::Win16SpoolJobs,
@@ -435,7 +434,6 @@ impl WindowsHost {
             win16_dcs,
             win16_objects: win16_gdi_objects::Win16Objects::new(),
             win16_images,
-            win16_atoms: win16_atoms::Win16Atoms::new(),
             win16_registry: win16_registry::RegistryHandles::new(),
             win16_network,
             win16_spool_jobs: win16_spool_jobs::Win16SpoolJobs::default(),

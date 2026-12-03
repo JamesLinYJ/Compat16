@@ -8,12 +8,61 @@
 use crate::{Win16HostClass, Win16HostWindow, Win16MessageParam, Win16ScalarMessage};
 use crate::win16_runtime::guest_ranges::GuestOutputRange;
 
+/// A system-assigned registered message number returned by USER.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Win16RegisteredMessageId(u16);
+
+impl Win16RegisteredMessageId {
+    pub(crate) const fn from_result(value: u16) -> Option<Self> {
+        if value >= 0xc000 { Some(Self(value)) } else { None }
+    }
+
+    pub(crate) fn registered_zero(
+        receipts: &std::collections::BTreeSet<Self>, number: u16, w_param: u16, l_param: u32,
+    ) -> Option<Self> {
+        if w_param != 0 || l_param != 0 { return None; }
+        let id = Self::from_result(number)?;
+        receipts.get(&id).copied()
+    }
+
+    pub const fn get(self) -> u16 { self.0 }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Win16RegisteredMessageTarget {
+    Window(Win16HostWindow),
+    Broadcast,
+}
+
+/// Global application and topic string atoms in a synchronous USER DDE handshake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Win16DdeAtomPair {
+    pub application: u16,
+    pub topic: u16,
+}
+
+impl Win16DdeAtomPair {
+    pub const fn is_request(self) -> bool {
+        (self.application == 0 || self.application >= 0xc000)
+            && (self.topic == 0 || self.topic >= 0xc000)
+    }
+
+    pub const fn accepts(self, reply: Self) -> bool {
+        reply.application >= 0xc000 && reply.topic >= 0xc000
+            && (self.application == 0 || self.application == reply.application)
+            && (self.topic == 0 || self.topic == reply.topic)
+    }
+}
+
 /// A USER operation executed on the dedicated native window thread.
 #[derive(Clone, Debug)]
 pub enum Win16MessageCall {
     /// Receive pending sent messages for this exact task without removing a
     /// posted message, then offer the native thread's remaining time slice.
     Yield { task_queue: crate::Win16HostTaskQueue },
+    /// Only an explicit HWND_BROADCAST is represented by an absent server.
+    DdeInitiate { server: Option<Win16HostWindow>, client: Win16HostWindow, atoms: Win16DdeAtomPair },
+    DdeInitiateAck { client: Win16HostWindow, server: Win16HostWindow, atoms: Win16DdeAtomPair },
     /// HWND_BROADCAST is an explicit target, never an opaque window token.
     /// Scalar broadcasts use only messages with a checked scalar layout.
     SendBroadcast {
@@ -37,6 +86,12 @@ pub enum Win16MessageCall {
     },
     /// A synchronous settings notification owns its optional Win16 ANSI name.
     SendSettingBroadcast { kind: crate::Win16SettingChange, name: Option<Vec<u8>> },
+    /// A successfully registered message with zero WPARAM and LPARAM.
+    RegisteredMessage {
+        target: Win16RegisteredMessageTarget,
+        post: bool,
+        message: Win16RegisteredMessageId,
+    },
     SendMessage {
         window: Win16HostWindow,
         message: u16,
@@ -132,6 +187,7 @@ pub(crate) enum Win16MessageCallContinuation {
     WaitMessage { return_kind: win16_abi::Win16ReturnKind },
     Window { return_kind: win16_abi::Win16ReturnKind },
     Dword { return_kind: win16_abi::Win16ReturnKind },
+    DdeInitiate { client: Win16HostWindow, atoms: Win16DdeAtomPair },
     SetTimer {
         guest_window: u16,
         host_window: Option<Win16HostWindow>,

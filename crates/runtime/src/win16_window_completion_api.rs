@@ -241,7 +241,7 @@ pub(super) fn finish_queued_message(
         return Ok((0, Win16ReturnKind::Word));
     };
 
-    let notification_target = message.checked_queue_target()?;
+    let notification_target = message.checked_queue_target(access.registered_window_messages)?;
     if owner.phase == Phase::Ready { owner.phase = Phase::QueueOwnerValidated; }
 
     if owner.projected_message.is_none() {
@@ -529,6 +529,8 @@ pub(super) fn finish_message_call(
                 let handle = window.map_or(Ok(0), |native| access.map_window_handle(native, false))?;
                 (u32::from(handle), *return_kind)
             }
+            (Call::DdeInitiate { .. }, ResultValue::Long(result)) => (*result as u32, Win16ReturnKind::Dword),
+            (Call::DdeInitiate { .. }, ResultValue::Dword(result)) => (*result, Win16ReturnKind::Dword),
             (Call::Dword { return_kind }, ResultValue::Dword(result)) => (*result, *return_kind),
             (Call::Dword { return_kind }, ResultValue::Long(result)) => (*result as u32, *return_kind),
             (Call::SetTimer { guest_window, host_window, guest_timer_id, callback, system },

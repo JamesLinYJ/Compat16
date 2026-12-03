@@ -152,7 +152,9 @@ impl Win16State {
             Win16HostDialogMessage::Message(message) => {
                 let receiver = if matches!(
                     &message,
-                    crate::Win16HostMessage::QueuedDropFiles(_),
+                    crate::Win16HostMessage::QueuedDropFiles(_)
+                    | crate::Win16HostMessage::DdeInitiate { .. }
+                    | crate::Win16HostMessage::DdeInitiateAck { .. },
                 ) {
                     self.window_callbacks.last().and_then(|frame| match frame.continuation {
                         super::windows::WindowCallbackContinuation::HostDialog { window, .. } =>
@@ -231,6 +233,10 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<GuestWindowPayload, RuntimeError> {
         match message {
+            Win16HostMessage::DdeInitiate { client, atoms } => self.public_dde_callback(
+                receiver_window, super::public_dde::WM_DDE_INITIATE, client, atoms),
+            Win16HostMessage::DdeInitiateAck { server, atoms } => self.public_dde_callback(
+                receiver_window, super::public_dde::WM_DDE_ACK, server, atoms),
             Win16HostMessage::DropFiles(drop) => {
                 let handle = self.prepare_drop_files_hglobal(drop, memory, host)?;
                 Ok(GuestWindowPayload {

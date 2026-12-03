@@ -267,7 +267,7 @@ impl RuntimeHost for WindowsHost {
         Some(self.win16_callback_sender.clone())
     }
     fn win16_register_window_message(&mut self, name: Option<&[u8]>) -> Result<u16, RuntimeError> {
-        win16_registered_names::register_message(self.win16_dcs.text_codec(), name)
+        self.win16_windows.register_window_message(name)
     }
     fn win16_register_clipboard_format(
         &mut self,
@@ -985,21 +985,20 @@ impl RuntimeHost for WindowsHost {
         self.win16_images.copy_cursor(cursor)
     }
     fn win16_global_add_atom(&mut self, name: Win16HostAtomName<'_>) -> Result<u16, RuntimeError> {
-        self.win16_atoms.add(self.win16_dcs.text_codec(), name)
+        win16_atoms::add(self.win16_dcs.text_codec(), name)
     }
     fn win16_global_find_atom(&mut self, name: Win16HostAtomName<'_>) -> Result<u16, RuntimeError> {
-        self.win16_atoms.find(self.win16_dcs.text_codec(), name)
+        win16_atoms::find(self.win16_dcs.text_codec(), name)
     }
     fn win16_global_delete_atom(&mut self, atom: u16) -> Result<(), RuntimeError> {
-        self.win16_atoms.delete(atom)
+        win16_atoms::delete(atom)
     }
     fn win16_global_get_atom_name(
         &mut self,
         atom: u16,
         capacity: u16,
     ) -> Result<(Vec<u8>, u16), RuntimeError> {
-        self.win16_atoms
-            .get_name(self.win16_dcs.text_codec(), atom, capacity)
+        win16_atoms::get_name(self.win16_dcs.text_codec(), atom, capacity)
     }
     fn win16_message_box(
         &mut self,

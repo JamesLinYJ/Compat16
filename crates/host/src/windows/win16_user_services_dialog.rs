@@ -866,6 +866,21 @@ pub(super) fn is_message(
             }
             (native_message, native_w, native_l)
         }
+        Win16MessageParam::Scalar(value) if message.message >= 0xc000 => {
+            if !message.window.is_some_and(|token| {
+                super::win16_message_calls::registered_queue_input(
+                    state,
+                    token,
+                    window,
+                    u32::from(message.message),
+                    usize::from(message.w_param),
+                    value as isize,
+                )
+            }) {
+                return Ok(Win16HostDialogResult::MessageHandled(false));
+            }
+            (u32::from(message.message), 0, 0)
+        }
         Win16MessageParam::Scalar(value)
             if runtime::Win16ScalarMessage::from_raw(message.message).is_some() =>
         {
