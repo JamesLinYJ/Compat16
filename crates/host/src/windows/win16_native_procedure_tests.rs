@@ -39,6 +39,19 @@ fn on_worker(run: fn(&Rc<RefCell<WorkerState>>)) {
     }
 }
 
+#[test]
+#[ignore = "requires the Windows USER worker"]
+fn creation_title_preserves_null_and_terminated_empty_text() {
+    on_worker(|state| {
+        use super::super::win16_window_text_context::wide_creation_title;
+        assert!(wide_creation_title(state, None).unwrap().is_none());
+        let empty = wide_creation_title(state, Some(b"")).unwrap().unwrap();
+        assert_eq!(empty.as_slice(), &[0]);
+        let title = wide_creation_title(state, Some(b"Title")).unwrap().unwrap();
+        assert_eq!(title.as_slice(), &[84, 105, 116, 108, 101, 0]);
+    });
+}
+
 struct HiddenWindows<'a> {
     state: &'a Rc<RefCell<WorkerState>>,
     windows: Vec<(Win16HostWindow, HWND)>,
@@ -112,6 +125,9 @@ impl<'a> HiddenWindows<'a> {
 
 #[path = "win16_window_sizing_native_tests.rs"]
 mod sizing;
+
+#[path = "win16_scroll_message_native_tests.rs"]
+mod scroll;
 
 impl Drop for HiddenWindows<'_> {
     fn drop(&mut self) {

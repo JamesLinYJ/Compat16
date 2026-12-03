@@ -12,7 +12,7 @@ use runtime::{
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_CHANGECBCHAIN, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_SYSCOMMAND, WM_USER,
+    WM_COMMAND, WM_DESTROY, WM_HSCROLL, WM_SYSCOMMAND, WM_USER, WM_VSCROLL,
 };
 
 use super::win16_window_worker::{self as worker, WorkerCommand, WorkerState};
@@ -49,6 +49,12 @@ pub(super) fn encode_mdi_message_call(
     queued: runtime::Win16HostMdiQueuedMessage,
 ) -> Result<Option<(u32, usize, isize)>, RuntimeError> {
     mdi_queue::encode_dispatch(state, Some(window), hwnd, message, queued)
+}
+
+// Guest PostAppMessage carriers are recovered before native MSG decoding.
+pub(super) fn thread_input_uses_guest_bits(message: u16) -> bool {
+    Win16WindowInputMessage::accepts(message)
+        && !matches!(u32::from(message), WM_HSCROLL | WM_VSCROLL)
 }
 
 pub(super) enum WaitResult {

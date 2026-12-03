@@ -9,6 +9,38 @@ use crate::{
     Win16MessageSource,
 };
 
+impl Win16HostQueuedMessage {
+    pub(in crate::win16_runtime) fn checked_queue_target(
+        &self,
+    ) -> Result<Option<crate::Win16GuestNotificationTarget>, RuntimeError> {
+        use Win16MessageParam as Param;
+        use Win16MessageSource as Source;
+
+        match (self.source, self.l_param) {
+            (Source::GuestNotification, Param::GuestNotification { provenance, .. }) => {
+                if provenance.source.id == 0 || provenance.source.generation == 0
+                    || provenance.source.sequence == 0
+                {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "owned notification MSG has a zero source identity or sequence"));
+                }
+                Ok(Some(provenance.target))
+            }
+            (Source::GuestNotification, _) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "owned notification MSG lost its source provenance")),
+            (_, Param::GuestNotification { .. }) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "native queue message acquired guest notification provenance")),
+            (Source::GuestMessage, _) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "native USER queue returned a guest-origin MSG")),
+            (Source::NativeQueue, param) if matches!(self.message, 0x0114 | 0x0115)
+                && !matches!(param, Param::WindowInput(input) if input.message_id() == self.message) =>
+                Err(RuntimeError::new(Kind::InternalInvariant,
+                    "native scroll MSG has no matching typed window-input payload")),
+            (Source::NativeQueue, _) => Ok(None),
+        }
+    }
+}
+
 impl Win16State {
     pub(in crate::win16_runtime) fn write_queued_message(
         &mut self,
@@ -18,31 +50,7 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
         let Some(message) = message else { return Ok(0); };
-        if !matches!(message.source, Win16MessageSource::NativeQueue
-            | Win16MessageSource::GuestNotification)
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native USER queue returned a guest-origin MSG"));
-        }
-        let notification_target = match (message.source, message.l_param) {
-            (Win16MessageSource::GuestNotification,
-                Win16MessageParam::GuestNotification { provenance, .. }) => {
-                if provenance.source.id == 0 || provenance.source.generation == 0
-                    || provenance.source.sequence == 0
-                {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "owned notification MSG has a zero source identity or sequence"));
-                }
-                Some(provenance.target)
-            }
-            (Win16MessageSource::GuestNotification, _) => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "guest notification queue record lost its owned provenance")),
-            (_, Win16MessageParam::GuestNotification { .. }) => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "native queue message acquired guest notification provenance")),
-            _ => None,
-        };
+        let notification_target = message.checked_queue_target()?;
         let mut w_param = message.w_param;
         let mut output_message_id = message.message;
         let timer_registration = match &message.l_param {

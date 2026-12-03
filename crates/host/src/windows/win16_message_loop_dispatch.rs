@@ -331,9 +331,7 @@ pub(super) fn expose_or_dispatch(
     let native_nonclient_suppression =
         native.message == WM_NCACTIVATE && native.lParam == -1 && !native.hwnd.is_null();
     if Win16WindowInputMessage::accepts(message_id) && !native_nonclient_suppression {
-        if native.hwnd.is_null() {
-            // PostAppMessage preserves window-input IDs as a thread
-            // message. Its LPARAM remains guest bits, not native HWND data.
+        if native.hwnd.is_null() && super::thread_input_uses_guest_bits(message_id) {
             return Ok(Some(Win16HostQueuedDelivery::message(
                 Win16HostQueuedMessage {
                     source: Win16MessageSource::NativeQueue,
@@ -354,7 +352,9 @@ pub(super) fn expose_or_dispatch(
             .windows_by_native
             .get(&(native.hwnd as usize))
             .map(|identity| identity.window);
-        if let Some(window) = window {
+        // Native thread scroll MSGs also carry a thumb word and an optional
+        // full control HWND. A guest post with opaque bits was handled above.
+        if window.is_some() || native.hwnd.is_null() {
             let input = if native.message == WM_NCACTIVATE {
                 // NCACTIVATE's inferred minimized word comes from its receiver,
                 // while its native -1 sentinel never becomes a guest HWND.
@@ -382,7 +382,7 @@ pub(super) fn expose_or_dispatch(
                 return Ok(Some(Win16HostQueuedDelivery::message(
                     Win16HostQueuedMessage {
                         source: Win16MessageSource::NativeQueue,
-                        window: Some(window),
+                        window,
                         message: message_id,
                         // The typed payload carries all Win16 words and native
                         // handle identities; runtime derives the guest WPARAM.

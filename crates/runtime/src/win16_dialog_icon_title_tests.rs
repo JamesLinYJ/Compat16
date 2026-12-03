@@ -12,6 +12,7 @@ mod class_names;
 #[derive(Default)]
 struct IconHost {
     selected: usize, created: usize, reject: bool,
+    selected_cursors: usize, created_cursors: usize,
     classes: Vec<crate::Win16RegisteredClass>,
 }
 impl DosHost for IconHost {
@@ -47,6 +48,16 @@ impl DosHost for IconHost {
 }
 
 impl RuntimeHost for IconHost {
+    fn win16_ansi_compare(&mut self, left: &[u8], right: &[u8], ignore_case: bool)
+        -> Result<i16, RuntimeError>
+    {
+        assert!(ignore_case);
+        Ok(match left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase()) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        })
+    }
     fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
     fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
     fn render_text(&mut self, _: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
@@ -73,6 +84,20 @@ impl RuntimeHost for IconHost {
         assert_eq!(image, b"mock icon image");
         self.created += 1;
         Ok((!self.reject).then_some(Win16HostIcon(0x1234)))
+    }
+    fn win16_select_cursor_image(&mut self, group: &[u8]) -> Result<Option<u16>, RuntimeError> {
+        let mut expected = group_bytes();
+        expected[2] = 2;
+        assert_eq!(group, expected);
+        self.selected_cursors += 1;
+        Ok(Some(9))
+    }
+    fn win16_create_cursor(&mut self, image: &[u8])
+        -> Result<Option<crate::Win16HostCursor>, RuntimeError>
+    {
+        assert_eq!(image, b"\x01\0\x02\0cursor");
+        self.created_cursors += 1;
+        Ok(Some(crate::Win16HostCursor(0x5678)))
     }
 }
 impl crate::RuntimeDdeHost for IconHost {
@@ -183,6 +208,36 @@ fn dialog_icon_title_named_groups_keep_ansi_bytes_and_share_load_icon_cache() {
         }
         assert_eq!((host.selected, host.created), (1, 1));
     }
+}
+
+#[test]
+fn grouped_image_aliases_share_the_module_resource_but_keep_icon_and_cursor_distinct() {
+    use win16_abi::Win16ResourceName::{Id, Name};
+    let (mut runtime, instance) = fixture();
+    let module = runtime.win16.as_ref().unwrap().modules.main;
+    let mut cursor = group_bytes();
+    cursor[2] = 2;
+    add_resource(&mut runtime, 12, 7, &cursor);
+    add_resource(&mut runtime, 1, 9, b"\x01\0\x02\0cursor");
+    add_resource(&mut runtime, 15, 1,
+        b"\x0a\0\x0e\0\x07\x80\0UI\0\x0a\0\x0c\0\x07\x80\0UI\0\0\0");
+    let state = runtime.win16.as_mut().unwrap();
+    let mut host = IconHost::default();
+    let icon = state.load_icon(instance, Name(b"ui".to_vec()), &mut host).unwrap();
+    let cursor = state.load_cursor(instance, Name(b"UI".to_vec()), &mut host).unwrap();
+    assert_ne!(icon, 0);
+    assert_ne!(cursor, 0);
+    assert_ne!(icon, cursor);
+    for name in [Id(7), Name(b"#7".to_vec()), Name(b"Ui".to_vec())] {
+        assert_eq!(state.load_icon(module, name.clone(), &mut host).unwrap(), icon);
+        assert_eq!(state.load_cursor(module, name, &mut host).unwrap(), cursor);
+    }
+    for invalid in [0, 0xffff] {
+        assert_eq!(state.load_icon(invalid, Name(b"UI".to_vec()), &mut host).unwrap(), 0);
+        assert_eq!(state.load_cursor(invalid, Name(b"UI".to_vec()), &mut host).unwrap(), 0);
+    }
+    assert_eq!((host.selected, host.created), (1, 1));
+    assert_eq!((host.selected_cursors, host.created_cursors), (1, 1));
 }
 
 #[test]

@@ -186,6 +186,10 @@ impl WindowProjectionAccess<'_> {
             }
         };
         let (w_param, l_param) = match input {
+            Win16WindowInputMessage::Scroll { request, position, control, .. } => {
+                let control = guest_window(self, control)?;
+                (request, Win16WindowInputMessage::scroll_guest_lparam(position, control))
+            }
             Win16WindowInputMessage::Activate { state, minimized, other } => {
                 let other = guest_window(self, other)?;
                 (state, u32::from(other) | (u32::from(minimized) << 16))

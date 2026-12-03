@@ -642,3 +642,7 @@ impl ResolvedMessageWindow {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "win16_queued_scroll_tests.rs"]
+mod scroll_tests;

@@ -1175,10 +1175,7 @@ fn default_creation(
         },
         None => std::ptr::null_mut(),
     };
-    let title = super::win16_window_text_context::wide_z_from_guest(
-        state,
-        data.title.as_deref().unwrap_or_default(),
-    )?;
+    let title = super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = state
         .borrow()
         .text_codec
@@ -1206,7 +1203,7 @@ fn default_creation(
         y: i32::from(data.y),
         x: i32::from(data.x),
         style: data.style as i32,
-        lpszName: title.as_ptr(),
+        lpszName: title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
         lpszClass: class_name.as_ptr(),
         dwExStyle: data.ex_style,
     };

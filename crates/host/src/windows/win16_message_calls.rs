@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetInputState, GetMessageExtraInfo, GetMessagePos, GetMessageTime, GetQueueStatus,
     HWND_BROADCAST, InSendMessage, PostMessageW, PostThreadMessageW, ReplyMessage, SendMessageW,
-    SetTimer, TIMERPROC,
+    SetTimer, TIMERPROC, WM_HSCROLL, WM_VSCROLL,
 };
 
 use super::win16_message_loop::{self, WaitResult};
@@ -219,6 +219,17 @@ pub(super) fn execute(
                 return Ok(Win16MessageCallResult::Boolean(false));
             };
             let native_l = match l_param {
+                Win16MessageParam::WindowInput(input @ Win16WindowInputMessage::Scroll { .. })
+                    if input.message_id() == message => {
+                    let Some((_, packed, control)) =
+                        super::win16_window_input::encode_window_input(state, input)?
+                    else { return Ok(Win16MessageCallResult::Boolean(false)); };
+                    native_w = packed;
+                    control
+                }
+                _ if matches!(u32::from(message), WM_HSCROLL | WM_VSCROLL) => {
+                    return Ok(Win16MessageCallResult::Boolean(false));
+                }
                 Win16MessageParam::Scalar(value) | Win16MessageParam::GuestBits(value) => {
                     (value as i32) as isize
                 }
@@ -231,9 +242,7 @@ pub(super) fn execute(
                     native_w = native_w_param;
                     native_l
                 }
-                // A thread message has no recipient HWND. HWND-bearing
-                // command, clipboard, and window-input payloads need a window
-                // target and cannot be represented by a thread message.
+                // Other HWND-bearing payloads require a receiving window.
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
                 | Win16MessageParam::ParentNotification(_)

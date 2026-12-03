@@ -241,24 +241,7 @@ pub(super) fn finish_queued_message(
         return Ok((0, Win16ReturnKind::Word));
     };
 
-    let notification_target = match (message.source, message.l_param) {
-        (Source::GuestNotification, Param::GuestNotification { provenance, .. }) => {
-            if provenance.source.id == 0 || provenance.source.generation == 0
-                || provenance.source.sequence == 0
-            {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "owned notification MSG has a zero source identity or sequence"));
-            }
-            Some(provenance.target)
-        }
-        (Source::GuestNotification, _) => return Err(RuntimeError::new(
-            Kind::InternalInvariant, "owned notification MSG lost its source provenance")),
-        (_, Param::GuestNotification { .. }) => return Err(RuntimeError::new(
-            Kind::InternalInvariant, "native queue message acquired guest notification provenance")),
-        (Source::NativeQueue, _) => None,
-        (Source::GuestMessage, _) => return Err(RuntimeError::new(
-            Kind::InternalInvariant, "native USER queue returned a guest-origin MSG")),
-    };
+    let notification_target = message.checked_queue_target()?;
     if owner.phase == Phase::Ready { owner.phase = Phase::QueueOwnerValidated; }
 
     if owner.projected_message.is_none() {

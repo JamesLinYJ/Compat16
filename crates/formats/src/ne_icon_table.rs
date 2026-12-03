@@ -18,6 +18,42 @@ const GROUP_IMAGE_HEADER_LENGTH: usize = 6;
 const GROUP_IMAGE_ENTRY_LENGTH: usize = 14;
 const CURSOR_HOTSPOT_PREFIX_LENGTH: usize = 4;
 
+/// Windows 3.x grouped image resources. The selected cursor payload includes
+/// its hotspot WORDs. USER chooses an entry for the active display.
+#[derive(Clone, Copy)]
+pub enum NeImageResourceKind {
+    Icon,
+    Cursor,
+}
+
+impl NeImageResourceKind {
+    pub fn group_type(self) -> u16 {
+        match self { Self::Icon => RT_GROUP_ICON, Self::Cursor => RT_GROUP_CURSOR }
+    }
+
+    pub fn image_type(self) -> u16 {
+        match self { Self::Icon => RT_ICON, Self::Cursor => RT_CURSOR }
+    }
+
+    pub fn validate_directory(self, bytes: &[u8]) -> Result<(), FormatError> {
+        match self {
+            Self::Icon => validate_group_directory(bytes, 1, "RT_GROUP_ICON"),
+            Self::Cursor => validate_group_directory(bytes, 2, "RT_GROUP_CURSOR"),
+        }
+    }
+
+    pub fn validate_image_prefix(self, bytes: &[u8]) -> Result<(), FormatError> {
+        if matches!(self, Self::Cursor) && bytes.len() < CURSOR_HOTSPOT_PREFIX_LENGTH {
+            return Err(FormatError::Truncated {
+                context: "RT_CURSOR hotspot prefix",
+                offset: 0,
+                needed: CURSOR_HOTSPOT_PREFIX_LENGTH,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Owns the icon resources needed to bridge Win16 icon lookup to Windows USER.
 ///
 /// The source executable is required only during construction. Resource
@@ -74,13 +110,13 @@ impl NeIconResourceTable {
     /// host USER adapter can use Windows `LookupIconIdFromDirectoryEx` to pick
     /// the image matching the active display metrics.
     pub fn group_icon(&self, id: &NeResourceId) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.group_directory(id, 1, "RT_GROUP_ICON")
+        self.resources.group_directory(id, NeImageResourceKind::Icon)
     }
 
     /// Return owned bytes for the numeric `RT_ICON` resource named by a group
     /// icon directory entry.
     pub fn icon_image(&self, id: u16) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.image(id, 0, "RT_ICON image")
+        self.resources.image(id, NeImageResourceKind::Icon)
     }
 }
 
@@ -99,21 +135,17 @@ impl NeCursorResourceTable {
     }
 
     /// Return checked raw cursor-group directory bytes for a numeric or named
-    /// cursor resource ID. The group directory keeps its hotspot and size
-    /// metadata for Windows `LookupIconIdFromDirectoryEx`.
+    /// cursor resource ID. The group directory keeps size and format metadata
+    /// for Windows `LookupIconIdFromDirectoryEx`. Hotspots are in the images.
     pub fn group_cursor(&self, id: &NeResourceId) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.group_directory(id, 2, "RT_GROUP_CURSOR")
+        self.resources.group_directory(id, NeImageResourceKind::Cursor)
     }
 
     /// Return owned `RT_CURSOR` resource bytes, including the four-byte
     /// little-endian hotspot prefix required by `CreateIconFromResourceEx` for
     /// a cursor (`fIcon = FALSE`).
     pub fn cursor_image(&self, id: u16) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.image(
-            id,
-            CURSOR_HOTSPOT_PREFIX_LENGTH,
-            "RT_CURSOR hotspot prefix",
-        )
+        self.resources.image(id, NeImageResourceKind::Cursor)
     }
 }
 
@@ -146,22 +178,20 @@ impl NeGroupedImageResources {
     fn group_directory(
         &self,
         id: &NeResourceId,
-        expected_kind: u16,
-        resource_type_name: &'static str,
+        kind: NeImageResourceKind,
     ) -> Result<Option<Vec<u8>>, FormatError> {
         let Some(resource) = find_resource(&self.groups, id) else {
             return Ok(None);
         };
         let bytes = resource.data.as_ref().map_err(|error| error.clone())?;
-        validate_group_directory(bytes, expected_kind, resource_type_name)?;
+        kind.validate_directory(bytes)?;
         clone_bytes(bytes).map(Some)
     }
 
     fn image(
         &self,
         id: u16,
-        minimum_length: usize,
-        context: &'static str,
+        kind: NeImageResourceKind,
     ) -> Result<Option<Vec<u8>>, FormatError> {
         let Some(resource) = self
             .images
@@ -171,13 +201,7 @@ impl NeGroupedImageResources {
             return Ok(None);
         };
         let bytes = resource.data.as_ref().map_err(|error| error.clone())?;
-        if bytes.len() < minimum_length {
-            return Err(FormatError::Truncated {
-                context,
-                offset: 0,
-                needed: minimum_length,
-            });
-        }
+        kind.validate_image_prefix(bytes)?;
         clone_bytes(bytes).map(Some)
     }
 }

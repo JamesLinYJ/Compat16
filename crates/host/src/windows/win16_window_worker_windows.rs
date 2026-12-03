@@ -61,10 +61,7 @@ pub(super) fn create_window(
         }
         (None, _) => std::ptr::null_mut(),
     };
-    let title = super::super::win16_window_text_context::wide_z_from_guest(
-        state,
-        data.title.as_deref().unwrap_or_default(),
-    )?;
+    let title = super::super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = class
         .name
         .iter()
@@ -227,7 +224,7 @@ pub(super) fn create_window(
             token,
             data.class,
             creation_owner.identity(),
-            &title,
+            title.as_ref().map(|text| text.as_slice()),
             coordinates,
             parent,
             menu,
@@ -272,7 +269,7 @@ pub(super) fn create_window(
         windows_sys::Win32::UI::WindowsAndMessaging::CreateWindowExW(
             data.ex_style,
             class_name.as_ptr(),
-            title.as_ptr(),
+            title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
             data.style,
             coordinates[0],
             coordinates[1],

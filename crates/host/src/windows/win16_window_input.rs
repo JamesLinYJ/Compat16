@@ -1,4 +1,4 @@
-//! Native and Win16 packing for focus, activation, and cursor messages.
+//! Native and Win16 packing for window input messages.
 //!
 //! The Windows 3.1 SDK `WINDOWSX.H` `HANDLE_WM_*` and `FORWARD_WM_*` macros
 //! for WM_SETFOCUS, WM_KILLFOCUS, WM_ACTIVATE, WM_NCACTIVATE, WM_SETCURSOR,
@@ -17,7 +17,8 @@ use runtime::{
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    WM_ACTIVATE, WM_KILLFOCUS, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_SETCURSOR, WM_SETFOCUS,
+    WM_ACTIVATE, WM_HSCROLL, WM_KILLFOCUS, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_SETCURSOR,
+    WM_SETFOCUS, WM_VSCROLL,
 };
 
 use super::win16_window_worker::{self as worker, WorkerState};
@@ -207,6 +208,20 @@ pub(super) fn decode_window_input(
                 other,
             }
         }
+        WM_HSCROLL | WM_VSCROLL => {
+            // Win3.1 SDK vol. 3 pp. 132, 208–209 puts position and control
+            // in LPARAM. Win32 packs request and position in WPARAM. Its
+            // LPARAM carries the control HWND, or zero for a window scrollbar.
+            let Some(control) = token_for_optional_hwnd(state, l_param as HWND)? else {
+                return Ok(None);
+            };
+            Win16WindowInputMessage::Scroll {
+                vertical: message == WM_VSCROLL,
+                request: w_param as u16,
+                position: (w_param >> 16) as u16,
+                control,
+            }
+        }
         WM_SETCURSOR => {
             let packed = l_param as u32;
             let Some(target) = token_for_optional_hwnd(state, w_param as HWND)? else {
@@ -326,6 +341,18 @@ pub(super) fn encode_window_input(
             // Native WM_NCACTIVATE carries the activation BOOL in WPARAM and
             // the full HWND in LPARAM. Its native ABI has no minimized field.
             (message, usize::from(active), other as isize)
+        }
+        Win16WindowInputMessage::Scroll {
+            request,
+            position,
+            control,
+            ..
+        } => {
+            let Some(control) = resolve_optional_hwnd(state, control) else {
+                return Ok(None);
+            };
+            let native_w = usize::from(request) | (usize::from(position) << 16);
+            (message, native_w, control as isize)
         }
         Win16WindowInputMessage::SetCursor {
             target,

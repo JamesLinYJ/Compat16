@@ -357,7 +357,8 @@ pub(super) fn copy_native_queued_message(
     } else {
         Some(worker::token_for_native(state, native.hwnd)?)
     };
-    let thread_input = native.hwnd.is_null() && runtime::Win16WindowInputMessage::accepts(message);
+    let thread_input = native.hwnd.is_null()
+        && super::super::win16_message_loop::thread_input_uses_guest_bits(message);
     // A copied MSG has no synchronous origin capability for native -1. Keep
     // the whole GETDLGCODE operation on its native default path instead of
     // publishing a lossy HWND16 value to the guest dialog procedure.

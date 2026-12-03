@@ -21,6 +21,9 @@ use crate::{
 mod dialog_item_messages;
 #[path = "win16_message_calls/send_message.rs"]
 mod send_message;
+#[cfg(test)]
+#[path = "win16_scroll_message_tests.rs"]
+mod scroll_message_tests;
 #[path = "win16_message_calls/broadcast.rs"]
 mod broadcast;
 #[path = "win16_message_calls/timers.rs"]

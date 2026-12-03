@@ -42,7 +42,7 @@ struct NativeCreateFrame {
     // Retain the complete call snapshot for diagnostics. USER and hooks may
     // normalize these mutable fields before the CBT notification, so they are
     // deliberately not identity predicates.
-    _window_name: Rc<[u16]>,
+    _window_name: Option<Rc<[u16]>>,
     _style: u32,
     _ex_style: u32,
     _coordinates: [i32; 4],
@@ -93,7 +93,7 @@ impl NativeCreateCallScope {
         window: Win16HostWindow,
         class: Win16HostClass,
         owner: (u32, u32),
-        window_name: &[u16],
+        window_name: Option<&[u16]>,
         coordinates: [i32; 4],
         parent: HWND,
         menu: HMENU,
@@ -158,7 +158,7 @@ impl NativeCreateCallScope {
             window,
             class,
             class_name: Rc::from(class_name),
-            _window_name: Rc::from(window_name),
+            _window_name: window_name.map(Rc::from),
             _style: data.style,
             _ex_style: data.ex_style,
             _coordinates: coordinates,
