@@ -107,13 +107,14 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_ADVISE | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_POKE | crate::WM_DDE_ADVISE | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
                     let post = match message {
                         crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE => {
                             use crate::win16_host_message_calls::DdeScalarPost;
                             let kind = if message == crate::WM_DDE_REQUEST { DdeScalarPost::Request } else { DdeScalarPost::Unadvise };
                             self.prepare_public_dde_scalar_post(kind, window, w_param, l_param)
                         }
+                        crate::WM_DDE_POKE => self.prepare_public_dde_poke_post(window, w_param, l_param, memory)?,
                         crate::WM_DDE_DATA => self.prepare_public_dde_data_post(window, w_param, l_param, memory)?,
                         _ => self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?,
                     };

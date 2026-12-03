@@ -83,14 +83,7 @@ impl PostedDdeRequests {
 }
 
 impl Win16State {
-    pub(in crate::win16_runtime) fn prepare_public_dde_scalar_post(
-        &self,
-        kind: Post,
-        recipient: u16,
-        sender: u16,
-        l_param: u32,
-    ) -> Option<(Win16MessageCall, Call)> {
-        let DdeItemFormat16 { item, format } = DdeItemFormat16::from_lparam(l_param);
+    pub(super) fn public_dde_posting_owner(&self) -> Option<OwnerId> {
         let owner = self.tasks.current()?;
         // Owned aliases belong to the worker. Scheduling a second guest task
         // does not transfer that worker or its windows to the new caller.
@@ -106,9 +99,18 @@ impl Win16State {
             // Before the lazy USER queue bind, the sole task has no competing owner.
             None => self.tasks.live_count() == 1 && self.task_handles.contains_key(&owner),
         };
-        if !owns_worker {
-            return None;
-        }
+        owns_worker.then_some(owner)
+    }
+
+    pub(in crate::win16_runtime) fn prepare_public_dde_scalar_post(
+        &self,
+        kind: Post,
+        recipient: u16,
+        sender: u16,
+        l_param: u32,
+    ) -> Option<(Win16MessageCall, Call)> {
+        let DdeItemFormat16 { item, format } = DdeItemFormat16::from_lparam(l_param);
+        let owner = self.public_dde_posting_owner()?;
         let server = *self.window_handles.get(&recipient)?;
         let client = self.owned_dde_window(sender)?;
         let route = Route {
@@ -121,6 +123,7 @@ impl Win16State {
             || self.posted_dde_requests.conflicts(kind, route, format)
             || self.posted_dde_advise_route_pending(client, server, item)
             || self.posted_dde_data_route_pending(client, server, item)
+            || self.posted_dde_poke_route_pending(client, server, item)
             || self.window_operations.iter().any(|frame| {
                 let Some(WindowReturn::MessageCall(call)) = frame.continuation() else {
                     return false;

@@ -81,7 +81,7 @@ impl DeferredNativeMessageQueue {
         let index = self.messages.iter().position(|m| {
             m.guest_window.is_some()
                 && window.is_none_or(|owner| Some(owner) == m.guest_window)
-                && matches!(u16::try_from(m.native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE))
+                && matches!(u16::try_from(m.native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE))
         })?;
         self.messages.remove(index).map(|m| m.native)
     }

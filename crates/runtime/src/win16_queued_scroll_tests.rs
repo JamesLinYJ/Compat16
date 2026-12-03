@@ -37,6 +37,11 @@ impl QueueHost {
             *native_removed = self.removed;
             return Win16HostQueuedDelivery::message(scalar);
         }
+        if let Win16MessageParam::DdePoke { receipt, .. } = self.message.l_param {
+            return Win16HostQueuedDelivery::dde_poke(self.message, crate::Win16HostQueuedDdePoke {
+                receipt, bytes: self.data.clone().unwrap_or_default(), native_removed: self.removed,
+            });
+        }
         if let Win16MessageParam::DdeData { receipt, .. } = self.message.l_param {
             return Win16HostQueuedDelivery::dde_data(self.message, crate::Win16HostQueuedDdeData {
                 receipt, request: self.request, bytes: self.data.clone(), native_removed: self.removed,
@@ -80,6 +85,24 @@ impl RuntimeHost for QueueHost {
             state: Win16NativeWindowOperationState::Returned,
         });
         let result = match operation {
+            Win16WindowOperation::PostGuestNotification(notification) => {
+                assert!(matches!(notification.target, crate::Win16GuestNotificationTarget::Task { .. }));
+                self.message = Win16HostQueuedMessage {
+                    source: Win16MessageSource::GuestNotification,
+                    window: None,
+                    message: notification.message,
+                    w_param: notification.w_param,
+                    l_param: Win16MessageParam::GuestNotification {
+                        provenance: crate::Win16GuestNotificationProvenance {
+                            source: notification.source,
+                            target: notification.target,
+                        },
+                        l_param: notification.l_param,
+                    },
+                    ..self.message
+                };
+                Win16WindowResult::NotificationPosted(true)
+            }
             Win16WindowOperation::PeekMessage { filter, flags } => {
                 assert!(matches!(flags, 0 | 1));
                 assert_eq!(filter.task_queue, Some(Win16HostTaskQueue(13)));
@@ -121,6 +144,15 @@ impl RuntimeHost for QueueHost {
                 Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeDataPosted(
                     posted.then_some(crate::Win16ClassicDdeTransferId(99))))
             }
+            Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdePoke {
+                window, sender, item, bytes,
+            }) => {
+                let Win16MessageParam::DdePokeAck { peer, original_item, transfer, .. } = self.message.l_param
+                    else { panic!("expected POKE status") };
+                assert_eq!((Some(sender), window, item), (self.message.window, peer, original_item));
+                assert_eq!(&bytes[2..], &[1, 0, b'X', 0]);
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdePokePosted(Some(transfer)))
+            }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeData {
                 window, sender, item, bytes,
             }) => {
@@ -152,7 +184,7 @@ impl RuntimeHost for QueueHost {
                 assert!(self.removed);
                 self.dispatched = Some(message);
                 if matches!(message.l_param, Win16MessageParam::DdeRequest {..} | Win16MessageParam::DdeUnadvise {..}
-                    | Win16MessageParam::DdeAdvise {..} | Win16MessageParam::DdeData {..}) {
+                    | Win16MessageParam::DdeAdvise {..} | Win16MessageParam::DdeData {..} | Win16MessageParam::DdePoke {..}) {
                     Win16WindowResult::DdeDispatched((!std::mem::take(&mut self.fail_next_ack)).then_some(0))
                 } else {
                     Win16WindowResult::Dispatched(17)
@@ -428,6 +460,32 @@ mod dde_data_receive_tests;
 
 #[path = "win16_public_dde_request_receive_tests.rs"]
 mod dde_request_receive_tests;
+
+#[test]
+fn public_poke_post_app_message_preserves_same_task_bits_without_a_native_block() {
+    let (mut runtime, mut host, far) = dde_request_receive_tests::setup();
+    let state = runtime.win16.as_ref().unwrap();
+    let task = state.current_task_handle().unwrap();
+    let allocations = state.global_handles.len();
+    let raw = 0xc001_ffffu32;
+    let mut args = Vec::from(raw.to_le_bytes());
+    args.extend_from_slice(&0x1555u16.to_le_bytes());
+    args.extend_from_slice(&crate::WM_DDE_POKE.to_le_bytes());
+    args.extend_from_slice(&task.to_le_bytes());
+    assert_eq!(call_with_args(&mut runtime, &mut host, b"PostAppMessage", &args), 1);
+    let peek = dde_data_receive_tests::read(&mut runtime, &mut host, far, false);
+    assert_eq!((peek.hwnd, peek.message, peek.w_param, peek.l_param),
+        (0, crate::WM_DDE_POKE, 0x1555, raw));
+    assert_eq!(dde_data_receive_tests::read(&mut runtime, &mut host, far, true), peek);
+    assert_eq!(runtime.win16.as_ref().unwrap().global_handles.len(), allocations);
+
+    let native = Win16HostQueuedMessage {
+        source: Win16MessageSource::NativeQueue,
+        l_param: Win16MessageParam::Scalar(raw),
+        ..host.message
+    };
+    assert!(native.checked_queue_target(&Default::default()).is_err());
+}
 
 #[path = "win16_public_dde_unadvise_receive_tests.rs"]
 mod dde_unadvise_receive_tests;

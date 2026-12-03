@@ -126,7 +126,7 @@ pub(super) fn expose_or_dispatch(
             Ok(None) => return dispatch_native(state, native, filter, peek_flags, from_deferred),
         }
     }
-    if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA)) {
+    if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)) {
         match super::super::win16_public_dde_advise::queued(state, &native, removed) {
             Ok(Some(delivery)) => return Ok(Some(delivery)),
             Err(error) => {
@@ -725,14 +725,14 @@ fn dispatch_native(
         }
         native = actual;
     }
-    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE));
+    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE));
     let rejected_public = public_dde && (crate::windows::win32_safe::is_window(native.hwnd) == 0
         || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(|window| {
             native.message == u32::from(runtime::WM_DDE_ADVISE)
                 || super::super::win16_public_dde_data::has_guest_receiver(state, window, native.hwnd)
         }));
     if !filter_is_alive(state, filter) || rejected_public {
-        if rejected_public && native.message == u32::from(runtime::WM_DDE_DATA) {
+        if rejected_public && matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)) {
             super::super::win16_window_position::report_diagnostic(state, Kind::CompatibilityGap,
                 "public DDE data could not be projected for this Win16 window");
         }

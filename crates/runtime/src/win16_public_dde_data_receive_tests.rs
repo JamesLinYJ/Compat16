@@ -414,3 +414,6 @@ fn public_dde_data_identical_removed_warm_notifications_each_reach_guest_proc_wi
         assert_eq!(host.operations, calls);
     }
 }
+
+#[path = "win16_public_dde_poke_receive_tests.rs"]
+mod poke_tests;

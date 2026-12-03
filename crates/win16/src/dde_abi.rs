@@ -73,6 +73,34 @@ fn decode_header(bytes: &[u8]) -> Option<(u16, u16)> {
     Some((flags.get(), format.get()))
 }
 
+/// DDEPOKE, Windows 3.1 SDK volume 3, p. 273. Every POKE requires an
+/// acknowledgment. The fRelease bit governs ownership after acceptance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DdePoke16 {
+    pub flags: u16,
+    pub format: u16,
+}
+
+impl DdePoke16 {
+    pub const SIZE: usize = 4;
+
+    pub fn decode_prefix(bytes: &[u8]) -> Option<Self> {
+        let (flags, format) = decode_header(bytes)?;
+        Some(Self { flags, format })
+    }
+
+    /// The public CF_TEXT transport copies the full allocation, including
+    /// padding after the terminator. Other formats can embed guest handles.
+    pub fn decode_inline(bytes: &[u8]) -> Option<Self> {
+        let header = Self::decode_prefix(bytes)?;
+        (header.format == 1 && bytes[Self::SIZE..].contains(&0)).then_some(header)
+    }
+
+    pub const fn release(self) -> bool {
+        self.flags & 0x2000 != 0
+    }
+}
+
 /// DDE.H places Value immediately after the flags and cfFormat WORDs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DdeData16 {
@@ -127,7 +155,27 @@ impl DdeData16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DdeAdvise16, DdeData16, DdeItemFormat16, DdeRequest16};
+    use super::{DdeAdvise16, DdeData16, DdeItemFormat16, DdePoke16, DdeRequest16};
+
+    #[test]
+    fn poke_text_uses_the_data_terminator_and_preserves_every_flag_bit() {
+        let mut block = [0, 0, 1, 0, b'x', 0, 0xfd];
+        for length in 0..6 {
+            assert!(DdePoke16::decode_inline(&block[..length]).is_none());
+        }
+        for flags in 0..=u16::MAX {
+            block[..2].copy_from_slice(&flags.to_le_bytes());
+            let header = DdePoke16::decode_inline(&block).unwrap();
+            assert_eq!(header, DdePoke16 { flags, format: 1 });
+            assert_eq!(header.release(), (flags >> 13) & 1 == 1);
+        }
+        assert!(DdePoke16::decode_inline(&[0, 0, 1, 0, 0]).is_some());
+        for format in 0..=u16::MAX {
+            block[2..4].copy_from_slice(&format.to_le_bytes());
+            assert_eq!(DdePoke16::decode_prefix(&block).unwrap().format, format);
+            assert_eq!(DdePoke16::decode_inline(&block).is_some(), format == 1);
+        }
+    }
 
     #[test]
     fn request_parameter_preserves_high_format_and_atom_words_independently() {

@@ -14,7 +14,7 @@ impl Win16State {
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),
         }
-        match self.project_dde_data_post(frame_id) {
+        match self.project_dde_block_post(frame_id) {
             Ok(Some(result)) => return Ok(result),
             Ok(None) => {}
             Err(error) => return self.retain_window_completion_failure(frame_id, error),

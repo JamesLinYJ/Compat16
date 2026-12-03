@@ -1,4 +1,4 @@
-//! A posted item ACK has no native tag distinguishing ADVISE, DATA, and a refused REQUEST.
+//! A posted item ACK has no native tag distinguishing ADVISE, DATA, POKE, or scalar requests.
 //! Bind it to exactly one directed request before settling either transfer.
 use super::super::win16_classic_dde_wire::{PackedDdeLParam, unpack_without_free};
 use super::{win16_public_dde as public, win16_window_worker::WorkerState};
@@ -114,6 +114,13 @@ pub(super) fn post_item(
             ItemKind::Data => {
                 worker.public_dde_data.incoming_id(peer, recipient, item) == Some(transfer)
             }
+            ItemKind::Poke { original_item } => {
+                worker.public_dde_poke.incoming_id(peer, recipient, item) == Some(transfer)
+                    && worker
+                        .public_dde_poke
+                        .incoming_original_item(peer, transfer)
+                        == Some(original_item)
+            }
             ItemKind::Request { .. } | ItemKind::Unadvise { .. } => {
                 let ledger = if matches!(kind, ItemKind::Request { .. }) {
                     &worker.public_dde_requests
@@ -130,6 +137,8 @@ pub(super) fn post_item(
                     || !worker.public_dde_advise.has_incoming(peer, recipient, word))
                     && (kind == ItemKind::Data
                         || !worker.public_dde_data.has_incoming(peer, recipient, word))
+                    && (matches!(kind, ItemKind::Poke { .. })
+                        || !worker.public_dde_poke.has_incoming(peer, recipient, word))
                     && (matches!(kind, ItemKind::Request { .. })
                         || !worker
                             .public_dde_requests
@@ -169,6 +178,13 @@ pub(super) fn post_item(
         ItemKind::Data => worker
             .public_dde_data
             .settle_incoming(peer, recipient, item, transfer, positive)?,
+        ItemKind::Poke { original_item } => worker.public_dde_poke.settle_incoming(
+            peer,
+            recipient,
+            original_item,
+            transfer,
+            positive,
+        )?,
         ItemKind::Request { .. } => worker
             .public_dde_requests
             .settle_incoming(peer, recipient, item, transfer, false)?,
@@ -229,53 +245,77 @@ pub(super) fn queued(
         let unadvise = worker
             .public_dde_unadvises
             .has_outgoing(client, server, item);
-        match (
-            worker.public_dde_advise.outgoing_id(client, server, item),
-            worker.public_dde_data.outgoing_id(client, server, item),
-            request,
-            unadvise,
-        ) {
-            (Some(id), None, false, false) if item != 0 => (ItemKind::Advise, id),
-            (None, Some(id), false, false) if item != 0 => (ItemKind::Data, id),
-            (None, None, true, false) | (None, None, false, true) => {
-                let (selected, other) = if request {
-                    (&worker.public_dde_requests, &worker.public_dde_unadvises)
-                } else {
-                    (&worker.public_dde_unadvises, &worker.public_dde_requests)
-                };
-                let Some(id) = selected.outgoing_id(client, server, item) else {
-                    return Ok(None);
-                };
-                let Some(original_item) = selected.outgoing_item(client, id) else {
-                    return Ok(None);
-                };
-                let kind = if request {
-                    ItemKind::Request { original_item }
-                } else {
-                    ItemKind::Unadvise { original_item }
-                };
-                // A positive REQUEST ACK is invalid, and an all-items UNADVISE
-                // cannot be answered with a particular item (or vice versa).
-                if !kind.accepts_fields(item, status) {
-                    return Ok(None);
-                }
-                if original_item != item
-                    && (worker
-                        .public_dde_advise
-                        .outgoing_id(client, server, original_item)
-                        .is_some()
-                        || worker
-                            .public_dde_data
-                            .outgoing_id(client, server, original_item)
-                            .is_some()
-                        || other.has_outgoing(client, server, original_item))
-                {
-                    return Ok(None);
-                }
-                (kind, id)
-            }
-            _ => return Ok(None),
+        let advise = worker.public_dde_advise.outgoing_id(client, server, item);
+        let data = worker.public_dde_data.outgoing_id(client, server, item);
+        let poke = worker.public_dde_poke.has_outgoing(client, server, item);
+        // The wire contains no family tag. Even an ambiguous family with
+        // several live candidates excludes every other family.
+        if [advise.is_some(), data.is_some(), poke, request, unadvise]
+            .into_iter()
+            .filter(|present| *present)
+            .count()
+            != 1
+        {
+            return Ok(None);
         }
+        let (kind, id) = if let Some(id) = advise {
+            (ItemKind::Advise, id)
+        } else if let Some(id) = data {
+            (ItemKind::Data, id)
+        } else if poke {
+            let Some(id) = worker.public_dde_poke.outgoing_id(client, server, item) else {
+                return Ok(None);
+            };
+            let Some(original_item) = worker.public_dde_poke.outgoing_item(client, id) else {
+                return Ok(None);
+            };
+            (ItemKind::Poke { original_item }, id)
+        } else {
+            let ledger = if request {
+                &worker.public_dde_requests
+            } else {
+                &worker.public_dde_unadvises
+            };
+            let Some(id) = ledger.outgoing_id(client, server, item) else {
+                return Ok(None);
+            };
+            let Some(original_item) = ledger.outgoing_item(client, id) else {
+                return Ok(None);
+            };
+            let kind = if request {
+                ItemKind::Request { original_item }
+            } else {
+                ItemKind::Unadvise { original_item }
+            };
+            (kind, id)
+        };
+        let original = kind.original_item(item);
+        if !kind.accepts_fields(item, status)
+            || (original != item
+                && (worker
+                    .public_dde_advise
+                    .outgoing_id(client, server, original)
+                    .is_some()
+                    || worker
+                        .public_dde_data
+                        .outgoing_id(client, server, original)
+                        .is_some()
+                    || (!poke
+                        && worker
+                            .public_dde_poke
+                            .has_outgoing(client, server, original))
+                    || (!request
+                        && worker
+                            .public_dde_requests
+                            .has_outgoing(client, server, original))
+                    || (!unadvise
+                        && worker
+                            .public_dde_unadvises
+                            .has_outgoing(client, server, original))))
+        {
+            return Ok(None);
+        }
+        (kind, id)
     };
     let msg = Win16HostQueuedMessage {
         source: Win16MessageSource::NativeQueue,
@@ -313,7 +353,12 @@ pub(super) fn queued(
         if !removed {
             receipts.previews.try_reserve(1).map_err(capacity_error)?;
         }
-        if !removed || matches!(kind, ItemKind::Request { .. } | ItemKind::Unadvise { .. }) {
+        if !removed
+            || matches!(
+                kind,
+                ItemKind::Poke { .. } | ItemKind::Request { .. } | ItemKind::Unadvise { .. }
+            )
+        {
             let positive = status & 0x8000 != 0;
             let observed = match kind {
                 ItemKind::Advise => worker
@@ -321,6 +366,9 @@ pub(super) fn queued(
                     .observe_outgoing(client, server, item, transfer, positive),
                 ItemKind::Data => worker
                     .public_dde_data
+                    .observe_outgoing(client, server, item, transfer, positive),
+                ItemKind::Poke { .. } => worker
+                    .public_dde_poke
                     .observe_outgoing(client, server, item, transfer, positive),
                 ItemKind::Request { .. } => worker
                     .public_dde_requests
@@ -396,6 +444,13 @@ fn complete_removal(
         ItemKind::Data => worker
             .public_dde_data
             .settle_outgoing(key.client, peer, item, transfer, positive),
+        ItemKind::Poke { original_item } => worker.public_dde_poke.settle_outgoing(
+            key.client,
+            peer,
+            original_item,
+            transfer,
+            positive,
+        ),
         ItemKind::Request { .. } => worker
             .public_dde_requests
             .settle_outgoing(key.client, peer, item, transfer, false),

@@ -71,6 +71,8 @@ pub enum Win16MessageCall {
     PostDdeRequestResponse { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8>, request: Win16DdeRequestMatch },
     /// None carries a warm notification. Some contains a complete shared DDEDATA snapshot.
     PostDdeData { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Option<Vec<u8>> },
+    /// Complete Win16 DDEPOKE block, including its inline value and allocation padding.
+    PostDdePoke { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8> },
     /// Full GlobalSize bytes of a shared Win16 DDEADVISE options block.
     PostDdeAdvise { window: Win16HostWindow, sender: Win16HostWindow, item: u16, options: Vec<u8> },
     /// Receive pending sent messages for this exact task without removing a
@@ -184,6 +186,7 @@ pub enum Win16MessageCallResult {
     /// post supplies a nonzero sender-worker transaction identity.
     DdeAdvisePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeDataPosted(Option<crate::Win16ClassicDdeTransferId>),
+    DdePokePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeUnadvisePosted(Option<crate::Win16ClassicDdeTransferId>),
     DdeRequestPosted(Option<crate::Win16ClassicDdeTransferId>),
     /// The accepted warm subscription requested an ACK. A NULL hData alone
@@ -217,6 +220,10 @@ pub(crate) enum Win16MessageCallContinuation {
         request: Option<Win16DdeRequestMatch>,
         owner: guest_core::OwnerId, server: Win16HostWindow, client: Win16HostWindow, item: u16,
         block: Option<(crate::Win16ClassicDdeGuestGlobal, win16_abi::dde_abi::DdeData16)>,
+    },
+    DdePokePost {
+        sender: Win16HostWindow, recipient: Win16HostWindow, item: u16,
+        global: crate::Win16ClassicDdeGuestGlobal, release: bool,
     },
     DdeAdvisePost {
         client: Win16HostWindow, server: Win16HostWindow, item: u16, options: crate::Win16ClassicDdeGuestGlobal,

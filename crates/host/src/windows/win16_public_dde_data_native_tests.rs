@@ -337,3 +337,209 @@ fn native_only_window_receives_the_original_nested_dib_without_guest_handle_proj
         assert!(captures[0].as_ref().unwrap().starts_with(&bitmap));
     });
 }
+
+#[test]
+#[ignore = "requires Windows USER; checks POKE and ACK only between two hidden test windows"]
+fn poke_peeks_preserve_tail_and_the_sdk_selects_one_global_free_owner() {
+    use runtime::WM_DDE_POKE;
+    use windows_sys::Win32::System::Memory::GlobalSize;
+
+    on_worker(|state| {
+        let class = RegisteredClass::new(Some(receive_native));
+        let mut windows = HiddenWindows::new(state);
+        let (sender, source) = windows.create(class.0.as_ptr());
+        let (receiver, destination) = windows.create(class.0.as_ptr());
+        let item = 51;
+        for release in [false, true] {
+            for status in [0x8115u16, 0x4017] {
+                let positive = status & 0x8000 != 0;
+                let bytes = [0x5a, if release { 0x20 } else { 0 }, 1, 0, 0xe9, 0, 0xaa];
+                let (sent, _) = bridge::post_payload(
+                    state,
+                    receiver,
+                    sender,
+                    item,
+                    Some(&bytes),
+                    bridge::Family::Poke,
+                )
+                .unwrap()
+                .unwrap();
+                let native = read(destination, WM_DDE_POKE, false);
+                let (block, atom) = wire::unpack_without_free(WM_DDE_POKE, native.lParam).unwrap();
+                assert_eq!(atom, usize::from(item));
+                let first = bridge::queued(state, &native, false)
+                    .unwrap()
+                    .unwrap()
+                    .dde_poke
+                    .unwrap();
+                assert!(first.bytes.starts_with(&bytes));
+                assert!(!first.native_removed);
+                let preview = bridge::queued(state, &read(destination, WM_DDE_POKE, false), false)
+                    .unwrap()
+                    .unwrap()
+                    .dde_poke
+                    .unwrap();
+                assert_eq!(preview, first);
+                let received = bridge::queued(state, &read(destination, WM_DDE_POKE, true), true)
+                    .unwrap()
+                    .unwrap()
+                    .dde_poke
+                    .unwrap();
+                assert!(received.native_removed);
+                assert_eq!(received.bytes, first.bytes);
+                assert_eq!(received.receipt, first.receipt);
+                let reply = Win16DdeItemAck {
+                    peer: receiver,
+                    item,
+                    status,
+                    transfer: received.receipt,
+                    kind: Kind::Poke {
+                        original_item: item,
+                    },
+                };
+                assert!(ack::post_item(state, sender, reply).unwrap());
+                // SAFETY: GlobalSize returns zero for an invalid global memory object.
+                assert_eq!(
+                    unsafe { GlobalSize(block as HGLOBAL) } == 0,
+                    release && positive
+                );
+                for remove in [false, true] {
+                    let got = ack::queued(state, &read(source, WM_DDE_ACK, remove), remove)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        got.l_param,
+                        Win16MessageParam::DdePokeAck {
+                            peer: receiver,
+                            original_item: item,
+                            item,
+                            status,
+                            transfer: sent
+                        }
+                    );
+                }
+                // SAFETY: No new HGLOBAL is allocated after removal in this test.
+                assert_eq!(unsafe { GlobalSize(block as HGLOBAL) }, 0);
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires Windows USER; exercises independent POKE and warm DATA in a hidden window queue"]
+fn same_route_warm_data_requires_an_uncontested_ack_only_when_the_subscription_requests_one() {
+    use runtime::WM_DDE_POKE;
+    on_worker(|state| {
+        let class = RegisteredClass::new(Some(receive_native));
+        let mut windows = HiddenWindows::new(state);
+        let (sender, source) = windows.create(class.0.as_ptr());
+        let (receiver, destination) = windows.create(class.0.as_ptr());
+        // Separate items avoid an ambiguity with an older subscription on the same item.
+        for (item, wants_ack) in [(71, false), (72, true)] {
+            let options = [0, if wants_ack { 0xc0 } else { 0x40 }, 1, 0];
+            let subscription = bridge::post(state, sender, receiver, item, &options)
+                .unwrap()
+                .unwrap();
+            let incoming = bridge::queued(state, &read(source, WM_DDE_ADVISE, true), true)
+                .unwrap()
+                .unwrap()
+                .dde_advise
+                .unwrap();
+            assert!(ack::post(state, receiver, sender, item, 0x8000, incoming.receipt).unwrap());
+            let setup = ack::queued(state, &read(destination, WM_DDE_ACK, true), true)
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(setup.l_param, Win16MessageParam::DdeAdviseAck {transfer,..} if transfer == subscription)
+            );
+            assert_eq!(
+                state
+                    .borrow()
+                    .public_dde_advise
+                    .links
+                    .warm_ack(sender, receiver, item),
+                Some(wants_ack)
+            );
+
+            let (pending, _) = bridge::post_payload(
+                state,
+                receiver,
+                sender,
+                item,
+                Some(&[0, 0x20, 1, 0, 0]),
+                bridge::Family::Poke,
+            )
+            .unwrap()
+            .unwrap();
+            let data = data::post(state, receiver, sender, item, None).unwrap();
+            assert_eq!(
+                state
+                    .borrow()
+                    .public_dde_poke
+                    .outgoing_id(sender, receiver, item),
+                Some(pending)
+            );
+            if wants_ack {
+                assert_eq!(data, None);
+                let mut scratch = MSG::default();
+                // SAFETY: Exact test-owned HWND and valid MSG; leave any discovered message intact.
+                assert_eq!(
+                    unsafe {
+                        PeekMessageW(
+                            &mut scratch,
+                            destination,
+                            u32::from(WM_DDE_DATA),
+                            u32::from(WM_DDE_DATA),
+                            PM_NOREMOVE,
+                        )
+                    },
+                    0
+                );
+            } else {
+                assert!(data.is_some_and(|(_, inherited)| !inherited));
+                let warm = bridge::queued(state, &read(destination, WM_DDE_DATA, true), true)
+                    .unwrap()
+                    .unwrap();
+                assert!(!warm.dde_data.unwrap().acknowledge_notification);
+                let original = warm.message.unwrap();
+                let replay = runtime::Win16HostQueuedMessage {
+                    source: Win16MessageSource::GuestMessage,
+                    point: runtime::Win16HostPoint {
+                        x: i32::from(original.point.x as i16),
+                        y: i32::from(original.point.y as i16),
+                    },
+                    ..original
+                };
+                assert_eq!(bridge::dispatch_original(state, replay), Some(23));
+                assert_eq!(NATIVE_DATA.take(), vec![None]);
+            }
+            let content = bridge::queued(state, &read(destination, WM_DDE_POKE, true), true)
+                .unwrap()
+                .unwrap()
+                .dde_poke
+                .unwrap();
+            assert!(
+                ack::post_item(
+                    state,
+                    sender,
+                    Win16DdeItemAck {
+                        kind: Kind::Poke {
+                            original_item: item
+                        },
+                        peer: receiver,
+                        item,
+                        status: 0x8000,
+                        transfer: content.receipt
+                    }
+                )
+                .unwrap()
+            );
+            let settled = ack::queued(state, &read(source, WM_DDE_ACK, true), true)
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(settled.l_param,Win16MessageParam::DdePokeAck{transfer,..} if transfer==pending)
+            );
+        }
+    });
+}

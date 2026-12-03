@@ -486,6 +486,7 @@ fn post_words(
         if worker
             .classic_dde_endpoints_by_native
             .contains_key(&(to as usize))
+            || worker.public_dde_poke.has_outgoing(client, server, item)
             || worker
                 .public_dde_advise
                 .outgoing_id(client, server, item)

@@ -201,7 +201,7 @@ fn translate_keyboard_message(
         return Ok(false);
     };
     let (native_message_id, native_w_param, l_param) = match message.l_param {
-        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeData { .. } => return Ok(false),
+        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } => return Ok(false),
         Win16MessageParam::DdeTerminateRetired { .. } => return Ok(false),
         Win16MessageParam::DdeTerminate { peer } => {
             let Some(from) = super::win16_public_dde::replay_terminate(state, hwnd, message, peer) else { return Ok(false) };
@@ -264,7 +264,7 @@ pub(super) fn dispatch_message(
     match message.l_param {
         Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } => return Ok(Win16WindowResult::DdeDispatched(
             super::win16_public_dde_request::dispatch_original(state, message))),
-        Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeData { .. } =>
+        Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } =>
             return Ok(Win16WindowResult::DdeDispatched(
                 super::win16_public_dde_advise::dispatch_original(state, message))),
         _ => {}
@@ -296,9 +296,9 @@ pub(super) fn dispatch_message(
     }
     let native_message_id = u32::from(message.message);
     let (native_w_param, native_l_param) = match message.l_param {
-        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeData { .. } =>
+        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } =>
             unreachable!("owned DDE payloads use checked native dispatch"),
-        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } => return Ok(Win16WindowResult::Dispatched(
+        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. } => return Ok(Win16WindowResult::Dispatched(
             super::win16_public_dde_advise_ack::dispatch(state, message)?)),
         Win16MessageParam::DdeTerminateRetired { .. } => return Ok(Win16WindowResult::Dispatched(0)),
         Win16MessageParam::DdeTerminate { peer } => {

@@ -117,6 +117,7 @@ pub(super) fn worker_main(
         public_dde_terminations: Default::default(),
         public_dde_advise: Default::default(),
         public_dde_data: Default::default(),
+        public_dde_poke: Default::default(),
         public_dde_requests: Default::default(),
         public_dde_unadvises: Default::default(),
         active_classic_dde_operations: Vec::new(),
@@ -769,6 +770,7 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
     state.public_dde_advise.retire_window(token);
     state.public_dde_data.retire_window(token);
+    state.public_dde_poke.retire_window(token);
     state.public_dde_requests.retire_window(token);
     state.public_dde_unadvises.retire_window(token);
     state.window_creation_instances.remove(&token);

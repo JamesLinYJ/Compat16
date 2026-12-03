@@ -1,4 +1,4 @@
-//! Posted item ACKs use a transfer registered by WM_DDE_ADVISE, WM_DDE_DATA or a rejected WM_DDE_REQUEST. The same
+//! Posted item ACKs settle one matching POKE, DATA, ADVISE, UNADVISE, or rejected REQUEST. The same
 //! message number is also used for synchronous initiation and for HGLOBAL
 //! acknowledgments of WM_DDE_EXECUTE.
 use super::{Kind, RuntimeError, Win16HostWindow, Win16MessageCall, Win16State};
@@ -46,6 +46,12 @@ impl ItemAcks {
 
     pub(in crate::win16_runtime) fn has_received_data_transfer(&self, transfer: Transfer) -> bool {
         self.requests.contains_key(&(ItemKind::Data, transfer))
+    }
+
+    pub(in crate::win16_runtime) fn has_received_poke_transfer(&self, transfer: Transfer) -> bool {
+        self.requests
+            .keys()
+            .any(|(kind, id)| matches!(kind, ItemKind::Poke { .. }) && *id == transfer)
     }
 
     pub(in crate::win16_runtime) fn has_received_request_transfer(
@@ -107,6 +113,31 @@ impl Win16State {
         transfer: Transfer,
     ) {
         self.observe_public_dde_item_for_ack(receiver, sender, item, (ItemKind::Data, transfer));
+    }
+
+    pub(in crate::win16_runtime) fn observe_public_dde_poke_for_ack(
+        &mut self,
+        receiver: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        transfer: Transfer,
+    ) {
+        if !self
+            .public_dde_item_acks
+            .has_received_poke_transfer(transfer)
+        {
+            self.observe_public_dde_item_for_ack(
+                receiver,
+                sender,
+                item,
+                (
+                    ItemKind::Poke {
+                        original_item: item,
+                    },
+                    transfer,
+                ),
+            );
+        }
     }
 
     pub(in crate::win16_runtime) fn observe_public_dde_request_for_ack(
@@ -265,10 +296,21 @@ impl Win16State {
                         r.transfer,
                     )
                 });
-            let candidate = match (request, unadvise) {
-                (Some(r), None) | (None, Some(r)) => r,
-                _ => return None,
-            };
+            let poke = self
+                .received_dde_poke_for_ack(ack_sender, ack_recipient, item)
+                .map(|r| {
+                    (
+                        ItemKind::Poke {
+                            original_item: r.original_item,
+                        },
+                        r.transfer,
+                    )
+                });
+            let mut candidates = [request, unadvise, poke].into_iter().flatten();
+            let candidate = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
             if self.public_dde_item_acks.pending(Route {
                 item: candidate.0.original_item(item),
                 ..route
@@ -280,6 +322,7 @@ impl Win16State {
         };
         let family = match kind {
             ItemKind::Data => DdeDispatchKind::Data,
+            ItemKind::Poke { .. } => DdeDispatchKind::Poke,
             ItemKind::Advise => DdeDispatchKind::Advise,
             ItemKind::Request { .. } => DdeDispatchKind::Request,
             ItemKind::Unadvise { .. } => DdeDispatchKind::Unadvise,
@@ -394,6 +437,9 @@ impl Win16State {
                             self.retire_received_dde_advise(ack.transfer, positive)?
                         }
                         ItemKind::Data => self.retire_received_dde_data(ack.transfer, positive)?,
+                        ItemKind::Poke { .. } => {
+                            self.retire_received_dde_poke(ack.transfer, positive)?
+                        }
                         ItemKind::Request { .. } => {
                             self.retire_received_dde_request(ack.transfer)?
                         }
@@ -415,6 +461,7 @@ impl Win16State {
                 if delivery.drop_files.is_some()
                     || delivery.dde_advise.is_some()
                     || delivery.dde_data.is_some()
+                    || delivery.dde_poke.is_some()
                 {
                     return Err(invalid_ack());
                 }
@@ -474,6 +521,9 @@ impl Win16State {
                     self.posted_dde_advise_matches(recipient, peer, original, transfer)
                 }
                 ItemKind::Data => self.posted_dde_data_matches(recipient, peer, original, transfer),
+                ItemKind::Poke { .. } => {
+                    self.posted_dde_poke_matches(recipient, peer, original, transfer)
+                }
                 ItemKind::Request { .. } => {
                     self.posted_dde_request_matches(recipient, peer, original, transfer)
                 }
@@ -487,6 +537,8 @@ impl Win16State {
                         || !self.posted_dde_advise_route_pending(recipient, peer, word))
                         && (kind == ItemKind::Data
                             || !self.posted_dde_data_route_pending(recipient, peer, word))
+                        && (matches!(kind, ItemKind::Poke { .. })
+                            || !self.posted_dde_poke_route_pending(recipient, peer, word))
                         && (matches!(kind, ItemKind::Request { .. })
                             || !self.posted_dde_request_route_pending(recipient, peer, word))
                         && (matches!(kind, ItemKind::Unadvise { .. })
@@ -529,6 +581,13 @@ impl Win16State {
                 ItemKind::Data => {
                     self.acknowledge_posted_dde_data(recipient, peer, item, transfer, positive)?
                 }
+                ItemKind::Poke { original_item } => self.acknowledge_posted_dde_poke(
+                    recipient,
+                    peer,
+                    original_item,
+                    transfer,
+                    positive,
+                )?,
                 ItemKind::Request { original_item } => {
                     self.reject_posted_dde_request(recipient, peer, original_item, transfer)
                 }

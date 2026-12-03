@@ -854,7 +854,7 @@ pub(crate) struct Win16State {
     // registrations eligible for generic zero-parameter delivery in this runtime.
     public_dde_item_acks: public_dde::ItemAcks,
     posted_dde_advises: public_dde::PostedDdeAdvises,
-    posted_dde_data: public_dde::PostedDdeData,
+    posted_dde_blocks: public_dde::PostedDdeBlocks,
     posted_dde_requests: public_dde::PostedDdeRequests,
     terminate_receipts: public_dde::TerminateReceipts,
     received_scalar_dde: public_dde_request_receive::ReceivedScalarDde,

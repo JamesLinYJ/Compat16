@@ -372,9 +372,9 @@ pub(super) fn finish_queued_message(
         },
     };
     let l_param = match message.l_param {
-        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } | Param::DdeRequestAck { .. } | Param::DdeUnadviseAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+        Param::DdeAdviseAck { .. } | Param::DdeDataAck { .. } | Param::DdeRequestAck { .. } | Param::DdeUnadviseAck { .. } | Param::DdePokeAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
             "posted DDE advisory ACK requires its pending transfer and receiver")),
-        Param::DdeUnadvise {..} | Param::DdeRequest { .. } | Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+        Param::DdeUnadvise {..} | Param::DdeRequest { .. } | Param::DdePoke { .. } | Param::DdeData { .. } | Param::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
             "WM_DDE_ADVISE options bypassed its owning queue projection")),
         Param::DdeTerminateRetired { peer } => {
             w_param = access.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,

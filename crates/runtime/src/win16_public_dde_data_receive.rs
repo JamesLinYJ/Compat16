@@ -1,9 +1,9 @@
-//! Ordinary USER queue projection of WM_DDE_DATA. Native and guest HGLOBALs
+//! Ordinary USER queue projection of WM_DDE_DATA and WM_DDE_POKE. Native and guest HGLOBALs
 //! have separate lifetimes. In particular the client may still read its copy
 //! after posting an ACK inside the window procedure which received the data.
 use guest_core::{Registers, memory::Memory};
 use std::collections::BTreeMap;
-use win16_abi::{GlobalHandle, Msg16, Point16, Win16ReturnKind, dde_abi::DdeData16};
+use win16_abi::{GlobalHandle, Msg16, Point16, Win16ReturnKind};
 
 use super::{
     CallbackFrameId, Win16State, guest_ranges,
@@ -15,12 +15,18 @@ use crate::{
     Win16HostTaskQueue, Win16HostWindow, Win16MessageParam, Win16MessageSource, Win16WindowResult,
 };
 
+#[path = "win16_public_dde_received_payload.rs"]
+mod payload;
+use payload::{Payload, PayloadId};
+
 #[derive(Default)]
 pub(super) struct ReceivedData {
-    active: BTreeMap<Id, DataReceipt>,
+    active: BTreeMap<PayloadId, DataReceipt>,
     // Worker-local delivery IDs are unique. Merge adjacent completed IDs so a
     // long stream of notifications need not retain historical MSGs and bytes.
     completed: CompletedQueueReceipts,
+    completed_pokes: CompletedQueueReceipts,
+    removed_poke_previews: BTreeMap<Win16HostTaskQueue, PayloadId>,
 }
 
 struct DataReceipt {
@@ -28,7 +34,7 @@ struct DataReceipt {
     task: Win16GuestNotificationTarget,
     queue: Win16HostTaskQueue,
     bytes: Option<Vec<u8>>,
-    header: Option<DdeData16>,
+    release: bool,
     acknowledge: bool,
     request: Option<crate::Win16DdeRequestMatch>,
     guest: Msg16,
@@ -96,8 +102,13 @@ impl Win16State {
         let Win16WindowResult::QueuedMessage(delivery) = &completion.result else {
             return Ok(None);
         };
-        let Some(payload) = &delivery.dde_data else {
-            return Ok(None);
+        let payload = match (&delivery.dde_data, &delivery.dde_poke) {
+            (Some(_), Some(_)) => {
+                return Err(invalid("DDE queue delivery has conflicting payloads"));
+            }
+            (Some(data), None) => Payload::data(data.clone())?,
+            (None, Some(poke)) => Payload::poke(poke.clone())?,
+            (None, None) => return Ok(None),
         };
         let (output, remove, queue) = match &completion.continuation {
             WindowReturn::GetMessage { output, queue } => (output, true, *queue),
@@ -106,16 +117,16 @@ impl Win16State {
                 queue,
                 remove,
             } => (output, *remove, *queue),
-            _ => return Err(invalid("WM_DDE_DATA did not complete a queue operation")),
+            _ => return Err(invalid("DDE payload did not complete a queue operation")),
         };
         if completion.journal.phase != WindowOperationCompletionPhase::Received
             || !completion.journal.owns_return(&completion.continuation)
-            || payload.native_removed != remove
+            || payload.removed != remove
             || delivery.drop_files.is_some()
             || delivery.dde_advise.is_some()
         {
             return Err(invalid(
-                "WM_DDE_DATA options do not belong to this queue read",
+                "DDE payload options do not belong to this queue read",
             ));
         }
         output.is_live(self, memory)?;
@@ -123,9 +134,9 @@ impl Win16State {
         let output = output.try_clone()?;
         let msg = delivery
             .message
-            .ok_or_else(|| invalid("WM_DDE_DATA snapshot has no message"))?;
-        let payload = payload.clone();
-        let receipt = payload.receipt;
+            .ok_or_else(|| invalid("DDE payload snapshot has no message"))?;
+        let receipt = payload.id;
+        let response_format = payload.response_format;
         let request = payload.request;
         let (guest, client, server, item, acknowledge) =
             self.materialize_received_dde_data(msg, payload, queue, task, memory, host)?;
@@ -134,11 +145,20 @@ impl Win16State {
             .received_dde_data
             .active
             .get_mut(&receipt)
-            .ok_or_else(|| invalid("WM_DDE_DATA receipt disappeared during projection"))?;
+            .ok_or_else(|| invalid("DDE payload receipt disappeared during projection"))?;
         let first = !record.visible;
         record.visible = true;
         if remove {
             record.removed = true;
+            if matches!(receipt, PayloadId::Poke(_))
+                && (record.reply.is_some() || record.free_requested)
+            {
+                // A prior preview can already have been handled. The caller
+                // must still be able to read the MSG we are returning now.
+                self.received_dde_data
+                    .removed_poke_previews
+                    .insert(queue, receipt);
+            }
             // A native-only destination still needs the original bytes to
             // validate the guest's editable shadow at DispatchMessage.
             if record.processed
@@ -149,14 +169,19 @@ impl Win16State {
                 record.bytes = None;
             }
         }
-        if acknowledge && record.reply.is_none() && guest.message == crate::WM_DDE_DATA {
-            self.observe_public_dde_data_for_ack(client, server, item, receipt);
+        if acknowledge && record.reply.is_none() && guest.message == receipt.message() {
+            match receipt {
+                PayloadId::Data(id) => {
+                    self.observe_public_dde_data_for_ack(client, server, item, id)
+                }
+                PayloadId::Poke(id) => {
+                    self.observe_public_dde_poke_for_ack(client, server, item, id)
+                }
+            }
         }
         if let Some(request) = request.filter(|_| first) {
-            let format = self.received_dde_data.active[&receipt]
-                .header
-                .ok_or_else(|| invalid("request response DATA lost its header"))?
-                .format;
+            let format =
+                response_format.ok_or_else(|| invalid("request response DATA lost its header"))?;
             if !self.settle_posted_dde_request_data(
                 client,
                 server,
@@ -175,7 +200,7 @@ impl Win16State {
             .last_mut()
             .filter(|f| f.id == id)
             .and_then(|f| f.completion.as_mut())
-            .ok_or_else(|| invalid("WM_DDE_DATA queue result disappeared"))?;
+            .ok_or_else(|| invalid("DDE payload queue result disappeared"))?;
         let return_kind = Win16ReturnKind::Word;
         completion.journal.phase = WindowOperationCompletionPhase::GuestProjected {
             value: 1,
@@ -187,62 +212,46 @@ impl Win16State {
     fn materialize_received_dde_data(
         &mut self,
         source: Win16HostQueuedMessage,
-        payload: Win16HostQueuedDdeData,
+        payload: Payload,
         queue: Win16HostTaskQueue,
         task: Win16GuestNotificationTarget,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<(Msg16, Win16HostWindow, Win16HostWindow, u16, bool), RuntimeError> {
-        let (
-            Some(client),
-            Win16MessageParam::DdeData {
-                peer: server,
-                item,
-                receipt,
-            },
-        ) = (source.window, source.l_param)
+        let (Some(client), Some((receipt, server, item))) =
+            (source.window, PayloadId::from_param(source.l_param))
         else {
-            return Err(invalid("WM_DDE_DATA is missing endpoints or its item"));
+            return Err(invalid("DDE payload is missing endpoints or its item"));
         };
-        if source.message != crate::WM_DDE_DATA
+        let completed = match receipt {
+            PayloadId::Data(id) => self.received_dde_data.completed.contains(queue, id),
+            PayloadId::Poke(id) => self.received_dde_data.completed_pokes.contains(queue, id),
+        };
+        if source.message != receipt.message()
             || source.source != Win16MessageSource::NativeQueue
             || source.w_param != 0
             || item == 0
             || client.0 == 0
             || server.0 == 0
-            || receipt.0 == 0
-            || payload.receipt != receipt
-            || self.received_dde_data.completed.contains(queue, receipt)
+            || receipt.transfer().0 == 0
+            || payload.id != receipt
+            || completed
         {
             return Err(invalid(
-                "WM_DDE_DATA has invalid or completed delivery provenance",
+                "DDE payload has invalid or completed delivery provenance",
             ));
         }
-        let header = payload
-            .bytes
-            .as_deref()
-            .map(|bytes| {
-                DdeData16::decode_inline(bytes)
-                    .ok_or_else(|| invalid("WM_DDE_DATA does not contain a supported inline value"))
-            })
-            .transpose()?;
-        if header.is_some() && payload.acknowledge_notification {
-            return Err(invalid(
-                "a non-null WM_DDE_DATA cannot carry warm-link acknowledgment metadata",
-            ));
-        }
-        let acknowledge = header.map_or(payload.acknowledge_notification, |h| {
-            h.acknowledge_requested()
-        });
+        let acknowledge = payload.acknowledge;
         if let Some(record) = self.received_dde_data.active.get(&receipt) {
             if record.request != payload.request
                 || record.acknowledge != acknowledge
+                || record.queue != queue
                 || record.source != source
                 || record.task != task
                 || record.removed
                 || record.bytes != payload.bytes
             {
-                return Err(invalid("WM_DDE_DATA receipt changed between queue reads"));
+                return Err(invalid("DDE payload receipt changed between queue reads"));
             }
             let mut guest = record.guest;
             if self.window_handles.get(&guest.hwnd) != Some(&client)
@@ -258,27 +267,27 @@ impl Win16State {
             return Ok((guest, client, server, item, acknowledge));
         }
         if let Some(request) = payload.request {
-            if !header.is_some_and(|h| {
-                h.response()
-                    && self.posted_dde_request_data_matches(
-                        client,
-                        server,
-                        request.original_item,
-                        h.format,
-                        request.transfer,
-                    )
+            if !payload.response_format.is_some_and(|format| {
+                self.posted_dde_request_data_matches(
+                    client,
+                    server,
+                    request.original_item,
+                    format,
+                    request.transfer,
+                )
             }) {
                 return Err(invalid(
                     "DATA claimed a REQUEST without a matching request, format, or fResponse",
                 ));
             }
         }
-        if self
-            .public_dde_item_acks
-            .has_received_data_transfer(receipt)
-        {
+        let was_answered = match receipt {
+            PayloadId::Data(id) => self.public_dde_item_acks.has_received_data_transfer(id),
+            PayloadId::Poke(id) => self.public_dde_item_acks.has_received_poke_transfer(id),
+        };
+        if was_answered {
             return Err(invalid(
-                "WM_DDE_DATA receipt already belongs to a previous acknowledgment",
+                "DDE payload receipt already belongs to a previous acknowledgment",
             ));
         }
         let hwnd = self
@@ -286,7 +295,7 @@ impl Win16State {
             .iter()
             .copied()
             .find(|h| self.window_handles.get(h) == Some(&client))
-            .ok_or_else(|| invalid("WM_DDE_DATA target is not an owned receiving window"))?;
+            .ok_or_else(|| invalid("DDE payload target is not an owned receiving window"))?;
         let w_param = self.map_window_handle(server, false)?;
         let (handle, allocation) = if let Some(bytes) = payload.bytes.as_deref() {
             let (handle, allocation) = self.copy_received_dde_global(bytes, memory, host)?;
@@ -296,7 +305,7 @@ impl Win16State {
         };
         let guest = Msg16 {
             hwnd,
-            message: crate::WM_DDE_DATA,
+            message: receipt.message(),
             w_param,
             l_param: u32::from(item) << 16 | u32::from(handle),
             time: source.time,
@@ -312,7 +321,7 @@ impl Win16State {
                 queue,
                 task,
                 bytes: payload.bytes,
-                header,
+                release: payload.release,
                 acknowledge,
                 request: payload.request,
                 guest,
@@ -335,15 +344,15 @@ impl Win16State {
         &self,
         msg: &Msg16,
         guest_procedure: bool,
-    ) -> Option<(Id, Vec<Id>)> {
+    ) -> Option<(PayloadId, Vec<PayloadId>)> {
         let mut candidates = self.received_dde_data.active.iter().filter_map(|(&id, r)| {
-            let Win16MessageParam::DdeData { peer, .. } = r.source.l_param else {
+            let Some((_, peer, _)) = PayloadId::from_param(r.source.l_param) else {
                 return None;
             };
             (r.visible
                 && !r.processed
                 && !r.native_accepted
-                && !self.dde_native_dispatch_pending(DdeDispatchKind::Data, id)
+                && !self.dde_native_dispatch_pending(id.dispatch(), id.transfer())
                 && r.callback.is_none()
                 && r.reply.is_none()
                 && !r.free_requested
@@ -442,8 +451,8 @@ impl Win16State {
                 host,
                 crate::Win16WindowOperation::DispatchMessage { message: native },
                 WindowReturn::DdeDispatch {
-                    kind: DdeDispatchKind::Data,
-                    receipt: id,
+                    kind: id.dispatch(),
+                    receipt: id.transfer(),
                 },
                 return_to,
             );
@@ -469,7 +478,7 @@ impl Win16State {
             .received_dde_data
             .active
             .get_mut(&id)
-            .ok_or_else(|| invalid("WM_DDE_DATA dispatch lost its receipt"))?;
+            .ok_or_else(|| invalid("DDE payload dispatch lost its receipt"))?;
         r.callback = callback;
         if r.removed {
             r.bytes = None;
@@ -486,10 +495,34 @@ impl Win16State {
         id: Id,
         accepted: bool,
     ) -> Result<(), RuntimeError> {
+        self.finish_native_dde_payload_dispatch(PayloadId::Data(id), accepted)
+    }
+
+    pub(super) fn finish_native_dde_poke_dispatch(
+        &mut self,
+        id: Id,
+        accepted: bool,
+    ) -> Result<(), RuntimeError> {
+        self.finish_native_dde_payload_dispatch(PayloadId::Poke(id), accepted)
+    }
+
+    fn finish_native_dde_payload_dispatch(
+        &mut self,
+        id: PayloadId,
+        accepted: bool,
+    ) -> Result<(), RuntimeError> {
         if !accepted {
             return self.settle_received_dde_data(id);
         }
-        self.retire_native_dde_item_ack(crate::Win16DdeItemAckKind::Data, id);
+        if let Some(r) = self.received_dde_data.active.get(&id) {
+            let kind = match id {
+                PayloadId::Data(_) => crate::Win16DdeItemAckKind::Data,
+                PayloadId::Poke(_) => crate::Win16DdeItemAckKind::Poke {
+                    original_item: (r.guest.l_param >> 16) as u16,
+                },
+            };
+            self.retire_native_dde_item_ack(kind, id.transfer());
+        }
         if let Some(r) = self.received_dde_data.active.get_mut(&id) {
             r.native_accepted = true;
             if let Some(allocation) = r.allocation {
@@ -523,13 +556,84 @@ impl Win16State {
         id: Id,
         positive: bool,
     ) -> Result<(), RuntimeError> {
+        self.retire_received_dde_payload(PayloadId::Data(id), positive)
+    }
+
+    pub(super) fn received_dde_poke_for_ack(
+        &self,
+        receiver: Win16HostWindow,
+        sender: Win16HostWindow,
+        reply_item: u16,
+    ) -> Option<crate::Win16DdeRequestMatch> {
+        if reply_item == 0 {
+            return None;
+        }
+        let mut exact = None;
+        let mut sole = None;
+        let mut count = 0;
+        for (&id, r) in &self.received_dde_data.active {
+            let PayloadId::Poke(transfer) = id else {
+                continue;
+            };
+            let Win16MessageParam::DdePoke { peer, item, .. } = r.source.l_param else {
+                continue;
+            };
+            if r.source.window != Some(receiver)
+                || peer != sender
+                || !r.visible
+                || r.reply.is_some()
+                || r.retired
+                || r.native_accepted
+                || !self.validate_guest_notification_target(r.task)
+                || self.owned_dde_window(r.guest.hwnd) != Some(receiver)
+                || self.window_handles.get(&r.guest.w_param) != Some(&sender)
+                || self.dde_native_dispatch_pending(id.dispatch(), transfer)
+            {
+                continue;
+            }
+            let binding = crate::Win16DdeRequestMatch {
+                transfer,
+                original_item: item,
+            };
+            if item >= 0xc000 && reply_item >= 0xc000 {
+                count += 1;
+                sole = Some(binding);
+            }
+            if item == reply_item {
+                if exact.is_some() {
+                    return None;
+                }
+                exact = Some(binding);
+            }
+        }
+        exact.or_else(|| if count == 1 { sole } else { None })
+    }
+
+    pub(super) fn retire_received_dde_poke(
+        &mut self,
+        id: Id,
+        positive: bool,
+    ) -> Result<(), RuntimeError> {
+        self.retire_received_dde_payload(PayloadId::Poke(id), positive)
+    }
+
+    fn retire_received_dde_payload(
+        &mut self,
+        id: PayloadId,
+        positive: bool,
+    ) -> Result<(), RuntimeError> {
         if let Some(r) = self.received_dde_data.active.get_mut(&id) {
             if !r.acknowledge || r.reply.is_some_and(|old| old != positive) {
                 return Err(invalid(
-                    "WM_DDE_DATA answer contradicts its transfer receipt",
+                    "DDE payload answer contradicts its transfer receipt",
                 ));
             }
             r.reply = Some(positive);
+            if matches!(id, PayloadId::Poke(_)) && r.removed && r.callback.is_none() {
+                // The application can process a removed MSG directly in its
+                // message pump without ever calling DispatchMessage.
+                r.processed = true;
+            }
             if r.removed {
                 r.bytes = None;
             }
@@ -538,19 +642,21 @@ impl Win16State {
         Ok(())
     }
 
-    fn settle_received_dde_data(&mut self, id: Id) -> Result<(), RuntimeError> {
+    fn settle_received_dde_data(&mut self, id: PayloadId) -> Result<(), RuntimeError> {
         let Some(r) = self.received_dde_data.active.get(&id) else {
             return Ok(());
         };
         // A queue preview can be answered immediately; the actual removal still
         // returns the same MSG and cannot expose an unrelated allocation.
-        if !r.removed || r.callback.is_some() {
+        if !r.removed
+            || r.callback.is_some()
+            || (!r.retired
+                && self.received_dde_data.removed_poke_previews.get(&r.queue) == Some(&id))
+        {
             return Ok(());
         }
         let complete = !r.acknowledge || r.reply.is_some();
-        let client_owns = r.header.is_some_and(|h| h.release_after_receive())
-            && r.reply != Some(false)
-            && complete;
+        let client_owns = r.release && r.reply != Some(false) && complete;
         let finished = r.retired
             || (complete
                 && (r.processed
@@ -567,9 +673,38 @@ impl Win16State {
         Ok(())
     }
 
-    fn complete_received_dde_data(&mut self, id: Id) {
+    pub(super) fn finish_removed_poke_preview(
+        &mut self,
+        queue: Win16HostTaskQueue,
+    ) -> Result<(), RuntimeError> {
+        if let Some(id) = self.received_dde_data.removed_poke_previews.remove(&queue) {
+            if let Some(r) = self.received_dde_data.active.get_mut(&id) {
+                r.processed |= r.reply.is_some();
+            }
+            self.settle_received_dde_data(id)?;
+        }
+        Ok(())
+    }
+
+    fn complete_received_dde_data(&mut self, id: PayloadId) {
         if let Some(record) = self.received_dde_data.active.remove(&id) {
-            self.received_dde_data.completed.insert(record.queue, id);
+            if self
+                .received_dde_data
+                .removed_poke_previews
+                .get(&record.queue)
+                == Some(&id)
+            {
+                self.received_dde_data
+                    .removed_poke_previews
+                    .remove(&record.queue);
+            }
+            match id {
+                PayloadId::Data(id) => self.received_dde_data.completed.insert(record.queue, id),
+                PayloadId::Poke(id) => self
+                    .received_dde_data
+                    .completed_pokes
+                    .insert(record.queue, id),
+            }
         }
     }
 
@@ -602,7 +737,7 @@ impl Win16State {
             !r.native_accepted
                 && r.guest.l_param as u16 == handle
                 && r.allocation == Some(allocation)
-                && self.dde_native_dispatch_pending(DdeDispatchKind::Data, id)
+                && self.dde_native_dispatch_pending(id.dispatch(), id.transfer())
         }) {
             return true;
         }
@@ -629,7 +764,7 @@ impl Win16State {
             let r = self.received_dde_data.active.get_mut(&id).unwrap();
             r.retired = true;
             r.removed = true;
-            if !self.dde_native_dispatch_pending(DdeDispatchKind::Data, id) {
+            if !self.dde_native_dispatch_pending(id.dispatch(), id.transfer()) {
                 self.settle_received_dde_data(id)?;
             }
         }
@@ -684,7 +819,7 @@ mod tests {
             |state: &mut Win16State, msg: Win16HostQueuedMessage, data: Win16HostQueuedDdeData| {
                 state.materialize_received_dde_data(
                     msg,
-                    data,
+                    Payload::data(data)?,
                     queue,
                     task,
                     &mut runtime.memory,

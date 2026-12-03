@@ -6,7 +6,8 @@ use super::super::super::super::{
 use super::*;
 use crate::windows::win16_classic_dde_wire as wire;
 use runtime::{
-    WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, WM_DDE_UNADVISE, Win16DdeItemAckKind,
+    WM_DDE_ACK, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_POKE, WM_DDE_REQUEST, WM_DDE_UNADVISE,
+    Win16DdeItemAckKind,
 };
 use std::{
     fs,
@@ -21,10 +22,20 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW};
 const CONTROL_DIR: &str = "COMPAT16_DDE_TEST_CONTROL_DIR";
 const ADVISE_NAME: &str = "public_advise_roundtrips_across_windows_processes";
 const DATA_NAME: &str = "public_data_roundtrips_across_windows_processes";
+const POKE_NAME: &str = "public_poke_roundtrips_across_windows_processes";
 const REQUEST_NAME: &str = "public_request_roundtrips_across_windows_processes";
 const UNADVISE_NAME: &str = "public_unadvise_roundtrips_across_windows_processes";
 const ITEM: u16 = 37;
 const STATUSES: [u16; 2] = [0x8105, 0x4031];
+// The low application code distinguishes two POKEs with each ACK polarity.
+const POKE_STATUSES: [u16; 4] = [0x8105, 0x4031, 0x8007, 0x4017];
+fn statuses<const MESSAGE: u16>() -> &'static [u16] {
+    if MESSAGE == WM_DDE_POKE {
+        &POKE_STATUSES
+    } else {
+        &STATUSES
+    }
+}
 const OPTIONS: [u8; 6] = [0, 0x80, 0x37, 0xc0, 0xab, 0xcd];
 
 fn wait_for<T>(deadline: Instant, what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
@@ -68,6 +79,20 @@ fn payload<const MESSAGE: u16>(status: u16) -> Vec<u8> {
     }
     // On refusal the sender retains hData. On acceptance this block gives
     // the receiver ownership and carries an opaque value after the text NUL.
+    if MESSAGE == WM_DDE_POKE {
+        let mut bytes = vec![
+            0,
+            if matches!(status, 0x8105 | 0x4017) {
+                0x20
+            } else {
+                0
+            },
+            1,
+            0,
+        ];
+        bytes.extend_from_slice(b"unsolicited text\r\n\0tail");
+        return bytes;
+    }
     let flags = if status & 0x8000 != 0 { 0xb000 } else { 0x8000 };
     let mut bytes = win16_abi::dde_abi::DdeData16 { flags, format: 1 }
         .encode()
@@ -116,7 +141,7 @@ fn run_native_server<const MESSAGE: u16>(state: &Rc<RefCell<WorkerState>>) {
         assert!(unsafe { GlobalFree(block as HGLOBAL) }.is_null());
     }
     let mut subscribed = MESSAGE == WM_DDE_UNADVISE;
-    for status in STATUSES {
+    for &status in statuses::<MESSAGE>() {
         let native = remove(receiver, MESSAGE, deadline);
         assert_eq!(native.hwnd, receiver);
         let from = native.wParam as HWND;
@@ -161,7 +186,11 @@ fn run_native_server<const MESSAGE: u16>(state: &Rc<RefCell<WorkerState>>) {
             0
         );
         packed.transfer_to_receiver();
-        if status & 0x8000 != 0 {
+        let release_on_accept = MESSAGE != WM_DDE_POKE
+            || win16_abi::dde_abi::DdePoke16::decode_inline(&bytes)
+                .unwrap()
+                .release();
+        if status & 0x8000 != 0 && release_on_accept {
             // SAFETY: After a positive ACK the server releases the options in its own process.
             assert!(unsafe { GlobalFree(allocation as HGLOBAL) }.is_null());
         }
@@ -182,6 +211,12 @@ fn public_advise_roundtrips_across_windows_processes() {
 #[ignore = "requires Windows USER; runs real DATA and both ACKs between two isolated processes"]
 fn public_data_roundtrips_across_windows_processes() {
     run_pair::<WM_DDE_DATA>();
+}
+
+#[test]
+#[ignore = "requires Windows USER; posts CF_TEXT POKE and ACK only to the two test processes"]
+fn public_poke_roundtrips_across_windows_processes() {
+    run_pair::<WM_DDE_POKE>();
 }
 
 #[test]
@@ -255,6 +290,7 @@ fn run_pair<const MESSAGE: u16>() {
             WM_DDE_UNADVISE => UNADVISE_NAME,
             WM_DDE_REQUEST => REQUEST_NAME,
             WM_DDE_DATA => DATA_NAME,
+            WM_DDE_POKE => POKE_NAME,
             _ => ADVISE_NAME,
         };
         let test_module = module_path!().split_once("::").unwrap().1;
@@ -318,7 +354,7 @@ fn run_pair<const MESSAGE: u16>() {
                 Some(true)
             );
         }
-        for status in STATUSES {
+        for &status in statuses::<MESSAGE>() {
             if MESSAGE == WM_DDE_UNADVISE {
                 let id = request::post_unadvise(state, server, client, 0, 0)
                     .unwrap()
@@ -406,7 +442,19 @@ fn run_pair<const MESSAGE: u16>() {
                 continue;
             }
             let bytes = payload::<MESSAGE>(status);
-            let source = if MESSAGE == WM_DDE_DATA {
+            let source = if MESSAGE == WM_DDE_POKE {
+                advise::post_payload(
+                    state,
+                    server,
+                    client,
+                    ITEM,
+                    Some(&bytes),
+                    advise::Family::Poke,
+                )
+                .unwrap()
+                .unwrap()
+                .0
+            } else if MESSAGE == WM_DDE_DATA {
                 let (id, warm) = data::post(state, server, client, ITEM, Some(&bytes))
                     .unwrap()
                     .unwrap();
@@ -423,7 +471,11 @@ fn run_pair<const MESSAGE: u16>() {
             let reply = queued.l_param.dde_item_ack().unwrap();
             assert_eq!(
                 reply.kind,
-                if MESSAGE == WM_DDE_DATA {
+                if MESSAGE == WM_DDE_POKE {
+                    Win16DdeItemAckKind::Poke {
+                        original_item: ITEM,
+                    }
+                } else if MESSAGE == WM_DDE_DATA {
                     Win16DdeItemAckKind::Data
                 } else {
                     Win16DdeItemAckKind::Advise
@@ -434,7 +486,9 @@ fn run_pair<const MESSAGE: u16>() {
                 (server, ITEM, status, source)
             );
             let worker = state.borrow();
-            let ledger = if MESSAGE == WM_DDE_DATA {
+            let ledger = if MESSAGE == WM_DDE_POKE {
+                &worker.public_dde_poke
+            } else if MESSAGE == WM_DDE_DATA {
                 &worker.public_dde_data
             } else {
                 &worker.public_dde_advise

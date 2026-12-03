@@ -285,7 +285,7 @@ impl Win16State {
             timers: message_calls::Win16TimerRegistrations::default(),
             public_dde_item_acks: Default::default(),
             posted_dde_advises: Default::default(),
-            posted_dde_data: Default::default(),
+            posted_dde_blocks: Default::default(),
             posted_dde_requests: Default::default(),
             terminate_receipts: Default::default(),
             received_dde_advise: Default::default(),

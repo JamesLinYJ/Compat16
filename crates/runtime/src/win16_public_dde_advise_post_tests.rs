@@ -15,6 +15,7 @@ struct SenderHost {
     unadvise_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, u16)>,
     request_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, u16)>,
     data_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, Option<Vec<u8>>)>,
+    poke_calls: Vec<(Win16HostWindow, Win16HostWindow, u16, Vec<u8>)>,
     warm_ack: bool,
     reply: Option<Transfer>,
     proof: Option<Arc<Win16WindowSourceRetiredProof>>,
@@ -52,6 +53,10 @@ impl RuntimeHost for SenderHost {
                 self.calls.push((window, sender, item, options));
                 Win16MessageCallResult::DdeAdvisePosted(self.reply)
             }
+            Win16WindowOperation::MessageCall(Win16MessageCall::PostDdePoke {window, sender, item, bytes}) => {
+                self.poke_calls.push((window, sender, item, bytes));
+                Win16MessageCallResult::DdePokePosted(self.reply)
+            }
             Win16WindowOperation::MessageCall(Win16MessageCall::PostDdeData {
                 window,
                 sender,
@@ -68,7 +73,7 @@ impl RuntimeHost for SenderHost {
             _ => panic!("unexpected USER operation"),
         };
         let operation_id = Win16HostWindowOperationId(
-            (self.calls.len() + self.data_calls.len() + self.request_calls.len() + self.unadvise_calls.len()) as u64,
+            (self.calls.len() + self.poke_calls.len() + self.data_calls.len() + self.request_calls.len() + self.unadvise_calls.len()) as u64,
         );
         let proof = Arc::new(Win16WindowSourceRetiredProof {
             operation: Win16NativeWindowOperationProof { operation_id, kind },
@@ -474,3 +479,6 @@ mod request;
 
 #[path = "win16_public_dde_unadvise_post_tests.rs"]
 mod unadvise;
+
+#[path = "win16_public_dde_poke_post_tests.rs"]
+mod poke_post;

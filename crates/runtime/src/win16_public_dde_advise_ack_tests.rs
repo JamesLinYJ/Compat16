@@ -690,3 +690,154 @@ fn public_unadvise_ack_identical_to_prior_advise_ack_dispatches_both_to_guest() 
     assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 0);
     assert_eq!(host.operations, calls);
 }
+
+#[test]
+fn public_poke_ack_retires_only_positive_released_source_and_echoes_the_reply_atom() {
+    use super::dde_data_receive_tests::read;
+
+    for release in [false, true] {
+        for status in [0x80f1u16, 0x401e] {
+            let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"POKEACK.NE").unwrap();
+            let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+            let state = runtime.win16.as_mut().unwrap();
+            let client = state.map_window_handle(CLIENT, true).unwrap();
+            let server = state.map_window_handle(SERVER, false).unwrap();
+            let handle = state
+                .global_alloc_with_caller(
+                    GMEM_MOVEABLE | GMEM_DDESHARE,
+                    6,
+                    runtime.cpu.regs.cs,
+                    &mut runtime.memory,
+                    &mut NoHost,
+                )
+                .unwrap();
+            assert_ne!(handle, 0);
+            let addr = state.global_lock(handle, &runtime.memory).unwrap();
+            let pointer = state.selectors.pointer_from_far(addr).unwrap();
+            state
+                .write_text_bytes(
+                    &mut runtime.memory,
+                    pointer,
+                    &[0, if release { 0x20 } else { 0 }, 1, 0, b'X', 0],
+                )
+                .unwrap();
+            state.global_unlock(handle).unwrap();
+            let mut host = queue(status);
+            let reply_item = ITEM + 1;
+            host.message.l_param = Win16MessageParam::DdePokeAck {
+                peer: SERVER,
+                item: reply_item,
+                original_item: ITEM,
+                status,
+                transfer: ID,
+            };
+            let args: Vec<_> = [handle, ITEM, client, crate::WM_DDE_POKE, server]
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            assert_eq!(
+                call_with_args(&mut runtime, &mut host, b"PostMessage", &args),
+                1
+            );
+            assert!(
+                runtime
+                    .win16
+                    .as_ref()
+                    .unwrap()
+                    .posted_dde_poke_matches(CLIENT, SERVER, ITEM, ID)
+            );
+            let first = read(&mut runtime, &mut host, far, false);
+            assert_eq!(
+                (first.hwnd, first.w_param, first.message, first.l_param),
+                (
+                    client,
+                    server,
+                    WM_DDE_ACK,
+                    u32::from(reply_item) << 16 | u32::from(status)
+                )
+            );
+            assert_eq!(read(&mut runtime, &mut host, far, false), first);
+            assert_eq!(read(&mut runtime, &mut host, far, true), first);
+            let state = runtime.win16.as_ref().unwrap();
+            assert!(!state.posted_dde_poke_matches(CLIENT, SERVER, ITEM, ID));
+            assert_eq!(
+                state.global_handles.contains_key(&handle),
+                !release || status & 0x8000 == 0
+            );
+            assert_eq!(call(&mut runtime, &mut host, b"DispatchMessage", far), 17);
+            assert_eq!(
+                host.dispatched.as_ref().unwrap().l_param,
+                host.message.l_param
+            );
+        }
+    }
+}
+
+#[test]
+fn public_poke_ack_receiver_retries_failed_post_but_cannot_rearm_a_completed_item() {
+    use super::dde_data_receive_tests::read;
+
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"POKESVR.NE").unwrap();
+    let far = u32::from(runtime.cpu.regs.ss) << 16 | 0x40;
+    let state = runtime.win16.as_mut().unwrap();
+    let server = state.map_window_handle(SERVER, true).unwrap();
+    let mut host = queue(0);
+    host.message.window = Some(SERVER);
+    host.message.message = crate::WM_DDE_POKE;
+    host.message.l_param = Win16MessageParam::DdePoke {
+        peer: CLIENT,
+        item: ITEM,
+        receipt: ID,
+    };
+    host.data = Some(vec![0, 0x20, 1, 0, b'X', 0]);
+    let msg = read(&mut runtime, &mut host, far, false);
+    let client = msg.w_param;
+    let reply_item = ITEM + 1;
+    host.fail_next_ack = true;
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, reply_item, 0x40ec),
+        0
+    );
+    let expected = Win16MessageParam::DdePokeAck {
+        peer: SERVER,
+        item: reply_item,
+        original_item: ITEM,
+        status: 0x40ec,
+        transfer: ID,
+    };
+    assert_eq!(host.dispatched.take().unwrap().l_param, expected);
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, reply_item, 0x40ec),
+        1
+    );
+    assert_eq!(host.dispatched.take().unwrap().l_param, expected);
+    assert_eq!(read(&mut runtime, &mut host, far, true), msg);
+    let ops = host.operations;
+    assert_eq!(
+        post(&mut runtime, &mut host, client, server, ITEM, 0x8000),
+        0
+    );
+    assert_eq!(host.operations, ops);
+}
+
+#[test]
+fn public_poke_ack_rejects_equal_numeric_transfers_from_two_families() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], b"POKEROUT.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    let server = state.map_window_handle(SERVER, true).unwrap();
+    let client = state.map_window_handle(CLIENT, false).unwrap();
+    state.observe_public_dde_poke_for_ack(SERVER, CLIENT, ITEM, ID);
+    state.observe_public_dde_advise_for_ack(SERVER, CLIENT, ITEM, ID);
+    let mut host = queue(0);
+    for status in [0x8000, 0x4065] {
+        assert_eq!(
+            post(&mut runtime, &mut host, client, server, ITEM, status),
+            0
+        );
+    }
+    assert_eq!(host.operations, 0);
+    let accepted = crate::Win16DdeItemAckKind::Poke { original_item: 19 };
+    assert!(accepted.accepts_fields(19, 0x4088));
+    assert!(!accepted.accepts_fields(20, 0x8000));
+    assert!(!accepted.accepts_fields(0, 0x8000));
+}

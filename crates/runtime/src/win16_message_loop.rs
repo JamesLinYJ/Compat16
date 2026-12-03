@@ -93,6 +93,7 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        self.finish_removed_poke_preview(queue)?;
         self.begin_window_operation(
             registers,
             memory,
@@ -141,6 +142,7 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        self.finish_removed_poke_preview(queue)?;
         self.begin_window_operation(
             registers,
             memory,
@@ -159,7 +161,7 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_POKE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
             // This non-keyboard message cannot produce a character.
             return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
                 0, Win16ReturnKind::Word);
@@ -247,7 +249,7 @@ impl Win16State {
         if matches!(message.message, crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
             return self.dispatch_received_scalar_dde(registers, memory, host, message, return_to);
         }
-        if message.message == crate::WM_DDE_DATA {
+        if matches!(message.message, crate::WM_DDE_DATA | crate::WM_DDE_POKE) {
             return self.dispatch_received_dde_data(registers, memory, host, message, return_to);
         }
         if message.message == crate::WM_DDE_ADVISE {

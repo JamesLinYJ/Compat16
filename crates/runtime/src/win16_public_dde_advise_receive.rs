@@ -65,6 +65,7 @@ impl Win16State {
             || completion.journal.phase != WindowOperationCompletionPhase::Received
             || delivery.drop_files.is_some()
             || delivery.dde_data.is_some()
+            || delivery.dde_poke.is_some()
             || remove != payload.native_removed
         {
             return Err(invalid(

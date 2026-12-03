@@ -1,18 +1,18 @@
-//! Shared ownership and queue routing for public USER ADVISE and DATA transfers.
+//! Shared ownership and queue routing for public USER ADVISE, DATA and POKE transfers.
 
 use std::{cell::RefCell, rc::Rc};
 
 use super::super::win16_classic_dde_wire as wire;
 use super::win16_public_dde::{capture_peer, live_window, owned_window, public_receiver};
-use super::win16_public_dde_links::{Proposal, Subscriptions};
+use super::win16_public_dde_links::{Item, Proposal, Subscriptions};
 use super::win16_window_worker::WorkerState;
-use runtime::WM_DDE_DATA;
 use runtime::{
     DiagnosticKind, RuntimeError, WM_DDE_ADVISE, Win16ClassicDdeTransferId as Id, Win16HostPoint,
     Win16HostQueuedDdeAdvise, Win16HostQueuedDdeData, Win16HostQueuedDelivery,
     Win16HostQueuedMessage, Win16HostWindow as Window, Win16MessageParam, Win16MessageSource,
 };
-use win16_abi::dde_abi::{DdeAdvise16, DdeData16};
+use runtime::{WM_DDE_DATA, WM_DDE_POKE, Win16HostQueuedDdePoke};
+use win16_abi::dde_abi::{DdeAdvise16, DdeData16, DdePoke16};
 use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, LPARAM};
 use windows_sys::Win32::System::DataExchange::FreeDDElParam;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PostMessageW};
@@ -23,6 +23,7 @@ type Worker = Rc<RefCell<WorkerState>>;
 pub(super) enum Family {
     Advise,
     Data,
+    Poke,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +37,7 @@ impl Family {
         match self {
             Self::Advise => WM_DDE_ADVISE,
             Self::Data => WM_DDE_DATA,
+            Self::Poke => WM_DDE_POKE,
         }
     }
 
@@ -43,6 +45,17 @@ impl Family {
         match self {
             Self::Advise => &mut worker.public_dde_advise,
             Self::Data => &mut worker.public_dde_data,
+            Self::Poke => &mut worker.public_dde_poke,
+        }
+    }
+
+    // POKE permits a same-name replacement atom in its ACK. The other two
+    // payload families retain their existing exact-WORD matching contract.
+    fn capture_item(self, item: u16) -> Option<Option<Item>> {
+        if self == Self::Poke {
+            Item::capture(item).map(Some)
+        } else {
+            valid_item(item).then_some(None)
         }
     }
 
@@ -52,7 +65,11 @@ impl Family {
                 acknowledge: true,
                 release: true,
             }),
-            (Self::Advise, None) => None,
+            (Self::Poke, Some(bytes)) => DdePoke16::decode_inline(bytes).map(|header| Ownership {
+                acknowledge: true,
+                release: header.release(),
+            }),
+            (Self::Advise | Self::Poke, None) => None,
             (Self::Data, None) => Some(Ownership {
                 acknowledge: false,
                 release: false,
@@ -72,7 +89,23 @@ struct Route {
     item: u16,
 }
 
+impl Route {
+    fn matches_reply(
+        &self,
+        sender: Window,
+        receiver: Window,
+        item: u16,
+        name: Option<&Item>,
+    ) -> bool {
+        self.sender == sender
+            && self.receiver == receiver
+            && name.map_or_else(|| self.item == item, |name| name.matches(item))
+    }
+}
+
 struct Outgoing {
+    // A POKE server may return a newly created atom with the original spelling.
+    poke_item: Option<Item>,
     proposal: Option<Proposal>,
     id: Id,
     route: Route,
@@ -83,6 +116,7 @@ struct Outgoing {
 }
 
 struct Incoming {
+    poke_item: Option<Item>,
     request: Option<runtime::Win16DdeRequestMatch>,
     proposal: Option<Proposal>,
     id: Id,
@@ -130,6 +164,11 @@ impl Incoming {
                     item: self.route.item,
                     receipt: self.id,
                 },
+                Family::Poke => Win16MessageParam::DdePoke {
+                    peer: self.route.sender,
+                    item: self.route.item,
+                    receipt: self.id,
+                },
                 Family::Data => Win16MessageParam::DdeData {
                     peer: self.route.sender,
                     item: self.route.item,
@@ -142,6 +181,16 @@ impl Incoming {
                 y: self.native.pt.y,
             },
         };
+        if self.family == Family::Poke {
+            return Win16HostQueuedDelivery::dde_poke(
+                message,
+                Win16HostQueuedDdePoke {
+                    receipt: self.id,
+                    bytes: self.bytes.clone(),
+                    native_removed: self.removed,
+                },
+            );
+        }
         if self.family == Family::Data {
             return Win16HostQueuedDelivery::dde_data(
                 message,
@@ -187,15 +236,47 @@ impl AdviseState {
     }
 
     pub(super) fn outgoing_id(&self, client: Window, server: Window, item: u16) -> Option<Id> {
-        let route = Route {
-            sender: client,
-            receiver: server,
-            item,
-        };
+        let mut matches = self.outgoing_for_ack(client, server, item);
+        let first = matches.next()?.id;
+        matches.next().is_none().then_some(first)
+    }
+
+    fn outgoing_for_ack(
+        &self,
+        sender: Window,
+        receiver: Window,
+        item: u16,
+    ) -> impl Iterator<Item = &Outgoing> {
+        self.outgoing.iter().filter(move |r| {
+            !r.release_pending
+                && r.route
+                    .matches_reply(sender, receiver, item, r.poke_item.as_ref())
+        })
+    }
+
+    pub(super) fn has_outgoing(&self, sender: Window, receiver: Window, item: u16) -> bool {
+        self.outgoing_for_ack(sender, receiver, item)
+            .next()
+            .is_some()
+    }
+
+    pub(super) fn outgoing_item(&self, sender: Window, id: Id) -> Option<u16> {
         self.outgoing
             .iter()
-            .find(|request| !request.release_pending && request.route == route)
-            .map(|request| request.id)
+            .find(|r| r.route.sender == sender && r.id == id && !r.release_pending)
+            .map(|r| r.route.item)
+    }
+
+    pub(super) fn incoming_original_item(&self, receiver: Window, id: Id) -> Option<u16> {
+        self.incoming
+            .iter()
+            .find(|r| {
+                r.route.receiver == receiver
+                    && r.id == id
+                    && r.answered.is_none()
+                    && !r.release_pending
+            })
+            .map(|r| r.route.item)
     }
 
     pub(super) fn observe_outgoing(
@@ -206,16 +287,12 @@ impl AdviseState {
         id: Id,
         positive: bool,
     ) -> bool {
-        let route = Route {
-            sender: client,
-            receiver: server,
-            item,
-        };
-        let Some(request) = self
-            .outgoing
-            .iter_mut()
-            .find(|request| !request.release_pending && request.id == id && request.route == route)
-        else {
+        let Some(request) = self.outgoing.iter_mut().find(|r| {
+            !r.release_pending
+                && r.id == id
+                && r.route
+                    .matches_reply(client, server, item, r.poke_item.as_ref())
+        }) else {
             return false;
         };
         if request
@@ -239,14 +316,11 @@ impl AdviseState {
         sender: Window,
         item: u16,
     ) -> impl Iterator<Item = &Incoming> {
-        let route = Route {
-            receiver,
-            sender,
-            item,
-        };
         self.incoming.iter().filter(move |entry| {
             entry.ownership.acknowledge
-                && entry.route == route
+                && entry
+                    .route
+                    .matches_reply(sender, receiver, item, entry.poke_item.as_ref())
                 && entry.answered.is_none()
                 && !entry.release_pending
         })
@@ -547,11 +621,10 @@ pub(super) fn post_payload(
     let Some(mut ownership) = family.ownership(bytes) else {
         return Ok(None);
     };
-    if !valid_item(item)
-        || state
-            .borrow()
-            .classic_dde_endpoints_by_native
-            .contains_key(&(to as usize))
+    if state
+        .borrow()
+        .classic_dde_endpoints_by_native
+        .contains_key(&(to as usize))
     {
         return Ok(None);
     }
@@ -565,6 +638,9 @@ pub(super) fn post_payload(
         receiver,
         item,
     };
+    let Some(poke_item) = family.capture_item(item) else {
+        return Ok(None);
+    };
     let (id, proposal) = {
         let mut worker = state.borrow_mut();
         if family == Family::Data && bytes.is_none() {
@@ -577,9 +653,10 @@ pub(super) fn post_payload(
                 == Some(true);
         }
         if ownership.acknowledge
-            && (worker
-                .public_dde_unadvises
-                .has_outgoing(sender, receiver, item)
+            && (worker.public_dde_poke.has_outgoing(sender, receiver, item)
+                || worker
+                    .public_dde_unadvises
+                    .has_outgoing(sender, receiver, item)
                 || worker
                     .public_dde_requests
                     .has_outgoing(sender, receiver, item)
@@ -656,6 +733,7 @@ pub(super) fn post_payload(
             .ledger(&mut state.borrow_mut())
             .outgoing
             .push(Outgoing {
+                poke_item,
                 id,
                 route,
                 proposal,
@@ -671,6 +749,10 @@ pub(super) fn post_payload(
         id,
         family == Family::Data && bytes.is_none() && ownership.acknowledge,
     )))
+}
+
+pub(super) fn poke_header(block: HGLOBAL) -> Option<DdePoke16> {
+    DdePoke16::decode_prefix(&wire::snapshot_global_prefix(block, DdePoke16::SIZE).ok()?)
 }
 
 fn valid_item(item: u16) -> bool {
@@ -699,6 +781,7 @@ pub(super) fn queued(
     let family = match native.message {
         value if value == u32::from(WM_DDE_ADVISE) => Family::Advise,
         value if value == u32::from(WM_DDE_DATA) => Family::Data,
+        value if value == u32::from(WM_DDE_POKE) => Family::Poke,
         _ => return Ok(None),
     };
     if native.wParam == 0 || native.lParam == 0 {
@@ -734,14 +817,18 @@ pub(super) fn queued(
     let Ok(item) = u16::try_from(atom) else {
         return Ok(None);
     };
-    if !valid_item(item) {
+    let Some(poke_item) = family.capture_item(item) else {
         return Ok(None);
-    }
+    };
     let options = raw as HGLOBAL;
     let bytes = if options.is_null() {
         None
     } else {
         if family == Family::Data && !super::win16_public_dde_data::has_inline_header(options) {
+            return Ok(None);
+        }
+        if family == Family::Poke && !poke_header(options).is_some_and(|header| header.format == 1)
+        {
             return Ok(None);
         }
         match wire::snapshot_global_block(options) {
@@ -791,6 +878,7 @@ pub(super) fn queued(
     let ledger = family.ledger(&mut worker);
     let index = ledger.incoming.len();
     ledger.incoming.push(Incoming {
+        poke_item,
         request,
         id,
         proposal,
@@ -840,6 +928,11 @@ impl AdviseState {
 pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage) -> Option<i32> {
     let server = message.window?;
     let (family, client, item, receipt) = match message.l_param {
+        Win16MessageParam::DdePoke {
+            peer,
+            item,
+            receipt,
+        } => (Family::Poke, peer, item, receipt),
         Win16MessageParam::DdeAdvise {
             peer,
             item,

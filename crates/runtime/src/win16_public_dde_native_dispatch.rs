@@ -55,6 +55,9 @@ impl Win16State {
             DdeDispatchKind::Advise => {
                 self.finish_native_dde_advise_dispatch(receipt, result.is_some())?
             }
+            DdeDispatchKind::Poke => {
+                self.finish_native_dde_poke_dispatch(receipt, result.is_some())?
+            }
             DdeDispatchKind::Data => {
                 self.finish_native_dde_data_dispatch(receipt, result.is_some())?
             }

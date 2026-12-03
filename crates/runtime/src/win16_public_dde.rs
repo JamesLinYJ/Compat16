@@ -22,7 +22,7 @@ fn atom_pair(value: u32) -> Win16DdeAtomPair {
 }
 
 impl Win16State {
-    fn owned_dde_window(&self, guest: u16) -> Option<Win16HostWindow> {
+    pub(super) fn owned_dde_window(&self, guest: u16) -> Option<Win16HostWindow> {
         if !self.owned_window_handles.contains(&guest) {
             return None;
         }
@@ -241,7 +241,7 @@ mod request_post;
 pub(super) use request_post::PostedDdeRequests;
 #[path = "win16_public_dde_data_post.rs"]
 mod data_post;
-pub(super) use data_post::PostedDdeData;
+pub(super) use data_post::PostedDdeBlocks;
 #[path = "win16_public_dde_advise_post.rs"]
 mod advise_post;
 pub(super) use advise_post::PostedDdeAdvises;

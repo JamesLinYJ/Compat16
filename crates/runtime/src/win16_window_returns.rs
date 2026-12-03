@@ -8,6 +8,7 @@ pub(in crate::win16_runtime) enum DdeDispatchKind {
     Unadvise,
     Advise,
     Data,
+    Poke,
 }
 
 pub(in crate::win16_runtime) enum WindowReturn {

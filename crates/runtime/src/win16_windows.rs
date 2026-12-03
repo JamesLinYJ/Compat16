@@ -222,7 +222,7 @@ impl Win16State {
         }
         if let Some(native) = self.window_handles.remove(&guest) {
             self.posted_dde_advises.retire_client(native);
-            self.posted_dde_data.retire_sender(native);
+            self.posted_dde_blocks.retire_sender(native);
             self.posted_dde_requests.retire_client(native);
             self.public_dde_item_acks.retire_window(native);
             self.terminate_receipts.retire_receiver(native);

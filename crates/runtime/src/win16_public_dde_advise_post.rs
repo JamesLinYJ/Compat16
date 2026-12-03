@@ -83,6 +83,7 @@ impl Win16State {
         };
         if item == 0
             || self.posted_dde_data_route_pending(client, server, item)
+            || self.posted_dde_poke_route_pending(client, server, item)
             || self.posted_dde_request_route_pending(client, server, item)
             || self.posted_dde_unadvise_route_pending(client, server, item)
         {
@@ -93,7 +94,9 @@ impl Win16State {
         else {
             return Ok(None);
         };
-        if self.posted_dde_advises.holds(options) || self.posted_dde_data.conflicts(options, true) {
+        if self.posted_dde_advises.holds(options) || self.posted_dde_blocks.conflicts(options, true)
+            || self.in_flight_poke_global_conflicts(options, true)
+        {
             return Ok(None);
         }
         Ok(Some((

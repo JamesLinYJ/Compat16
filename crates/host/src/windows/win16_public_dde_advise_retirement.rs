@@ -3,7 +3,8 @@ use super::super::win16_classic_dde_wire as wire;
 use super::win16_window_worker::WorkerState;
 use super::{win16_deferred_native_messages, win16_guest_notifications, win16_public_dde};
 use runtime::{
-    RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_REQUEST, WM_DDE_UNADVISE, Win16HostWindow,
+    RuntimeError, WM_DDE_ADVISE, WM_DDE_DATA, WM_DDE_POKE, WM_DDE_REQUEST, WM_DDE_UNADVISE,
+    Win16HostWindow,
 };
 use std::{cell::RefCell, rc::Rc};
 use windows_sys::Win32::Foundation::{HGLOBAL, HWND};
@@ -15,8 +16,9 @@ pub(super) fn discard(state: &Rc<RefCell<WorkerState>>, native: &MSG) {
 }
 
 fn discard_owned(state: &mut WorkerState, native: &MSG) {
-    let Ok(message @ (WM_DDE_ADVISE | WM_DDE_DATA | WM_DDE_REQUEST | WM_DDE_UNADVISE)) =
-        u16::try_from(native.message)
+    let Ok(
+        message @ (WM_DDE_ADVISE | WM_DDE_DATA | WM_DDE_POKE | WM_DDE_REQUEST | WM_DDE_UNADVISE),
+    ) = u16::try_from(native.message)
     else {
         return;
     };
@@ -53,10 +55,10 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
         }
         return;
     }
-    let ledger = if message == WM_DDE_DATA {
-        &mut state.public_dde_data
-    } else {
-        &mut state.public_dde_advise
+    let ledger = match message {
+        WM_DDE_DATA => &mut state.public_dde_data,
+        WM_DDE_POKE => &mut state.public_dde_poke,
+        _ => &mut state.public_dde_advise,
     };
     if ledger.discard_preview(native) {
         return;
@@ -75,14 +77,20 @@ fn discard_owned(state: &mut WorkerState, native: &MSG) {
         unsafe { GlobalDeleteAtom(item) };
     }
     let options = options as HGLOBAL;
-    if !options.is_null()
-        && (message == WM_DDE_ADVISE
-            || super::win16_public_dde_data::header(options).is_some_and(|data| {
+    if !options.is_null() {
+        let receiver_owns = match message {
+            WM_DDE_ADVISE => true,
+            WM_DDE_POKE => super::win16_public_dde_advise::poke_header(options)
+                .is_some_and(|h| h.format == 1 && h.release()),
+            WM_DDE_DATA => super::win16_public_dde_data::header(options).is_some_and(|data| {
                 data.release_after_receive()
                     && win16_abi::dde_abi::DdeData16::supports_inline_format(data.format)
-            }))
-    {
-        ledger.release_discarded(options);
+            }),
+            _ => false,
+        };
+        if receiver_owns {
+            ledger.release_discarded(options);
+        }
     }
 }
 
@@ -114,6 +122,7 @@ pub(super) fn retire(
     for message in [
         u32::from(WM_DDE_ADVISE),
         u32::from(WM_DDE_DATA),
+        u32::from(WM_DDE_POKE),
         u32::from(WM_DDE_REQUEST),
         u32::from(WM_DDE_UNADVISE),
     ] {

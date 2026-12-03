@@ -177,6 +177,7 @@ impl Win16State {
             || native_removed != remove
             || delivery.drop_files.is_some()
             || delivery.dde_data.is_some()
+            || delivery.dde_poke.is_some()
             || delivery.dde_advise.is_some()
             || completion.journal.phase != WindowOperationCompletionPhase::Received
             || !completion.journal.owns_return(&completion.continuation)
