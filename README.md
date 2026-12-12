@@ -1,44 +1,61 @@
-<div align="center">
+<p align="center">
+  <img src="assets/icon.svg" width="112" height="112" alt="">
+</p>
 
-<img src="assets/icon.svg" width="112" height="112" alt="Compat16 icon">
+<h1 align="center">Compat16</h1>
 
-# Compat16
+<p align="center">
+  DOS and Win16 compatibility for modern Windows<br>
+  Windows AMD64 · Windows ARM64 · Rust 2024
+</p>
 
-**DOS and Win16 compatibility for modern Windows**
-
-Windows ARM64 · Windows AMD64 · Rust 2024
-
-[English](#english) · [简体中文](#简体中文)
-
-</div>
-
----
+<p align="center">
+  <a href="#english">English</a> ·
+  <a href="#简体中文">简体中文</a> ·
+  <a href="#build-and-run">Build from source</a> ·
+  <a href="https://github.com/JamesLinYJ/Compat16/actions/workflows/windows.yml">Windows CI</a> ·
+  <a href="LICENSE">LGPL-2.1-or-later</a>
+</p>
 
 ## English
 
-**Run DOS and Win16 applications on modern Windows.**
+Compat16 runs 16-bit DOS (COM/MZ) and early Win16 (NE) programs inside native Windows processes.
+Its x86 engine executes guest instructions, while the compatibility layer maps files, windows and input
+to Windows services and manages guest memory, handles and calling conventions.
 
-Compat16 executes guest x86 instructions inside a native Windows process and translates DOS / Win16 interfaces to host services. It reuses Windows APIs for files, windows, and input, while managing guest memory, handles, and calling conventions explicitly.
-
-**Compatibility is under development.** Starting an application does not establish complete support. Some graphics, system interfaces, and interprocess workflows remain incomplete.
+**Start with the launcher.** Build for the Windows machine that will run Compat16,
+not for the old program. You can launch a program directly without installing system integration.
+Bring your own application and companion files.
 
 ### Build and run
 
-From the repository root, run in Windows PowerShell:
+From the repository root in Windows PowerShell, prepare the build environment:
 
 ```powershell
 .\scripts\configure.ps1
-.\scripts\build.ps1
 ```
 
-Configuration prepares the pinned Rust toolchain under `.dev` and checks Microsoft C++ Build Tools and the Windows SDK. Shared build tools are managed by Microsoft's installer. The build script offers an architecture menu; unattended builds can select a target directly:
+[Configuration](scripts/configure.ps1) prepares [Rust 1.99.0](rust-toolchain.toml) under `.dev`.
+It checks for Visual Studio 2022 or newer with **both** x86/x64 and ARM64 C++ tools,
+plus Windows SDK libraries for both targets. Installing missing shared build tools is a separate,
+machine-wide change that requires administrator approval.
+
+Choose **one** row, or run `.\scripts\build.ps1` for the interactive menu.
+
+| Windows host | PowerShell build command | Open after building |
+| --- | --- | --- |
+| AMD64 (x64) | `.\scripts\build.ps1 -Architecture x64 -NonInteractive` | `dist\x64\compat16w.exe` |
+| ARM64 | `.\scripts\build.ps1 -Architecture arm64 -NonInteractive` | `dist\arm64\compat16w.exe` |
+
+For example, on x64, check the available options or launch a program you supply:
 
 ```powershell
-.\scripts\build.ps1 -Architecture arm64 -NonInteractive
-.\scripts\build.ps1 -Architecture x64 -NonInteractive
+.\dist\x64\compat16.exe --help
+.\dist\x64\compat16.exe 'D:\LegacyApps\APP.EXE'
 ```
 
-The output is placed in `dist/arm64` or `dist/x64`. Keep the four runtime files together:
+On ARM64, use `dist\arm64` instead. Keep the complete output directory, including
+`manifest.json` and the license notices. The four runtime files work together:
 
 | File | Purpose |
 | --- | --- |
@@ -47,13 +64,22 @@ The output is placed in `dist/arm64` or `dist/x64`. Keep the four runtime files 
 | `compat16.dll` | Runtime and compatibility services |
 | `compat16host.exe` | Isolated native API helper |
 
-```powershell
-.\dist\arm64\compat16.exe 'D:\LegacyApps\APP.EXE'
-```
+### What the Windows checks establish
 
-Supply the legacy application and its companion files yourself. Use the console launcher's `--help` option for available settings.
+[The baseline run at `037e4d3`](https://github.com/JamesLinYJ/Compat16/actions/runs/42796169675)
+passed on both native runners (`windows-2022` x64 and `windows-11-arm` ARM64).
+The [workflow](.github/workflows/windows.yml) built and staged both packages and exercised
+selected COM/NE, DLL, heap and dialog behavior. Its startup diagnostics use controlled fixtures,
+not a complete third-party application.
 
-Open `compat16w.exe` without arguments for the native Windows launcher. Choose or drop a program, supply optional arguments and a working directory, then select **Run**. The built-in log pane streams runtime messages and exit status; it keeps recent output while the complete log remains on disk. Recent programs and advanced settings are saved under `%LOCALAPPDATA%\Compat16`. The window remains available after a launch or error, and closing it leaves launched programs running. `compat16.exe` also opens this window without arguments; it retains its console behavior when arguments are supplied.
+**Compatibility is still in development.** A successful build, launch or test suite does not certify
+a particular application. Check the operations you need, such as opening a file, using a dialog and
+saving the result. Graphics layout, some system interfaces and interprocess workflows remain incomplete.
+Windows 10 22H2 is a target baseline, not a result from those two runners.
+
+### Launcher and guest options
+
+Open `compat16w.exe` without arguments for the native Windows launcher. Choose or drop a program, supply optional arguments and a working directory, then select **运行** (Run). The built-in log pane streams runtime messages and exit status; it keeps recent output while the complete log remains on disk. Recent programs and advanced settings are saved under `%LOCALAPPDATA%\Compat16`. The window remains available after a launch or error, and closing it leaves launched programs running. `compat16.exe` also opens this window without arguments; it retains its console behavior when arguments are supplied.
 
 Installed legacy-image launches, explicit program paths and internal child launches go directly to the engine. The launcher window is written in Rust using Win32 controls and starts each application in a separate runtime process. Its DPI and control theme apply only to that UI process.
 
@@ -95,11 +121,17 @@ The profiler and LLVM tools are development requirements. Profile-use releases c
 
 ### Install and uninstall
 
-After building, run from an **administrator PowerShell**:
+System integration is optional. If you only need the launcher, skip this step.
+The [installer](scripts/install.ps1) checks the local `dist` manifest for the native architecture.
+After building, install from **administrator PowerShell**:
 
 ```powershell
 .\scripts\install.ps1
-# Remove this installation's integration:
+```
+
+To remove that integration later, run the [uninstaller](scripts/uninstall.ps1) from **administrator PowerShell**:
+
+```powershell
 .\scripts\uninstall.ps1
 ```
 
@@ -132,33 +164,49 @@ GDI.308 (`GetOutlineTextMetrics`) supports the fixed mapping modes MM_TEXT, MM_L
 
 Release builds remap source paths and package only runtime files, required notices, and file checksums. Local toolchains and build caches are excluded from the repository and release package.
 
-See [LICENSE](LICENSE) for project terms. Adopted data, implementations, and dependencies retain their applicable notices.
+The workspace is licensed under [LGPL-2.1-or-later](LICENSE).
+See the [third-party notices](LICENSES/NOTICE.txt), [Microsoft MS-DOS terms](LICENSES/Microsoft-MS-DOS-MIT.txt),
+[dependency notices](LICENSES/DEPENDENCIES.txt) and [JIT dependency notices](LICENSES/JIT-DEPENDENCIES.txt).
+The [Win16 ABI catalog](abi/README.md) documents interface provenance and authoring rules.
 
 ---
 
 ## 简体中文
 
-Compat16 在进程内执行旧程序的 x86 指令，并把 DOS / Win16 接口转换为宿主 Windows 服务。文件、窗口、输入等功能尽量复用系统 API；客体内存、句柄和调用约定由兼容层管理。
+Compat16 在现代 Windows 的原生进程中运行 DOS（COM/MZ）和早期 Win16（NE）程序。
+x86 引擎执行旧程序的指令，兼容层负责管理客体内存、句柄和调用约定，并把文件、窗口和输入操作映射到 Windows 服务。
 
-**项目仍在开发中。** 程序能启动不代表全部功能兼容；图形布局、部分系统接口及跨程序交互仍需完善。
+**首次使用建议直接打开启动器。** 请按运行 Compat16 的 Windows 电脑选择架构，而不是按旧程序的位数选择。
+直接启动无需安装系统集成，旧程序及其配套文件由你提供。
 
 ### 快速开始
 
-在 Windows 的 PowerShell 中，从项目根目录执行：
+在 Windows PowerShell 中进入仓库根目录，先准备构建环境：
 
 ```powershell
 .\scripts\configure.ps1
-.\scripts\build.ps1
 ```
 
-配置脚本准备固定版本的 Rust，并检查 Microsoft C++ 构建工具与 Windows SDK。Rust 环境放在项目的 `.dev` 目录；系统构建工具由微软安装器管理。编译脚本提供架构选择，也可直接指定：
+[配置脚本](scripts/configure.ps1)会在 `.dev` 下准备 [Rust 1.99.0](rust-toolchain.toml)。
+它会同时检查 Visual Studio 2022 或更高版本的 x86/x64 和 ARM64 C++ 工具，以及两种架构的 Windows SDK 库。
+补装缺少的共享构建工具会影响整台机器，需要管理员权限。
+
+下表**任选一行**，也可以直接运行 `.\scripts\build.ps1` 打开架构选择菜单。
+
+| Windows 主机 | PowerShell 构建命令 | 构建后打开 |
+| --- | --- | --- |
+| AMD64（x64） | `.\scripts\build.ps1 -Architecture x64 -NonInteractive` | `dist\x64\compat16w.exe` |
+| ARM64 | `.\scripts\build.ps1 -Architecture arm64 -NonInteractive` | `dist\arm64\compat16w.exe` |
+
+以 x64 为例，第一条命令查看选项，第二条把示例路径换成你自己的程序：
 
 ```powershell
-.\scripts\build.ps1 -Architecture arm64 -NonInteractive
-.\scripts\build.ps1 -Architecture x64 -NonInteractive
+.\dist\x64\compat16.exe --help
+.\dist\x64\compat16.exe 'D:\LegacyApps\APP.EXE'
 ```
 
-产物位于 `dist/arm64` 或 `dist/x64`。保持以下四个文件在同一目录：
+ARM64 请改用 `dist\arm64`。保留完整的输出目录，包括 `manifest.json` 和许可声明。
+其中四个运行时文件需要放在一起：
 
 | 文件 | 用途 |
 | --- | --- |
@@ -167,11 +215,17 @@ Compat16 在进程内执行旧程序的 x86 指令，并把 DOS / Win16 接口�
 | `compat16.dll` | 运行时与兼容层 |
 | `compat16host.exe` | 隔离原生服务调用的辅助进程 |
 
-```powershell
-.\dist\arm64\compat16.exe 'D:\LegacyApps\APP.EXE'
-```
+### Windows 测试验证了什么？
 
-旧程序及其配套文件由使用者自行提供。控制台入口支持 `--help`。
+[基线提交 `037e4d3` 的 CI 记录](https://github.com/JamesLinYJ/Compat16/actions/runs/42796169675)显示，
+x64（`windows-2022`）和 ARM64（`windows-11-arm`）两个原生环境均通过了[工作流](.github/workflows/windows.yml)。
+检查包括构建、整理运行包，以及部分 COM/NE、DLL、堆和对话框行为。启动诊断环节用的是受控测试样例，并未验证完整的第三方应用。
+
+**兼容性仍在开发中。** 编译成功、打开窗口或测试通过，都不能保证某个应用能正常完成工作。
+请实际检查打开文件、操作对话框、保存结果等关键步骤。图形布局、部分系统接口和跨程序交互仍需完善。
+Windows 10 22H2 是兼容性目标，不是上述两个环境的实测结论。
+
+### 启动器与程序选项
 
 不带参数打开 `compat16w.exe` 会显示原生 Windows 启动窗口。选择或拖入程序，填写可选的参数、工作目录，再点击“运行”。内嵌日志窗格实时显示运行消息和退出状态，保留最近输出，完整日志仍存储在文件中。最近使用的程序和高级设置保存在 `%LOCALAPPDATA%\Compat16`。程序启动或出错后，窗口保持打开；关闭窗口不会结束已经启动的程序。`compat16.exe` 无参数时也显示此窗口，带参数时保留控制台行为。
 
@@ -195,15 +249,18 @@ ARM64 与 AMD64 的数据分别收集。脚本检查源码、编译设置、工�
 
 ### 安装与还原
 
-编译完成后，在**管理员 PowerShell**中执行：
+系统集成是可选项。只用启动器时可以跳过。[安装脚本](scripts/install.ps1)会检查本地 `dist` 目录中与主机架构匹配的清单。
+编译完成后，在**管理员 PowerShell**中安装：
 
 ```powershell
 .\scripts\install.ps1
 ```
 
-安装脚本复制当前架构的运行时，并添加自己的 Windows 旧程序启动入口。卸载时只撤销安装记录中未被修改的文件和设置，保留其他软件的设置及额外文件：
+安装脚本复制当前架构的运行时，并添加自己的 Windows 旧程序启动入口。卸载时只撤销安装记录中未被修改的文件和设置，保留其他软件的设置及额外文件。
 
 COM 的 Shell 打开命令按文件格式分派：DOS COM/MZ 和 Win16 程序交给 Compat16，使用 `.com` 扩展名的原生 PE 程序仍交给 Windows 执行。旧的 COM 打开命令会记录在安装凭据中；卸载时若仍属于该安装，则恢复原值。全局 `.exe` 关联保持原样。
+
+以后要移除系统集成时，再在**管理员 PowerShell**中运行[卸载脚本](scripts/uninstall.ps1)：
 
 ```powershell
 .\scripts\uninstall.ps1
@@ -234,4 +291,6 @@ ARM64 包包含与运行时一起构建的系统启动组件 `system/ntvdm64.dll
 
 开发约定见 [AGENTS.md](AGENTS.md)。该文件面向所有贡献者和开发工具，不依赖特定编辑器或助手。
 
-项目许可见 [LICENSE](LICENSE)；沿用的数据、实现与依赖保留其各自适用的声明。
+[Win16 ABI 目录](abi/README.md)记录了接口来源和维护规则。[JIT 说明](crates/jit/README.md)列出了已支持的指令、缓存和验证边界。可用 `--cpu-engine interpreter` 切换到解释器，或用 `--jit-stats` 查看计数。
+
+项目采用 [LGPL-2.1-or-later](LICENSE)。沿用的数据、实现和依赖保留各自的许可与声明，详见[第三方说明](LICENSES/NOTICE.txt)、[微软 MS-DOS 条款](LICENSES/Microsoft-MS-DOS-MIT.txt)、[依赖声明](LICENSES/DEPENDENCIES.txt)及 [JIT 依赖声明](LICENSES/JIT-DEPENDENCIES.txt)。
