@@ -10,8 +10,6 @@ impl VideoDevice {
     ) -> Result<VideoBdaUpdate, DeviceError> {
         let function = regs.al();
         let requested = regs.bx();
-        let restore = function == 4 && regs.dl() == 2;
-        let restore_bios = restore && regs.cx() & 2 != 0;
 
         // VBE mode setting also accepts standard VGA mode numbers. Use the
         // ordinary BIOS transition so text pages and cursor caches stay valid.
@@ -37,25 +35,33 @@ impl VideoDevice {
             self.bump_version();
             return Ok(VideoBdaUpdate::Mode { preserve: requested & 0x8000 != 0 });
         }
-        if restore {
-            if restore_bios {
-                let page = memory.read_u8(PhysAddr(BDA_BASE + 0x62))?;
-                self.active_page = if usize::from(page) < MAX_TEXT_PAGES { page } else { 0 };
-                for (page, cursor) in self.cursors.iter_mut().enumerate() {
-                    let address = BDA_BASE + 0x50 + page as u32 * 2;
-                    cursor.column = memory.read_u8(PhysAddr(address))?;
-                    cursor.row = memory.read_u8(PhysAddr(address + 1))?;
-                }
-            }
-            self.cursor_shape = self.cursor_shape();
-            self.last_display_start_cell = self.crtc_start_cell();
-            self.rebuild_cache();
-            self.refresh_from_guest(memory)?;
-            self.bump_version();
-        }
+        if function == 4 { self.finish_vbe_state(regs, memory)?; }
         // The state codec restores the requested BIOS fields itself. A
         // hardware-only restore must leave the current BDA bytes intact.
         Ok(VideoBdaUpdate::None)
+    }
+
+    pub(crate) fn finish_vbe_state(
+        &mut self,
+        regs: &Registers,
+        memory: &impl GuestMemory,
+    ) -> Result<(), DeviceError> {
+        if regs.ax() != 0x004f || regs.dl() != 2 || regs.cx() == 0 { return Ok(()); }
+        if regs.cx() & 2 != 0 {
+            let page = memory.read_u8(PhysAddr(BDA_BASE + 0x62))?;
+            self.active_page = if usize::from(page) < MAX_TEXT_PAGES { page } else { 0 };
+            for (page, cursor) in self.cursors.iter_mut().enumerate() {
+                let address = BDA_BASE + 0x50 + page as u32 * 2;
+                cursor.column = memory.read_u8(PhysAddr(address))?;
+                cursor.row = memory.read_u8(PhysAddr(address + 1))?;
+            }
+        }
+        self.cursor_shape = self.cursor_shape();
+        self.last_display_start_cell = self.crtc_start_cell();
+        self.rebuild_cache();
+        self.refresh_from_guest(memory)?;
+        self.bump_version();
+        Ok(())
     }
 
     pub(super) fn current_info(&self) -> ModeInfo {

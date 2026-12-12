@@ -225,6 +225,23 @@ impl BiosDevices {
         Ok(outcome)
     }
 
+    /// INT 10h/AX=4F04h with mode-specific ES:BX access. Each read starts
+    /// at the buffer base, first for the header, then the entire saved state.
+    /// The writer must validate the full range before publishing any bytes.
+    /// Queries, invalid requests and empty masks never access the buffer.
+    pub fn dispatch_vbe_state<M: GuestMemory, E: From<DeviceError>>(
+        &mut self,
+        regs: &mut Registers,
+        memory: &mut M,
+        read: impl FnMut(&M, &mut [u8]) -> Result<(), E>,
+        write: impl FnOnce(&mut M, &[u8]) -> Result<(), E>,
+    ) -> Result<Option<ConsoleSnapshot>, E> {
+        let old_version = self.video.version();
+        crate::vga::vbe_state::dispatch_buffered(self.video.vga(), regs, memory, read, write)?;
+        self.video.finish_vbe_state(regs, memory)?;
+        Ok(self.finish_video(memory, VideoBdaUpdate::None, old_version)?)
+    }
+
     /// INT 10h/AH=13h with a mode-specific ES:BP reader. The reader is
     /// called at most once and only when the service consumes input.
     pub fn write_text_string<M: GuestMemory, E: From<DeviceError>>(
