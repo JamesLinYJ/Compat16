@@ -719,6 +719,9 @@ jobs:
           if (($probeOutput -join "`n") -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') {
             throw 'BLOCKED: the exact hidden dialog icon integration fixture did not execute once.'
           }
+          if (($probeOutput -join "`n") -match 'RefCell already (mutably )?borrowed') {
+            throw 'Dialog icon reentry triggered a RefCell panic inside the native callback.'
+          }
 
       - name: Exercise hidden iconic window arrangement
         # Diagnostic only: hidden USER windows, no ShowWindow or input. Keep its

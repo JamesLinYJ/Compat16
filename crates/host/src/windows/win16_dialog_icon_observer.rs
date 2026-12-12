@@ -7,6 +7,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CBT_CREATEWNDW, CallNextHookEx, GetClassNameW, HCBT_CREATEWND, HHOOK, SetWindowsHookExW, WH_CBT,
 };
 
+// A callback may be unable to borrow the worker even to identify the
+// responsible frame. Reject INIT in every enclosing scope in that case.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CallbackFailure {
+    BorrowConflict,
+    Panic,
+}
+
 struct Frame {
     state: Rc<RefCell<WorkerState>>,
     operation: u64,
@@ -17,7 +25,7 @@ struct Frame {
 }
 thread_local! {
     static FRAMES: RefCell<Vec<Rc<Frame>>> = const { RefCell::new(Vec::new()) };
-    static PANICKED: Cell<bool> = const { Cell::new(false) };
+    static CALLBACK_FAILURE: Cell<Option<CallbackFailure>> = const { Cell::new(None) };
     static ORPHANS: RefCell<Vec<HHOOK>> = const { RefCell::new(Vec::new()) };
 }
 pub(in crate::windows::win16_windows) struct CreationScope {
@@ -58,7 +66,7 @@ impl CreationScope {
             })
         })?;
         if FRAMES.with(|frames| frames.borrow().is_empty()) {
-            PANICKED.with(|flag| flag.set(false));
+            CALLBACK_FAILURE.with(|slot| slot.set(None));
         }
         let frame = Rc::new(Frame {
             state: Rc::clone(state),
@@ -108,8 +116,14 @@ impl CreationScope {
             ORPHANS.with(|orphans| orphans.borrow_mut().push(self.hook));
             record(&self.frame, error("remove dialog STATIC creation observer"));
         }
-        if PANICKED.with(Cell::get) {
-            record(&self.frame, error("panic in dialog icon native callback"));
+        if let Some(failure) = CALLBACK_FAILURE.with(Cell::get) {
+            let message = match failure {
+                CallbackFailure::BorrowConflict => {
+                    "dialog icon native callback reentered a borrowed worker"
+                }
+                CallbackFailure::Panic => "panic in dialog icon native callback",
+            };
+            record(&self.frame, error(message));
         }
         self.frame.failure.borrow_mut().take().map_or(Ok(()), Err)
     }
@@ -143,13 +157,17 @@ pub(super) fn active_contract(
                 (
                     frame.expected,
                     frame.modal,
-                    frame.failure.borrow().is_some() || PANICKED.with(Cell::get),
+                    frame.failure.borrow().is_some() || CALLBACK_FAILURE.with(Cell::get).is_some(),
                 )
             })
     })
 }
-pub(super) fn latch_panic() {
-    PANICKED.with(|flag| flag.set(true));
+pub(super) fn latch_failure(failure: CallbackFailure) {
+    CALLBACK_FAILURE.with(|slot| {
+        if slot.get().is_none() {
+            slot.set(Some(failure));
+        }
+    });
 }
 pub(super) fn report(operation: u64, creation: Win16CreationId, failure: RuntimeError) {
     let frame = FRAMES.with(|frames| {
@@ -192,7 +210,7 @@ unsafe extern "system" fn hook_proc(code: i32, w: usize, l: isize) -> isize {
     let veto = match outcome {
         Ok(veto) => veto,
         Err(_) => {
-            latch_panic();
+            latch_failure(CallbackFailure::Panic);
             false
         }
     };
@@ -408,8 +426,8 @@ pub(super) fn test_hook_state() -> (usize, usize, usize, usize, usize) {
     )
 }
 #[cfg(test)]
-pub(super) fn test_panicked() -> bool {
-    PANICKED.with(Cell::get)
+pub(super) fn test_callback_failure() -> Option<CallbackFailure> {
+    CALLBACK_FAILURE.with(Cell::get)
 }
 #[cfg(test)]
 pub(super) fn test_cleanup_hooks() -> bool {

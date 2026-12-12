@@ -4,12 +4,18 @@ use super::super::win16_window_worker::{
 };
 use super::*;
 use crate::windows::{guest_text::GuestTextCodec, win16_gdi::Win16Dcs, win16_images::Win16Images};
+use observer::CallbackFailure;
 use std::any::Any;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_INITDIALOG, WM_NCDESTROY};
+
+const READ_CONFLICT: u8 = 7;
+const UNHOOK_FAILURE: u8 = 8;
+const CALLBACK_UNWIND: u8 = 9;
+const WRITE_CONFLICT: u8 = 10;
 
 thread_local! {
     static PANIC: RefCell<Option<Box<dyn Any + Send>>> = const { RefCell::new(None) };
@@ -20,7 +26,7 @@ thread_local! {
     static FIRST_CHILD: Cell<usize> = const { Cell::new(0) };
     static REPLACEMENT: Cell<usize> = const { Cell::new(0) };
     static REPLACED: Cell<bool> = const { Cell::new(false) };
-    static INJECTED_PANIC: Cell<bool> = const { Cell::new(false) };
+    static INJECTED_FAILURE: Cell<bool> = const { Cell::new(false) };
     static FAILURE_OWNERS: RefCell<Vec<std::sync::Weak<DialogIconOwner>>> = const { RefCell::new(Vec::new()) };
     static HOOK_FAILED: Cell<bool> = const { Cell::new(false) };
 }
@@ -51,15 +57,16 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, _w: usize, l: is
     let result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let state = worker::worker_context().unwrap();
+            let mode = MODE.with(Cell::get);
             if message == WM_INITDIALOG {
                 assert_eq!((crate::windows::win32_safe::is_window_visible(hwnd)), 0);
                 if NEST.with(|nest| nest.replace(false)) {
                     exercise(&state, true, 0);
                 }
-                if MODE.with(Cell::get) == 3 {
+                if mode == 3 {
                     return;
                 }
-                if matches!(MODE.with(Cell::get), 7 | 8) {
+                if mode == UNHOOK_FAILURE || expected_callback_failure(mode).is_some() {
                     let state = state.borrow();
                     let operation = state.active_operations.last().unwrap().id;
                     let owners = state
@@ -70,9 +77,9 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, _w: usize, l: is
                         .collect::<Vec<_>>();
                     assert_eq!(owners.len(), 2);
                     FAILURE_OWNERS.with(|slot| *slot.borrow_mut() = owners);
-                    if MODE.with(Cell::get) == 7 {
-                        assert!(INJECTED_PANIC.with(Cell::get));
-                        assert!(observer::test_panicked());
+                    if let Some(expected) = expected_callback_failure(mode) {
+                        assert!(INJECTED_FAILURE.with(Cell::get));
+                        assert_eq!(observer::test_callback_failure(), Some(expected));
                         assert!(
                             state
                                 .dialog_icon_sidecars
@@ -93,12 +100,13 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, _w: usize, l: is
             }
             let route =
                 super::super::win16_dialog_callbacks::test_dialog_route(&state, hwnd, message, l);
-            if message == WM_INITDIALOG && matches!(MODE.with(Cell::get), 4 | 7) {
+            if message == WM_INITDIALOG && (mode == 4 || expected_callback_failure(mode).is_some())
+            {
                 assert!(
                     route.is_err(),
-                    "destroyed child or caught callback panic must block INIT"
+                    "destroyed child or callback failure must block INIT"
                 );
-                if MODE.with(Cell::get) == 7 {
+                if expected_callback_failure(mode).is_some() {
                     assert!(
                         state
                             .borrow()
@@ -180,7 +188,7 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
     FIRST_CHILD.with(|slot| slot.set(0));
     REPLACED.with(|slot| slot.set(false));
     HOOK_FAILED.with(|slot| slot.set(false));
-    INJECTED_PANIC.with(|slot| slot.set(false));
+    INJECTED_FAILURE.with(|slot| slot.set(false));
     FAILURE_OWNERS.with(|slot| slot.borrow_mut().clear());
     let initializations_before = INITIALIZED.with(Cell::get);
     static NEXT: AtomicU64 = AtomicU64::new(10000);
@@ -239,7 +247,7 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
     images.release_icon(replacement).unwrap();
     drop(replacement_lease);
     assert!(!HOOK_FAILED.with(Cell::get));
-    if matches!(mode, 2 | 3 | 4 | 7 | 8) {
+    if matches!(mode, 2..=4 | UNHOOK_FAILURE) || expected_callback_failure(mode).is_some() {
         if mode == 2 {
             assert!(
                 result.is_err()
@@ -251,15 +259,15 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
                 "incomplete INIT or failed observer cleanup must fail closed"
             );
         }
-        if mode == 7 {
-            assert!(INJECTED_PANIC.with(Cell::get));
+        if expected_callback_failure(mode).is_some() {
+            assert!(INJECTED_FAILURE.with(Cell::get));
             assert_eq!(
                 INITIALIZED.with(Cell::get),
                 initializations_before,
-                "caught callback panic must publish zero INIT routes"
+                "callback failure must publish zero INIT routes"
             );
         }
-        if mode == 8 {
+        if mode == UNHOOK_FAILURE {
             assert_eq!(
                 INITIALIZED.with(Cell::get),
                 initializations_before + 1,
@@ -283,7 +291,7 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
                 .values()
                 .any(|identity| identity.creation == Some(creation))
         );
-        if matches!(mode, 7 | 8) {
+        if mode == UNHOOK_FAILURE || expected_callback_failure(mode).is_some() {
             FAILURE_OWNERS.with(|slot| {
                 assert_eq!(slot.borrow().len(), 2);
                 assert!(
@@ -321,8 +329,12 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
         images.release_icon(second).unwrap();
         for (_, child, owner) in &snapshots {
             let owner = owner.upgrade().expect("live control retains image owner");
-            // SAFETY: SendMessageW runs synchronously on the window thread. Pointer arguments are caller-owned records that stay live for the call and are not guest addresses.
-            let returned = unsafe { SendMessageW(*child as HWND, 0x0171, 0, 0) };
+            let returned = {
+                // Read-only dispatch must remain possible with a shared worker borrow.
+                let _reader = state.borrow();
+                // SAFETY: Synchronous STM_GETICON on this test's live STATIC takes no pointers.
+                unsafe { SendMessageW(*child as HWND, 0x0171, 0, 0) }
+            };
             assert_eq!(returned, expected_icon(*child, owner.native() as isize));
             let recovered = images.adopt_borrowed_icon(returned as _).unwrap();
             if let Some(recovered) = recovered {
@@ -386,11 +398,13 @@ fn hidden_dialog_icons_cover_duplicates_retention_and_nested_scopes() {
         NEST.with(|nest| nest.set(true));
         exercise(state, true, 0);
         assert_eq!(INITIALIZED.with(Cell::get), 6);
-        exercise(state, false, 7);
-        assert_eq!(INITIALIZED.with(Cell::get), 6);
+        for mode in [READ_CONFLICT, CALLBACK_UNWIND, WRITE_CONFLICT] {
+            exercise(state, false, mode);
+            assert_eq!(INITIALIZED.with(Cell::get), 6);
+        }
         let cleanup = OrphanHookCleanup;
         observer::test_fail_unhooks(2);
-        exercise(state, false, 8);
+        exercise(state, false, UNHOOK_FAILURE);
         assert_eq!(observer::test_hook_state(), (1, 1, 0, 1, 0));
         exercise(state, false, 0);
         let duplicate_state = observer::test_hook_state();
@@ -421,7 +435,7 @@ fn hidden_dialog_icons_cover_duplicates_retention_and_nested_scopes() {
         drop(cleanup);
         assert_eq!(INITIALIZED.with(Cell::get), 9);
         eprintln!(
-            "hidden icon failure injection: real callback borrow panic blocked INIT; two injected removals retained a live hook; duplicate observations={}; actual successful removals={}; orphan hooks={}",
+            "hidden icon failure injection: read and write conflicts and a caught callback unwind blocked INIT; two injected removals retained a live hook; duplicate observations={}; actual successful removals={}; orphan hooks={}",
             recovered.4, recovered.2, recovered.3
         );
         assert!(state.borrow().dialog_icon_sidecars.is_empty());
@@ -432,6 +446,13 @@ fn hidden_dialog_icons_cover_duplicates_retention_and_nested_scopes() {
     });
 }
 
+fn expected_callback_failure(mode: u8) -> Option<CallbackFailure> {
+    match mode {
+        READ_CONFLICT | WRITE_CONFLICT => Some(CallbackFailure::BorrowConflict),
+        CALLBACK_UNWIND => Some(CallbackFailure::Panic),
+        _ => None,
+    }
+}
 fn expected_icon(child: usize, initial: isize) -> isize {
     if matches!(MODE.with(Cell::get), 1 | 5 | 6)
         && FIRST_CHILD.with(Cell::get) == child
@@ -446,7 +467,7 @@ struct TestHook(windows_sys::Win32::UI::WindowsAndMessaging::HHOOK);
 impl TestHook {
     fn enter(mode: u8) -> Self {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_CBT};
-        if !matches!(mode, 1 | 2 | 4 | 5 | 6 | 7) {
+        if !matches!(mode, 1 | 2 | 4..=6) && expected_callback_failure(mode).is_none() {
             return Self(std::ptr::null_mut());
         }
         // SAFETY: `SetWindowsHookExW`, `Some` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
@@ -496,7 +517,9 @@ unsafe extern "system" fn test_hook(code: i32, w: usize, l: isize) -> isize {
             FIRST_CHILD.with(|child| child.set(w));
         }
         match MODE.with(Cell::get) {
-            1 | 5 | 6 | 7 if count == 1 => {
+            mode if count == 1
+                && (matches!(mode, 1 | 5 | 6) || expected_callback_failure(mode).is_some()) =>
+            {
                 // SAFETY: `SetWindowSubclass`, `Some` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
                 if unsafe {
                     windows_sys::Win32::UI::Shell::SetWindowSubclass(
@@ -570,15 +593,32 @@ fn replace_message(hwnd: HWND, message: u32, w: usize, l: isize, id: usize) -> i
             SendMessageW(hwnd, 0x0170, 0, 0);
         }
     }
-    if MODE.with(Cell::get) == 7
+    let mode = MODE.with(Cell::get);
+    if expected_callback_failure(mode).is_some()
         && message == 0x0171
-        && !INJECTED_PANIC.with(|flag| flag.replace(true))
+        && !INJECTED_FAILURE.with(|flag| flag.replace(true))
     {
-        // Both the production dispatch and its panic recovery will encounter
-        // this real conflicting borrow. Only the independent latch can reject
-        // INIT after subsequent normal installation reaches Ready.
+        // Only the independent latch can reject INIT once both STATICs reach Ready.
         let state = worker::worker_context().expect("test subclass owns its worker");
+        if mode == WRITE_CONFLICT {
+            // A nested SET can read the sidecar but cannot record the mutation.
+            let _reader = state.borrow();
+            // SAFETY: The replacement is leased for this synchronous test.
+            unsafe { SendMessageW(hwnd, 0x0170, REPLACEMENT.with(Cell::get), 0) };
+            assert_eq!(
+                observer::test_callback_failure(),
+                Some(CallbackFailure::BorrowConflict)
+            );
+            // SAFETY: Forward the original GET while the shared borrow remains live.
+            let previous = unsafe { DefSubclassProc(hwnd, message, w, l) };
+            assert_eq!(previous, 0, "the rejected SET must not reach STATIC");
+            return previous;
+        }
         let _conflict = state.borrow_mut();
+        if mode == CALLBACK_UNWIND {
+            // Exercise the ABI unwind guard while recovery also cannot borrow.
+            subclass::test_unwind_next_message();
+        }
         // SAFETY: DefSubclassProc forwards this subclass message. Pointer parameters stay live for the call.
         return unsafe { DefSubclassProc(hwnd, message, w, l) };
     }
