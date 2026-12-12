@@ -2,7 +2,6 @@
 
 ## Architecture
 
-- Use Rust 2024 and the pinned toolchain. Keep `Cargo.lock` tracked.
 - Keep guest CPU execution, DOS/Win16 ABI translation, and native host APIs separate.
 - Native hosts are Windows AMD64 and ARM64. Guest x86 execution does not require an x86 host build.
 - Guest addresses and handles are never host pointers. Use checked, process-owned memory; no physical memory, raw disks, hardware port access, or inline assembly.
@@ -14,7 +13,6 @@
 
 - Keep patches focused and preserve unrelated changes. Do not discard work or rewrite Git history without authorization.
 - Keep entrypoints thin and split large modules by responsibility. Generated Rust belongs in `OUT_DIR`.
-- Declare directory modules in sibling files, using `foo.rs` with a `foo/` submodule directory.
 - Read the files relevant to the task. Do not add progress diaries, investigation archives, or duplicate source snapshots.
 - Keep private paths, user names, machine names, credentials, and local infrastructure details out of tracked files and release packages.
 - Use neutral technical language. These instructions apply to all contributors and development tools.

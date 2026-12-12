@@ -2,10 +2,10 @@
 
 `scripts/test-real-win16-pfe.ps1` uses the original **Programmer's File Editor
 1.01, 16-bit edition**, without generating or modifying a guest executable.
-The Windows workflow runs this bounded diagnostic after successful native release
-staging on push, pull request and manual workflow dispatch, on both disposable
-GitHub-hosted architectures. It does not install Compat16 or PFE and does not
-validate complete editor behavior.
+The [Windows workflow](../.github/workflows/windows.yml) runs the diagnostic
+contract tests in `scripts/test-win16-startup-diagnostics.ps1`. That step does
+not download or launch PFE. The separate real-application probe is not scheduled
+by this workflow. It does not install Compat16 or PFE or verify complete editor behavior.
 
 ## Fixture and terms
 
@@ -20,8 +20,8 @@ The script downloads only the author's HTTPS URL, rejects redirects, and pins:
 
 These are independently observed hashes, not an author signature. Source outage,
 changed bytes or unexpected archive entries stop the probe before execution.
-The same exact HTTPS URL is tried at most three times, only after typed DNS,
-transient socket or timeout failures. Each request has a 15-second timeout and
+The primary transport makes at most three attempts at the same HTTPS URL,
+retrying only typed DNS, transient socket or timeout failures. Each request has a 15-second timeout and
 a 16-second outer observation deadline; retry delays are two and four seconds.
 TLS validation failures, HTTP statuses (including redirects), unexpected sizes
 and hash mismatches are not retried. There are no fallback mirrors, forced IPs,
@@ -42,17 +42,14 @@ alongside an HTTP DNS failure does not establish a general DNS outage.
 The route check uses the existing policy without overriding it. Its observation
 deadline does not cancel an underlying Windows/PAC lookup; the source-failure
 path then ends the disposable PowerShell process. Request disposal cancels
-unfinished HTTP work. The default timed download/retry/observation waits total
-at most one minute, plus local setup, within the workflow's three-minute step.
-A persistent source failure still fails the step.
+unfinished HTTP work. A persistent source failure fails the separate probe.
+The workflow’s three-minute timeout applies to the contract tests only.
 
-No alternate transport is currently enabled. A conditional System32 `curl.exe`
-comparison would first need bounded Microsoft-signature/version checks, an
-unambiguous equivalent route/configuration assessment, and separately bounded
-process containment while preserving the download environment. The guest's
-credential-free environment cannot be reused for downloads because that would
-remove proxy settings. A direct-route observation alone does not authorize a
-fallback, bypass, mirror or relaxed certificate validation.
+After a primary DNS failure, the harness consults the
+[transport policy](../scripts/win16-startup/source-curl.psm1). An alternate
+transport may be attempted against the same source only if that policy allows
+it. A route observation alone is not authorization. Source and integrity
+requirements still apply.
 
 PFE.EXE is MZ/NE, with its NE header at `0x400`, Windows target 2, expected Windows
 version `0x030A`, 100 segments and startup entry segment 98, offset `0x001A`.
@@ -71,7 +68,7 @@ files in releases or CI artifacts. Reconsider permission before adding any such
 distribution. The binary is supplied at test time by the author, not by this
 repository.
 
-## Running on CI
+## Running the separate probe on a disposable CI runner
 
 Build with `scripts/build.ps1` first. Keep all four staged runtime files together:
 `compat16.exe`, `compat16w.exe`, `compat16.dll`, `compat16host.exe`.
@@ -124,52 +121,58 @@ appear as part of ordinary app startup.
 
 ## Interpreting results
 
-Exit 125 is shared by runtime failures, so it is never sufficient by itself.
-The script returns success only for `startup-prefix-observed`, requiring all of:
+The [probe](../scripts/test-real-win16-pfe.ps1) succeeds only with
+`startup-message-loop-observed`. The older `startup-prefix-observed` criterion
+is not the current acceptance test. Reaching the instruction limit or seeing
+exit 125 alone is not success.
 
-- Exact budget exhaustion at the requested instruction count in both stderr and
-  the saved runtime trace, with launcher exit 125
-- A KERNEL.91 InitTask dispatch-enter/dispatch-return pair with matching recorded
-  instruction count and guest gate address
-- No recorded dispatch error, runtime error/critical diagnostic, or host/invariant
-  warning, and verified job-tree cleanup
+The [evidence check](../scripts/win16-startup/pfe-evidence.psm1) requires:
+
+- Verified source, completed KERNEL.91 InitTask and entry into USER GetMessage.
+- A visible frame owned by the monitored process, no visible dialog, and two
+  completed probes with guest `WM_NULL` round trips on a common guest window.
+- A responsive-window stop, exit 125, verified process-tree cleanup, output
+  within the limit, and no disqualifying runtime, dispatch or host errors.
 
 The parser follows the existing CLI and trace formats in
 `crates/engine/src/entry.rs`, `crates/runtime/src/diagnostics.rs` and
 `crates/runtime/src/win16_io_trace.rs`. A format change causes missing-evidence
 failure, not an inferred pass. Uncalled-import warnings remain in the result and
-console. Their presence neither proves nor disproves the bounded prefix.
+console. Their presence alone does not establish or rule out responsive startup.
 
 `source-unavailable`, `source-rejected`, `compatibility-gap`, `guest-fault`, `timeout`, `output-limit`,
-`early-exit-inconclusive`, missing evidence and harness failures all fail the
+`early-exit-inconclusive`, `window-response-without-guest-evidence`,
+missing evidence and harness failures all fail the
 diagnostic step. Do not turn them into a compatibility pass with
 `continue-on-error` or a baseline of arbitrary failure messages.
 
-Even the successful prefix does not demonstrate a working main window, text
-rendering, opening/saving a file, normal application exit, or compatibility of
+This bounded startup check does not demonstrate text rendering, editing,
+opening or saving a file, normal application exit, or compatibility of
 the editor as a whole. Those require separate observable acceptance criteria
 after inspecting a real run. No unattended PFE macro/quit syntax is assumed.
 
 ## Evidence artifacts
 
-The step writes a `results-directory` value to `GITHUB_OUTPUT`, including on most
-failures after preflight. The workflow uploads an exact text-file allowlist from
-that directory on success or failure, provided the directory output exists,
-and retains it for three days. The allowlist contains `result.json`, stdout/stderr,
-the bounded failure trace and service trace. The result records architecture,
+The Windows workflow uploads only the compiled ABI baseline
+(`target/abi-baseline/*.json`) with a 30-day retention setting. It does not
+upload PFE results.
+
+When invoked separately, the probe writes `results-directory` to `GITHUB_OUTPUT`
+after preflight if that output is available. Its local text allowlist includes
+`result.json` and, when present and within size limits, `stdout.txt`,
+`stderr.txt`, `failure.txt` and `services.txt`. The result records architecture,
 source commit, hashes, outcome, limits, exit status, warnings and cleanup status.
-After output-size validation, complete recorded InitTask rows and warnings are
-extracted for every stop reason, including timeout. Observing those rows does
-not turn timeout or output-limit termination into startup-prefix success.
+Within the output limit the probe records warnings and available InitTask
+evidence. Those observations do not turn a timeout or output-limit stop into
+successful startup.
 Source attempt receipts include the exact URL, time and typed failure classification;
 original network exception text is omitted because it can contain proxy details.
-`sourceTransportObservation` records the bounded redacted routing observations
-after transport retries fail, and explicitly records that no alternate transport
-was attempted. `sourceVerified` records completion of all fixture checks;
+When present, `sourceTransportObservation` records redacted routing observations,
+the policy decision and whether an alternate transport was attempted.
+`sourceVerified` records completion of all fixture checks;
 `executionAttempted` stays false for source-only failures. A true execution-attempt
 flag means the harness entered its launch attempt, not that guest instructions
 ran. A source retrieval failure provides no evidence about Win16 compatibility.
-Artifacts are named by architecture and run attempt. Preflight failures before
-the output exists remain visible in the step log; no empty upload path is used.
+Preflight failures before the output exists are visible in the step log.
 Never upload the parent directory, arbitrary app-created files, or guest-memory
 dumps. Review traces before sharing them beyond the authorized repository.
