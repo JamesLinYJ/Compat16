@@ -223,6 +223,14 @@ pub enum Win16HostClipboardResult {
     SetData(bool),
     Window(Option<Win16HostWindow>),
     Data(Option<Win16HostClipboardData>),
+    /// The worker observed its own legacy text placement both before and
+    /// after reading the Unicode backing block. The outer Sequenced result
+    /// still identifies the current contents, not the original placement.
+    PlacedText {
+        format: u16,
+        placement_sequence: std::num::NonZeroU32,
+        bytes: Vec<u8>,
+    },
     Count(u16),
     Format(u16),
     FormatName { copied: i16, bytes: Vec<u8> },

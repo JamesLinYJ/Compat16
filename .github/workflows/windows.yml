@@ -136,6 +136,7 @@ jobs:
             '-p runtime --lib external_module_usage_',
             '-p host-services --lib shell_process_liveness_',
             '-p host-services --lib clipboard_close_',
+            '-p runtime --lib user_services_controls::clipboard::tests::',
             '-p runtime --lib driver_contract_',
             '-p runtime --lib ole_remainder_contract_',
             '-p runtime --lib library_remainder_contract_',
@@ -304,6 +305,8 @@ jobs:
             '-p runtime --lib nested_rejected_begin' = 3
             '-p runtime --lib gdi_handle_' = 4
             '-p runtime --lib local_init_global_size_' = 1
+            '-p host-services --lib clipboard_close_' = 4
+            '-p runtime --lib user_services_controls::clipboard::tests::' = 7
             '-p runtime --lib get_heap_spaces_' = 2
             '-p runtime --lib get_outline_text_metrics' = 16
             '-p runtime --lib ne_system_queries_' = 2

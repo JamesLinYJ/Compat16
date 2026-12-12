@@ -232,13 +232,11 @@ fn execute_clipboard(
     operation: ClipboardOperation,
 ) -> Result<Win16WindowResult, RuntimeError> {
     let result = super::super::win16_user_services_clipboard::execute(state, operation.clone())?;
-    let raw_result = match &result {
-        ClipboardResult::Sequenced { result, .. } => result.as_ref(),
-        // Some checked stale-window failures are intentionally returned before
-        // the sequence wrapper is constructed. Preserve those guest failures.
-        unsequenced => unsequenced,
+    let ClipboardResult::Sequenced { result: inner, .. } = &result else {
+        return Err(RuntimeError::new(Kind::InternalInvariant,
+            "native clipboard operation lost its sequence receipt"));
     };
-    match (&operation, raw_result) {
+    match (&operation, inner.as_ref()) {
         (ClipboardOperation::Open { .. }, ClipboardResult::Bool(true)) => {
             state.borrow_mut().clipboard_open = true;
         }

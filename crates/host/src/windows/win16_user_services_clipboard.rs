@@ -35,6 +35,41 @@ pub(super) fn execute(
     state: &SharedWorker,
     operation: Operation,
 ) -> Result<ResultValue, RuntimeError> {
+    let before = match &operation {
+        Operation::GetData { format } if is_guest_legacy_text_format(*format) =>
+            current_guest_text_placement().filter(|placed| placed.format == *format),
+        _ => None,
+    };
+    // Keep stale-window failures on the same receipt path as native failures.
+    let result = execute_inner(state, operation)?;
+    let after = before.and_then(|_| current_guest_text_placement());
+    // SAFETY: Read-only query with no borrowed native objects.
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    Ok(sequence_result(result, sequence, before, after))
+}
+
+fn sequence_result(
+    result: ResultValue,
+    sequence: u32,
+    before: Option<GuestTextPlacement>,
+    after: Option<GuestTextPlacement>,
+) -> ResultValue {
+    let result = match (result, before) {
+        (ResultValue::Data(Some(Data::GlobalMemory(bytes))), Some(placed))
+            if after == before && placed.sequence == sequence && placed.owner != 0
+                && sequence != 0 && is_guest_legacy_text_format(placed.format) =>
+            ResultValue::PlacedText {
+                format: placed.format, placement_sequence: placed.original, bytes,
+            },
+        (other, _) => other,
+    };
+    ResultValue::Sequenced { sequence, result: Box::new(result) }
+}
+
+fn execute_inner(
+    state: &SharedWorker,
+    operation: Operation,
+) -> Result<ResultValue, RuntimeError> {
     use Data as ClipboardData;
     use Operation as Call;
     use ResultValue as Result;
@@ -184,12 +219,7 @@ pub(super) fn execute(
             Result::Bool(unsafe { ChangeClipboardChain(remove, next) != 0 })
         }
     };
-    // SAFETY: `GetClipboardSequenceNumber` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
-    let sequence = unsafe { GetClipboardSequenceNumber() };
-    Ok(Result::Sequenced {
-        sequence,
-        result: Box::new(result),
-    })
+    Ok(result)
 }
 
 fn set_global_data(
@@ -328,6 +358,7 @@ fn is_guest_legacy_text_format(format: u16) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct GuestTextPlacement {
     format: u16,
+    original: std::num::NonZeroU32,
     sequence: u32,
     owner: usize,
 }
@@ -342,7 +373,8 @@ fn note_guest_text_format(format: u16) {
     // SAFETY: GetClipboardOwner returns a native identity, never a guest pointer.
     let owner = unsafe { GetClipboardOwner() } as usize;
     GUEST_TEXT_PLACEMENT.with(|slot| {
-        slot.set(Some(GuestTextPlacement { format, sequence, owner }));
+        slot.set(std::num::NonZeroU32::new(sequence).map(|original|
+            GuestTextPlacement { format, original, sequence, owner }));
     });
 }
 
@@ -391,22 +423,60 @@ fn placed_guest_text_format() -> Option<u16> {
 mod placement_tests {
     use super::*;
 
+    fn text(format: u16, sequence: u32) -> GuestTextPlacement {
+        GuestTextPlacement { format, sequence, original: sequence.try_into().unwrap(), owner: 7 }
+    }
+
     #[test]
     fn clipboard_close_preserves_the_placed_oem_format_after_native_synthesis() {
-        let placed = Some(GuestTextPlacement { format: CF_OEMTEXT, sequence: 10, owner: 7 });
+        let placed = Some(text(CF_OEMTEXT, 10));
         let refreshed = refreshed_text_placement(placed, placed, 7, 12).unwrap();
         assert_eq!(refreshed.format, CF_OEMTEXT);
         assert_eq!(refreshed.sequence, 12);
+        let bytes = vec![65, 0];
+        assert_eq!(sequence_result(ResultValue::Data(Some(Data::GlobalMemory(bytes.clone()))),
+            12, Some(refreshed), Some(refreshed)), ResultValue::Sequenced {
+                sequence: 12,
+                result: Box::new(ResultValue::PlacedText {
+                    format: CF_OEMTEXT, placement_sequence: 10.try_into().unwrap(), bytes,
+                }),
+            });
     }
 
     #[test]
     fn clipboard_close_does_not_relabel_foreign_or_reentrant_replacements() {
-        let placed = Some(GuestTextPlacement { format: CF_OEMTEXT, sequence: 10, owner: 7 });
-        let replacement = Some(GuestTextPlacement { format: CF_TEXT, sequence: 13, owner: 7 });
+        let placed = Some(text(CF_OEMTEXT, 10));
+        let replacement = Some(text(CF_TEXT, 13));
         assert_eq!(refreshed_text_placement(placed, placed, 8, 12), placed);
         assert_eq!(refreshed_text_placement(replacement, placed, 7, 14), replacement);
         assert_eq!(refreshed_text_placement(placed, None, 7, 12), placed);
         assert_eq!(refreshed_text_placement(placed, placed, 7, 0), placed);
+    }
+
+    #[test]
+    fn clipboard_close_requires_stable_readback_identity() {
+        let p = text(CF_TEXT, 10);
+        let no_owner = Some(GuestTextPlacement { owner: 0, ..p });
+        for (before, after, observed) in [
+            (Some(p), None, 10),
+            (None, Some(p), 10),
+            (Some(p), Some(text(CF_OEMTEXT, 10)), 10),
+            (Some(p), Some(GuestTextPlacement { owner: 8, ..p }), 10),
+            (Some(p), Some(p), 11),
+            (no_owner, no_owner, 10),
+        ] {
+            let data = ResultValue::Data(Some(Data::GlobalMemory(vec![65, 0])));
+            assert_eq!(sequence_result(data.clone(), observed, before, after),
+                ResultValue::Sequenced { sequence: observed, result: Box::new(data) });
+        }
+    }
+
+    #[test]
+    fn clipboard_close_stale_window_failures_also_have_sequence_receipts() {
+        for value in [ResultValue::Bool(false), ResultValue::Window(None)] {
+            assert_eq!(sequence_result(value.clone(), 0, None, None),
+                ResultValue::Sequenced { sequence: 0, result: Box::new(value) });
+        }
     }
 }
 

@@ -374,6 +374,19 @@ impl Win16State {
         };
         let sequence = reported_sequence.or(self.clipboard_state.native_sequence);
         let confirmed_sequence = reported_sequence.and_then(NonZeroU32::new);
+        let (result, text_placement) = match result {
+            ResultValue::PlacedText { format, placement_sequence, bytes } => {
+                if !is_clipboard_text_format(format) || confirmed_sequence.is_none()
+                    || !matches!(&completion, Completion::GetData { format: requested, .. } if *requested == format)
+                {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "Win16 clipboard placement does not match a sequenced legacy text read"));
+                }
+                (ResultValue::Data(Some(Win16HostClipboardData::GlobalMemory(bytes))),
+                    Some(placement_sequence))
+            }
+            other => (other, None),
+        };
 
         match (completion, result) {
             (Completion::Plain, ResultValue::Bool(value)) => Ok(u32::from(value)),
@@ -453,9 +466,16 @@ impl Win16State {
                 if let Some(entry) = self.clipboard_state.get(format) {
                     let unchanged = entry.bytes.as_deref().is_some_and(|stored| {
                         stored == bytes.as_slice()
-                            || confirmed_sequence.is_some_and(|observed|
-                                entry.native_sequence == Some(observed.get())
-                                    && clipboard_payload_matches(format, entry.ownership, observed, stored, &bytes))
+                            || confirmed_sequence.is_some_and(|observed| {
+                                // Closing the clipboard can synthesize formats and advance
+                                // the sequence without changing our original text block.
+                                let same_placement = matches!(entry.ownership,
+                                    GuestClipboardOwnership::TransferredToClipboard {
+                                        placement_sequence: Some(placed),
+                                    } if text_placement == Some(placed));
+                                (entry.native_sequence == Some(observed.get()) || same_placement)
+                                    && clipboard_payload_matches(format, entry.ownership, observed, stored, &bytes)
+                            })
                     });
                     if unchanged {
                         if let (Some(handle), Some(identity)) = (entry.handle, entry.identity) {
@@ -580,7 +600,9 @@ impl Win16State {
 /// separate lifetime bridge. Keep the supported path to standard and
 /// registered formats whose data can be copied as global-memory bytes.
 fn is_global_clipboard_format(format: u16) -> bool {
-    !matches!(format, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8e | 0x0200..=0x03ff)
+    // Zero is the enumeration sentinel. CF_UNICODETEXT and CF_LOCALE are
+    // private to the native text adapter and have no Win3.1 global view.
+    !matches!(format, 0 | 2 | 3 | 9 | 13 | 14 | 16 | 0x80 | 0x82 | 0x83 | 0x8e | 0x0200..=0x03ff)
 }
 
 /// Windows 3.1 `CF_TEXT` (1) and `CF_OEMTEXT` (7). The HGLOBAL may be larger
