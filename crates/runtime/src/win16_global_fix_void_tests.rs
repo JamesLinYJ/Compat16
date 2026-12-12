@@ -105,6 +105,45 @@ fn locks(runtime: &Runtime, handle: u16) -> u16 {
 }
 
 #[test]
+fn global_page_locks_resolve_movable_handles_before_selector_flags() {
+    for (lock, unlock) in [(191, 192), (230, 231)] {
+        let mut runtime = fixture();
+        let first = allocate(&mut runtime, 0);
+        let second = allocate(&mut runtime, GMEM_MOVEABLE);
+        let primary = runtime.win16.as_ref().unwrap().global_selectors[&second].raw().0;
+        assert_eq!(primary, first + 8);
+        assert_eq!(second, primary - 1);
+
+        for (api, word, expected) in [
+            (lock, second, 1), (lock, first, 1), (lock, primary | 3, 2),
+            (unlock, second, 1), (unlock, first, 0), (unlock, primary, 0),
+        ] {
+            invoke_heap_gate(&mut runtime, api, word);
+            assert_eq!(runtime.cpu.regs.ax(), expected, "KERNEL.{api}({word:#06x})");
+        }
+        let state = runtime.win16.as_mut().unwrap();
+        assert_eq!(state.global_free(first).unwrap(), 0);
+        assert_eq!(state.global_free(second).unwrap(), 0);
+    }
+}
+
+#[test]
+fn global_page_locks_on_discarded_handles_leave_the_previous_slot_pinned() {
+    let mut runtime = fixture();
+    let first = allocate(&mut runtime, 0);
+    let discarded = runtime.win16.as_mut().unwrap()
+        .global_alloc(GMEM_MOVEABLE, 0, &mut runtime.memory, &mut NoHost).unwrap();
+    assert_eq!(discarded, first + 7);
+    for (api, word, expected) in [
+        (191, first, 1), (192, discarded, 0), (191, discarded, 0),
+        (191, first, 2), (192, first, 1), (192, first, 0),
+    ] {
+        invoke_heap_gate(&mut runtime, api, word);
+        assert_eq!(runtime.cpu.regs.ax(), expected, "KERNEL.{api}({word:#06x})");
+    }
+}
+
+#[test]
 fn global_fix_unfix_void_preserve_counts_cx_and_independent_global_lock() {
     for flags in [0, GMEM_MOVEABLE, GMEM_MOVEABLE | GMEM_DISCARDABLE] {
         let mut runtime = fixture();

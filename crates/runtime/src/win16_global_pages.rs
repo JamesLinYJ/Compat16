@@ -1,4 +1,4 @@
-//! GlobalPageLock/Unlock resolve checked selector views to their backing owner.
+//! GlobalPageLock/Unlock resolve HGLOBALs and selector views to their backing owner.
 
 use guest_core::Selector;
 use win16_abi::{GlobalHeapRegion, SelectorRef, Win16Error};
@@ -9,9 +9,9 @@ use crate::RuntimeError;
 impl Win16State {
     pub(super) fn kernel_global_page_lock(
         &mut self,
-        selector_word: u16,
+        handle_or_selector: u16,
     ) -> Result<u16, RuntimeError> {
-        let Some(selector) = self.checked_page_selector(selector_word) else { return Ok(0); };
+        let Some(selector) = self.checked_page_selector(handle_or_selector) else { return Ok(0); };
         let (_head, base, size) = self.selectors.allocation_range(selector)
             .map_err(crate::runtime_error)?;
         if let Some(handle) = self.dos_global_blocks.iter().find_map(|(&handle, block)| {
@@ -38,9 +38,9 @@ impl Win16State {
 
     pub(super) fn kernel_global_page_unlock(
         &mut self,
-        selector_word: u16,
+        handle_or_selector: u16,
     ) -> Result<u16, RuntimeError> {
-        let Some(selector) = self.checked_page_selector(selector_word) else { return Ok(0); };
+        let Some(selector) = self.checked_page_selector(handle_or_selector) else { return Ok(0); };
         let (_head, base, size) = self.selectors.allocation_range(selector)
             .map_err(crate::runtime_error)?;
         if let Some(handle) = self.dos_global_blocks.iter().find_map(|(&handle, block)| {
@@ -70,6 +70,12 @@ impl Win16State {
 
     fn checked_page_selector(&self, raw: u16) -> Option<SelectorRef> {
         if raw == 0 { return None; }
+        // The 3.1 SDK takes HGLOBAL. A movable handle is primary - 1,
+        // so dropping its low bits first would select the preceding slot.
+        // A discarded handle still owns its slot and must never fall through.
+        if let Some(&primary) = self.global_selectors.get(&raw) {
+            return self.selectors.describe(primary).ok()?.present.then_some(primary);
+        }
         self.selectors.reference(Selector(raw)).ok()
     }
 
