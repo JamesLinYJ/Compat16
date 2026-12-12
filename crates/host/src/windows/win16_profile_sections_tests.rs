@@ -77,3 +77,19 @@ fn capacities_zero_one_and_two_have_explicit_empty_multisz_results() {
         assert_eq!(output.buffer, expected);
     }
 }
+
+#[test]
+fn nonfinal_multibyte_name_may_fill_the_whole_payload() {
+    let source: Vec<_> = "A\0中\0B\0".encode_utf16().collect();
+    let codec = GuestTextCodec::new(936).expect("Windows provides GBK");
+    for (capacity, expected, copied) in [
+        (5, &b"A\0\0\0\0"[..], 3),
+        (6, b"A\0\xd6\xd0\0\0", 4),
+        (7, b"A\0\xd6\xd0\0\0\0", 5),
+        (8, b"A\0\xd6\xd0\0B\0\0", 7),
+    ] {
+        let output = encode(codec, &source, false, capacity);
+        assert_eq!(output.buffer, expected);
+        assert_eq!(output.copied, copied);
+    }
+}

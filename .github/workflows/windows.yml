@@ -275,6 +275,7 @@ jobs:
             '-p runtime --lib win16_profile_integer::tests::'
             '-p runtime --lib win16_runtime::profile::contract_tests::'
             '-p host-services --lib windows::win16_common::profile_contract_tests::'
+            '-p host-services --lib windows::win16_profile_sections::tests::'
             '-p runtime --lib win16_runtime::kernel_file_system::drive_volume_tests::'
             '-p runtime --lib win16_runtime::kernel_task::tests::'
             '-p runtime --lib win16_runtime::media_time::timer_tests::'
@@ -363,7 +364,8 @@ jobs:
             '-p runtime --lib win16_runtime::kernel_path_info::short_path_profile_struct_tests::' = 9
             '-p runtime --lib win16_profile_integer::tests::' = 3
             '-p runtime --lib win16_runtime::profile::contract_tests::' = 8
-            '-p host-services --lib windows::win16_common::profile_contract_tests::' = 4
+            '-p host-services --lib windows::win16_common::profile_contract_tests::' = 5
+            '-p host-services --lib windows::win16_profile_sections::tests::' = 6
             '-p runtime --lib win16_runtime::kernel_file_system::drive_volume_tests::' = 8
             '-p runtime --lib win16_runtime::kernel_task::tests::' = 6
             '-p runtime --lib win16_runtime::media_time::timer_tests::' = 7
