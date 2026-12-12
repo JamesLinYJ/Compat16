@@ -189,6 +189,7 @@ impl Win16State {
                     return_to, descriptor.return_kind);
             }
             Win16ApiRequest::KernelDiagnostics(request) => {
+                let breakpoint = matches!(request, win16_abi::Win16KernelDiagnosticRequest::DebugBreak);
                 let callback_context = cpu.capture_context();
                 let call_owner = self.capture_legacy_cpu_call_frame(cpu, dos, memory)?;
                 let previous_window_context = self
@@ -209,7 +210,14 @@ impl Win16State {
                                 owner, direct_return, cpu, dos, memory,
                             )?;
                         }
-                        self.drive_pending_window_completion(cpu, memory, dos, host)?;
+                        if breakpoint {
+                            // INT 3 must save the far caller's IP, CS and flags.
+                            // Release the service frame before switching contexts,
+                            // including when the guest has no handler installed.
+                            self.begin_software_interrupt(3, cpu, memory)?;
+                        } else {
+                            self.drive_pending_window_completion(cpu, memory, dos, host)?;
+                        }
                         Ok(value)
                     }
                     Err(error) => Err(self.rollback_unconsumed_dispatch(

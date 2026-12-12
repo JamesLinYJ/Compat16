@@ -10,6 +10,8 @@ mod system_tests;
 mod bios_video_tests;
 #[path = "win16_resource_tail_tests.rs"]
 mod resource_tail_tests;
+#[path = "win16_debug_break_tests.rs"]
+mod debug_break_tests;
 
 use super::Kind;
 use crate::*;

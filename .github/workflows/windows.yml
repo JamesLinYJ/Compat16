@@ -142,6 +142,7 @@ jobs:
             '-p runtime --lib session_exit_',
             '-p runtime --lib callback_instance_',
             '-p runtime --lib ne_video_',
+            '-p runtime --lib debug_break_',
             '-p runtime --lib ne_system_queries_',
             '-p runtime --lib module_lookup_',
             '-p runtime --lib global_notify_',
@@ -292,6 +293,7 @@ jobs:
             '-p runtime --lib task_ds_' = 1
             '-p runtime --lib callback_instance_' = 1
             '-p runtime --lib ne_video_' = 13
+            '-p runtime --lib debug_break_' = 2
             '-p runtime --lib ne_system_queries_' = 2
             '-p runtime --lib module_lookup_' = 8
             '-p runtime --lib resource_metadata_' = 5
