@@ -592,24 +592,6 @@ impl Win16State {
                     _ => Err(wrong_result("SetViewportOrgEx")),
                 }
             }
-            Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetViewportOrgEx {
-                dc,
-                output,
-            }) => {
-                let Some(dc) = self.guest_gdi.dc(dc) else {
-                    return Ok(0);
-                };
-                let output = self.preflight_drawing_output(memory, output, 4)?;
-                match host.win16_gdi(Operation::GetViewportOrgEx { dc })? {
-                    HostResult::BoolPoint { success, point } => {
-                        if success {
-                            self.write_drawing_point(memory, output, point)?;
-                        }
-                        Ok(u32::from(u16::from(success)))
-                    }
-                    _ => Err(wrong_result("GetViewportOrgEx")),
-                }
-            }
             request => self.drawing_extended(request, memory, host),
         }
     }
