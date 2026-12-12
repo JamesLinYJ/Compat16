@@ -294,7 +294,7 @@ jobs:
             '-p runtime --lib ne_system_queries_' = 2
             '-p runtime --lib module_lookup_' = 6
             '-p runtime --lib global_notify_' = 12
-            '-p runtime --lib dialog_icon_title_' = 14
+            '-p runtime --lib dialog_icon_title_' = 15
             '-p host-services --lib session_exit_' = 2
             '-p host-services --lib system_timer_native_ -- --ignored --test-threads=1' = 2
             '-p host-services --lib host_timer_native_ -- --ignored --test-threads=1' = 8
@@ -317,7 +317,7 @@ jobs:
             '-p runtime --lib win16_runtime::catch_throw::tests::' = 15
             '-p runtime --lib escape_' = 13
             '-p host-services --lib escape_' = 4
-            '-p runtime --lib win16_runtime::print_abort::tests::' = 8
+            '-p runtime --lib win16_runtime::print_abort::tests::' = 9
             '-p host-services --lib dde_completion_' = 5
             '-p runtime --lib metafile::tests' = 8
             '-p host-services --lib metafile_native_ -- --ignored --test-threads=1' = 9
@@ -344,7 +344,7 @@ jobs:
             '-p runtime --lib win16_runtime::kernel_task::tests::' = 6
             '-p runtime --lib win16_runtime::media_time::timer_tests::' = 7
             '-p runtime --lib win16_runtime::mixer_tests::' = 4
-            '-p runtime --lib win16_runtime::multimedia_buffers::tests::' = 13
+            '-p runtime --lib win16_runtime::multimedia_buffers::tests::' = 29
             '-p runtime --lib win16_host_mixer::session_tests::' = 1
             '-p runtime --lib win16_runtime::user_drag::drag_tests::' = 8
             '-p runtime --lib win16_runtime::winmem32::tests::' = 4
