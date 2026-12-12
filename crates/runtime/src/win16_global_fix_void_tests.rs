@@ -330,3 +330,49 @@ fn local_init_global_size_round_trip_through_kernel_gates() {
     state.global_unlock(global).unwrap();
     assert_eq!(state.global_free(global).unwrap(), 0);
 }
+
+fn heap_spaces(runtime: &mut Runtime, module: u16) -> (u16, u16) {
+    invoke_heap_gate(runtime, 138, module);
+    (runtime.cpu.regs.dx(), runtime.cpu.regs.ax())
+}
+
+#[test]
+fn get_heap_spaces_builtin_user_and_gdi_support_byte_and_kib_ratios() {
+    let mut runtime = fixture();
+    for name in [b"USER".as_slice(), b"GDI"] {
+        let module = runtime.win16.as_ref().unwrap().modules.by_name(name).unwrap();
+        let (size, free) = heap_spaces(&mut runtime, module);
+        assert!(size >= 1024 && free < size);
+        // G_WINFO divides the full 32-bit product by the high return word.
+        assert_eq!(100 * u32::from(free) / u32::from(size), 90);
+        // Microsoft Q61803 converts both words to KiB before calling MulDiv.
+        let kib = u32::from(size / 1024);
+        assert_eq!((100 * u32::from(free / 1024) + kib / 2) / kib, 90);
+        assert_eq!(heap_spaces(&mut runtime, module), (size, free));
+    }
+    let kernel = runtime.win16.as_ref().unwrap().modules.by_name(b"KERNEL").unwrap();
+    assert_eq!(heap_spaces(&mut runtime, kernel), (0, 0));
+    assert_eq!(heap_spaces(&mut runtime, 0xfff8), (0, 0));
+}
+
+#[test]
+fn get_heap_spaces_named_guest_module_reports_its_live_local_heap() {
+    let mut runtime = fixture();
+    let ds = runtime.cpu.regs.ds;
+    let state = runtime.win16.as_mut().unwrap();
+    let main = state.modules.main;
+    state.modules.records.get_mut(&main).unwrap().name = b"USER".to_vec();
+    assert_eq!(state.local_init(ds, ds, 0, 0x100, &mut runtime.memory).unwrap(), 1);
+    let before = heap_spaces(&mut runtime, 0);
+    assert!(before.0 <= 0x100 && before.1 > 0);
+    assert_eq!(heap_spaces(&mut runtime, main), before);
+    invoke_heap_words(&mut runtime, 5, &[32, 0]);
+    let local = runtime.cpu.regs.ax();
+    assert_ne!(local, 0);
+    let after = heap_spaces(&mut runtime, main);
+    assert_eq!(after.0, before.0);
+    assert!(after.1 < before.1);
+    assert_eq!(heap_spaces(&mut runtime, ds), after);
+    invoke_heap_gate(&mut runtime, 7, local);
+    assert_eq!(heap_spaces(&mut runtime, main), before);
+}

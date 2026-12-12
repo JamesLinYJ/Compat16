@@ -60,6 +60,22 @@ const GFSR_SYSTEM_RESOURCES: u16 = 0;
 const GFSR_GDI_RESOURCES: u16 = 1;
 const GFSR_USER_RESOURCES: u16 = 2;
 
+/// KERNEL.138 for the built-in USER and GDI providers. Older programs
+/// divide by the reported total, sometimes after converting to KiB (Q61803).
+/// Model a full Win16 local heap using the same percentage as USER.284.
+/// This query exposes counts only and never creates a guest heap selector.
+pub(super) fn wow_system_heap_spaces() -> Result<u32, RuntimeError> {
+    let layout = win16_abi::prepare_local_heap_init(0x1_0000, 0x10, u16::MAX)
+        .map_err(|error| RuntimeError::with_source(
+            crate::DiagnosticKind::InternalInvariant,
+            "compute Win16 system resource heap capacity", error,
+        ))?.layout();
+    let size = u32::from(layout.last_arena - layout.first_arena);
+    // Clients truncate 100 * free / size. Round the byte count upward.
+    let free = (size * u32::from(WOW_FREE_RESOURCE_PERCENT)).div_ceil(100);
+    Ok((size << 16) | free)
+}
+
 fn set_sysmodal_window(state: &mut super::Win16State, window: u16) -> u16 {
     let previous = sysmodal_window(state);
     if window == 0 {
