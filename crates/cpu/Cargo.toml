@@ -16,3 +16,6 @@ compat16-jit = { path = "../jit" }
 
 [dev-dependencies]
 compat16-jit = { path = "../jit" }
+
+[lints]
+workspace = true

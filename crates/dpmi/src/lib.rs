@@ -9,6 +9,7 @@
 //! INT 31h support is limited to 0501h (allocate), 0502h (free), 0503h
 //! (resize), and 0604h (page size). Other functions return explicit errors.
 
+#![forbid(unsafe_code)]
 mod allocator;
 mod dispatch;
 mod types;

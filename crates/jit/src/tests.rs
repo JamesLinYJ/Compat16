@@ -444,3 +444,22 @@ fn loop_artifacts_restore_in_fresh_owners_and_remain_signature_specific() {
     assert_eq!(checkpoint_cache.statistics().persistent_hits, 0);
     assert!(checkpoint_cache.statistics().persistent_writes > 0);
 }
+
+#[test]
+fn register_construction_accepts_only_addressable_slices() {
+    for index in 0..=u8::MAX {
+        for bytes in 0..=u8::MAX {
+            for high in [false, true] {
+                let valid = matches!(
+                    (index, bytes, high),
+                    (0..=3, 1, true) | (0..=7, 1 | 2 | 4, false)
+                );
+                let register = Register::new(index, bytes, high);
+                assert_eq!(register.is_some(), valid, "{index} {bytes} {high}");
+                if let Some(reg) = register {
+                    assert_eq!(reg.mask(), u32::MAX >> (32 - 8 * bytes));
+                }
+            }
+        }
+    }
+}

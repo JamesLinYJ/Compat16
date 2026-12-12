@@ -47,6 +47,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check tracked build inputs and external test media
+        run: |
+          git ls-files --error-unmatch -- Cargo.lock LICENSE LICENSES/NOTICE.txt LICENSES/DEPENDENCIES.txt LICENSES/JIT-DEPENDENCIES.txt LICENSES/Microsoft-MS-DOS-MIT.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Missing dependency lock or license file.' }
+          $external = @(git ls-files -- ':(icase,glob)**/pfe101.zip' ':(icase,glob)**/pfe.exe' ':(icase,glob)**/pfedos.exe' ':(icase,glob)**/win31sdk-disk03.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect tracked test media.' }
+          if ($external.Count) { throw "External test media in Git: $external" }
+
       - name: Install the repository-pinned Rust toolchain
         id: toolchain
         timeout-minutes: 10
@@ -98,6 +106,7 @@ jobs:
             '-p abi-codegen',
             '-p build-tools',
             '-p x86-cpu',
+            '-p compat16-jit',
             '-p text-codec',
             '-p dos-kernel',
             '-p runtime --lib multiplex::tests::',
@@ -132,6 +141,8 @@ jobs:
             '-p runtime --lib library_remainder_contract_',
             '-p runtime --lib session_exit_',
             '-p runtime --lib callback_instance_',
+            '-p runtime --lib ne_video_',
+            '-p runtime --lib ne_system_queries_',
             '-p runtime --lib module_lookup_',
             '-p runtime --lib global_notify_',
             '-p host-services --lib session_exit_',
@@ -279,6 +290,8 @@ jobs:
             '-p runtime --lib edit_scroll_' = 1
             '-p runtime --lib task_ds_' = 1
             '-p runtime --lib callback_instance_' = 1
+            '-p runtime --lib ne_video_' = 2
+            '-p runtime --lib ne_system_queries_' = 2
             '-p runtime --lib module_lookup_' = 6
             '-p runtime --lib global_notify_' = 12
             '-p runtime --lib dialog_icon_title_' = 14
