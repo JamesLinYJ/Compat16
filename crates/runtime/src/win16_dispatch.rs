@@ -212,7 +212,9 @@ impl Win16State {
                         self.drive_pending_window_completion(cpu, memory, dos, host)?;
                         Ok(value)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => Err(self.rollback_unconsumed_dispatch(
+                        unconsumed_owner, direct_return, cpu, dos, memory, error,
+                    )),
                 };
             }
             Win16ApiRequest::WindowEnumeration(request) => {
@@ -298,7 +300,9 @@ impl Win16State {
                 self.drive_pending_window_completion(cpu, memory, dos, host)?;
                 Ok(value)
             }
-            other => other,
+            Err(error) => Err(self.rollback_unconsumed_dispatch(
+                unconsumed_owner, direct_return, cpu, dos, memory, error,
+            )),
         }
     }
 
@@ -332,8 +336,30 @@ impl Win16State {
                 self.drive_pending_window_completion(cpu, memory, dos, host)?;
                 Ok(value)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(self.rollback_unconsumed_dispatch(
+                unconsumed_owner, direct_return, cpu, dos, memory, error,
+            )),
         }
+    }
+
+    fn rollback_unconsumed_dispatch(
+        &mut self,
+        owner: Option<u64>,
+        target: Option<LegacyRegisterTransfer>,
+        cpu: &mut Cpu,
+        dos: &mut dos_kernel::DosKernel,
+        memory: &mut Memory,
+        primary: RuntimeError,
+    ) -> RuntimeError {
+        // A synchronous host failure inside LibMain must not leave a call
+        // above the module callback. Leave transferred or staged owners alone.
+        let (Some(owner), None) = (owner, target) else { return primary; };
+        if !self.legacy_cpu_frame_is_top(owner)
+            || !self.legacy_cpu_frame_matches_context(owner, &cpu.capture_context())
+        {
+            return primary;
+        }
+        self.rollback_legacy_cpu_setup(owner, cpu.regs.clone(), cpu, dos, memory, primary)
     }
 
     fn finish_unconsumed_dispatch_call(

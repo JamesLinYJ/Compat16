@@ -296,3 +296,48 @@ fn rejected_injection_leaves_the_guest_registers_and_records_nothing() {
     assert!(host.keys.is_empty());
     assert!(host.mice.is_empty());
 }
+
+#[test]
+fn failed_metrics_call_leaves_the_nested_module_caller_on_top() {
+    let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\BWCC.NE").unwrap();
+    // A DLL initializer already owns a CPU frame when it calls USER.179.
+    let state = runtime.win16.as_mut().unwrap();
+    let caller = state
+        .capture_legacy_cpu_parked_frame(&runtime.cpu, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
+    let (_, _, arg_sp) = prepare(&mut runtime, 179);
+    let state = runtime.win16.as_mut().unwrap();
+    let arg = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), arg_sp)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, arg, &22u16.to_le_bytes())
+        .unwrap();
+    let before = runtime.cpu.capture_context();
+    let mut host = RecordingHost::default();
+    for _ in 0..2 {
+        let failure = dispatch(&mut runtime, &mut host).unwrap_err();
+        assert_eq!(failure.kind(), Kind::CompatibilityGap);
+        assert!(
+            failure
+                .to_string()
+                .contains("system metrics are unavailable")
+        );
+        assert!(runtime.cpu.capture_context() == before);
+        assert!(
+            runtime
+                .win16
+                .as_ref()
+                .unwrap()
+                .legacy_cpu_frame_is_top(caller)
+        );
+    }
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .release_legacy_cpu_frame(caller, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
+}

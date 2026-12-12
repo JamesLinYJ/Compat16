@@ -232,6 +232,36 @@ impl Win16State {
         Err(cause)
     }
 
+    /// Undo a captured call before guest execution, without committing a
+    /// far return. A failed release keeps its exact owner for teardown.
+    pub(super) fn rollback_legacy_cpu_setup(
+        &mut self, owner: u64, caller: Registers, cpu: &mut x86_cpu::Cpu,
+        dos: &mut DosKernel, memory: &mut Memory, primary: RuntimeError,
+    ) -> RuntimeError {
+        let target = LegacyRegisterTransfer {
+            registers: caller,
+            stack_pointer: LegacyStackPointerTarget::RegisterValue,
+        };
+        let cleanup = self.restore_legacy_cpu_call_frame(owner, cpu, memory,
+            CallEffectPolicy::PreserveX87, CallResumeBoundary::NoGuestExecution,
+            target).and_then(|()| self.release_legacy_cpu_frame(owner, dos, memory));
+        match cleanup {
+            Ok(()) => primary,
+            Err(cleanup) => {
+                let cause = std::sync::Arc::new(primary.with_cleanup(
+                    "rollback Win16 callback setup while retaining its first cause", cleanup));
+                let failure = RuntimeError::with_source(cause.kind(),
+                    "Win16 callback pre-entry rollback retains its CPU roots",
+                    std::sync::Arc::clone(&cause));
+                match self.record_failed_legacy_cpu_setup(owner, cpu, cause) {
+                    Ok(()) => failure,
+                    Err(retain) => failure.with_cleanup(
+                        "retain the exact failed callback setup owner", retain),
+                }
+            }
+        }
+    }
+
     pub(super) fn record_failed_legacy_cpu_setup(
         &mut self, id: u64, cpu: &x86_cpu::Cpu,
         cause: std::sync::Arc<RuntimeError>,
