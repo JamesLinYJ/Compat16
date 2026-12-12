@@ -173,7 +173,7 @@ impl ModalWorkerControl {
         Ok(message)
     }
 
-    pub(super) fn guest_work_message(&self) -> Option<u32> {
+    pub(in crate::windows) fn guest_work_message(&self) -> Option<u32> {
         match self.registered_guest_work_message.load(Ordering::Acquire) {
             0 => None,
             message => Some(message),

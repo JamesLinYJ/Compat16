@@ -80,7 +80,16 @@ impl GlobalHeap {
             return Err(Win16Error::InvalidSize);
         }
         self.reserve_lru_slot(None, flags, allocation_flags)?;
-        let base = self.find_range(reserved_size).ok_or(Win16Error::OutOfMemory)?;
+        // Prefer ordinary free space. When that fails, a new allocation
+        // can start inside at most one earlier block's unused local tail.
+        let (base, release) = match self.find_range(reserved_size) {
+            Some(base) => (base, None),
+            None => {
+                let (base, raw, retained) = self.local_tail_for_allocation(reserved_size)
+                    .ok_or(Win16Error::OutOfMemory)?;
+                (base, Some((raw, retained)))
+            }
+        };
         memory.validate_write(
             base,
             usize::try_from(reserved_size).map_err(|_| Win16Error::OutOfMemory)?,
@@ -93,8 +102,15 @@ impl GlobalHeap {
             memory.write(base, &zeros)?;
         }
 
+        // No capacity change on failed memory validation, handle exhaustion
+        // or failed zero-fill. Neither guest-visible size nor base changes.
+        if let Some((previous, retained)) = release {
+            let entry = self.blocks_by_handle.get_mut(&previous).ok_or(Win16Error::InvalidHandle)?;
+            entry.capacity = retained;
+            entry.local_tail_floor = None;
+        }
         let block = Block {
-            base, size: logical_size, capacity: reserved_size, owner, guest_owner, flags,
+            base, size: logical_size, capacity: reserved_size, local_tail_floor: None, owner, guest_owner, flags,
             global_lock_count: 0, discard_transition_locks: false, fix_count: 0, page_lock_count: 0,
             segment_lock_count: 0, internal_pin_count: 0, selector_alias_count: 0,
             runtime_primary: None, selector: None,
@@ -109,6 +125,29 @@ impl GlobalHeap {
         self.next_generation = next_generation;
         self.sync_lru_membership(raw)?;
         Ok(GlobalHandle { raw: RawGuestHandle(raw), generation, heap_id: self.id })
+    }
+
+    fn local_tail_for_allocation(&self, size: u32) -> Option<(PhysAddr, u16, u32)> {
+        let mut blocks = self.blocks_by_base.iter().peekable();
+        while let Some((&base, &raw)) = blocks.next() {
+            let block = self.blocks_by_handle.get(&raw)?;
+            let Some(floor) = block.local_tail_floor else { continue; };
+            if block.runtime_primary.is_none() || block.discarded
+                || block.page_lock_count != 0 || block.internal_pin_count != 0
+                || block.selector_alias_count != 0
+            {
+                continue;
+            }
+            let retained = floor.max(block.size);
+            let start = super::align_up(u64::from(base) + u64::from(retained));
+            let stop = blocks.peek().map_or(self.end, |(next, _)| u64::from(**next));
+            if start < u64::from(base) + u64::from(block.capacity)
+                && start + u64::from(size) <= stop
+            {
+                return Some((PhysAddr(u32::try_from(start).ok()?), raw, retained));
+            }
+        }
+        None
     }
 
     /// Create the metadata identity for a zero-byte movable global object.
@@ -136,7 +175,7 @@ impl GlobalHeap {
         let generation = self.next_generation;
         let next_generation = generation.checked_add(1).ok_or(Win16Error::GenerationExhausted)?;
         let block = Block {
-            base: PhysAddr(0), size: 0, capacity: 0, owner, guest_owner, flags, global_lock_count: 0,
+            base: PhysAddr(0), size: 0, capacity: 0, local_tail_floor: None, owner, guest_owner, flags, global_lock_count: 0,
             discard_transition_locks: false,
             fix_count: 0, page_lock_count: 0, segment_lock_count: 0, internal_pin_count: 0,
             selector_alias_count: 0, runtime_primary: None, selector: None,

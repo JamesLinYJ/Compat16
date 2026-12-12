@@ -29,12 +29,15 @@ fn read_physical(runtime: &Runtime, base: u32, len: usize) -> Vec<u8> {
 }
 
 fn call(runtime: &mut Runtime, destination: u32, source: u32, limit: u16) -> u32 {
+    call_string_service(runtime, 352, destination, source, limit)
+}
+
+fn call_string_service(runtime: &mut Runtime, ordinal: u16, destination: u32, source: u32, limit: u16) -> u32 {
     use Win16Argument::{Dword, Word};
-    let descriptor = lookup_export(b"KERNEL", ExportLookupTarget::Ordinal(352)).unwrap();
+    let descriptor = lookup_export(b"KERNEL", ExportLookupTarget::Ordinal(ordinal)).unwrap();
     assert_eq!(descriptor.return_kind, Win16ReturnKind::FarPointer);
-    assert_eq!(descriptor.name().as_bytes(), b"lstrcatn");
     let Win16ExportStackCleanup::Fixed(cleanup) = descriptor.stack_cleanup else {
-        panic!("lstrcatn must have a fixed Pascal frame");
+        panic!("expected a fixed Pascal frame");
     };
     assert_eq!((cleanup.callee_pop_bytes, cleanup.caller_pop_bytes), (10, 0));
     let return_cs = runtime.cpu.regs.cs;
@@ -108,13 +111,13 @@ fn lstrcatn_empty_source_keeps_the_existing_terminator() {
 }
 
 #[test]
-fn lstrcatn_nonpositive_limit_does_not_read_the_destination() {
-    let mut runtime = runtime();
-    let source = place(&mut runtime, SOURCE_BASE, b"Z\0", AccessRights::read_only());
-    for limit in [0_u16, 0x8000, 0xffff] {
-        assert_eq!(call(&mut runtime, 0xffff_0000, source, limit), 0xffff_0000);
+fn nonpositive_limit_returns_without_accessing_either_far_pointer() {
+    for (ordinal, expected) in [(352, 0xffff_0000), (353, 0)] {
+        for limit in [0, 0x8000, 0xffff] {
+            let mut runtime = runtime();
+            assert_eq!(call_string_service(&mut runtime, ordinal, 0xffff_0000, 0, limit), expected);
+        }
     }
-    assert_eq!(read_physical(&runtime, SOURCE_BASE, 2), b"Z\0");
 }
 
 #[test]
@@ -126,4 +129,21 @@ fn lstrcatn_missing_destination_and_readonly_append_return_null() {
     assert_eq!(call(&mut runtime, destination, source, 3), 0);
     assert_eq!(read_physical(&runtime, DEST_BASE, 3), b"A\0B");
     assert_eq!(read_physical(&runtime, SOURCE_BASE, 2), b"Z\0");
+}
+
+#[test]
+fn lstrcatn_reads_only_the_source_bytes_that_fit() {
+    let mut runtime = runtime();
+    let destination = place(&mut runtime, DEST_BASE, b"A\0??!", AccessRights::read_write());
+    let source = place(&mut runtime, SOURCE_BASE, &[0x81, 0x40], AccessRights::read_only());
+    assert_eq!(call(&mut runtime, destination, source, 4), destination);
+    assert_eq!(read_physical(&runtime, DEST_BASE, 5), b"A\x81\x40\0!");
+}
+
+#[test]
+fn lstrcatn_full_destination_needs_no_source_selector() {
+    let mut runtime = runtime();
+    let destination = place(&mut runtime, DEST_BASE, b"AB", AccessRights::read_only());
+    assert_eq!(call(&mut runtime, destination, 0, 2), destination);
+    assert_eq!(read_physical(&runtime, DEST_BASE, 2), b"AB");
 }

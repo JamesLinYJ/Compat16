@@ -3,7 +3,7 @@
 use guest_core::memory::Memory;
 use win16_abi::{Access, SegmentedPointer, window_geometry::WindowPos16};
 
-use super::GuestWindowPayload;
+use super::{CallbackOutput, GuestWindowPayload};
 use super::super::Win16State;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, Win16HostMessageOutput, Win16HostWindow,
@@ -86,7 +86,7 @@ pub(in crate::win16_runtime) fn prepare_callback_payload(
         w_param,
         l_param: pointer.far_value(),
         allocation: Some(allocation),
-        output: changing.then_some((pointer, WindowPos16::SIZE as u16)),
+        output: changing.then_some(CallbackOutput::Buffer(pointer, WindowPos16::SIZE as u16)),
         callback_dc: None,
         command_control: None,
         command_parent: None,

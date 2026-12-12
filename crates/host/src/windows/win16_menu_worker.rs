@@ -5,7 +5,7 @@
 //! window procedure and suspend the active worker operation.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -21,9 +21,9 @@ use windows_sys::Win32::Graphics::Gdi::HBITMAP;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuItem, CheckMenuRadioItem, CreateMenu, CreatePopupMenu, DrawMenuBar,
     EnableMenuItem, EndMenu, GetMenuCheckMarkDimensions, GetMenuItemCount, GetMenuItemID,
-    GetMenuItemInfoW, GetMenuItemRect, GetMenuState, GetSubMenu, GetSystemMenu, HiliteMenuItem,
-    MENUITEMINFOW, MF_BYPOSITION, MF_POPUP, MF_SEPARATOR, MIIM_SUBMENU, SetMenu,
-    SetMenuItemBitmaps, TPM_RETURNCMD, TrackPopupMenu,
+    GetMenuItemInfoW, GetMenuItemRect, GetMenuState, GetSubMenu, GetSystemMenu, HMENU,
+    HiliteMenuItem, MENUITEMINFOW, MF_BYPOSITION, MF_CHECKED, MF_HILITE, MF_POPUP, MF_SEPARATOR,
+    MIIM_ID, MIIM_SUBMENU, SetMenu, SetMenuItemBitmaps, TPM_RETURNCMD, TrackPopupMenu,
 };
 
 use super::win16_menu_attachment::mark_owned;
@@ -167,17 +167,29 @@ pub(super) fn execute(
         }
         Operation::Destroy { menu } => mutations::destroy_menu(state, menu),
         Operation::CheckItem { menu, item, flags } => {
-            // SAFETY: CheckMenuItem takes a menu handle and integer parameters.
-            let previous = native_menu(state, menu).map_or(u32::MAX, |native| unsafe {
-                CheckMenuItem(native, u32::from(item), u32::from(flags))
-            });
+            let previous = native_menu(state, menu)
+                .and_then(|native| menu_state_position(native, item, flags))
+                .map_or(u32::MAX, |(parent, position)| {
+                    // SAFETY: CheckMenuItem receives the selected native menu and numeric slot.
+                    unsafe {
+                        CheckMenuItem(
+                            parent,
+                            position,
+                            MF_BYPOSITION | (u32::from(flags) & MF_CHECKED),
+                        )
+                    }
+                });
             Ok(Win16MenuResult::ItemFlags(check_menu_item_state(previous)))
         }
         Operation::EnableItem { menu, item, flags } => {
-            // SAFETY: EnableMenuItem takes a menu handle and integer parameters.
-            let previous = native_menu(state, menu).map_or(-1_i32, |native| unsafe {
-                EnableMenuItem(native, u32::from(item), u32::from(flags))
-            });
+            let previous = native_menu(state, menu)
+                .and_then(|native| menu_state_position(native, item, flags))
+                .map_or(-1, |(parent, position)| {
+                    // SAFETY: EnableMenuItem receives the selected native menu and numeric slot.
+                    unsafe {
+                        EnableMenuItem(parent, position, MF_BYPOSITION | u32::from(flags & 3))
+                    }
+                });
             Ok(Win16MenuResult::ItemFlags(enable_menu_item_state(previous)))
         }
         Operation::HiliteItem {
@@ -186,16 +198,27 @@ pub(super) fn execute(
             item,
             flags,
         } => {
-            let hwnd = native_window(state, window);
-            let hmenu = native_menu(state, menu);
-            let succeeded = match (hwnd, hmenu) {
-                // SAFETY: HiliteMenuItem takes integer menu parameters.
-                (Some(hwnd), Some(hmenu)) => {
-                    (unsafe { HiliteMenuItem(hwnd, hmenu, u32::from(item), u32::from(flags)) }) != 0
-                }
-                _ => false,
+            let Some(hwnd) = native_window(state, window) else {
+                return Ok(boolean(false));
             };
-            Ok(boolean(succeeded))
+            let Some(root) = native_menu(state, menu) else {
+                return Ok(boolean(false));
+            };
+            if crate::windows::win32_safe::is_menu(root) == 0 {
+                return Ok(boolean(false));
+            }
+            // USER.162 uses the containing top-level position for a nested
+            // command and leaves the original window and menu together.
+            let Ok(selected) = locate_menu_item(root, item, flags) else {
+                return Ok(boolean(false));
+            };
+            let position = selected.map_or(u32::from(u16::MAX), |slot| slot.root_position);
+            let hilite_flags = MF_BYPOSITION | (u32::from(flags) & MF_HILITE);
+            // SAFETY: USER receives the validated HWND and original HMENU.
+            unsafe { HiliteMenuItem(hwnd, root, position, hilite_flags) };
+            // Win3.10 completes this operation for a valid window and menu
+            // even when the lookup supplied the missing-position sentinel.
+            Ok(boolean(true))
         }
         // SAFETY: `EndMenu` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
         Operation::EndMenu => Ok(boolean(unsafe { EndMenu() } != 0)),
@@ -452,10 +475,13 @@ pub(super) fn execute(
             capacity,
         } => text::get_menu_string(state, menu, item, flags, capacity),
         Operation::GetMenuState { menu, item, flags } => {
-            // SAFETY: GetMenuState takes a menu handle and integer parameters.
-            let value = native_menu(state, menu).map_or(u32::MAX, |native| unsafe {
-                GetMenuState(native, u32::from(item), u32::from(flags))
-            });
+            let value = native_menu(state, menu)
+                .and_then(|native| menu_state_position(native, item, flags))
+                .map_or(u32::MAX, |(parent, position)| {
+                    // SAFETY: GetMenuState reads the selected item by its native slot.
+                    unsafe { GetMenuState(parent, position, MF_BYPOSITION) }
+                });
+            // For a popup the high byte contains the submenu item count.
             Ok(Win16MenuResult::ItemFlags(value as u16))
         }
         Operation::GetMenuItemCount { menu } => {
@@ -537,16 +563,17 @@ pub(super) fn execute(
             if super::win16_menu_attachment::cached_menu_tree_is_retiring(state, menu) {
                 return Ok(boolean(false));
             }
-            let native = native_menu(state, menu);
             let unchecked = resolve_bitmap(native_bitmaps, unchecked);
             let checked = resolve_bitmap(native_bitmaps, checked);
-            let succeeded = match (native, unchecked, checked) {
+            let selected = native_menu(state, menu)
+                .and_then(|native| menu_state_position(native, position, flags));
+            let succeeded = match (selected, unchecked, checked) {
                 // SAFETY: `SetMenuItemBitmaps` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
-                (Some(native), Some(unchecked), Some(checked)) => unsafe {
+                (Some((native, position)), Some(unchecked), Some(checked)) => unsafe {
                     SetMenuItemBitmaps(
                         native,
-                        u32::from(position),
-                        u32::from(flags),
+                        position,
+                        MF_BYPOSITION,
                         unchecked as HBITMAP,
                         checked as HBITMAP,
                     ) != 0
@@ -740,23 +767,105 @@ pub(super) fn intern_menu(
     Ok(Some(token))
 }
 
+fn menu_state_position(menu: HMENU, item: u16, flags: u16) -> Option<(HMENU, u32)> {
+    checked_menu_state_position(menu, item, flags).ok().flatten()
+}
+
+/// Win3.10 USER's menu lookup searches siblings from last to first, descending into
+/// each popup before examining the preceding sibling. A popup's own ID never
+/// participates in this search. Read the current tree because an attached
+/// menu can also be edited by native window procedures.
+/// InsertMenu appends a missing item, so distinguish a failed native read from
+/// a complete search with no match.
+fn checked_menu_state_position(
+    menu: HMENU,
+    item: u16,
+    flags: u16,
+) -> Result<Option<(HMENU, u32)>, ()> {
+    Ok(locate_menu_item(menu, item, flags)?.map(|slot| (slot.parent, slot.position)))
+}
+
+struct MenuItemLocation {
+    parent: HMENU,
+    position: u32,
+    root_position: u32,
+}
+
+fn locate_menu_item(menu: HMENU, item: u16, flags: u16) -> Result<Option<MenuItemLocation>, ()> {
+    if item == u16::MAX {
+        return Ok(None);
+    }
+    if u32::from(flags) & MF_BYPOSITION != 0 {
+        let position = u32::from(item);
+        return Ok(Some(MenuItemLocation {
+            parent: menu,
+            position,
+            root_position: position,
+        }));
+    }
+
+    let mut visited = HashSet::from([menu]);
+    // SAFETY: GetMenuItemCount takes a native menu handle and no pointers.
+    let mut stack = vec![(menu, unsafe { GetMenuItemCount(menu) }, None)];
+    while let Some((parent, remaining, top)) = stack.last_mut() {
+        if *remaining < 0 {
+            return Err(());
+        }
+        if *remaining == 0 {
+            stack.pop();
+            continue;
+        }
+        *remaining -= 1;
+        let position = *remaining as u32;
+        let root_position = top.unwrap_or(position);
+        let mut info = MENUITEMINFOW {
+            cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_ID | MIIM_SUBMENU,
+            ..MENUITEMINFOW::default()
+        };
+        // SAFETY: USER writes only the ID and submenu fields in caller-owned info.
+        if unsafe { GetMenuItemInfoW(*parent, position, 1, &mut info) } == 0 {
+            return Err(());
+        }
+        if info.hSubMenu.is_null() {
+            if info.wID == u32::from(item) {
+                return Ok(Some(MenuItemLocation {
+                    parent: *parent,
+                    position,
+                    root_position,
+                }));
+            }
+        } else if visited.insert(info.hSubMenu) {
+            // SAFETY: USER returned the native child menu in the preceding query.
+            let count = unsafe { GetMenuItemCount(info.hSubMenu) };
+            stack.push((info.hSubMenu, count, Some(root_position)));
+        }
+    }
+    Ok(None)
+}
+
+// A failed slot query cannot authorize a mutation that might consume a submenu.
+// The outer option is a verified slot; the inner option is its optional child.
 fn query_submenu(
     state: &Rc<RefCell<WorkerState>>,
     menu: windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
     item: u32,
-    by_position: bool,
-) -> Result<Option<Win16HostMenu>, RuntimeError> {
+    expected_command: Option<u16>,
+) -> Result<Option<Option<Win16HostMenu>>, RuntimeError> {
     let mut info = MENUITEMINFOW {
         cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-        fMask: MIIM_SUBMENU,
+        fMask: MIIM_SUBMENU | MIIM_ID,
         ..MENUITEMINFOW::default()
     };
     // SAFETY: GetMenuItemInfoW reads and writes a caller-owned MENUITEMINFO.
-    let succeeded = unsafe { GetMenuItemInfoW(menu, item, i32::from(by_position), &mut info) };
-    if succeeded == 0 || info.hSubMenu.is_null() {
+    let succeeded = unsafe { GetMenuItemInfoW(menu, item, 1, &mut info) };
+    if succeeded == 0 || expected_command.is_some_and(|id| !info.hSubMenu.is_null() || info.wID != u32::from(id)) {
         return Ok(None);
     }
-    intern_menu(state, info.hSubMenu, false)
+    if info.hSubMenu.is_null() {
+        return Ok(Some(None));
+    }
+    intern_menu(state, info.hSubMenu, false).map(|child| child.map(Some))
 }
 
 fn boolean(succeeded: bool) -> Win16MenuResult {

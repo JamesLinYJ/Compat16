@@ -1,7 +1,7 @@
-use crate::bios::{high_byte, low_byte, set_high_byte, set_low_byte};
+use crate::bios::{high_byte, low_byte, set_high_byte};
 use crate::vga::{modes::{mode_info, ModeInfo, ModeKind}, VgaDevice};
-use crate::DeviceError;
-use guest_core::{GuestMemory, MemoryError, Registers};
+use crate::{BDA_BASE, DeviceError};
+use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
 #[path = "video_text_memory.rs"]
 mod text_memory;
@@ -18,6 +18,16 @@ const MONO_TEXT_MEMORY: u32 = 0xb0000;
 const COLOR_TEXT_MEMORY: u32 = 0xb8000;
 const COLOR_TEXT_BYTES: u32 = 0x8000;
 const MONO_TEXT_BYTES: u32 = 0x8000;
+
+/// Fields owned by the completed INT 10h operation. A screen refresh alone
+/// does not authorize publishing cached values over guest-written BDA data.
+pub(super) enum VideoBdaUpdate {
+    None,
+    Mode { preserve: bool },
+    ActivePage,
+    CursorShape,
+    Cursor(u8),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextCell {
@@ -176,11 +186,24 @@ impl VideoDevice {
         }
     }
 
+    // BIOS services use the guest's per-page cursor. CRTC state still drives scanout.
+    fn bios_cursor(&self, memory: &impl GuestMemory, live: bool, page: u8) -> Result<TextCursor, MemoryError> {
+        if !live { return Ok(self.cursors[usize::from(page)]); }
+        let [column, row] = memory.read_u16(PhysAddr(BDA_BASE + 0x50 + 2 * u32::from(page)))?.to_le_bytes();
+        Ok(TextCursor { column, row })
+    }
+
+    fn contains_cursor(&self, cursor: TextCursor) -> bool {
+        let (columns, rows) = self.dimensions();
+        usize::from(cursor.column) < columns && usize::from(cursor.row) < rows
+    }
+
     pub(super) fn dispatch_int10(
         &mut self,
         regs: &mut Registers,
         memory: &mut impl GuestMemory,
-    ) -> Result<(), DeviceError> {
+        bda_initialized: bool,
+    ) -> Result<VideoBdaUpdate, DeviceError> {
         let function = u16::from(regs.ah());
         match function {
             0x00 => {
@@ -191,32 +214,46 @@ impl VideoDevice {
                     // INT 10h mode selection is a probeable BIOS service.
                     // Leave the current mode and VRAM unchanged when the
                     // requested mode is unavailable, then IRET.
-                    return Ok(());
+                    return Ok(VideoBdaUpdate::None);
                 }
                 if clear && self.is_text() {
                     self.sync_to_guest(memory)?;
                 } else if self.is_text() {
                     self.refresh_from_guest(memory)?;
                 }
+                return Ok(VideoBdaUpdate::Mode { preserve: !clear });
             }
-            0x01 => self.set_cursor_shape(high_byte(regs.ecx), low_byte(regs.ecx)),
+            0x01 => {
+                self.set_cursor_shape(high_byte(regs.ecx), low_byte(regs.ecx));
+                return Ok(VideoBdaUpdate::CursorShape);
+            }
             0x02 => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(()); }
+                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
                 self.with_page(page, memory, function, |video| {
                     video.set_cursor(low_byte(regs.edx), high_byte(regs.edx));
                 })?;
+                return Ok(VideoBdaUpdate::Cursor(page));
             }
             0x03 => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(()); }
-                let cursor = self.cursors[usize::from(page)];
-                set_high_byte(&mut regs.edx, cursor.row);
-                set_low_byte(&mut regs.edx, cursor.column);
-                regs.set_cx(self.cursor_shape());
+                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                let cursor = self.bios_cursor(memory, bda_initialized, page)?;
+                let shape = if bda_initialized {
+                    memory.read_u16(PhysAddr(BDA_BASE + 0x60))?
+                } else { self.cursor_shape() };
+                regs.set_dx(u16::from_le_bytes([cursor.column, cursor.row]));
+                regs.set_cx(shape);
             }
             0x05 => {
-                if self.page_valid(regs.al()) { self.set_active_page(regs.al(), memory)?; }
+                let page = regs.al();
+                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                let cursor = self.bios_cursor(memory, bda_initialized, page)?;
+                if self.contains_cursor(cursor) {
+                    self.cursors[usize::from(page)] = cursor;
+                }
+                self.set_active_page(page, memory)?;
+                return Ok(VideoBdaUpdate::ActivePage);
             }
             0x06 | 0x07 => {
                 self.ensure_text(function)?;
@@ -232,22 +269,19 @@ impl VideoDevice {
                 );
                 if self.cells != old_cells { self.sync_to_guest(memory)?; }
             }
-            0x08 => {
+            0x08..=0x0a => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(()); }
+                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                let cursor = self.bios_cursor(memory, bda_initialized, page)?;
+                if !self.contains_cursor(cursor) { return Ok(VideoBdaUpdate::None); }
                 self.with_page(page, memory, function, |video| {
-                    let cell = video.cell_at_cursor();
-                    regs.set_al(cell.character);
-                    regs.set_ah(cell.attribute);
-                })?;
-            }
-            0x09 | 0x0a => {
-                let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(()); }
-                self.with_page(page, memory, function, |video| {
-                    let (column, row) = video.cursor();
-                    let attribute = if function == 0x09 { Some(low_byte(regs.ebx)) } else { None };
-                    video.write_repeated(column, row, regs.al(), attribute, regs.cx());
+                    if function == 0x08 {
+                        let cell = video.cell_at(cursor.column, cursor.row);
+                        regs.set_ax(u16::from_le_bytes([cell.character, cell.attribute]));
+                    } else {
+                        let attribute = (function == 0x09).then_some(regs.bl());
+                        video.write_repeated(cursor.column, cursor.row, regs.al(), attribute, regs.cx());
+                    }
                 })?;
             }
             0x0c => {
@@ -273,9 +307,24 @@ impl VideoDevice {
             }
             0x0e => {
                 self.ensure_text(function)?;
-                let old_cells = self.cells.clone();
-                self.teletype(regs.al(), low_byte(regs.ebx));
-                if self.cells != old_cells { self.sync_to_guest(memory)?; }
+                let page = if bda_initialized {
+                    memory.read_u8(PhysAddr(BDA_BASE + 0x62))?
+                } else { self.active_page };
+                if !self.page_valid(page) || regs.al() == 7 { return Ok(VideoBdaUpdate::None); }
+                let cursor = self.bios_cursor(memory, bda_initialized, page)?;
+                if !self.contains_cursor(cursor) { return Ok(VideoBdaUpdate::None); }
+                self.with_page(page, memory, function, |video| {
+                    video.set_cursor(cursor.column, cursor.row);
+                    video.teletype(regs.al(), regs.bl());
+                })?;
+                return Ok(VideoBdaUpdate::Cursor(page));
+            }
+            0x0f if bda_initialized => {
+                let mode_columns = memory.read_u16(PhysAddr(BDA_BASE + 0x49))?;
+                let page = memory.read_u8(PhysAddr(BDA_BASE + 0x62))?;
+                let control = memory.read_u8(PhysAddr(BDA_BASE + 0x87))?;
+                regs.set_ax(mode_columns | u16::from(control & 0x80));
+                regs.set_bh(page);
             }
             0x0f => {
                 let info = self.current_info();
@@ -283,54 +332,42 @@ impl VideoDevice {
                 regs.set_ah(info.columns.min(u16::from(u8::MAX)) as u8);
                 set_high_byte(&mut regs.ebx, self.active_page);
             }
-            0x13 => {
-                let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(()); }
-                let count = usize::from(regs.cx());
-                let bytes_per_char = if regs.al() & 0x02 != 0 { 2 } else { 1 };
-                let length = count.checked_mul(bytes_per_char).ok_or(DeviceError::InvalidRequest {
-                    interrupt: 0x10,
-                    function,
-                    detail: "string length overflow",
-                })?;
-                let address = guest_core::real_address(regs.es, regs.bp());
-                let mut bytes = vec![0; length];
-                memory.read(address, &mut bytes)?;
-                let update_cursor = regs.al() & 0x01 != 0;
-                let default_attribute = low_byte(regs.ebx);
-                let start_column = low_byte(regs.edx);
-                let start_row = high_byte(regs.edx);
-                self.with_page(page, memory, function, |video| {
-                    let old_cursor = video.cursor();
-                    let (columns, rows) = video.dimensions();
-                    if usize::from(start_column) >= columns || usize::from(start_row) >= rows { return; }
-                    let (mut column, mut row) = (usize::from(start_column), usize::from(start_row));
-                    for pair in bytes.chunks_exact(bytes_per_char) {
-                        let attribute = if bytes_per_char == 2 { pair[1] } else { default_attribute };
-                        video.put_cell(column, row, pair[0], attribute);
-                        column += 1;
-                        if column >= columns {
-                            column = 0;
-                            if row + 1 < rows {
-                                row += 1;
-                            } else {
-                                video.scroll(0, 0, (rows - 1) as u8, (columns - 1) as u8, 1, attribute, false);
-                            }
-                        }
-                    }
-                    if update_cursor {
-                        video.set_cursor(column as u8, row as u8);
-                    } else {
-                        video.set_cursor(old_cursor.0, old_cursor.1);
-                    }
-                })?;
-            }
+            0x13 => return self.write_string(regs, memory, |memory, bytes| {
+                crate::vga::bios::read_guest_buffer(memory, regs.es, regs.bp(), bytes)
+            }),
             // Unimplemented INT 10h extensions are optional BIOS capabilities.
             // A real-mode caller can probe them without making the whole guest
             // fail; preserve all registers and leave the machine state alone.
             _ => {}
         }
-        Ok(())
+        Ok(VideoBdaUpdate::None)
+    }
+
+    // Fetch the complete ES:BP input before touching the destination page.
+    // The caller supplies real-mode offset wrapping or a checked selector read.
+    pub(super) fn write_string<M: GuestMemory, E: From<DeviceError>>(
+        &mut self,
+        regs: &Registers,
+        memory: &mut M,
+        read: impl FnOnce(&M, &mut [u8]) -> Result<(), E>,
+    ) -> Result<VideoBdaUpdate, E> {
+        let page = regs.bh();
+        let mut cursor = TextCursor { column: regs.dl(), row: regs.dh() };
+        if !self.page_valid(page) || !self.contains_cursor(cursor) {
+            return Ok(VideoBdaUpdate::None);
+        }
+        let stride = if regs.al() & 2 != 0 { 2 } else { 1 };
+        let mut bytes = vec![0; usize::from(regs.cx()) * stride];
+        if !bytes.is_empty() { read(memory, &mut bytes)?; }
+        let update_cursor = regs.al() & 1 != 0;
+        self.with_page(page, memory, 0x13, |video| {
+            for pair in bytes.chunks_exact(stride) {
+                let attribute = pair.get(1).copied().unwrap_or(regs.bl());
+                video.write_teletype(&mut cursor, pair[0], Some(attribute));
+            }
+            if update_cursor { video.set_cursor(cursor.column, cursor.row); }
+        })?;
+        Ok(if update_cursor { VideoBdaUpdate::Cursor(page) } else { VideoBdaUpdate::None })
     }
 
     /// Reset the existing shared VGA object to the BIOS startup mode. This
@@ -385,6 +422,10 @@ impl VideoDevice {
 
     pub fn cell_at_cursor(&self) -> TextCell {
         let (column, row) = self.cursor();
+        self.cell_at(column, row)
+    }
+
+    fn cell_at(&self, column: u8, row: u8) -> TextCell {
         let columns = self.dimensions().0;
         self.cells.get(usize::from(row) * columns + usize::from(column)).copied().unwrap_or_default()
     }
@@ -426,35 +467,35 @@ impl VideoDevice {
         if changed { self.bump_version(); }
     }
 
-    /// BIOS teletype output uses the active text attribute (initially 07h).
+    /// BIOS teletype output keeps the cell's existing text attribute.
     pub fn teletype(&mut self, character: u8, _bl: u8) {
+        let mut cursor = self.cursors[usize::from(self.active_page)];
+        self.write_teletype(&mut cursor, character, None);
+        self.set_cursor(cursor.column, cursor.row);
+    }
+
+    // AH=13h can leave the hardware cursor unchanged throughout the string.
+    fn write_teletype(&mut self, cursor: &mut TextCursor, character: u8, attribute: Option<u8>) {
         let (columns, rows) = self.dimensions();
-        let cursor = self.cursors[usize::from(self.active_page)];
         match character {
-            b'\r' => self.set_cursor(0, cursor.row),
-            b'\n' => self.advance_line(),
-            0x08 => {
-                if cursor.column > 0 { self.set_cursor(cursor.column - 1, cursor.row); }
-            }
-            0x07 => {} // No emulated speaker; BEL has no display effect.
+            0x07 => return, // No emulated speaker.
+            0x08 => cursor.column = cursor.column.saturating_sub(1),
+            b'\r' => cursor.column = 0,
+            b'\n' => cursor.row += 1,
             _ => {
-                let index = usize::from(cursor.row) * columns + usize::from(cursor.column);
-                if let Some(cell) = self.cells.get_mut(index) {
-                    if cell.character != character || cell.attribute != 0x07 {
-                        *cell = TextCell { character, attribute: 0x07 };
-                        self.bump_version();
-                    }
-                }
-                let next_column = usize::from(cursor.column) + 1;
-                if next_column >= columns {
-                    self.set_cursor(0, cursor.row);
-                    self.advance_line();
-                } else {
-                    self.set_cursor(next_column as u8, cursor.row);
+                let color = attribute.unwrap_or_else(|| self.cell_at(cursor.column, cursor.row).attribute);
+                self.put_cell(usize::from(cursor.column), usize::from(cursor.row), character, color);
+                cursor.column += 1;
+                if usize::from(cursor.column) >= columns {
+                    cursor.column = 0;
+                    cursor.row += 1;
                 }
             }
         }
-        let _ = rows;
+        if usize::from(cursor.row) >= rows {
+            cursor.row = (rows - 1) as u8;
+            self.scroll(0, 0, cursor.row, (columns - 1) as u8, 1, attribute.unwrap_or(0x07), false);
+        }
     }
 
     pub fn sync_to_guest(&self, memory: &mut impl GuestMemory) -> Result<(), MemoryError> {
@@ -696,17 +737,6 @@ impl VideoDevice {
         if self.cells.len() != count {
             self.cells.resize(count, TextCell::default());
             self.cells.fill(TextCell::default());
-        }
-    }
-
-    fn advance_line(&mut self) {
-        let (columns, rows) = self.dimensions();
-        let cursor = self.cursors[usize::from(self.active_page)];
-        if usize::from(cursor.row) + 1 < rows {
-            self.set_cursor(cursor.column, cursor.row + 1);
-        } else {
-            self.scroll(0, 0, (rows - 1) as u8, (columns - 1) as u8, 1, 0x07, false);
-            self.set_cursor(cursor.column, (rows - 1) as u8);
         }
     }
 

@@ -69,7 +69,7 @@ impl Win16State {
         // This image route deliberately excludes guest class callbacks:
         // their child creation can invalidate the bounded native install plan.
         let icon_route = matches!(&template.class,
-            crate::Win16HostDialogAtom::None | crate::Win16HostDialogAtom::Ordinal(0x8002))
+            crate::Win16HostDialogAtom::None | crate::Win16HostDialogAtom::Ordinal(win16_abi::user_abi::WC_DIALOG))
             && template.style & 0x0010 == 0 // DS_NOFAILCREATE would hide install failure.
             && template.guest_class_name.is_none()
             && template.items.iter().all(|item|
@@ -303,7 +303,7 @@ impl Win16State {
                 }
                 crate::Win16HostDialogAtom::Ordinal(atom) if standard_control
                     && (0x80..=0x85).contains(atom) => return Ok(true),
-                crate::Win16HostDialogAtom::Ordinal(0x8002) if !standard_control => {
+                crate::Win16HostDialogAtom::Ordinal(win16_abi::user_abi::WC_DIALOG) if !standard_control => {
                     // WFW 3.1 WINDOWS.H defines WC_DIALOG as atom 0x8002.
                     // Keep that stock class atom native; it is not a guest
                     // class registration and has no guest WndProc route.

@@ -1,4 +1,4 @@
-//! Independent, bounded SDK contract regression; see the fixture's README.
+//! Independent Windows 3.1 SDK contracts. Sources are listed in LICENSES/NOTICE.txt.
 use std::collections::HashSet;
 
 use win16_abi::{ArgumentKind, StackCleanup};
@@ -84,7 +84,7 @@ fn contracts() -> Vec<SdkContract<'static>> {
         })
         .collect();
     // Deliberately bounded inventory: deleting rows must not silently reduce coverage.
-    assert_eq!(rows.len(), 23);
+    assert_eq!(rows.len(), 57);
     let mut names = HashSet::new();
     let mut ordinals = HashSet::new();
     let mut records = HashSet::new();

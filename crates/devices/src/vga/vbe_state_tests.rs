@@ -1,6 +1,6 @@
 use super::{dispatch_state, FAILURE, SUCCESS};
 use super::codec::*;
-use crate::{bios::BDA_BASE, vga::VgaDevice, DeviceError};
+use crate::{bios::BDA_BASE, vga::VgaDevice, BiosDevices, DeviceError};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers, real_address};
 
 #[derive(Clone)]
@@ -223,4 +223,141 @@ fn guest_buffer_fault_keeps_adapter_state_unchanged_and_preserves_error() {
     assert!(matches!(error, DeviceError::Memory(MemoryError::OutOfBounds { .. })));
     assert_eq!(vga.borrow().sequencer, before.sequencer);
     assert_eq!(vga.generation(), before.generation);
+}
+
+fn request(dl: u8, mask: u16) -> Registers {
+    let mut regs = Registers {
+        eax: 0xbeef_4f04, ebx: 0x1234_fff0, ecx: 0xf00d_0000, edx: 0xcafe_a500,
+        es: 0x002f, eflags: 0x0243, ..Registers::default()
+    };
+    regs.set_cx(mask);
+    regs.set_dl(dl);
+    regs
+}
+
+#[test]
+fn buffered_queries_empty_masks_and_invalid_requests_skip_memory_and_rendering() {
+    let mut bios = BiosDevices::new();
+    let mut memory = TestMemory(Vec::new());
+    let screen = bios.video.snapshot();
+    for (dl, mask, status) in [
+        (0, SUPPORTED_STATE_MASK, SUCCESS), (0, 0, SUCCESS),
+        (1, 0, SUCCESS), (2, 0, SUCCESS), (3, 0, FAILURE),
+        (0, 0x10, FAILURE), (1, 0x10, FAILURE), (2, 0x10, FAILURE),
+        (0xff, STATE_BIOS_DATA, FAILURE),
+    ] {
+        let mut regs = request(dl, mask);
+        let mut expected = regs.clone();
+        expected.set_ax(status);
+        if dl == 0 && status == SUCCESS { expected.set_bx(if mask == 0 { 0 } else { 15 }); }
+        let result = bios.dispatch_vbe_state::<_, DeviceError>(
+            &mut regs, &mut memory, |_, _| panic!("unexpected read"), |_, _| panic!("unexpected write"),
+        ).unwrap();
+        assert_eq!(regs, expected);
+        assert!(result.is_none());
+        assert_eq!(bios.video.snapshot(), screen);
+    }
+}
+
+#[test]
+fn buffered_restore_checks_the_full_snapshot_before_applying_a_subset() {
+    let mut bios = BiosDevices::new();
+    let mut memory = TestMemory::new();
+    bios.initialize(&mut memory).unwrap();
+    let mut bytes = Vec::new();
+    let mut save = request(1, SUPPORTED_STATE_MASK);
+    let screen = bios.dispatch_vbe_state::<_, DeviceError>(
+        &mut save, &mut memory, |_, _| panic!("unexpected read"),
+        |_, encoded| { bytes.extend_from_slice(encoded); Ok(()) },
+    ).unwrap();
+    assert_eq!(save.ax(), SUCCESS);
+    assert_eq!(bytes.len(), 15 * 64);
+    assert!(screen.is_none());
+    memory.0[BDA_BASE as usize + BDA_COLUMNS] = 132;
+    memory.0[crate::VGA_TEXT_MEMORY as usize] = b'Z';
+    let before = memory.0.clone();
+    let old_screen = bios.video.snapshot();
+    let generation = bios.video.vga().generation();
+    let mut restore = request(2, STATE_BIOS_DATA);
+    let fault = DeviceError::Memory(MemoryError::OutOfBounds { address: 0xfff0, length: bytes.len() });
+    let error = bios.dispatch_vbe_state(
+        &mut restore, &mut memory,
+        |_, buffer| {
+            if buffer.len() == bytes.len() { return Err(fault.clone()); }
+            buffer.copy_from_slice(&bytes[..HEADER_BYTES]);
+            Ok(())
+        },
+        |_, _| panic!("unexpected write"),
+    ).unwrap_err();
+    assert_eq!(error, fault);
+    assert_eq!(restore, request(2, STATE_BIOS_DATA));
+    assert_eq!(memory.0, before);
+    assert_eq!(bios.video.snapshot(), old_screen);
+    assert_eq!(bios.video.vga().generation(), generation);
+
+    for change_header in [true, false] {
+        let mut sizes = Vec::new();
+        let screen = bios.dispatch_vbe_state::<_, DeviceError>(
+            &mut restore, &mut memory,
+            |_, buffer| {
+                sizes.push(buffer.len());
+                buffer.copy_from_slice(&bytes[..buffer.len()]);
+                if change_header && buffer.len() == bytes.len() {
+                    buffer[20] ^= 0x80; // BIOS no-clear flag changed after the header read.
+                }
+                Ok(())
+            },
+            |_, _| panic!("unexpected write"),
+        ).unwrap();
+        assert_eq!(sizes, [HEADER_BYTES, bytes.len()]);
+        if change_header {
+            assert_eq!(restore.ax(), FAILURE);
+            assert!(screen.is_none());
+            assert_eq!(memory.0, before);
+            assert_eq!(bios.video.snapshot(), old_screen);
+            assert_eq!(bios.video.vga().generation(), generation);
+            restore.set_ax(0x4f04);
+        } else {
+            assert_eq!(restore.ax(), SUCCESS);
+            assert_eq!(screen.unwrap().cells[0].character, b'Z');
+            assert_eq!(memory.0[BDA_BASE as usize + BDA_COLUMNS], 80);
+        }
+    }
+}
+
+#[test]
+fn crossing_legacy_and_svga_requires_a_consistent_mode_pair_before_any_commit() {
+    for save_svga in [false, true] {
+        let mut bios = BiosDevices::new();
+        let mut memory = TestMemory::new();
+        bios.initialize(&mut memory).unwrap();
+        let set_mode = |bios: &mut BiosDevices, memory: &mut TestMemory, svga| {
+            let mut regs = Registers::default();
+            regs.set_ax(0x4f02);
+            regs.set_bx(if svga { 0x101 } else { 3 });
+            bios.dispatch_interrupt(0x10, &mut regs, memory, 0).unwrap();
+            assert_eq!(regs.ax(), SUCCESS);
+        };
+        set_mode(&mut bios, &mut memory, save_svga);
+        let vga = bios.video.vga().clone();
+        vga.borrow_mut().palette[8] = [1, 2, 3];
+        let groups = STATE_DAC | STATE_BIOS_DATA | STATE_SVGA;
+        assert_eq!(run(&vga, &mut memory, 1, groups, 0x2000, 0).unwrap().ax(), SUCCESS);
+        set_mode(&mut bios, &mut memory, !save_svga);
+        vga.borrow_mut().palette[8] = [4, 5, 6];
+        let current = encode_state(&vga.borrow(), SUPPORTED_STATE_MASK, &memory).unwrap().unwrap();
+        let generation = vga.generation();
+        let before = memory.0.clone();
+        for group in [STATE_BIOS_DATA, STATE_SVGA] {
+            let regs = run(&vga, &mut memory, 2, group | STATE_DAC, 0x2000, 0).unwrap();
+            assert_eq!(regs.ax(), FAILURE);
+            assert_eq!(memory.0, before);
+            assert_eq!(vga.generation(), generation);
+            assert_eq!(encode_state(&vga.borrow(), SUPPORTED_STATE_MASK, &memory).unwrap().unwrap(), current);
+        }
+        assert_eq!(run(&vga, &mut memory, 2, groups, 0x2000, 0).unwrap().ax(), SUCCESS);
+        assert_eq!(vga.borrow().svga.is_some(), save_svga);
+        assert_eq!(vga.borrow().palette[8], [1, 2, 3]);
+        assert_eq!(memory.0[BDA_BASE as usize + BDA_MODE], if save_svga { 0xff } else { 3 });
+    }
 }

@@ -36,6 +36,10 @@ pub(super) const BDA_ACTIVE_PAGE: usize = 0x62;
 pub(super) const BDA_CRTC_BASE: usize = 0x63;
 pub(super) const BDA_ROWS: usize = 0x84;
 pub(super) const BDA_CHAR_HEIGHT: usize = 0x85;
+const BDA_VIDEO_CONTROL: usize = 0x87;
+// Use a previously zero header bit for the BIOS no-clear flag. Version 1
+// buffers stay readable, with all group offsets and block counts unchanged.
+const NO_CLEAR: usize = 20;
 
 pub(super) fn block_count(mask: u16) -> Option<u16> {
     if mask & !SUPPORTED_STATE_MASK != 0 { return None; }
@@ -93,6 +97,7 @@ pub(super) fn encode_state(
         HardwareState::capture(state).encode(&mut payload);
     }
     if let Some(bios) = bios {
+        bytes[NO_CLEAR] = bios.no_clear;
         bios.encode(&mut payload);
     }
     if mask & STATE_DAC != 0 {
@@ -254,6 +259,7 @@ struct BiosState {
     crtc_base: u16,
     rows: u8,
     char_height: u8,
+    no_clear: u8,
 }
 
 impl BiosState {
@@ -270,6 +276,7 @@ impl BiosState {
             crtc_base: read_word(bda, BDA_CRTC_BASE)?,
             rows: bda[BDA_ROWS],
             char_height: bda[BDA_CHAR_HEIGHT],
+            no_clear: bda[BDA_VIDEO_CONTROL] & 0x80,
         };
         (value.bios_mode == value.bda_mode && valid_bios_mode(value.bios_mode)).then_some(value)
     }
@@ -288,7 +295,7 @@ impl BiosState {
         output.push(self.char_height);
     }
 
-    fn decode(cursor: &mut Cursor<'_>, header_mode: u8) -> Option<Self> {
+    fn decode(cursor: &mut Cursor<'_>, header_mode: u8, control: u8) -> Option<Self> {
         let value = Self {
             bios_mode: cursor.u8()?,
             bda_mode: cursor.u8()?,
@@ -301,6 +308,7 @@ impl BiosState {
             crtc_base: cursor.u16()?,
             rows: cursor.u8()?,
             char_height: cursor.u8()?,
+            no_clear: control & 0x80,
         };
         (value.bios_mode == value.bda_mode
             && value.bios_mode == header_mode
@@ -320,6 +328,7 @@ impl BiosState {
         write_word(bda, BDA_CRTC_BASE, self.crtc_base);
         bda[BDA_ROWS] = self.rows;
         bda[BDA_CHAR_HEIGHT] = self.char_height;
+        bda[BDA_VIDEO_CONTROL] = (bda[BDA_VIDEO_CONTROL] & 0x7f) | self.no_clear;
     }
 }
 
@@ -450,14 +459,12 @@ pub(super) struct DecodedState {
     svga: Option<Option<SvgaState>>,
 }
 
-pub(super) fn read_and_decode_state(
-    memory: &impl GuestMemory,
-    segment: u16,
-    offset: u16,
+pub(super) fn read_and_decode_state<E>(
     requested: u16,
-) -> Result<Option<DecodedState>, DeviceError> {
+    mut read: impl FnMut(&mut [u8]) -> Result<(), E>,
+) -> Result<Option<DecodedState>, E> {
     let mut header_bytes = [0; HEADER_BYTES];
-    read_far_buffer(memory, segment, offset, &mut header_bytes)?;
+    read(&mut header_bytes)?;
     let Some(header) = StateHeader::decode(&header_bytes) else {
         return Ok(None);
     };
@@ -466,14 +473,9 @@ pub(super) fn read_and_decode_state(
     }
 
     let mut bytes = vec![0; header.total_bytes];
-    read_far_buffer(memory, segment, offset, &mut bytes)?;
-    let Some(full_header) = bytes.get(..HEADER_BYTES)
-        .and_then(|bytes| <&[u8; HEADER_BYTES]>::try_from(bytes).ok())
-        .and_then(StateHeader::decode)
-    else {
-        return Ok(None);
-    };
-    if full_header != header {
+    read(&mut bytes)?;
+    // Decode only the exact header we validated, including BIOS control bits.
+    if !bytes.starts_with(&header_bytes) {
         return Ok(None);
     }
     Ok(decode_state(&bytes, header, requested))
@@ -496,7 +498,7 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
         None
     };
     let bios = if header.mask & STATE_BIOS_DATA != 0 {
-        Some(BiosState::decode(&mut cursor, header.bios_mode)?)
+        Some(BiosState::decode(&mut cursor, header.bios_mode, bytes[NO_CLEAR])?)
     } else {
         None
     };
@@ -555,16 +557,18 @@ pub(super) fn apply_state(
     memory: &mut impl GuestMemory,
     requested: u16,
     snapshot: DecodedState,
-) -> Result<(), DeviceError> {
-    let bios = if requested & STATE_BIOS_DATA != 0 {
-        let Some(bios) = snapshot.bios.as_ref() else {
-            return Err(invalid_state_error());
-        };
-        Some(bios)
-    } else {
-        None
-    };
-    if let Some(bios) = bios {
+) -> Result<bool, DeviceError> {
+    let bios = snapshot.bios.filter(|_| requested & STATE_BIOS_DATA != 0);
+    let svga = snapshot.svga.filter(|_| requested & STATE_SVGA != 0);
+    // A partial restore can combine a legacy BIOS mode with a live SVGA
+    // mode, or leave mode FFh without SVGA. Check before publishing the BDA.
+    {
+        let state = vga.borrow();
+        let bios_mode = bios.as_ref().map_or(state.bios_mode, |bios| bios.bios_mode);
+        let svga_mode = svga.as_ref().unwrap_or(&state.svga).as_ref().map(|svga| svga.mode);
+        if !valid_mode_pair(bios_mode, svga_mode) { return Ok(false); }
+    }
+    if let Some(bios) = &bios {
         restore_bios_data(memory, bios)?;
     }
 
@@ -577,7 +581,7 @@ pub(super) fn apply_state(
             changed = true;
         }
     }
-    if let Some(bios) = snapshot.bios.filter(|_| requested & STATE_BIOS_DATA != 0) {
+    if let Some(bios) = bios {
         if state.bios_mode != bios.bios_mode {
             state.bios_mode = bios.bios_mode;
             changed = true;
@@ -589,7 +593,7 @@ pub(super) fn apply_state(
             changed = true;
         }
     }
-    if let Some(svga) = snapshot.svga.filter(|_| requested & STATE_SVGA != 0) {
+    if let Some(svga) = svga {
         if state.svga != svga {
             state.svga = svga;
             changed = true;
@@ -598,7 +602,7 @@ pub(super) fn apply_state(
     if changed {
         state.mark_changed();
     }
-    Ok(())
+    Ok(true)
 }
 
 fn restore_bios_data(memory: &mut impl GuestMemory, bios: &BiosState) -> Result<(), DeviceError> {
@@ -659,7 +663,7 @@ impl<'a> Cursor<'a> {
     fn u16(&mut self) -> Option<u16> { Some(u16::from_le_bytes(self.take()?)) }
 }
 
-fn read_far_buffer(
+pub(super) fn read_far_buffer(
     memory: &impl GuestMemory,
     segment: u16,
     offset: u16,

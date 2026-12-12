@@ -110,9 +110,11 @@ struct Block {
     base: PhysAddr,
     /// Guest-visible logical size (GlobalSize and selector limit source).
     size: u32,
-    /// Physical heap range reserved for this block. The allocator never gives
-    /// this tail to another allocation while the block remains resident.
+    /// Physical heap range reserved for this block, including any unused tail.
     capacity: u32,
+    /// Only a LocalInit extension above this floor may yield to a new block.
+    /// Explicit reserves (for example WINMEM32) have no such floor.
+    local_tail_floor: Option<u32>,
     owner: OwnerId,
     guest_owner: Option<GuestMemoryOwner>,
     flags: AllocationFlags,
@@ -220,6 +222,7 @@ impl GlobalHeap {
             entry.base = base;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.discarded = false;
             self.blocks_by_base.insert(base.0, handle.raw.0);
             return Ok(handle);
@@ -285,6 +288,7 @@ impl GlobalHeap {
             }
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.selector = selector;
             return Ok(handle);
         }
@@ -308,6 +312,7 @@ impl GlobalHeap {
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
+        entry.local_tail_floor = None;
         entry.selector = None;
         entry.discarded = false;
         Ok(handle)
@@ -329,7 +334,7 @@ impl GlobalHeap {
         let block = self.lookup(handle)?;
         if block.runtime_primary != primary { return Err(Win16Error::StaleSelector); }
         if new_size == 0 && block.discarded { return Ok(handle); }
-        if flags & GMEM_MODIFY != 0 {
+        if !block.discarded && flags & GMEM_MODIFY != 0 {
             // Win16 GMEM_MODIFY may make a fixed block movable, but cannot
             // reverse that transition. Only movable blocks change their
             // discardability; sharing is also a one-way ownership change.
@@ -343,6 +348,12 @@ impl GlobalHeap {
                     | (flags & GMEM_DISCARDABLE) | GMEM_MOVEABLE;
             }
             self.reserve_lru_slot(Some(handle.raw.0), next_flags, next_allocation_flags)?;
+            if next_flags.movable && block.guest_owner.is_some() {
+                if let Some(primary) = primary {
+                    selectors.set_global_selector_discardable(primary,
+                        next_allocation_flags & GMEM_DISCARDABLE != 0)?;
+                }
+            }
             let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.flags = next_flags;
@@ -385,7 +396,7 @@ impl GlobalHeap {
                     // access bits changed since allocation. Rebinding a
                     // discarded backing must retain those current rights.
                     let descriptor = selectors.describe(reference)?;
-                    let rights = if descriptor.present {
+                    let rights = if descriptor.present || selectors.selector_access_rights(reference)? != 0 {
                         descriptor.rights
                     } else {
                         block_rights(block.flags)
@@ -399,6 +410,7 @@ impl GlobalHeap {
             entry.base = base;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.discarded = false;
             if let (Some(old), Some(new)) = (primary, replacement) {
                 entry.runtime_primary = Some(new);
@@ -449,6 +461,7 @@ impl GlobalHeap {
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
             entry.runtime_primary = entry.runtime_primary
                 .map(|old| replacement_for(&replacements, old).unwrap_or(old));
@@ -488,6 +501,7 @@ impl GlobalHeap {
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
+        entry.local_tail_floor = None;
         entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
         entry.runtime_primary = entry.runtime_primary
             .map(|old| replacement_for(&replacements, old).unwrap_or(old));
@@ -509,13 +523,16 @@ impl GlobalHeap {
         if !block.flags.movable || block.is_pinned() || !block.discardable() {
             return Err(Win16Error::Locked);
         }
-        let selector_updates = selectors.unback_allocation_selector(block.base, block.size)?;
+        let public_primary = block.runtime_primary.zip(block.guest_owner.map(GuestMemoryOwner::raw));
+        let selector_updates =
+            selectors.unback_global_allocation_selector(block.base, block.size, public_primary)?;
         self.blocks_by_base.remove(&block.base.0);
         let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
         entry.base = PhysAddr(0);
         entry.size = 0;
         entry.capacity = 0;
+        entry.local_tail_floor = None;
         entry.selector = None;
         entry.runtime_primary = entry.runtime_primary
             .map(|old| replacement_for(&selector_updates, old).unwrap_or(old));
@@ -579,6 +596,35 @@ impl GlobalHeap {
         Ok(self.lookup(handle)?.capacity)
     }
 
+    /// After LocalInit, keep adjacent free RAM available for growth up to
+    /// the near-pointer limit. Neither GlobalSize nor any selector changes.
+    /// A neighbour, a shortened view, or unavailable RAM can limit the
+    /// reservation without invalidating the already initialized heap.
+    pub fn reserve_local_heap_tail(
+        &mut self, handle: GlobalHandle, primary: SelectorRef, base: PhysAddr,
+        plan: &crate::local_heap::LocalHeapInitPlan, memory: &impl GuestMemory,
+    ) {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if !plan.owns_segment_tail() { return; }
+        let Ok(block) = self.lookup(handle) else { return; };
+        if block.discarded || block.runtime_primary != Some(primary)
+            || block.base != base || block.size as usize != plan.segment_bytes()
+            || block.size != block.capacity || block.capacity >= 0x1_0000
+            || block.internal_pin_count != 0 || block.page_lock_count != 0
+        {
+            return;
+        }
+        let end = self.blocks_by_base.range((Excluded(base.0), Unbounded))
+            .next().map_or(self.end, |(&next, _)| u64::from(next));
+        let capacity = end.saturating_sub(u64::from(base.0)).min(0x1_0000) as u32;
+        if capacity > block.capacity && memory.validate_write(base, capacity as usize).is_ok() {
+            if let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0) {
+                entry.local_tail_floor = Some(block.size);
+                entry.capacity = capacity;
+            }
+        }
+    }
+
     /// Grow a module-owned block inside its already-reserved physical range.
     /// This path is intentionally separate from guest GlobalReAlloc: only the
     /// owning module with an internal lifetime pin may use it, and the caller
@@ -612,7 +658,7 @@ impl GlobalHeap {
         if block.size != expected_size || new_size == 0 || new_size > block.capacity {
             return Err(Win16Error::InvalidSize);
         }
-        let selector = block.selector.ok_or(Win16Error::InvalidSelector)?;
+        let selector = block.runtime_primary.or(block.selector).ok_or(Win16Error::InvalidSelector)?;
         let descriptor = selectors.describe(selector)?;
         if !descriptor.present
             || descriptor.base != block.base
@@ -634,6 +680,37 @@ impl GlobalHeap {
         }
         entry.size = new_size;
         Ok(())
+    }
+
+    /// Resize a WINMEM32 fixed reservation with a separately managed selector
+    /// run. The visible heap extent must match all tiles after a successful
+    /// rebind so a new selector lease can cover the last tile.
+    pub fn resize_reserved_selector_run(
+        &mut self, handle: GlobalHandle, owner: OwnerId, head: SelectorRef,
+        new_size: u32, selectors: &mut SelectorTable, memory: &impl GuestMemory,
+    ) -> Result<SelectorRef, Win16Error> {
+        let block = self.lookup(handle)?;
+        if block.owner != owner || block.discarded || block.flags != AllocationFlags::fixed()
+            || block.runtime_primary.is_some() || block.selector.is_some()
+        {
+            return Err(Win16Error::InvalidHandle);
+        }
+        if self.retention_pin_count(handle)? != 0 || block.global_lock_count != 0
+            || block.fix_count != 0 || block.segment_lock_count != 0
+        {
+            return Err(Win16Error::Locked);
+        }
+        if new_size == 0 || new_size > block.capacity { return Err(Win16Error::InvalidSize); }
+        if selectors.allocation_range(head)? != (head, block.base, block.size)
+            || selectors.describe(head)?.rights != AccessRights::read_write()
+        {
+            return Err(Win16Error::StaleSelector);
+        }
+        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?;
+        let updated = selectors.rebind(head, block.base, new_size, AccessRights::read_write(), memory)?;
+        entry.size = new_size;
+        Ok(updated)
     }
 
     pub fn allocation_count(&self) -> usize { self.blocks_by_handle.len() }

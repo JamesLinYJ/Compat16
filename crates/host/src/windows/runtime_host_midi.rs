@@ -13,7 +13,14 @@ impl runtime::RuntimeMidiHost for WindowsHost {
     fn win16_midi_peek_notification(
         &mut self,
     ) -> Result<Option<runtime::Win16HostMidiNotification>, RuntimeError> {
-        runtime_host_multimedia::midi_peek(self)
+        self.win16_midi.peek_notification(&Default::default())
+    }
+
+    fn win16_midi_peek_notification_excluding(
+        &mut self,
+        deferred: &std::collections::BTreeSet<runtime::Win16HostMidiDevice>,
+    ) -> Result<Option<runtime::Win16HostMidiNotification>, RuntimeError> {
+        self.win16_midi.peek_notification(deferred)
     }
 
     fn win16_midi_ack_notification(

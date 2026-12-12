@@ -175,3 +175,24 @@ fn null_key_lists_names_and_a_write_round_trips() {
     assert_eq!(stored.copied, 5);
     assert_eq!(&stored.buffer[..6], b"40000\0");
 }
+
+#[test]
+fn truncated_names_keep_the_last_fitting_byte_before_the_double_nul() {
+    let file = TempIni::create("prefix", Some("[ABC]\r\nABC=1\r\nD=2\r\n[D]\r\nX=3\r\n"));
+    for section in [Some(b"ABC".as_slice()), None] {
+        for (capacity, bytes, copied) in [
+            (1, &b"\0"[..], 0),
+            (2, b"\0\0", 0),
+            (3, b"A\0\0", 1),
+            (4, b"AB\0\0", 2),
+            (5, b"ABC\0\0", 3),
+            (6, b"ABC\0\0\0", 4),
+            (7, b"ABC\0D\0\0", 6),
+        ] {
+            let output = private_string_wide(codec(), section, None, None, &file.wide, capacity)
+                .expect("enumerate profile names");
+            assert_eq!(output.buffer, bytes, "{section:?} size {capacity}");
+            assert_eq!(output.copied, copied, "{section:?} size {capacity}");
+        }
+    }
+}

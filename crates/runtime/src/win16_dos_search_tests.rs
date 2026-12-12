@@ -192,7 +192,8 @@ fn call(runtime: &mut Runtime, host: &mut SearchHost, route: Route) -> Result<()
             assert_eq!(firmware_service_at(state, runtime.cpu.regs.cs,
                 runtime.cpu.regs.ip(), &runtime.memory)?, Some(0x21));
             assert_eq!(interrupt_entry::call_firmware_service(
-                state, &mut runtime.dos, 0x21, &mut runtime.cpu.regs, &mut runtime.memory, host,
+                state, &mut runtime.dos, &mut runtime.devices, 0x21,
+                &mut runtime.cpu.regs, &mut runtime.memory, host,
             )?, DosAction::Continue);
             let segments = crate::win16_loader::Win16Segments {
                 selectors: &state.selectors, memory_len: runtime.memory.len(),

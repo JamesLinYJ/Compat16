@@ -297,7 +297,8 @@ fn complete(runtime: &mut Runtime, host: &mut SpoolHost, route: Route) -> Result
         Route::ProtectedInt21 => {
             let state = runtime.win16.as_mut().unwrap();
             assert_eq!(interrupt_entry::call_firmware_service(
-                state, &mut runtime.dos, 0x21, &mut runtime.cpu.regs, &mut runtime.memory, host,
+                state, &mut runtime.dos, &mut runtime.devices, 0x21,
+                &mut runtime.cpu.regs, &mut runtime.memory, host,
             )?, DosAction::Continue);
             let segments = crate::win16_loader::Win16Segments {
                 selectors: &state.selectors, memory_len: runtime.memory.len(),

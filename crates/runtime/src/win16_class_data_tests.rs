@@ -65,6 +65,7 @@ struct ClassDataHost {
     diagnostics: Vec<Kind>,
     atom_name: Option<(u16, Vec<u8>)>,
     dbcs_case: bool,
+    unencodable_global: Option<u16>,
     subclass_window: Option<Win16HostWindow>,
     subclass_set_succeeded: bool,
     subclass_sources: Vec<std::sync::Arc<crate::Win16WindowSourceRetiredProof>>,
@@ -151,6 +152,15 @@ impl RuntimeHost for ClassDataHost {
                 assert!(!restore);
                 assert_eq!(self.subclass_sources.len(), 1);
                 crate::Win16WindowResult::Procedure(self.subclass_set_succeeded.then_some(previous))
+            }
+            crate::Win16WindowOperation::WindowCall(crate::Win16WindowCall::GetClassName {
+                window: crate::Win16WindowTarget::Mapped(window), ..
+            }) => {
+                assert_eq!(window, native);
+                let (_, class) = self.registrations.last().unwrap();
+                crate::Win16WindowResult::WindowCall(crate::Win16WindowCallResult::ClassName {
+                    count: 0, bytes: Vec::new(), registered_class: Some(class.class),
+                })
             }
             _ => panic!("unexpected subclass operation"),
         };
@@ -251,20 +261,53 @@ impl RuntimeHost for ClassDataHost {
         self.class_resources.push((class, window, resource));
         Ok(true)
     }
+    fn win16_global_find_atom(&mut self, name: crate::Win16HostAtomName<'_>)
+        -> Result<u16, RuntimeError>
+    {
+        let crate::Win16HostAtomName::String(bytes) = name else { return Ok(0); };
+        Ok(self.atom_name.as_ref()
+            .filter(|(_, native_name)| native_name.eq_ignore_ascii_case(bytes))
+            .map_or(0, |(atom, _)| *atom))
+    }
     fn win16_global_get_atom_name(&mut self, atom: u16, capacity: u16)
         -> Result<(Vec<u8>, u16), RuntimeError>
     {
-        let (expected, name) = self.atom_name.as_ref().expect("unexpected atom lookup");
-        assert_eq!(atom, *expected);
-        assert!(name.len() < usize::from(capacity));
-        Ok((name.clone(), name.len() as u16))
+        let Some((_, name)) = self.atom_name.as_ref().filter(|(id, _)| atom == *id) else {
+            return Ok((Vec::new(), 0));
+        };
+        if capacity == 0 { return Ok((Vec::new(), 0)); }
+        // A native name may exist even when its leading DBCS character does not fit.
+        let mut copied = name.len().min(usize::from(capacity - 1));
+        if self.dbcs_case && copied == 1 && name.first() == Some(&0x81) { copied = 0; }
+        let mut bytes = name[..copied].to_vec();
+        bytes.push(0);
+        Ok((bytes, copied as u16))
+    }
+    fn win16_query_global_atom_name(&mut self, atom: u16, capacity: u16)
+        -> Result<Option<(Vec<u8>, u16)>, RuntimeError>
+    {
+        if self.unencodable_global == Some(atom) { return Ok(Some((vec![], 0))); }
+        let name = self.win16_global_get_atom_name(atom, capacity)?;
+        Ok((!name.0.is_empty()).then_some(name))
+    }
+    fn win16_ansi_next_probe(&mut self, source: &[u8])
+        -> Result<crate::Win16AnsiNextProbe, RuntimeError>
+    {
+        use crate::Win16AnsiNextProbe::{Complete, NeedMore};
+        match source {
+            [] => Ok(NeedMore),
+            [0x81] if self.dbcs_case => Ok(NeedMore),
+            [0x81, _, ..] if self.dbcs_case => Ok(Complete(2)),
+            _ => Ok(Complete(1)),
+        }
     }
     fn win16_system_class_info(&mut self, class: Win16HostSystemClass)
         -> Result<Option<Win16HostSystemClassInfo>, RuntimeError>
     {
         Ok(Some(Win16HostSystemClassInfo {
             spec: Win16HostClassSpec {
-                style: 0x2000, class_extra: 8, window_extra: 8,
+                style: 0x2000, class_extra: 8,
+                window_extra: if class == Win16HostSystemClass::Dialog { 30 } else { 8 },
                 icon: None, cursor: None, background: None, system_class: Some(class),
             },
             procedure: Win16HostProcedure(0xffff_0123_4567_89ab),
@@ -535,13 +578,14 @@ fn class_data_wndproc_remains_the_registered_procedure_after_window_subclassing(
     assert_eq!(call(&mut runtime, &mut host, 135, first, -4, None), subclass);
     for hwnd in [first, second] {
         assert_eq!(call(&mut runtime, &mut host, 131, hwnd, -24, None), class.info.lpfn_wnd_proc);
+        assert_eq!(call(&mut runtime, &mut host, 129, hwnd, -24, None), 0x20);
     }
     assert_eq!(call(&mut runtime, &mut host, 135, second, -4, None), class.info.lpfn_wnd_proc);
     assert_eq!(runtime.win16.as_ref().unwrap().class_code_references(), vec![class.info.lpfn_wnd_proc]);
 }
 
 #[test]
-fn class_data_uncommitted_fields_and_long_only_word_accesses_report_gaps() {
+fn class_data_uncommitted_fields_and_partial_writes_report_gaps() {
     let mut runtime = fixture();
     let mut host = ClassDataHost::default();
     let class = named_class(&mut runtime, &mut host, b"Unsupported", 4);
@@ -555,10 +599,6 @@ fn class_data_uncommitted_fields_and_long_only_word_accesses_report_gaps() {
     }
     for index in [-32, -26, -20, -18, -16, -14, -12, -10, -1, i16::MIN] {
         gap(&mut runtime, &mut host, 132, hwnd, index, Some(u32::MAX));
-    }
-    // Cross-width WORD access to a LONG field is not yet implemented.
-    for index in [-24, -8] {
-        gap(&mut runtime, &mut host, 129, hwnd, index, None);
     }
     for index in [-1, i16::MIN] {
         gap(&mut runtime, &mut host, 129, hwnd, index, None);
@@ -926,3 +966,187 @@ mod set_window_text_tests;
 
 #[path = "win16_dispatch_flash_window_tests.rs"]
 mod flash_window_tests;
+
+#[test]
+fn global_find_atom_uses_a_live_global_name_before_the_guest_class_alias() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let info = class_info(&runtime, 0);
+    let class = register(&mut runtime, &mut host, info,
+        Win16ClassName::Name(b"DdePop1".to_vec()));
+    let state = runtime.win16.as_ref().unwrap();
+    let native = 0xd123;
+    assert_ne!(class.atom, native);
+    // A native application may add or delete the public name while the class lives.
+    for (public_name, expected) in [
+        (None, class.atom),
+        (Some((native, b"DDEPOP1".to_vec())), native),
+        (Some((native, b"Other".to_vec())), class.atom),
+        (None, class.atom),
+    ] {
+        host.atom_name = public_name;
+        assert_eq!(state.global_find_atom(
+            win16_abi::Win16AtomName::String(b"DdePop1".to_vec()), &mut host,
+        ).unwrap(), expected);
+    }
+}
+
+#[test]
+fn global_get_atom_name_returns_the_live_global_spelling_before_the_class_fallback() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let class = named_class(&mut runtime, &mut host, b"ProbeClass", 0);
+    let state = runtime.win16.as_ref().unwrap();
+    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ds), 0x20).unwrap();
+    for (name, capacity, expected) in [
+        (Some(b"pROBEcLASS".as_slice()), 16, b"pROBEcLASS".as_slice()),
+        (Some(b"SecondName".as_slice()), 5, b"Seco".as_slice()),
+        (None, 16, b"ProbeClass".as_slice()),
+        (Some([0x81, 0x40].as_slice()), 2, b"".as_slice()),
+    ] {
+        host.atom_name = name.map(|name| (class.atom, name.to_vec()));
+        host.dbcs_case = true;
+        let mut buffer = [0xcc; 18];
+        state.selectors.write(&mut runtime.memory, pointer, &buffer).unwrap();
+        let count = state.global_get_atom_name(class.atom, Some(win16_abi::Win16OutputBuffer {
+            pointer, capacity,
+        }), &mut runtime.memory, &mut host).unwrap();
+        assert_eq!(usize::from(count), expected.len());
+        state.selectors.read(&runtime.memory, pointer, &mut buffer).unwrap();
+        assert_eq!(&buffer[..expected.len()], expected);
+        assert_eq!(buffer[expected.len()], 0);
+        assert!(buffer[expected.len() + 1..].iter().all(|byte| *byte == 0xcc));
+        assert_eq!(state.registered_class_name(class.atom), Some(b"ProbeClass".as_slice()));
+    }
+    host.unencodable_global = Some(class.atom);
+    let mut output = [0xcc; 18];
+    state.selectors.write(&mut runtime.memory, pointer, &output).unwrap();
+    assert_eq!(state.global_get_atom_name(class.atom, Some(win16_abi::Win16OutputBuffer {
+        pointer, capacity: 16,
+    }), &mut runtime.memory, &mut host).unwrap(), 0);
+    state.selectors.read(&runtime.memory, pointer, &mut output).unwrap();
+    assert_eq!(output, [0xcc; 18]);
+}
+
+#[test]
+fn global_get_atom_name_class_fallback_clips_at_ansi_boundaries() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost { dbcs_case: true, ..ClassDataHost::default() };
+    let name = [b'X', 0x81, 0x61, b'Y', 0x81, 0x40];
+    let class = named_class(&mut runtime, &mut host, &name, 0);
+    let state = runtime.win16.as_ref().unwrap();
+    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ds), 0x20).unwrap();
+    for (capacity, expected) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 3),
+                                 (5, 4), (6, 4), (7, 6), (8, 6)] {
+        let mut buffer = [0xcc; 9];
+        state.selectors.write(&mut runtime.memory, pointer, &buffer).unwrap();
+        assert_eq!(state.global_get_atom_name(class.atom, Some(win16_abi::Win16OutputBuffer {
+            pointer, capacity,
+        }), &mut runtime.memory, &mut host).unwrap(), expected as u16);
+        state.selectors.read(&runtime.memory, pointer, &mut buffer).unwrap();
+        assert_eq!(&buffer[..expected], &name[..expected]);
+        if capacity != 0 { assert_eq!(buffer[expected], 0); }
+        let untouched = expected + usize::from(capacity != 0);
+        assert!(buffer[untouched..].iter().all(|&b| b == 0xcc));
+    }
+}
+
+#[test]
+fn global_get_atom_name_and_get_class_name_choose_their_own_domains_on_collision() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost { dbcs_case: true, ..ClassDataHost::default() };
+    let class = named_class(&mut runtime, &mut host, &[b'X', 0x81, 0x61, b'Y'], 0);
+    let hwnd = window(&mut runtime, class, 2);
+    let state = runtime.win16.as_mut().unwrap();
+    host.subclass_window = state.window_handles.get(&hwnd).copied();
+    host.atom_name = Some((class.atom, b"Public".to_vec()));
+    let ds = runtime.cpu.regs.ds;
+    let output = state.selectors.pointer_from_raw(Selector(ds), 0x20).unwrap();
+    // GetClassName takes a window, a FAR output and a signed capacity.
+    let descriptor = lookup_export(b"USER", ExportLookupTarget::Name(b"GetClassName")).unwrap();
+    let slot = state.bindings.len();
+    state.bindings.push(ImportBinding::Supported(descriptor));
+    let cs = runtime.cpu.regs.cs;
+    let sp = runtime.cpu.regs.sp();
+    for (capacity, expected) in [(3, b"X".as_slice()), (4, [b'X', 0x81, 0x61].as_slice())] {
+        let mut output_bytes = [0xcc; 8];
+        state.selectors.write(&mut runtime.memory, output, &output_bytes).unwrap();
+        let frame: Vec<u8> = [0x12, cs, capacity, 0x20, ds, hwnd].into_iter()
+            .flat_map(u16::to_le_bytes).collect();
+        let stack = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), sp).unwrap();
+        state.selectors.write(&mut runtime.memory, stack, &frame).unwrap();
+        runtime.cpu.regs.set_sp(sp);
+        runtime.cpu.regs.cs = state.gate_selector.0;
+        runtime.cpu.regs.set_ip((slot * 2) as u16);
+        assert_eq!(state.dispatch(&mut runtime.cpu, &mut runtime.memory, &mut runtime.dos,
+            &mut host, 0).unwrap(), None);
+        assert_eq!(runtime.cpu.regs.ax(), expected.len() as u16);
+        assert_eq!(runtime.cpu.regs.sp(), sp + frame.len() as u16);
+        state.selectors.read(&runtime.memory, output, &mut output_bytes).unwrap();
+        assert_eq!(&output_bytes[..expected.len()], expected);
+        assert_eq!(output_bytes[expected.len()], 0);
+        assert!(output_bytes[expected.len() + 1..].iter().all(|&byte| byte == 0xcc));
+    }
+    assert_eq!(state.global_get_atom_name(class.atom, Some(win16_abi::Win16OutputBuffer {
+        pointer: output, capacity: 7,
+    }), &mut runtime.memory, &mut host).unwrap(), 6);
+    let mut public = [0; 7];
+    state.selectors.read(&runtime.memory, output, &mut public).unwrap();
+    assert_eq!(&public, b"Public\0");
+}
+
+#[test]
+fn class_data_wc_dialog_atom_and_name_return_one_callable_guest_procedure() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let state = runtime.win16.as_mut().unwrap();
+    let output = (u32::from(runtime.cpu.regs.ds) << 16) | 0x20;
+    let pointer = state.selectors.pointer_from_far(output).unwrap();
+    let sentinel = [0xa5; WndClass16::SIZE];
+    let user = state.modules.by_name(b"USER").unwrap();
+    let mut first = None;
+    for name in [Win16ClassName::Atom(0x8002), Win16ClassName::Name(b"#32770".to_vec())] {
+        state.selectors.write(&mut runtime.memory, pointer, &sentinel).unwrap();
+        assert_eq!(state.get_class_info(0, name.clone(), output, &mut runtime.memory, &mut host).unwrap(), 1);
+        let mut actual = [0; WndClass16::SIZE];
+        state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+        let wc = WndClass16::decode(&actual);
+        assert_eq!(wc.h_instance, state.modules.records[&user].instance);
+        assert_eq!(wc.cb_wnd_extra, 30);
+        assert_eq!((wc.lpsz_menu_name, wc.lpsz_class_name), (0xa5a5_a5a5, 0xa5a5_a5a5));
+        assert_eq!(state.native_procedure_for_address(wc.lpfn_wnd_proc),
+            Some(Win16HostProcedure(0xffff_0123_4567_89ab)));
+        assert_eq!(*first.get_or_insert(wc), wc);
+        let class = state.resolve_window_class_for_create(0, &name, &mut host).unwrap().unwrap();
+        assert_eq!(class.system_kind, Some(Win16HostSystemClass::Dialog));
+        assert_eq!(class.window_extra_bytes, 30);
+        assert_eq!(class.host_class, host.registrations[0].1.class);
+    }
+    assert_eq!(host.registrations.len(), 1);
+    assert_eq!(host.registrations[0].0.system_class, Some(Win16HostSystemClass::Dialog));
+}
+
+#[test]
+fn class_data_wc_dialog_rejects_other_atoms_and_respects_local_class_precedence() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let class = named_class(&mut runtime, &mut host, b"#32770", 4);
+    let state = runtime.win16.as_mut().unwrap();
+    let output = (u32::from(runtime.cpu.regs.ds) << 16) | 0x20;
+    let pointer = state.selectors.pointer_from_far(output).unwrap();
+    let sentinel = [0xa5; WndClass16::SIZE];
+    state.selectors.write(&mut runtime.memory, pointer, &sentinel).unwrap();
+    for name in [Win16ClassName::Atom(0x8001), Win16ClassName::Atom(0x8003),
+        Win16ClassName::Name(b"#32770x".to_vec())] {
+        assert_eq!(state.get_class_info(0, name, output, &mut runtime.memory, &mut host).unwrap(), 0);
+    }
+    let mut actual = [0; WndClass16::SIZE];
+    state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+    assert_eq!(actual, sentinel);
+    assert_eq!(state.get_class_info(class.info.h_instance, Win16ClassName::Name(b"#32770".to_vec()),
+        output, &mut runtime.memory, &mut host).unwrap(), 1);
+    state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+    assert_eq!(WndClass16::decode(&actual).lpfn_wnd_proc, class.info.lpfn_wnd_proc);
+    assert_eq!(host.registrations.len(), 1);
+    assert_eq!(host.registrations[0].0.system_class, None);
+}

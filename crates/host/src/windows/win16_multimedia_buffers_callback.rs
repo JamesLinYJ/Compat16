@@ -305,7 +305,7 @@ impl Drop for ActiveCallback<'_> {
     }
 }
 
-fn next_sequence(source: &AtomicU64) -> Option<u64> {
+pub(super) fn next_sequence(source: &AtomicU64) -> Option<u64> {
     let mut current = source.load(Ordering::Relaxed);
     loop {
         if current == 0 || current == u64::MAX {

@@ -182,3 +182,35 @@ fn local_memory_contract_free_of_locked_block() {
     assert_eq!(heap.flags(handle), Ok(LMEM_INVALID_HANDLE));
     assert_eq!(heap.size(handle), Ok(0));
 }
+
+#[test]
+fn local_init_explicit_segment_length_matches_the_last_offset() {
+    // VBRUN200 passes GlobalSize directly. Compare the complete set of writes,
+    // including the tail ownership flag, for every WORD-sized DGROUP length.
+    for len in (INSTANCE_DATA_BYTES + 1)..=usize::from(u16::MAX) {
+        assert_eq!(
+            prepare_local_heap_init(len, 0x10, len as u16),
+            prepare_local_heap_init(len, 0x10, (len - 1) as u16),
+            "segment length {len}"
+        );
+    }
+}
+
+#[test]
+fn local_init_explicit_segment_end_preserves_bounds_and_tail_ownership() {
+    let mut bytes = [0; 0x810];
+    prepare_local_heap_init(bytes.len(), 0x10, 0x810).unwrap().apply_to_slice(&mut bytes).unwrap();
+    let mut heap = LocalHeap::open(&mut bytes).unwrap();
+    assert!(heap.owns_segment_tail());
+    let fixed = heap.alloc(LMEM_ZEROINIT, 0x100).unwrap();
+    assert!(fixed >= 0x10 && usize::from(fixed) + 0x100 <= 0x810);
+
+    for (start, end) in [(0x10, 0x811), (0x810, 0x810), (0x111, 0x110)] {
+        assert!(matches!(prepare_local_heap_init(0x810, start, end),
+            Err(LocalHeapInitError::RangeOutsideDgroup { .. })));
+    }
+    assert!(matches!(prepare_local_heap_init(0x810, 0, 0x810),
+        Err(LocalHeapInitError::ReserveOutsideDgroup { .. })));
+    prepare_local_heap_init(bytes.len(), 0x10, 0x80e).unwrap().apply_to_slice(&mut bytes).unwrap();
+    assert!(!LocalHeap::open(&mut bytes).unwrap().owns_segment_tail());
+}

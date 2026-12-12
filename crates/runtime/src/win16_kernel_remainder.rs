@@ -119,8 +119,17 @@ impl Win16State {
     /// High word: that module's local-heap size. Low word: `count_free`.
     /// Module 0 is the current instance. Any other word is an `HMODULE`.
     fn kernel_heap_spaces(&self, module: u16, memory: &Memory) -> Result<u32, RuntimeError> {
-        let Some(selector) = self.module_local_heap_selector(module) else {
-            return Ok(0);
+        let selector = if module == 0 {
+            self.instance_selector.raw().0
+        } else {
+            let Some(record) = self.modules.by_handle(module)
+                .and_then(|handle| self.modules.records.get(&handle))
+            else { return Ok(0); };
+            if record.builtin && matches!(record.name.as_slice(), b"USER" | b"GDI") {
+                return super::user_services_system::wow_system_heap_spaces();
+            }
+            let Some(selector) = Self::module_local_heap_selector(record) else { return Ok(0); };
+            selector
         };
         let Ok((_, mut bytes)) = self.local_segment(selector, false, memory) else {
             return Ok(0);
@@ -141,12 +150,7 @@ impl Win16State {
         Ok((u32::from(size) << 16) | u32::from(free))
     }
 
-    fn module_local_heap_selector(&self, module: u16) -> Option<u16> {
-        if module == 0 {
-            return Some(self.instance_selector.raw().0);
-        }
-        let handle = self.modules.by_handle(module)?;
-        let record = self.modules.records.get(&handle)?;
+    fn module_local_heap_selector(record: &super::module_registry::ModuleRecord) -> Option<u16> {
         if let Some(definition) = record.definition.as_ref() {
             let number = definition.header.automatic_data_segment;
             if number != 0 {

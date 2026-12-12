@@ -1,9 +1,8 @@
 //! Intel486 descriptor, selector-query, and bounds instructions.
 //!
 //! This module uses CPU-owned hidden state and the prepared guest-memory bus.
-//! A legacy selector resolver is never used to satisfy a protected descriptor
-//! access; callers without an imported architectural context get an explicit
-//! unsupported-state error instead.
+//! LAR, LSL, VERR and VERW may query a protected application's explicitly supplied
+//! descriptor view. Other protected descriptor operations require CPU-owned state.
 
 use guest_core::{LinearAddr, Registers};
 
@@ -13,7 +12,7 @@ use crate::{
     memory_values::{read_prepared_width, read_width, write_prepared_width, write_width},
     read_register,
     system::{
-        DescriptorType, SegmentTableRegister, SystemSegmentCache, read_descriptor,
+        DescriptorType, SegmentDescriptor, SegmentTableRegister, SystemSegmentCache, read_descriptor,
         read_gdt_descriptor, set_system_descriptor_type,
     },
     write_register,
@@ -263,40 +262,14 @@ fn query_selector(
     destination: Gpr,
     source: SystemOperand,
 ) -> Result<(), CpuError> {
-    let mode = require_protected_instruction(registers, bus, instruction)?;
-    let cpl = current_privilege_level(mode, bus, instruction)?;
-    require_architectural_state(bus, instruction)?;
-    let selector = read_selector(registers, bus, instruction, source)?;
-    let record = if selector & 0xfffc == 0 {
-        None
-    } else {
-        match read_descriptor(bus, selector) {
-            Ok(record) => Some(record),
-            Err(CpuError::GeneralProtectionFault { .. }) => None,
-            Err(error) => return Err(error),
-        }
-    };
-    let result = record.and_then(|record| {
-        let descriptor = record.descriptor;
-        if !descriptor.permits_selector_query(selector, cpl)
-            || !query_descriptor_type_allowed(query, descriptor.descriptor_type)
-        {
-            return None;
-        }
-        Some(match query {
-            SelectorQuery::AccessRights => {
-                let access = ((record.raw >> 40) & 0xff) as u32;
-                let flags = ((record.raw >> 52) & 0x0f) as u32;
-                let rights = access << 8;
-                if destination.width == 4 {
-                    rights | (flags << 20)
-                } else {
-                    rights
-                }
-            }
-            SelectorQuery::Limit => descriptor.limit,
-        })
-    });
+    let result = visible_query_descriptor(registers, bus, instruction, source)?
+        .and_then(|(descriptor, rights)| {
+            if !query_descriptor_type_allowed(query, descriptor.descriptor_type) { return None; }
+            Some(match query {
+                SelectorQuery::AccessRights => rights,
+                SelectorQuery::Limit => descriptor.limit,
+            })
+        });
     if let Some(value) = result {
         write_register(registers, destination.index, destination.width, value);
         registers.eflags |= ZF;
@@ -306,6 +279,39 @@ fn query_selector(
     Ok(())
 }
 
+/// Fetch the source operand only after establishing a descriptor provider.
+fn visible_query_descriptor(
+    registers: &Registers,
+    bus: &mut impl CpuBus,
+    instruction: &NormalizedSystemInstruction,
+    source: SystemOperand,
+) -> Result<Option<(SegmentDescriptor, u32)>, CpuError> {
+    if bus.application_selector_queries().is_some() {
+        let selector = read_selector(registers, bus, instruction, source)?;
+        return Ok(bus.application_selector_queries()
+            .and_then(|table| table.access_rights_and_limit(selector))
+            .and_then(|(rights, limit)| {
+                let access = (rights >> 8) as u8;
+                let flags = ((rights >> 16) & 0xf0) as u8;
+                SegmentDescriptor::from_cache_fields(0, limit, access, flags)
+                    .map(|descriptor| (descriptor, rights))
+            }));
+    }
+    let mode = require_protected_instruction(registers, bus, instruction)?;
+    let cpl = current_privilege_level(mode, bus, instruction)?;
+    require_architectural_state(bus, instruction)?;
+    let selector = read_selector(registers, bus, instruction, source)?;
+    if selector & 0xfffc == 0 { return Ok(None); }
+    let record = match read_descriptor(bus, selector) {
+        Ok(record) => record,
+        Err(CpuError::GeneralProtectionFault { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !record.descriptor.permits_selector_query(selector, cpl) { return Ok(None); }
+    let rights = ((record.raw >> 32) as u32) & 0x00f0_ff00;
+    Ok(Some((record.descriptor, rights)))
+}
+
 fn verify_selector(
     registers: &mut Registers,
     bus: &mut impl CpuBus,
@@ -313,28 +319,10 @@ fn verify_selector(
     writable: bool,
     source: SystemOperand,
 ) -> Result<(), CpuError> {
-    let mode = require_protected_instruction(registers, bus, instruction)?;
-    let cpl = current_privilege_level(mode, bus, instruction)?;
-    require_architectural_state(bus, instruction)?;
-    let selector = read_selector(registers, bus, instruction, source)?;
-    let record = if selector & 0xfffc == 0 {
-        None
-    } else {
-        match read_descriptor(bus, selector) {
-            Ok(record) => Some(record),
-            Err(CpuError::GeneralProtectionFault { .. }) => None,
-            Err(error) => return Err(error),
-        }
-    };
-    let valid = record.is_some_and(|record| {
-        let descriptor = record.descriptor;
-        descriptor.permits_selector_query(selector, cpl)
-            && if writable {
-                descriptor.is_writable_data()
-            } else {
-                descriptor.is_readable_segment()
-            }
-    });
+    let valid = visible_query_descriptor(registers, bus, instruction, source)?
+        .is_some_and(|(descriptor, _)| {
+            if writable { descriptor.is_writable_data() } else { descriptor.is_readable_segment() }
+        });
     if valid {
         registers.eflags |= ZF;
     } else {

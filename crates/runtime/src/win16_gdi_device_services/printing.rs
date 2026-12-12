@@ -57,11 +57,13 @@ impl Win16State {
             output: info.output,
         })? {
             HostResult::Count(value) => {
-                let status = value as u16 as u32;
-                if positive_spool_status(status) {
-                    self.guest_gdi.set_print_document_open(guest_dc, true);
+                if value <= 0 {
+                    return Ok(SP_ERROR16);
                 }
-                Ok(status)
+                self.guest_gdi.set_print_document_open(guest_dc, true);
+                // Win32 returns a job ID. The Windows 3.1 SDK (vol. 2, p. 914)
+                // specifies a positive int for success and SP_ERROR for failure.
+                Ok(value.min(i32::from(i16::MAX)) as u32)
             }
             _ => Err(wrong_device_result("StartDoc")),
         }

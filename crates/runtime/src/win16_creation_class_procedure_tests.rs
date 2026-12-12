@@ -305,6 +305,58 @@ fn selected_window(runtime: &Runtime) -> u16 {
     }
 }
 
+#[test]
+fn child_creation_preserves_null_and_empty_titles_parent_and_control_id() {
+    for named in [false, true] {
+        let mut runtime = fixture();
+        let class = registered_class(&mut runtime, &mut ClassDataHost::default());
+        let parent_native = Win16HostWindow(0x10001);
+        let state = runtime.win16.as_mut().unwrap();
+        let parent = state.allocate_window_handle(parent_native).unwrap();
+        let title = if named {
+            let empty = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ds), 0x10).unwrap();
+            state.selectors.write(&mut runtime.memory, empty, &[0]).unwrap();
+            empty.far_value()
+        } else {
+            0
+        };
+        let mut args = Vec::from(0_u32.to_le_bytes());
+        for word in [class.info.h_instance, 1, parent, 0, 0, 0, 0] {
+            args.extend_from_slice(&word.to_le_bytes());
+        }
+        args.extend_from_slice(&0x5000_0000_u32.to_le_bytes()); // WS_CHILD | WS_VISIBLE
+        args.extend_from_slice(&title.to_le_bytes());
+        args.extend_from_slice(&u32::from(class.atom).to_le_bytes());
+        let mut host = CreationHost::new(0x20002);
+        host.return_to = Some(prepare_gate(&mut runtime, 41, &args));
+        runtime.win16.as_mut().unwrap().dispatch(
+            &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
+        ).unwrap();
+        let data = &host.creations[0];
+        assert_eq!(data.title.as_deref(), named.then_some(b"".as_slice()));
+        assert_eq!((data.parent, data.menu, data.child_id), (Some(parent_native), None, Some(1)));
+        let child = selected_window(&runtime);
+        for (message, value) in [(0x0081, 1), (0x0001, 0)] {
+            let state = runtime.win16.as_ref().unwrap();
+            let payload = &state.window_callbacks.last().unwrap().payload;
+            assert_eq!((payload.message, payload.w_param), (message, 0));
+            let pointer = state.selectors.pointer_from_far(payload.l_param).unwrap();
+            let create = win16_abi::CreateStruct16::read_from(&state.selectors, &runtime.memory, pointer).unwrap();
+            assert_eq!((create.hwnd_parent, create.h_menu, create.lp_create_params), (parent, 1, 0));
+            if named {
+                let text = state.selectors.pointer_from_far(create.lpsz_name).unwrap();
+                let mut byte = [1];
+                state.selectors.read(&runtime.memory, text, &mut byte).unwrap();
+                assert_eq!(byte, [0]);
+            } else {
+                assert_eq!(create.lpsz_name, 0);
+            }
+            return_creation_callback(&mut runtime, &mut host, value).unwrap();
+        }
+        assert_eq!(project_creation(&mut runtime, &mut host).unwrap().0, u32::from(child));
+    }
+}
+
 fn retained_procedure(runtime: &Runtime) -> u32 {
     match runtime.win16.as_ref().unwrap().window_operations.last().unwrap().continuation().unwrap() {
         WindowReturn::Create { procedure, .. } => procedure.address,

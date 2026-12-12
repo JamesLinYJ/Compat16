@@ -1,9 +1,10 @@
 //! VBE 1.2 controller and mode information blocks.
 
+use guest_core::Selector;
 use crate::vga::{svga::{self, SvgaMode}, SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES};
 
-pub(super) const CONTROLLER_BLOCK_BYTES: usize = 256;
-pub(super) const MODE_INFO_BLOCK_BYTES: usize = 256;
+const CONTROLLER_BLOCK_BYTES: usize = 256;
+const MODE_INFO_BLOCK_BYTES: usize = 256;
 
 const VBE_VERSION_1_2: u16 = 0x0102;
 const OEM_STRING_OFFSET: usize = 64;
@@ -30,17 +31,26 @@ const WINDOW_A_ATTRIBUTES: u8 =
 
 const MODE_LIST_TERMINATOR: u16 = 0xffff;
 
-/// Assemble the VBE 1.2 controller block and its referenced data in the
-/// caller-provided 256-byte reserved area.
 pub(super) fn controller_block(buffer_address: u32) -> Option<[u8; CONTROLLER_BLOCK_BYTES]> {
+    build_controller_block(|delta| normalized_far_pointer(buffer_address.checked_add(delta as u32)?))
+}
+
+/// The OEM string and mode list live in the caller's own ES:DI block.
+/// A protected selector cannot be normalized like a real-mode segment.
+pub fn protected_controller_block(es: Selector, di: u16) -> Option<[u8; CONTROLLER_BLOCK_BYTES]> {
+    di.checked_add((CONTROLLER_BLOCK_BYTES - 1) as u16)?;
+    build_controller_block(|delta| Some((es.0, di.checked_add(delta as u16)?)))
+}
+
+fn build_controller_block(
+    pointer: impl Fn(usize) -> Option<(u16, u16)>,
+) -> Option<[u8; CONTROLLER_BLOCK_BYTES]> {
     let mut block = [0; CONTROLLER_BLOCK_BYTES];
     block[0..4].copy_from_slice(b"VESA");
     put_u16(&mut block, 4, VBE_VERSION_1_2);
 
-    let oem_address = buffer_address.checked_add(OEM_STRING_OFFSET as u32)?;
-    let mode_list_address = buffer_address.checked_add(MODE_LIST_OFFSET as u32)?;
-    let (oem_segment, oem_offset) = normalized_far_pointer(oem_address)?;
-    let (list_segment, list_offset) = normalized_far_pointer(mode_list_address)?;
+    let (oem_segment, oem_offset) = pointer(OEM_STRING_OFFSET)?;
+    let (list_segment, list_offset) = pointer(MODE_LIST_OFFSET)?;
     put_far_pointer(&mut block, 6, oem_segment, oem_offset);
     put_far_pointer(&mut block, 14, list_segment, list_offset);
     // No optional controller capabilities are claimed by this fixed-DAC,
@@ -62,7 +72,7 @@ pub(super) fn controller_block(buffer_address: u32) -> Option<[u8; CONTROLLER_BL
 }
 
 /// Build the complete 256-byte mode information block for a supported mode.
-pub(super) fn mode_info_block(mode_number: u16) -> Option<[u8; MODE_INFO_BLOCK_BYTES]> {
+pub fn mode_info_block(mode_number: u16) -> Option<[u8; MODE_INFO_BLOCK_BYTES]> {
     let mode = svga::mode_info(mode_number)?;
     Some(build_mode_info(mode))
 }

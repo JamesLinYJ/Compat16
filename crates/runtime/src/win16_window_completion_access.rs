@@ -23,6 +23,10 @@ pub(in crate::win16_runtime) struct WindowProjectionAccess<'a> {
     pub(in crate::win16_runtime) guest_menus: &'a mut GuestMenus,
     pub(in crate::win16_runtime) timers: &'a mut Win16TimerRegistrations,
     pub(in crate::win16_runtime) clipboard_state: &'a mut GuestClipboardState,
+    pub(in crate::win16_runtime) posted_dde_requests: &'a mut crate::win16_runtime::public_dde::PostedDdeRequests,
+    pub(in crate::win16_runtime) posted_dde_advises: &'a mut crate::win16_runtime::public_dde::PostedDdeAdvises,
+    pub(in crate::win16_runtime) terminate_receipts: &'a mut crate::win16_runtime::public_dde::TerminateReceipts,
+    pub(in crate::win16_runtime) registered_window_messages: &'a BTreeSet<crate::Win16RegisteredMessageId>,
     pub(in crate::win16_runtime) window_handles: &'a mut BTreeMap<u16, Win16HostWindow>,
     pub(in crate::win16_runtime) window_parents: &'a mut BTreeMap<u16, u16>,
     pub(in crate::win16_runtime) window_parent_observations:
@@ -186,6 +190,10 @@ impl WindowProjectionAccess<'_> {
             }
         };
         let (w_param, l_param) = match input {
+            Win16WindowInputMessage::Scroll { request, position, control, .. } => {
+                let control = guest_window(self, control)?;
+                (request, Win16WindowInputMessage::scroll_guest_lparam(position, control))
+            }
             Win16WindowInputMessage::Activate { state, minimized, other } => {
                 let other = guest_window(self, other)?;
                 (state, u32::from(other) | (u32::from(minimized) << 16))

@@ -174,7 +174,9 @@ fn read_section(
     }
 }
 
-fn encode_profile_output(
+/// `source` includes the last item's NUL (unless truncated), but excludes
+/// the final empty item. Both name lists and whole sections use this format.
+pub(super) fn encode_profile_output(
     codec: GuestTextCodec,
     source: &[u16],
     native_truncated: bool,

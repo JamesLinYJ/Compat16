@@ -325,6 +325,126 @@ fn failed_zero_extension_realloc_restores_selector_bytes_and_heap_metadata() {
 }
 
 #[test]
+fn global_primary_code_descriptor_uses_kernel_access_word_and_requested_slot() {
+    use crate::global::{GMEM_DISCARDABLE, GMEM_MOVEABLE, GuestMemoryOwner};
+
+    let mut memory = TestMemory::new(0x1000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x200).unwrap();
+    let flags = AllocationFlags { executable: true, ..AllocationFlags::movable() };
+    let owner = GuestMemoryOwner::from_raw(0x9325);
+    let handle = heap.alloc_with_guest_owner(&mut memory, OwnerId(9), owner, 32, flags,
+        GMEM_MOVEABLE | GMEM_DISCARDABLE).unwrap();
+    let info = heap.info(handle).unwrap();
+    let primary = selectors.alloc_global_selector(&info, Some(5), &memory).unwrap();
+    assert_eq!(primary.raw(), Selector(5 << 3));
+    assert_eq!(selectors.selector_access_rights(primary), Ok(0x01fb));
+    let pointer = SegmentedPointer::new(primary, 0);
+    assert_eq!(selectors.translate(pointer, Access::Execute, 1, &memory), Ok(info.base));
+    assert_eq!(selectors.translate(pointer, Access::Write, 1, &memory),
+        Err(Win16Error::AccessDenied { access: Access::Write }));
+    let empty = heap.alloc_discarded_with_guest_owner(OwnerId(9), Some(owner), flags,
+        GMEM_MOVEABLE).unwrap();
+    let reserved = selectors.alloc_global_selector(&heap.info(empty).unwrap(), None, &memory).unwrap();
+    assert_eq!(selectors.selector_access_rights(reserved), Ok(0x007b));
+    assert_eq!(selectors.describe(reserved).unwrap().limit, 0x9325);
+    assert!(selectors.reference(reserved.raw()).is_err());
+}
+
+#[test]
+fn global_discard_preserves_primary_type_and_overlays_the_guest_owner_until_rebind() {
+    use crate::global::{GMEM_DISCARDABLE, GMEM_MOVEABLE, GuestMemoryOwner};
+
+    for (owner, access) in [(0, 0x00f2), (0xabc7, 0x00f9)] {
+        let mut memory = TestMemory::new(0x1000);
+        let mut selectors = SelectorTable::new().unwrap();
+        let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x200).unwrap();
+        let handle = heap.alloc_with_guest_owner(&mut memory, OwnerId(4),
+            GuestMemoryOwner::from_raw(owner), 16, AllocationFlags::movable(),
+            GMEM_MOVEABLE | GMEM_DISCARDABLE).unwrap();
+        let primary = selectors.alloc_block(heap.info(handle).unwrap().base, 16,
+            AccessRights::read_write(), &memory).unwrap();
+        selectors.set_selector_access_rights(primary, access, &memory).unwrap();
+        let rights = selectors.describe(primary).unwrap().rights;
+        heap.bind_runtime_primary(handle, primary).unwrap();
+        let mut updates = Vec::new();
+
+        // A second live view may not be confused with the owning handle.
+        let alias = selectors.alloc_fixed_selector_descriptor(heap.info(handle).unwrap().base,
+            4, AccessRights::read_only(), &memory).unwrap();
+        assert_eq!(heap.realloc_global(handle, 0, GMEM_MOVEABLE, Some(primary),
+            &mut memory, &mut selectors, &mut updates), Err(Win16Error::SelectorBlockInterior));
+        assert!(updates.is_empty());
+        assert!(selectors.describe(alias).unwrap().present);
+        assert_eq!(selectors.selector_access_rights(primary), Ok(access));
+        selectors.free_block(alias).unwrap();
+
+        assert_eq!(heap.realloc_global(handle, 0, GMEM_MOVEABLE, Some(primary),
+            &mut memory, &mut selectors, &mut updates), Ok(handle));
+        let discarded = heap.runtime_primary_selector(handle).unwrap().unwrap();
+        assert_eq!(updates, [(primary, discarded)]);
+        assert_eq!(primary.raw(), discarded.raw());
+        assert_eq!(selectors.describe(primary), Err(Win16Error::StaleSelector));
+        let saved = selectors.describe(discarded).unwrap();
+        assert!(!saved.present);
+        assert_eq!(saved.limit, u32::from(owner));
+        assert_eq!(saved.rights, rights);
+        assert_eq!(selectors.selector_access_rights(discarded), Ok((access & 0x7f) | 0x100));
+        for kind in [Access::Read, Access::Write, Access::Execute] {
+            assert_eq!(selectors.translate(SegmentedPointer::new(discarded, 0), kind, 1, &memory),
+                Err(Win16Error::InvalidSelector));
+        }
+        // If an enclosing synchronous rebind rolls back, the owner overlay
+        // and access bits are part of the exact prior descriptor.
+        let plan = selectors.plan_rebind(discarded, PhysAddr(0x100), 8, rights, &memory).unwrap();
+        let (_, undo) = selectors.commit_rebind(plan).unwrap();
+        selectors.rollback_rebind(undo);
+        assert_eq!(selectors.describe(discarded), Ok(saved));
+        assert_eq!(selectors.selector_access_rights(discarded), Ok((access & 0x7f) | 0x100));
+
+        assert_eq!(heap.realloc_global(handle, 8, GMEM_MOVEABLE, Some(discarded),
+            &mut memory, &mut selectors, &mut updates), Ok(handle));
+        let rebound = heap.runtime_primary_selector(handle).unwrap().unwrap();
+        let live = selectors.describe(rebound).unwrap();
+        assert!(live.present);
+        assert_eq!((live.rights, live.limit), (rights, 7));
+        assert_eq!(selectors.selector_access_rights(rebound), Ok(access | 0x100));
+        assert!(selectors.translate(SegmentedPointer::new(rebound, 8), Access::Execute, 1, &memory).is_err());
+        heap.free(handle, &mut selectors).unwrap();
+        assert!(selectors.reference_including_unbacked(primary.raw()).is_err());
+    }
+}
+
+#[test]
+fn global_discard_only_publishes_owner_and_type_on_the_primary_descriptor() {
+    use crate::global::{GMEM_DISCARDABLE, GMEM_MOVEABLE, GuestMemoryOwner};
+
+    let mut memory = TestMemory::new(0x20000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x18000).unwrap();
+    let handle = heap.alloc_with_guest_owner(&mut memory, OwnerId(9),
+        GuestMemoryOwner::from_raw(0x1567), 0x10010, AllocationFlags::movable(),
+        GMEM_MOVEABLE | GMEM_DISCARDABLE).unwrap();
+    let head = selectors.alloc_block(heap.info(handle).unwrap().base, 0x10010,
+        AccessRights::read_write(), &memory).unwrap();
+    heap.bind_runtime_primary(handle, head).unwrap();
+    let tail_raw = Selector(head.raw().0 + 8);
+    let empty = selectors.reserve_fixed_selector_descriptor().unwrap();
+    let mut updates = Vec::new();
+    assert_eq!(heap.realloc_global(handle, 0, GMEM_MOVEABLE, Some(head),
+        &mut memory, &mut selectors, &mut updates), Ok(handle));
+    let discarded = updates[0].1;
+    assert_eq!(selectors.selector_access_rights(discarded), Ok(0x0172));
+    assert_eq!(selectors.describe(discarded).unwrap().limit, 0x1567);
+    let interior = selectors.reference_including_unbacked(tail_raw).unwrap();
+    for unavailable in [empty, interior] {
+        assert!(!selectors.describe(unavailable).unwrap().present);
+        assert_eq!(selectors.selector_access_rights(unavailable), Ok(0));
+        assert!(selectors.reference(unavailable.raw()).is_err());
+    }
+}
+
+#[test]
 fn global_realloc_moveable_flag_can_relocate_a_fixed_block_without_converting_it() {
     use crate::global::{GMEM_MOVEABLE, GMEM_ZEROINIT};
 
@@ -396,4 +516,130 @@ fn global_realloc_moveable_flag_does_not_override_fixed_block_retention_pins() {
         assert_eq!(memory.bytes, before);
         assert!(updates.is_empty());
     }
+}
+
+#[test]
+fn global_local_tail_reservation_stops_at_the_next_block_and_preserves_visible_size() {
+    let mut memory = TestMemory::new(0x20000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x1f000).unwrap();
+    let owner = OwnerId(4);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(handle).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let gap = heap.alloc(&mut memory, owner, 0x200, AllocationFlags::fixed()).unwrap();
+    let other = heap.alloc(&mut memory, owner, 0x100, AllocationFlags::fixed()).unwrap();
+    let other_info = heap.info(other).unwrap();
+    heap.free(gap, &mut selectors).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    let prior = memory.bytes.clone();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &plan, &memory);
+    let size = other_info.base.0 - info.base.0;
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), size);
+    assert_eq!(heap.info(handle).unwrap().size, 0x810);
+    assert_eq!(selectors.describe(primary).unwrap().limit, 0x80f);
+    let later = heap.alloc(&mut memory, owner, 8, AllocationFlags::fixed()).unwrap();
+    assert!(heap.info(later).unwrap().base.0 >= other_info.base.0 + other_info.size);
+    assert_eq!(heap.resize_reserved_in_place(handle, owner, 0x810, size + 1,
+        &mut selectors, &memory), Err(Win16Error::InvalidSize));
+    heap.resize_reserved_in_place(handle, owner, 0x810, size, &mut selectors, &memory).unwrap();
+    assert_eq!(selectors.describe(primary).unwrap().limit, size - 1);
+    assert_eq!(heap.info(other).unwrap(), other_info);
+    assert_eq!(memory.bytes, prior);
+}
+
+#[test]
+fn global_local_tail_requires_the_exact_allocation_and_writable_tail() {
+    let mut memory = TestMemory::new(0x20000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x1f000).unwrap();
+    let owner = OwnerId(9);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(handle).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    let copy = selectors.alloc_selector_copy(primary, &memory).unwrap()[0];
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let full = crate::prepare_local_heap_init(0x810, 0, 0x400).unwrap();
+    let short = crate::prepare_local_heap_init(0x810, 0x10, 0x80e).unwrap();
+    assert!(!short.owns_segment_tail() && full.owns_segment_tail());
+    heap.reserve_local_heap_tail(handle, primary, info.base, &short, &memory);
+    heap.reserve_local_heap_tail(handle, copy, info.base, &full, &memory);
+    heap.reserve_local_heap_tail(handle, primary, PhysAddr(info.base.0 + 1), &full, &memory);
+    memory.readonly = Some((info.base.0 + 0x810, info.base.0 + 0x900));
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    memory.readonly = None;
+    heap.page_lock(handle).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x810);
+    heap.page_unlock(handle).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x10000);
+}
+
+#[test]
+fn global_local_tail_yields_only_unpublished_bytes_under_allocation_pressure() {
+    let mut memory = TestMemory::new(0x10100);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x10000).unwrap();
+    let owner = OwnerId(4);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let base = heap.info(handle).unwrap().base;
+    let primary = selectors.alloc_global_selector(&heap.info(handle).unwrap(), None, &memory).unwrap();
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, base, &plan, &memory);
+    heap.resize_reserved_in_place(handle, owner, 0x810, 0x1113, &mut selectors, &memory).unwrap();
+    let info = heap.info(handle).unwrap();
+    let descriptor = selectors.describe(primary).unwrap();
+    let last = base.0 + info.size - 1;
+    memory.write(PhysAddr(last), &[0x5a]).unwrap();
+
+    let flags = AllocationFlags::fixed().with_zero_init();
+    heap.page_lock(handle).unwrap();
+    assert_eq!(heap.alloc(&mut memory, owner, 8, flags), Err(Win16Error::OutOfMemory));
+    heap.page_unlock(handle).unwrap();
+    assert_eq!(heap.alloc(&mut memory, owner, 0xeee1, flags), Err(Win16Error::OutOfMemory));
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x10000);
+
+    let after = heap.alloc(&mut memory, owner, 0xeee0, flags).unwrap();
+    assert_eq!(heap.info(after).unwrap().base, PhysAddr(base.0 + 0x1120));
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), info.size);
+    assert_eq!(heap.info(handle).unwrap(), info);
+    assert_eq!(selectors.describe(primary).unwrap(), descriptor);
+    assert_eq!(memory.bytes[last as usize], 0x5a);
+    assert_eq!(heap.snapshot_regions().unwrap().len(), 2);
+}
+
+#[test]
+fn global_local_tail_failed_alloc_does_not_consume_room_or_a_private_reservation() {
+    let mut memory = TestMemory::new(0x20100);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x20000).unwrap();
+    let owner = OwnerId(4);
+    let private = heap.alloc_reserved(&mut memory, owner, 0x400, 0x10000,
+        AllocationFlags::fixed()).unwrap();
+    let local = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(local).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    heap.bind_runtime_primary(local, primary).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    heap.reserve_local_heap_tail(local, primary, info.base, &plan, &memory);
+    let flags = AllocationFlags::fixed().with_zero_init();
+    memory.fail_next_write = true;
+    assert!(heap.alloc(&mut memory, owner, 8, flags).is_err());
+    assert_eq!(heap.reserved_capacity(local).unwrap(), 0x10000);
+    assert_eq!(heap.reserved_capacity(private).unwrap(), 0x10000);
+    assert_eq!(heap.allocation_count(), 2);
+    let after = heap.alloc(&mut memory, owner, 8, flags).unwrap();
+    assert_eq!(heap.info(after).unwrap().base.0, info.base.0 + 0x810);
+    assert_eq!(heap.reserved_capacity(private).unwrap(), 0x10000);
 }

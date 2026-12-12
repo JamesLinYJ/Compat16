@@ -2,6 +2,16 @@
 
 #[path = "win16_execute_exit_callback_tests.rs"]
 mod callback_tests;
+#[path = "win16_bios_keyboard_tests.rs"]
+mod bios_keyboard_tests;
+#[path = "win16_bios_system_tests.rs"]
+mod system_tests;
+#[path = "win16_bios_video_tests.rs"]
+mod bios_video_tests;
+#[path = "win16_resource_tail_tests.rs"]
+mod resource_tail_tests;
+#[path = "win16_debug_break_tests.rs"]
+mod debug_break_tests;
 
 use super::Kind;
 use crate::*;
@@ -15,17 +25,23 @@ use std::sync::Arc;
 
 #[derive(Default)]
 struct ExitHost {
+    keyboard: Option<bios_keyboard_tests::KeyboardInput>,
+    screens: Option<Vec<ConsoleSnapshot>>,
     active: Option<Win16ClassicDdeOperationIdentity>,
     begins: u64,
     quiesces: usize,
+    exit_owner: Option<OwnerId>,
     polling: bool,
     resumes: usize,
     retired: usize,
+    ddeml_retirements: usize,
+    user_abort: Option<Win16WindowAbortReceipt>,
     exits: Vec<u16>,
     terminal_dos_calls: usize,
     callback_markers: Vec<u16>,
     markers_at_exit: Vec<Vec<u16>>,
     marker_requires_idle_dde: bool,
+    scheduled_callback_polls: usize,
 }
 
 impl DosHost for ExitHost {
@@ -54,21 +70,43 @@ impl DosHost for ExitHost {
     fn directory_search_open(&mut self, _directory: &[u8]) -> Result<DosHostSearch, DosHostError> { panic!("unexpected host call") }
     fn directory_search_next(&mut self, _search: DosHostSearch) -> Result<Option<DosDirectoryEntry>, DosHostError> { panic!("unexpected host call") }
     fn directory_search_close(&mut self, _search: DosHostSearch) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn guest_code_page(&self) -> text_codec::CodePage { panic!("unexpected host call") }
+    fn guest_code_page(&self) -> text_codec::CodePage { text_codec::CodePage::Cp437 }
     fn current_drive(&self) -> u8 { panic!("unexpected host call") }
     fn select_drive(&mut self, _drive: u8) -> Result<(), DosHostError> { panic!("unexpected host call") }
     fn logical_drive_count(&self) -> u8 { 3 }
 }
 
 impl RuntimeHost for ExitHost {
-    fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
-    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
+    fn epoch_seconds(&self) -> i64 {
+        assert!(self.keyboard.is_some() || self.screens.is_some(), "unexpected host clock call");
+        0
+    }
+    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
+        Ok(self.keyboard.as_mut().expect("unexpected blocking read").read())
+    }
+    fn try_read_bios_key(&mut self) -> Result<Option<KeyStroke>, RuntimeError> {
+        Ok(self.keyboard.as_mut().and_then(|keyboard| keyboard.poll()))
+    }
+    fn render_text(&mut self, screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        if let Some(screens) = &mut self.screens {
+            screens.push(screen.clone());
+        } else {
+            // A blocking BIOS read flushes the guest display before waiting.
+            assert!(self.keyboard.is_some(), "unexpected display update");
+        }
+        Ok(())
+    }
     fn win16_get_tick_count(&mut self) -> Result<u32, RuntimeError> { Ok(0) }
 
+    fn win16_scheduler_readiness(&self) -> Option<Win16SchedulerReadiness> {
+        self.marker_requires_idle_dde.then_some(Win16SchedulerReadiness {
+            generation: 1, callback_pending: true,
+        })
+    }
     fn win16_take_guest_callback(&mut self) -> Result<Option<Win16GuestCallbackEvent>, RuntimeError> {
         if self.marker_requires_idle_dde {
             assert!(self.active.is_none(), "unrelated callback admission overtook a live DDE poll");
+            self.scheduled_callback_polls += 1;
         }
         Ok(None)
     }
@@ -79,6 +117,7 @@ impl RuntimeHost for ExitHost {
         let owner = match call {
             Win16HostClassicDdeCall::QuiesceOwner { owner, id } => {
                 assert!(id.is_none() || id == Some(Win16ClassicDdeQuiescenceId(1)));
+                assert_eq!(*self.exit_owner.get_or_insert(owner), owner);
                 self.quiesces += 1;
                 self.polling = false;
                 owner
@@ -136,6 +175,52 @@ impl RuntimeHost for ExitHost {
         Ok(())
     }
 
+    fn win16_window_abort(&mut self) -> Result<Win16WindowAbortReceipt, RuntimeError> {
+        assert!(self.active.is_none());
+        assert_eq!(self.retired as u64, self.begins);
+        let receipt = self.user_abort.get_or_insert_with(|| Win16WindowAbortReceipt {
+            worker_generation: 1,
+            request_id: 1,
+            active_operations: Vec::new(),
+            cancelled_callbacks: Vec::new(),
+            cancelled_modals: Vec::new(),
+            active_operation_stack_empty: true,
+            callback_stack_empty: true,
+            modal_scope_stack_empty: true,
+            resources: Win16NativeWindowResourceSnapshot {
+                windows: Vec::new(), menus: Vec::new(), classes: Vec::new(),
+            },
+            resource_retirement: Win16NativeResourceRetirement::Deferred,
+        });
+        Ok(receipt.clone())
+    }
+
+    fn win16_window_terminal_source_top(
+        &mut self, receipt: &Win16WindowAbortReceipt,
+    ) -> Result<Option<Win16WindowTerminalSourceTop>, RuntimeError> {
+        assert_eq!(self.user_abort.as_ref(), Some(receipt));
+        assert!(self.active.is_none());
+        Ok(None)
+    }
+
+    fn win16_spool(
+        &mut self, operation: Win16HostSpoolOperation,
+    ) -> Result<Win16HostSpoolResult, RuntimeError> {
+        let Win16HostSpoolOperation::ReleaseNetworkOwner { owner } = operation else {
+            panic!("unexpected spool operation: {operation:?}");
+        };
+        assert_eq!(self.exit_owner, Some(owner));
+        Ok(Win16HostSpoolResult::Status { succeeded: true, native_error: None })
+    }
+
+    fn win16_file_system(
+        &mut self, call: Win16HostFileSystemCall,
+    ) -> Result<Win16HostFileSystemResult, RuntimeError> {
+        assert_eq!(call.operation, Win16HostFileSystemOperation::RetireTask);
+        assert_eq!(self.exit_owner, Some(call.owner));
+        Ok(Win16HostFileSystemResult::TaskRetired)
+    }
+
     fn observe_dos_service(
         &mut self, _instruction_count: u64,
         before: &guest_core::Registers, _after: &guest_core::Registers,
@@ -166,6 +251,15 @@ impl RuntimeDdeHost for ExitHost {
     fn win16_dde_abort(&mut self) -> Win16DdeAbortReceipt {
         Win16DdeAbortReceipt::not_started()
     }
+
+    fn win16_dde_runtime_resources_retired(
+        &mut self, receipt: &Win16DdeAbortReceipt,
+    ) -> Result<(), RuntimeError> {
+        assert_eq!(receipt.owner_status, Win16DdeAbortOwnerStatus::NotStarted);
+        assert!(receipt.is_quiesced());
+        self.ddeml_retirements += 1;
+        Ok(())
+    }
 }
 impl RuntimeMciHost for ExitHost {
     fn win16_mci_quiesce_producers(
@@ -181,20 +275,32 @@ impl RuntimeMciHost for ExitHost {
         })
     }
 }
-impl RuntimeMidiHost for ExitHost {}
+impl RuntimeMidiHost for ExitHost {
+    fn win16_midi_quiesce_all(&mut self) -> Result<Win16HostMidiProducerQuiescence, RuntimeError> {
+        // This host implements no MIDI Open and therefore owns no native MIDI devices.
+        Ok(Win16HostMidiProducerQuiescence {
+            observed_owner_count: 0, devices: Vec::new(), failures: Vec::new(),
+        })
+    }
+}
 impl RuntimeNetbiosHost for ExitHost {}
 
 fn fixture(ax: u16) -> (Runtime, OwnerId) {
+    let [lo, hi] = ax.to_le_bytes();
+    fixture_program(&[0xb8, lo, hi, 0xcd, 0x21])
+}
+
+fn fixture_program(code: &[u8]) -> (Runtime, OwnerId) {
     let mut image = super::super::test_support::tiny_ne_executable();
     // Module startup reloads segments from the NE image. Put the executable
     // bytes in a file-backed segment so startup cannot restore zero-fill over
     // the instruction stream under test (default NE sector shift is nine).
     image[0x80..0x82].copy_from_slice(&1_u16.to_le_bytes());
-    image[0x82..0x84].copy_from_slice(&5_u16.to_le_bytes());
-    image[0x86..0x88].copy_from_slice(&5_u16.to_le_bytes());
-    image.resize(0x205, 0);
-    let [lo, hi] = ax.to_le_bytes();
-    image[0x200..].copy_from_slice(&[0xb8, lo, hi, 0xcd, 0x21]);
+    let size = u16::try_from(code.len()).unwrap().to_le_bytes();
+    image[0x82..0x84].copy_from_slice(&size);
+    image[0x86..0x88].copy_from_slice(&size);
+    image.resize(0x200 + code.len(), 0);
+    image[0x200..].copy_from_slice(code);
     let mut runtime = Runtime::load(&image, &[], br"C:\EXIT.NE").unwrap();
     let state = runtime.win16.as_mut().unwrap();
     let owner = state.tasks.current().unwrap();
@@ -202,6 +308,15 @@ fn fixture(ax: u16) -> (Runtime, OwnerId) {
         drive: 2, components: Vec::new(),
     }).unwrap();
     (runtime, owner)
+}
+
+#[test]
+fn public_run_preserves_guest_exit_status_when_ddeml_never_started() {
+    let (mut runtime, _) = fixture(0x4c2a);
+    let mut host = ExitHost::default();
+    assert_eq!(runtime.run(&mut host, 20).unwrap(), 42);
+    assert_eq!(host.exits, [42]);
+    assert_eq!(host.ddeml_retirements, 1);
 }
 
 #[test]
@@ -239,6 +354,20 @@ fn guest_service_waits_for_started_classic_dde_poll_retirement() {
         assert!(host.resumes >= 2);
         assert_eq!(host.retired as u64, host.begins);
         assert!(host.active.is_none());
+    }
+}
+
+#[test]
+fn empty_classic_dde_owner_poll_yields_to_other_callback_sources_in_public_run() {
+    // MOV CX, 400 / LOOP $ / MOV AX, 4c2a / INT 21h crosses several scheduler turns.
+    let code = [0xb9, 0x90, 0x01, 0xe2, 0xfe, 0xb8, 0x2a, 0x4c, 0xcd, 0x21];
+    for engine in [ExecutionEngine::Interpreter, ExecutionEngine::Jit] {
+        let (mut runtime, _) = fixture_program(&code);
+        runtime.set_execution_engine(engine);
+        let mut host = ExitHost { marker_requires_idle_dde: true, ..ExitHost::default() };
+        assert_eq!(runtime.run(&mut host, 500).unwrap(), 42);
+        assert!(host.scheduled_callback_polls >= 2, "{engine:?}");
+        assert_eq!(host.begins as usize, host.retired);
     }
 }
 

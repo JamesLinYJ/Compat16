@@ -3,8 +3,13 @@
 use guest_core::memory::Memory;
 use win16_abi::Win16ApiRequest;
 
-use super::{HostResult, Operation, Win16State, pack_words, wrong_result};
+use super::{HostResult, Operation, Win16State, pack_words, signed_pair, wrong_result};
 use crate::RuntimeHost;
+
+enum MappingSpace {
+    Window,
+    Viewport,
+}
 
 impl Win16State {
     pub(super) fn drawing_extended(
@@ -125,7 +130,7 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetViewportExt { dc })? {
-                    HostResult::Size { width, height } => Ok(pack_words(width, height)),
+                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
                     _ => Err(wrong_result("GetViewportExt")),
                 }
             }
@@ -136,7 +141,7 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetViewportOrg { dc })? {
-                    HostResult::Point { x, y } => Ok(pack_words(x, y)),
+                    HostResult::Point { x, y } => Ok(signed_pair(x, y).unwrap_or(0)),
                     _ => Err(wrong_result("GetViewportOrg")),
                 }
             }
@@ -145,7 +150,7 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetWindowExt { dc })? {
-                    HostResult::Size { width, height } => Ok(pack_words(width, height)),
+                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
                     _ => Err(wrong_result("GetWindowExt")),
                 }
             }
@@ -154,22 +159,26 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetWindowOrg { dc })? {
-                    HostResult::Point { x, y } => Ok(pack_words(x, y)),
+                    HostResult::Point { x, y } => Ok(signed_pair(x, y).unwrap_or(0)),
                     _ => Err(wrong_result("GetWindowOrg")),
                 }
             }
+            Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetViewportOrgEx {
+                dc,
+                output,
+            }) => self.get_origin_ex(memory, host, dc, output, MappingSpace::Viewport),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetViewportExtEx {
                 dc,
                 output,
-            }) => self.get_extent_ex(memory, host, dc, output, false),
+            }) => self.get_extent_ex(memory, host, dc, output, MappingSpace::Viewport),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetWindowExtEx {
                 dc,
                 output,
-            }) => self.get_extent_ex(memory, host, dc, output, true),
+            }) => self.get_extent_ex(memory, host, dc, output, MappingSpace::Window),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetWindowOrgEx {
                 dc,
                 output,
-            }) => self.get_origin_ex(memory, host, dc, output, false),
+            }) => self.get_origin_ex(memory, host, dc, output, MappingSpace::Window),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::SetWindowOrgEx {
                 dc,
                 x,
@@ -253,16 +262,15 @@ impl Win16State {
         host: &mut impl RuntimeHost,
         guest_dc: u16,
         output_far: u32,
-        window: bool,
+        space: MappingSpace,
     ) -> Result<u32, crate::RuntimeError> {
         let Some(dc) = self.guest_gdi.dc(guest_dc) else {
             return Ok(0);
         };
         let output = self.preflight_drawing_output(memory, output_far, 4)?;
-        let operation = if window {
-            Operation::GetWindowExtEx { dc }
-        } else {
-            Operation::GetViewportExtEx { dc }
+        let operation = match space {
+            MappingSpace::Window => Operation::GetWindowExtEx { dc },
+            MappingSpace::Viewport => Operation::GetViewportExtEx { dc },
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolSize {
@@ -270,10 +278,11 @@ impl Win16State {
                 width,
                 height,
             } => {
-                if success {
-                    self.write_drawing_size(memory, output, width, height)?;
+                if !success || signed_pair(width, height).is_none() {
+                    return Ok(0);
                 }
-                Ok(u32::from(u16::from(success)))
+                self.write_drawing_size(memory, output, width, height)?;
+                Ok(1)
             }
             _ => Err(wrong_result("GetWindowExtEx/GetViewportExtEx")),
         }
@@ -285,23 +294,23 @@ impl Win16State {
         host: &mut impl RuntimeHost,
         guest_dc: u16,
         output_far: u32,
-        window: bool,
+        space: MappingSpace,
     ) -> Result<u32, crate::RuntimeError> {
         let Some(dc) = self.guest_gdi.dc(guest_dc) else {
             return Ok(0);
         };
         let output = self.preflight_drawing_output(memory, output_far, 4)?;
-        let operation = if window {
-            Operation::GetWindowOrgEx { dc }
-        } else {
-            Operation::GetViewportOrgEx { dc }
+        let operation = match space {
+            MappingSpace::Window => Operation::GetWindowOrgEx { dc },
+            MappingSpace::Viewport => Operation::GetViewportOrgEx { dc },
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolPoint { success, point } => {
-                if success {
-                    self.write_drawing_point(memory, output, point)?;
+                if !success || signed_pair(point.x, point.y).is_none() {
+                    return Ok(0);
                 }
-                Ok(u32::from(u16::from(success)))
+                self.write_drawing_point(memory, output, point)?;
+                Ok(1)
             }
             _ => Err(wrong_result("GetWindowOrgEx/GetViewportOrgEx")),
         }

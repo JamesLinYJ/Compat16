@@ -93,12 +93,13 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        self.finish_removed_poke_preview(queue)?;
         self.begin_window_operation(
             registers,
             memory,
             host,
             Win16WindowOperation::GetMessage { filter },
-            WindowReturn::GetMessage { output },
+            WindowReturn::GetMessage { output, queue },
             return_to,
         )
     }
@@ -141,12 +142,13 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        self.finish_removed_poke_preview(queue)?;
         self.begin_window_operation(
             registers,
             memory,
             host,
             Win16WindowOperation::PeekMessage { filter, flags },
-            WindowReturn::PeekMessage { output },
+            WindowReturn::PeekMessage { output, queue, remove: flags & 1 != 0 },
             return_to,
         )
     }
@@ -159,6 +161,11 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_POKE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+            // This non-keyboard message cannot produce a character.
+            return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
+                0, Win16ReturnKind::Word);
+        }
         let Some(resolved) = self.resolve_message_window(message.hwnd, host)? else {
             return self.complete_return(
                 registers,
@@ -169,14 +176,26 @@ impl Win16State {
                 Win16ReturnKind::Word,
             );
         };
+        if message.message == crate::WM_DDE_ACK {
+            // A posted DDE acknowledgment is never a keyboard message.
+            return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word);
+        }
+        let (w_param, l_param) = if message.message == crate::WM_DDE_TERMINATE {
+            let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
+                return self.complete_return(registers, return_to.0, return_to.1,
+                    return_to.2, 0, Win16ReturnKind::Word);
+            };
+            (0, parameter)
+        } else {
+            // TranslateMessage reads message fields without dereferencing LPARAM.
+            (message.w_param, Win16MessageParam::GuestBits(message.l_param))
+        };
         let queued = Win16HostQueuedMessage {
             source: Win16MessageSource::GuestMessage,
             window: resolved.native(),
             message: message.message,
-            w_param: message.w_param,
-            // TranslateMessage reads only message fields; it does not
-            // dereference LPARAM. Preserve guest bits as an integer.
-            l_param: Win16MessageParam::GuestBits(message.l_param),
+            w_param,
+            l_param,
             time: message.time,
             point: crate::Win16HostPoint {
                 x: i32::from(message.pt.x),
@@ -201,6 +220,41 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        if message.message == crate::WM_DDE_ACK {
+            if self.window_procedures.contains_key(&message.hwnd) || self.dialog_procedures.contains_key(&message.hwnd)
+                || self.native_subclass_procedure(message.hwnd).is_some()
+            {
+                if self.can_dispatch_dde_item_ack_to_guest(&message) {
+                    return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+                }
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            }
+            // Native dispatch needs one exact envelope and a live peer; identical
+            // guest-visible words do not identify a particular native transaction.
+            let Some(parameter) = self.public_dde_item_ack_for_dispatch(&message) else {
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            };
+            if !parameter.dde_item_ack().is_some_and(|ack| self.window_handles.get(&message.w_param) == Some(&ack.peer)) {
+                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            }
+            let queued = crate::Win16HostQueuedMessage {
+                source: crate::Win16MessageSource::GuestMessage, window: self.window_handles.get(&message.hwnd).copied(),
+                message: message.message, w_param: 0, l_param: parameter, time: message.time,
+                point: crate::Win16HostPoint { x: message.pt.x.into(), y: message.pt.y.into() },
+            };
+            return self.begin_window_operation(registers, memory, host,
+                Win16WindowOperation::DispatchMessage { message: queued },
+                WindowReturn::DispatchMessage { mdi_output: None }, return_to);
+        }
+        if matches!(message.message, crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+            return self.dispatch_received_scalar_dde(registers, memory, host, message, return_to);
+        }
+        if matches!(message.message, crate::WM_DDE_DATA | crate::WM_DDE_POKE) {
+            return self.dispatch_received_dde_data(registers, memory, host, message, return_to);
+        }
+        if message.message == crate::WM_DDE_ADVISE {
+            return self.dispatch_received_dde_advise(registers, memory, host, message, return_to);
+        }
         if message.message == WM_QUIT {
             return self.complete_return(
                 registers,
@@ -210,6 +264,19 @@ impl Win16State {
                 0,
                 Win16ReturnKind::Dword,
             );
+        }
+        if message.message == crate::WM_DDE_TERMINATE {
+            use super::public_dde::TerminateReplay;
+            let replay = self.dde_terminate_replay(&message);
+            if replay == TerminateReplay::Retired
+                || replay == TerminateReplay::Observed && (self.window_procedures.contains_key(&message.hwnd)
+                    || self.dialog_procedures.contains_key(&message.hwnd)
+                    || self.native_subclass_procedure(message.hwnd).is_some())
+            {
+                // Dispatch an observed MSG to its own guest procedure. Its numerical
+                // sender remains Win16 message data if the peer has since exited.
+                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+            }
         }
         if message.message == WM_DROPFILES {
             if self.queued_drop_global_for_dispatch(message)?.is_none() {
@@ -331,6 +398,16 @@ impl Win16State {
             None
         };
         let typed_message = match message.message {
+            crate::WM_DDE_TERMINATE => {
+                let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
+                    return self.complete_return(registers, return_to.0, return_to.1,
+                        return_to.2, 0, Win16ReturnKind::Dword);
+                };
+                Some(parameter)
+            }
+            number if message.hwnd != 0 && crate::Win16RegisteredMessageId::registered_zero(
+                &self.registered_window_messages, number, message.w_param, message.l_param,
+            ).is_some() => Some(Win16MessageParam::Scalar(0)),
             0x001c => match self.activation_queue_for_task(message.l_param as u16) {
                 Ok(other_task_queue) => Some(Win16MessageParam::ActivationApp(
                     crate::Win16HostActivationApp {
@@ -492,7 +569,7 @@ impl Win16State {
             source: Win16MessageSource::GuestMessage,
             window: resolved.native(),
             message: message.message,
-            w_param: message.w_param,
+            w_param: if matches!(l_param, Win16MessageParam::DdeTerminate { .. }) { 0 } else { message.w_param },
             l_param,
             time: message.time,
             point: crate::Win16HostPoint {
@@ -642,3 +719,7 @@ impl ResolvedMessageWindow {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "win16_queued_scroll_tests.rs"]
+mod scroll_tests;

@@ -78,7 +78,15 @@ impl RuntimeHost for Host {
         Ok(match self.drawing.last().unwrap() {
             Win16DrawingOperation::GetTextAlign { .. }
             | Win16DrawingOperation::SetTextAlign { .. } => Win16DrawingResult::Mode(self.align),
-            Win16DrawingOperation::UserDrawText { .. } => self.draw.clone(),
+            Win16DrawingOperation::UserDrawText { .. }
+            | Win16DrawingOperation::GetWindowExt { .. }
+            | Win16DrawingOperation::GetViewportExt { .. }
+            | Win16DrawingOperation::GetWindowOrg { .. }
+            | Win16DrawingOperation::GetViewportOrg { .. }
+            | Win16DrawingOperation::GetWindowExtEx { .. }
+            | Win16DrawingOperation::GetViewportExtEx { .. }
+            | Win16DrawingOperation::GetWindowOrgEx { .. }
+            | Win16DrawingOperation::GetViewportOrgEx { .. } => self.draw.clone(),
             _ => panic!("unexpected drawing operation"),
         })
     }
@@ -361,4 +369,78 @@ fn text_align_host_error_is_not_reported_as_an_alignment() {
     // like every Win16 flag, and zero would look like TA_LEFT | TA_TOP.
     assert_eq!(super::win31_text_align(-1), 0xFFFF);
     assert_eq!(super::win31_text_align(i32::from(TA_RIGHT | TA_RTLREADING)), u32::from(TA_RIGHT));
+}
+
+#[test]
+fn mapping_queries_publish_only_complete_signed_pairs() {
+    use win16_abi::Win16GdiDrawingRequest as Query;
+    use Win16DrawingResult as Reply;
+    use Win16DrawingOperation as Op;
+
+    let mut runtime = loaded();
+    let dc = dc(&mut runtime);
+    let state = runtime.win16.as_mut().unwrap();
+    let selector = state.selectors.alloc_block(
+        PhysAddr(0x70000), 0x100, AccessRights::read_write(), &runtime.memory,
+    ).unwrap();
+    let pointer = SegmentedPointer::new(selector, 0x20);
+    let output = pointer.far_value();
+    let mut host = host(0, []);
+    for (x, y, success, expected) in [
+        (-32768, 32767, true, Some(0x7fff_8000_u32)),
+        (32767, -32768, true, Some(0x8000_7fff)),
+        (0, 0, true, Some(0)),
+        (65536, 9, true, None),
+        (-32769, 9, true, None),
+        (3, 32768, true, None),
+        (3, -32769, true, None),
+        (3, 4, false, None),
+    ] {
+        for (query, extended, extent, operation, operation_ex) in [
+            (
+                Query::GetWindowExt { dc }, Query::GetWindowExtEx { dc, output }, true,
+                Op::GetWindowExt { dc: NATIVE_DC }, Op::GetWindowExtEx { dc: NATIVE_DC },
+            ),
+            (
+                Query::GetViewportExt { dc }, Query::GetViewportExtEx { dc, output }, true,
+                Op::GetViewportExt { dc: NATIVE_DC }, Op::GetViewportExtEx { dc: NATIVE_DC },
+            ),
+            (
+                Query::GetWindowOrg { dc }, Query::GetWindowOrgEx { dc, output }, false,
+                Op::GetWindowOrg { dc: NATIVE_DC }, Op::GetWindowOrgEx { dc: NATIVE_DC },
+            ),
+            (
+                Query::GetViewportOrg { dc }, Query::GetViewportOrgEx { dc, output }, false,
+                Op::GetViewportOrg { dc: NATIVE_DC }, Op::GetViewportOrgEx { dc: NATIVE_DC },
+            ),
+        ] {
+            if success {
+                host.draw = if extent {
+                    Reply::Size { width: x, height: y }
+                } else {
+                    Reply::Point { x, y }
+                };
+                let value = state.drawing(
+                    Win16ApiRequest::GdiDrawing(query), &mut runtime.memory, &mut host,
+                ).unwrap();
+                assert_eq!(host.drawing.pop(), Some(operation));
+                assert_eq!(value, expected.unwrap_or(0));
+            }
+            host.draw = if extent {
+                Reply::BoolSize { success, width: x, height: y }
+            } else {
+                Reply::BoolPoint { success, point: crate::Win16DrawingPoint { x, y } }
+            };
+            state.selectors.write(&mut runtime.memory, pointer, &[0xa5; 6]).unwrap();
+            let result = state.drawing(
+                Win16ApiRequest::GdiDrawing(extended), &mut runtime.memory, &mut host,
+            ).unwrap();
+            assert_eq!(host.drawing.pop(), Some(operation_ex));
+            assert_eq!(result, u32::from(expected.is_some()));
+            let mut bytes = [0; 6];
+            state.selectors.read(&runtime.memory, pointer, &mut bytes).unwrap();
+            assert_eq!(bytes[..4], expected.unwrap_or(0xa5a5_a5a5).to_le_bytes());
+            assert_eq!(bytes[4..], [0xa5; 2]);
+        }
+    }
 }

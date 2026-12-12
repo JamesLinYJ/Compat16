@@ -46,6 +46,28 @@ pub fn read_ansi_z(
     Err(Win16Error::InvalidRange)
 }
 
+/// Copy at most `count` guest bytes, stopping at NUL. A full prefix does
+/// not require a readable terminator, and an empty prefix needs no selector.
+pub fn read_ansi_prefix(
+    selectors: &SelectorTable,
+    memory: &impl GuestMemory,
+    far: u32,
+    count: u16,
+) -> Result<Vec<u8>, Win16Error> {
+    let mut bytes = Vec::new();
+    if count == 0 { return Ok(bytes); }
+    let start = selectors.pointer_from_far(far)?;
+    bytes.try_reserve_exact(usize::from(count)).map_err(|_| Win16Error::OutOfMemory)?;
+    for offset in 0..count {
+        let pointer = selectors.add_bytes(start, u32::from(offset))?;
+        let mut byte = [0; 1];
+        selectors.read(memory, pointer, &mut byte)?;
+        if byte[0] == 0 { break; }
+        bytes.push(byte[0]);
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 #[path = "strings_tests.rs"]
 mod tests;

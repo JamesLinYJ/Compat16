@@ -24,6 +24,7 @@ impl Win16State {
         resume_parent: Option<Win16HostClassicDdeCallbackReply>,
         host: &mut impl RuntimeHost,
     ) -> Result<Win16ClassicDdeOperationIdentity, RuntimeError> {
+        self.ole1_server_state.retry_sync_source_retirement(host)?;
         let call_owner = call_owner(&call);
         let operation_owner = owner;
         if call_owner != owner_id(&operation_owner) {
@@ -182,7 +183,7 @@ impl Win16State {
             server_protocol_result_global_retired: false,
             unpublished_retirement_recorded: false,
             pending_callback_resume: None,
-            accepted_untranslated_callbacks: Vec::new(),
+            accepted_callbacks: Vec::new(),
             pending_callback_event_cleanup: None,
         });
         if let Some((event_owner, endpoint, event_id)) = acknowledge_event {
@@ -233,6 +234,7 @@ impl Win16State {
         reply: Option<Win16HostClassicDdeCallbackReply>,
         host: &mut impl RuntimeHost,
     ) -> Result<Win16HostClassicDdeStep, RuntimeError> {
+        self.ole1_server_state.retry_sync_source_retirement(host)?;
         let Some(top) = self.classic_dde.operations.last() else {
             return Err(dde_invariant("classic DDE resume has no live operation"));
         };
@@ -278,23 +280,24 @@ impl Win16State {
                 crate::Win16HostClassicDdeCallbackResult::Untranslated
             )
         });
-        let accepted_untranslated = if callback_untranslated {
-            reply.clone()
-        } else {
-            None
+        let accepted_callback = match (&top.step, &reply) {
+            (Win16HostClassicDdeStep::Callback(step), Some(reply)) => {
+                Some((step.source, reply.clone()))
+            }
+            _ => None,
         };
         let callback_event = match (&top.step, &reply) {
             (Win16HostClassicDdeStep::Callback(step), Some(_)) => Some(step.event.clone()),
             _ => None,
         };
-        if callback_untranslated {
+        if accepted_callback.is_some() {
             let top = self.classic_dde.operations.last_mut().ok_or_else(|| {
-                dde_invariant("classic DDE operation disappeared before retaining Untranslated")
+                dde_invariant("classic DDE operation disappeared before retaining callback")
             })?;
-            top.accepted_untranslated_callbacks.try_reserve(1).map_err(|error| {
+            top.accepted_callbacks.try_reserve(1).map_err(|error| {
                 RuntimeError::with_source(
                     Kind::ResourceExhausted,
-                    "retain accepted classic DDE Untranslated callback proof",
+                    "retain accepted classic DDE callback proof",
                     error,
                 )
             })?;
@@ -327,8 +330,8 @@ impl Win16State {
             })?;
             top.step = next.clone();
             top.pending_callback_resume = None;
-            if let Some(reply) = accepted_untranslated {
-                top.accepted_untranslated_callbacks.push(reply);
+            if let Some(reply) = accepted_callback {
+                top.accepted_callbacks.push(reply);
             }
             if let Some(event) = callback_event {
                 top.pending_callback_event_cleanup = Some(ClassicDdeCallbackEventCleanup {
@@ -380,7 +383,7 @@ impl Win16State {
             ));
         }
         if cleanup.accepted_untranslated
-            && !top.accepted_untranslated_callbacks.iter().any(|reply| {
+            && !top.accepted_callbacks.iter().any(|(_, reply)| {
                 reply.owner == identity.owner
                     && reply.operation_id == identity.id
                     && reply.worker_generation == identity.worker_generation
@@ -490,6 +493,7 @@ impl Win16State {
         ),
         RuntimeError,
     > {
+        self.ole1_server_state.retry_sync_source_retirement(host)?;
         self.retry_classic_dde_callback_event_cleanup(identity, host)?;
         let Some(top) = self.classic_dde.operations.last() else {
             return Err(dde_invariant("classic DDE terminal has no live operation"));
@@ -517,23 +521,22 @@ impl Win16State {
         let owner = top.owner.clone();
         let resume_parent = top.resume_parent.clone();
         let callbacks = proof.callbacks.clone();
-        for reply in &top.accepted_untranslated_callbacks {
-            let exact_untranslated_retirement = proof.callbacks.iter().any(|callback| {
-                callback.callback == reply.callback
-                    && callback.frame == reply.frame
-                    && callback.event_id == reply.event_id
-                    && callback.endpoint == reply.endpoint
-                    && callback.peer == reply.peer
-                    && callback.result
-                        == crate::Win16HostClassicDdeCallbackResult::Untranslated
-            });
-            if !exact_untranslated_retirement {
+        if !top.source_retirement_consumed {
+            let accepted = &top.accepted_callbacks;
+            if accepted.len() != callbacks.len()
+                || !accepted.iter().zip(&callbacks).all(|((_, reply), retired)| {
+                    retired.callback == reply.callback
+                        && retired.frame == reply.frame
+                        && retired.event_id == reply.event_id
+                        && retired.endpoint == reply.endpoint
+                        && retired.peer == reply.peer
+                        && retired.result == reply.result
+                })
+            {
                 return Err(dde_invariant(
-                    "classic DDE terminal omitted an accepted exact Untranslated callback receipt",
+                    "classic DDE terminal changed its accepted callback retirements",
                 ));
             }
-        }
-        if !top.source_retirement_consumed {
             host.win16_classic_dde_source_retirement_consumed(proof)?;
             let top = self.classic_dde
                 .operations
@@ -549,7 +552,6 @@ impl Win16State {
                 ));
             }
             top.source_retirement_consumed = true;
-            top.accepted_untranslated_callbacks.clear();
         }
         // Guest ATOM/HGLOBAL staging copies are independent of the native
         // transfer lease. Retire them only after the host confirmed exact
@@ -576,7 +578,6 @@ impl Win16State {
         };
         if top.identity != identity
             || !top.source_retirement_consumed
-            || !top.accepted_untranslated_callbacks.is_empty()
             || top.pending_callback_event_cleanup.is_some()
             || !matches!(
                 &top.step,

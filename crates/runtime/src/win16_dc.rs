@@ -66,19 +66,13 @@ impl Win16State {
         let driver = driver.as_deref();
         let device = device.as_deref();
         let output = output.as_deref();
-        let native = if information_context {
-            host.win16_create_ic(driver, device, output, devmode.as_ref())?
-        } else {
-            host.win16_create_dc(driver, device, output, devmode.as_ref())?
-        };
-        let Some(native) = native else { return Ok(0); };
-        match self.guest_gdi.allocate_dc(native) {
-            Some(handle) => Ok(handle),
-            None => {
-                let _ = host.win16_delete_dc(native)?;
-                Ok(0)
+        self.guest_gdi.acquire_dc(|| {
+            if information_context {
+                host.win16_create_ic(driver, device, output, devmode.as_ref())
+            } else {
+                host.win16_create_dc(driver, device, output, devmode.as_ref())
             }
-        }
+        })
     }
 
     pub(super) fn decode_guest_devmode(

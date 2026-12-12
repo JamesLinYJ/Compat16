@@ -127,7 +127,7 @@ impl Win16State {
         }
         let accepted_untranslated_retry = callback_step.source
             == Win16ClassicDdeCallbackSource::ParkedUserWait
-            && operation.accepted_untranslated_callbacks.iter().any(|reply| {
+            && operation.accepted_callbacks.iter().any(|(_, reply)| {
                 reply.owner == callback_step.owner
                     && reply.endpoint == callback_step.endpoint
                     && reply.operation_id == callback_step.operation_id

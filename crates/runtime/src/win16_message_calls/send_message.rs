@@ -34,16 +34,27 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<SendMessagePreparation, RuntimeError> {
+    if let Some(call) = state.registered_message_call(guest_window, message, w_param, l_param, false) {
+        return Ok(prepared_message_call(call));
+    }
+    if matches!(message, super::super::public_dde::WM_DDE_INITIATE | super::super::public_dde::WM_DDE_ACK) {
+        if let Some(call) = state.public_dde_send(guest_window, message, w_param, l_param) {
+            return Ok(prepared_message_call(call));
+        }
+        if message == super::super::public_dde::WM_DDE_INITIATE {
+            return Ok(immediate_zero());
+        }
+        // A later-stage ACK retains the ordinary message route. Its high word may be an HGLOBAL.
+    }
     if guest_window == super::HWND_BROADCAST {
-        return Ok(match super::broadcast::prepare_broadcast_call(
-            message, w_param, l_param, host, true,
-        ) {
-            Some(call) => SendMessagePreparation::Prepared {
-                operation: Win16WindowOperation::MessageCall(call),
-                continuation: WindowReturn::MessageCall(Win16MessageCallContinuation::Dword {
-                    return_kind: Win16ReturnKind::Dword,
-                }),
-            },
+        let call = if let Some(kind) = crate::Win16SettingChange::from_raw(message) {
+            state.setting_name_from_guest(kind, l_param, memory)?
+                .map(|name| Win16MessageCall::SendSettingBroadcast { kind, name })
+        } else {
+            super::broadcast::prepare_broadcast_call(state, message, w_param, l_param, host, true)
+        };
+        return Ok(match call {
+            Some(call) => prepared_message_call(call),
             None => immediate_zero(),
         });
     }
@@ -135,6 +146,7 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     }
 
     if super::super::messages::is_window_text_message(message)
+        || crate::Win16SettingChange::from_raw(message).is_some()
         || message == super::super::messages::WM_PAINT
         || crate::Win16OwnerDrawMessage::accepts(message)
         || message == super::super::messages::WM_SETFONT
@@ -179,23 +191,64 @@ pub(in crate::win16_runtime) fn prepare_send_message(
     else {
         return Ok(immediate_zero());
     };
-    Ok(SendMessagePreparation::Prepared {
-        operation: Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
-            window: target,
-            message,
-            w_param,
-            l_param: parameter,
-            guest_class,
-        }),
-        continuation: WindowReturn::MessageCall(Win16MessageCallContinuation::Dword {
-            return_kind: Win16ReturnKind::Dword,
-        }),
-    })
+    Ok(prepared_message_call(Win16MessageCall::SendMessage {
+        window: target, message, w_param, l_param: parameter, guest_class,
+    }))
+}
+
+fn prepared_message_call(call: Win16MessageCall) -> SendMessagePreparation {
+    let continuation = match &call {
+        Win16MessageCall::DdeInitiate { client, atoms, .. } =>
+            Win16MessageCallContinuation::DdeInitiate { client: *client, atoms: *atoms },
+        _ => Win16MessageCallContinuation::Dword { return_kind: Win16ReturnKind::Dword },
+    };
+    SendMessagePreparation::Prepared {
+        operation: Win16WindowOperation::MessageCall(call),
+        continuation: WindowReturn::MessageCall(continuation),
+    }
 }
 
 fn immediate_zero() -> SendMessagePreparation {
     SendMessagePreparation::Immediate {
         value: 0,
         return_kind: Win16ReturnKind::Dword,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::win16_runtime::messages::MessageOutput;
+    use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
+    use crate::{Runtime, Win16HostMessage, Win16HostWindow, Win16MessageParam, Win16ScalarMessage};
+
+    #[test]
+    fn child_activate_reaches_the_child_callback_and_default_procedure() {
+        // Windows 3.1 Programmer's Reference, vol. 3 p. 93 and vol. 2 p. 209.
+        const WM_CHILDACTIVATE: u16 = 0x0022;
+        let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\MDI.NE").unwrap();
+        let state = runtime.win16.as_mut().unwrap();
+        let native_child = Win16HostWindow(0x10001);
+        let child = state.allocate_window_handle(native_child).unwrap();
+        state.mdi_children.insert(child);
+
+        for send in [true, false] {
+            let (target, param, _) = state
+                .prepare_message_call(child, WM_CHILDACTIVATE, 0, 0, &mut NoHost, send)
+                .unwrap().unwrap();
+            assert_eq!(target, native_child);
+            assert!(matches!(param, Win16MessageParam::Scalar(0)));
+        }
+        let (message, output) = state
+            .translate_window_message(child, WM_CHILDACTIVATE, 0, 0, &mut runtime.memory, &mut NoHost, false)
+            .unwrap().unwrap();
+        assert!(matches!(output, MessageOutput::None));
+        assert!(matches!(message, Win16HostMessage::Scalar {
+            kind: Win16ScalarMessage::ChildActivate, w_param: 0, l_param: 0,
+        }));
+        let payload = state.prepare_window_payload(
+            message, Some(child), None, &mut runtime.memory, &mut NoHost,
+        ).unwrap();
+        assert_eq!((payload.message, payload.w_param, payload.l_param), (WM_CHILDACTIVATE, 0, 0));
+        assert!(payload.allocation.is_none() && payload.output.is_none());
     }
 }

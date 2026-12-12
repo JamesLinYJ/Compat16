@@ -264,6 +264,19 @@ impl Win16State {
             WindowReturn::Icon { window: guest_window, message }, return_to)
     }
 
+    /// The outer option rejects an absent device name. Some(None) preserves
+    /// the documented NULL section for WM_WININICHANGE.
+    pub(in crate::win16_runtime) fn setting_name_from_guest(
+        &self, kind: crate::Win16SettingChange, l_param: u32, memory: &Memory,
+    ) -> Result<Option<Option<Vec<u8>>>, RuntimeError> {
+        if l_param == 0 {
+            return Ok((kind == crate::Win16SettingChange::Profile).then_some(None));
+        }
+        let name = read_ansi_z(&self.selectors, memory, l_param, MAX_WIN16_STRING_BYTES)
+            .map_err(crate::runtime_error)?;
+        Ok(Some(Some(name)))
+    }
+
     pub(super) fn translate_window_message(
         &mut self,
         window: u16,
@@ -276,6 +289,10 @@ impl Win16State {
     ) -> Result<Option<(Win16HostMessage, MessageOutput)>, RuntimeError> {
         // Only this exact, innermost synchronous callback can recover native
         // notification provenance. New Send calls use their own message path.
+        if matches!(message, super::public_dde::WM_DDE_INITIATE | super::public_dde::WM_DDE_ACK | crate::WM_DDE_TERMINATE) {
+            return Ok(self.active_public_dde_message(window, message, w_param, l_param)
+                .map(|payload| (payload, MessageOutput::None)));
+        }
         if let Some(notification) = self.active_guest_notification(
             window, message, w_param, l_param,
         ) {
@@ -417,6 +434,10 @@ impl Win16State {
             };
             return Ok(Some((Win16HostMessage::ParentNotification(notification),
                 MessageOutput::None)));
+        }
+        if let Some(kind) = crate::Win16SettingChange::from_raw(message) {
+            return Ok(self.setting_name_from_guest(kind, l_param, memory)?
+                .map(|name| (Win16HostMessage::SettingChange { kind, name }, MessageOutput::None)));
         }
         // Validate the complete output range before any native side effect.
         let mut output = if message == WM_GETTEXT {
@@ -810,3 +831,7 @@ pub(in crate::win16_runtime) fn control_color_brush_guest_handle(
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "win16_setting_change_tests.rs"]
+mod setting_change_tests;

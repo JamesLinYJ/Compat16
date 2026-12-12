@@ -59,6 +59,9 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        if self.ole1_server_state.retry_sync_source_retirement(host)? {
+            return Ok(true);
+        }
         if self.classic_dde.callbacks.last().is_some_and(|frame|
             frame.returned_value.is_some())
         {

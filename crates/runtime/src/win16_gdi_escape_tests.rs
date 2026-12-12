@@ -587,7 +587,7 @@ fn escape_query_support_for_print_jobs_uses_the_host_bool_and_leaves_output() {
 #[test]
 fn escape_start_doc_copies_the_counted_name_and_opens_the_first_page() {
     // 6 is lstrlen. 7 includes the terminator, which is not part of the name.
-    for counted in [6_i16, 7] {
+    for (counted, job_id, expected) in [(6_i16, 42, 42), (7, 42, 42), (7, 65536, 32767)] {
         let (mut runtime, dc, output) = fixture();
         let mut name = b"Report\0".to_vec();
         name.resize(32, 0x5a);
@@ -598,12 +598,13 @@ fn escape_start_doc_copies_the_counted_name_and_opens_the_first_page() {
             .write(&mut runtime.memory, pointer, &name)
             .unwrap();
         let mut host = EscapeHost {
-            results: vec![HostResult::Count(42), HostResult::Count(1)],
+            results: vec![HostResult::Count(job_id), HostResult::Count(1)],
             ..Default::default()
         };
         let return_to = prepare(&mut runtime, dc, 10, counted, output, output | 16);
         dispatch(&mut runtime, &mut host).unwrap();
-        assert_return(&runtime, return_to, 42);
+        assert_return(&runtime, return_to, expected);
+        assert!(runtime.win16.as_ref().unwrap().guest_gdi.print_document_open(dc));
         assert_eq!(
             host.calls,
             [

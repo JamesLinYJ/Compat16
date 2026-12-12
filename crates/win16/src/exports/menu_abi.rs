@@ -58,23 +58,14 @@ pub fn insert_menu_native_position(position: u16, flags: u16) -> u32 {
 
 /// Previous state returned by `EnableMenuItem`.
 ///
-/// The previous state is `MF_DISABLED`, `MF_ENABLED`, or `MF_GRAYED`, or -1
-/// when the item does not exist. A grayed item is often reported with both
-/// grayed and disabled bits set; the guest word is the documented grayed value.
-///
-/// Source: <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enablemenuitem>
+/// Windows 3.10 USER.155 returns the previous menu-item flags masked with
+/// `MF_GRAYED | MF_DISABLED`. Both bits can be set on the same item.
+/// A failed lookup returns the full-word sentinel.
 pub fn enable_menu_item_state(previous: i32) -> u16 {
     if previous == -1 {
         return u16::MAX;
     }
-    let bits = previous as u16;
-    if bits & MF_GRAYED != 0 {
-        MF_GRAYED
-    } else if bits & MF_DISABLED != 0 {
-        MF_DISABLED
-    } else {
-        MF_ENABLED
-    }
+    (previous as u16) & (MF_GRAYED | MF_DISABLED)
 }
 
 /// Previous state returned by `CheckMenuItem`.
@@ -102,17 +93,30 @@ mod tests {
     };
 
     #[test]
-    fn enable_menu_item_state_is_one_documented_flag_or_missing() {
+    fn enable_menu_item_state_preserves_the_previous_bits_or_missing() {
         assert_eq!(enable_menu_item_state(-1), u16::MAX);
         assert_eq!(enable_menu_item_state(0), MF_ENABLED);
         assert_eq!(enable_menu_item_state(i32::from(MF_GRAYED)), MF_GRAYED);
         assert_eq!(enable_menu_item_state(i32::from(MF_DISABLED)), MF_DISABLED);
         assert_eq!(
             enable_menu_item_state(i32::from(MF_GRAYED | MF_DISABLED)),
-            MF_GRAYED
+            MF_GRAYED | MF_DISABLED
         );
         assert_eq!(enable_menu_item_state(0x1_0002), MF_DISABLED);
         assert_eq!(enable_menu_item_state(i32::MIN), MF_ENABLED);
+    }
+
+    #[test]
+    fn enable_menu_item_state_distinguishes_a_raw_flag_word_from_native_failure() {
+        for word in 0..=u16::MAX {
+            let expected = word & (MF_GRAYED | MF_DISABLED);
+            assert_eq!(enable_menu_item_state(i32::from(word)), expected);
+            assert_eq!(
+                enable_menu_item_state(0x7fff_0000 | i32::from(word)),
+                expected
+            );
+        }
+        assert_eq!(enable_menu_item_state(-1), u16::MAX);
     }
 
     #[test]

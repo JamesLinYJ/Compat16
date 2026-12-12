@@ -18,6 +18,8 @@ use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 #[path = "win16_resources/lifetime.rs"]
 mod lifetime;
+#[path = "win16_resources/name_table.rs"]
+mod name_table;
 const NE_RESOURCE_MOVEABLE: u16 = 0x0010;
 const NE_RESOURCE_DISCARDABLE: u16 = 0x1000;
 // NE resource-table record sizes: alignment-shift WORD, TYPEINFO (type ID,
@@ -40,23 +42,29 @@ pub(super) struct ResourceKey {
 }
 
 /// Parsed metadata for one resource row. `offset` is a file offset suitable
-/// for AccessResource; `length` is the uncompressed resource byte count.
+/// for AccessResource. The stored length bounds slices of the image. The
+/// Windows 3.0 SDK allows SizeofResource to include alignment padding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ResourceMetadata {
     pub(super) key: ResourceKey,
     pub(super) type_index: usize,
     pub(super) offset: usize,
     pub(super) length: usize,
+    pub(super) declared_length: usize,
     pub(super) flags: u16,
 }
 
 impl ResourceMetadata {
+    pub(super) fn defer_short_read(self) -> bool {
+        self.length < self.declared_length && self.discardable()
+    }
+
     fn discardable(self) -> bool {
         self.flags & (NE_RESOURCE_MOVEABLE | NE_RESOURCE_DISCARDABLE)
             == (NE_RESOURCE_MOVEABLE | NE_RESOURCE_DISCARDABLE)
     }
 
-    fn allocation_flags(self) -> u16 {
+    pub(super) fn allocation_flags(self) -> u16 {
         let movable = if self.flags & NE_RESOURCE_MOVEABLE != 0 { GMEM_MOVEABLE } else { 0 };
         movable | if self.discardable() { GMEM_DISCARDABLE } else { 0 }
     }
@@ -147,6 +155,8 @@ impl Win16State {
             return Ok(0);
         };
 
+        let (resource_type, name) = name_table::resolve(&record.image, definition,
+            LookupId::from(resource_type), LookupId::from(name), host)?;
         let mut row_offset = NE_RESOURCE_ALIGNMENT_SHIFT_BYTES;
         for entry in &definition.resource_types {
             row_offset = row_offset.checked_add(NE_RESOURCE_TYPEINFO_BYTES)
@@ -186,6 +196,7 @@ impl Win16State {
             return Ok(Vec::new());
         };
 
+        let resource_type = LookupId::from(resource_type);
         let mut matches = Vec::new();
         for (index, entry) in definition.resource_types.iter().enumerate() {
             if resource_id_matches(&entry.id, resource_type, host)? {
@@ -207,7 +218,7 @@ impl Win16State {
 
     pub(super) fn size_of_resource(&self, module: u16, info: u16) -> u32 {
         self.resource_metadata(module, info)
-            .and_then(|metadata| u32::try_from(metadata.length).ok())
+            .and_then(|metadata| u32::try_from(metadata.declared_length).ok())
             .unwrap_or(0)
     }
 
@@ -225,7 +236,7 @@ impl Win16State {
         if module == 0 { return Ok(0); }
         let Some(metadata) = self.resource_metadata(module, info) else { return Ok(0); };
         let Some(size) = (if requested_size == 0 {
-            u32::try_from(metadata.length).ok()
+            u32::try_from(metadata.declared_length).ok()
         } else {
             Some(requested_size)
         }) else {
@@ -260,6 +271,9 @@ impl Win16State {
     ) -> Result<u16, RuntimeError> {
         let Some(metadata) = self.resource_metadata(key.module, key.info) else { return Ok(0); };
         let Some(record) = self.modules.records.get(&key.module) else { return Ok(0); };
+        // The default handler requires a full read. Do not publish a partial
+        // block or change a prior HGLOBAL if the aligned read would hit EOF.
+        if metadata.length != metadata.declared_length { return Ok(0); }
         let end = metadata.offset.checked_add(metadata.length).ok_or_else(|| RuntimeError::new(
             Kind::InternalInvariant, "Win16 resource file range overflow"))?;
         host.observe_win16_io(&crate::Win16IoEvent::Resource {
@@ -598,11 +612,13 @@ fn resource_metadata_for_definition(
         if requested_row < rows_end {
             if relative % NE_RESOURCE_NAMEINFO_BYTES != 0 { return None; }
             let resource = entry.resources.get(relative / NE_RESOURCE_NAMEINFO_BYTES)?;
+            let unit = 1_usize.checked_shl(u32::from(definition.resource_alignment_shift))?;
             return Some(ResourceMetadata {
                 key: ResourceKey { module, info },
                 type_index,
                 offset: resource.file_offset,
                 length: resource.byte_length,
+                declared_length: resource.byte_length.checked_next_multiple_of(unit)?,
                 flags: resource.flags,
             });
         }
@@ -617,22 +633,32 @@ fn ne_resource_info(definition: &NeModule, row_offset: usize) -> Option<u16> {
     u16::try_from(header_relative).ok()
 }
 
+#[derive(Clone, Copy)]
+enum LookupId<'a> {
+    Number(u16),
+    Name(&'a [u8]),
+}
+
+impl<'a> From<&'a Win16ResourceName> for LookupId<'a> {
+    fn from(name: &'a Win16ResourceName) -> Self {
+        match name {
+            Win16ResourceName::Id(id) => Self::Number(*id),
+            Win16ResourceName::Name(name) => decimal_resource_id(name)
+                .map_or(Self::Name(name), Self::Number),
+        }
+    }
+}
+
 fn resource_id_matches(
     stored: &NeResourceId,
-    requested: &Win16ResourceName,
+    requested: LookupId<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<bool, RuntimeError> {
-    match requested {
-        Win16ResourceName::Id(id) => Ok(matches!(stored, NeResourceId::Numeric(value) if value == id)),
-        Win16ResourceName::Name(name) => {
-            if let Some(number) = decimal_resource_id(name) {
-                return Ok(matches!(stored, NeResourceId::Numeric(value) if *value == number));
-            }
-            match stored {
-                NeResourceId::Numeric(_) => Ok(false),
-                NeResourceId::Name(value) => Ok(host.win16_ansi_compare(name, value, true)? == 0),
-            }
-        }
+    match (stored, requested) {
+        (NeResourceId::Numeric(value), LookupId::Number(id)) => Ok(*value == id),
+        (NeResourceId::Name(value), LookupId::Name(name)) =>
+            Ok(host.win16_ansi_compare(name, value, true)? == 0),
+        _ => Ok(false),
     }
 }
 

@@ -35,7 +35,7 @@ impl Win16State {
     pub(super) fn kernel_lstrcatn(
         &self,
         destination: u32,
-        source: &[u8],
+        source: u32,
         limit: u16,
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
@@ -69,12 +69,12 @@ impl Win16State {
             return Ok(0);
         }
         let remaining = length - destination_length;
-        let count = source.len().min(remaining.saturating_sub(1));
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(count + 1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "allocate Win16 lstrcatn output", error,
+        let mut bytes = win16_abi::strings::read_ansi_prefix(
+            &self.selectors, memory, source, (remaining - 1) as u16,
+        ).map_err(crate::runtime_error)?;
+        bytes.try_reserve(1).map_err(|error| RuntimeError::with_source(
+            Kind::ResourceExhausted, "allocate Win16 lstrcatn terminator", error,
         ))?;
-        bytes.extend_from_slice(&source[..count]);
         bytes.push(0);
         let mut output = pointer;
         if destination_length != 0 {

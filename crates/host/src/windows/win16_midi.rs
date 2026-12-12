@@ -203,8 +203,9 @@ impl Win16MidiHost {
 
     pub(super) fn peek_notification(
         &mut self,
+        deferred: &std::collections::BTreeSet<DeviceToken>,
     ) -> Result<Option<Win16HostMidiNotification>, RuntimeError> {
-        notifications::peek(self)
+        notifications::peek(self, deferred)
     }
 
     pub(super) fn ack_notification(

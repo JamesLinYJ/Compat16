@@ -257,6 +257,11 @@ pub(in crate::windows::win16_windows) struct LiveCallback {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::windows::win16_windows) enum NativeCallbackContext {
+    DdeTerminate { peer: Win16HostWindow },
+    PublicDde {
+        peer: Win16HostWindow,
+        atoms: runtime::Win16DdeAtomPair,
+    },
     /// Win32 COMPAREITEM's locale is absent from the Win16 structure. Keep
     /// it only for this exact suspended callback's default/procedure forwarding.
     OwnerDrawCompareLocale { locale: u32 },
@@ -369,6 +374,7 @@ pub(in crate::windows::win16_windows) struct TerminalProofSnapshot {
 }
 
 pub(in crate::windows) struct WorkerState {
+    pub(in crate::windows::win16_windows) registered_messages: Arc<crate::windows::win16_registered_names::RegisteredMessages>,
     pub(in crate::windows) text_codec: crate::windows::guest_text::GuestTextCodec,
     pub(in crate::windows) oem_text_codec: crate::windows::guest_text::GuestTextCodec,
     pub(in crate::windows::win16_windows) window_text_contexts:
@@ -403,6 +409,17 @@ pub(in crate::windows) struct WorkerState {
         HashMap<usize, runtime::Win16HostClassicDdeEndpoint>,
     pub(in crate::windows::win16_windows) classic_dde_quiescing_owners:
         HashMap<guest_core::OwnerId, NativeClassicDdeQuiescence>,
+    pub(in crate::windows::win16_windows) public_dde_unadvises: super::super::win16_public_dde_request::RequestState,
+    pub(in crate::windows::win16_windows) public_dde_requests: super::super::win16_public_dde_request::RequestState,
+    pub(in crate::windows::win16_windows) public_dde_data: super::super::win16_public_dde_advise::AdviseState,
+    pub(in crate::windows::win16_windows) public_dde_poke: super::super::win16_public_dde_advise::AdviseState,
+    pub(in crate::windows::win16_windows) public_dde_advise: super::super::win16_public_dde_advise::AdviseState,
+    pub(in crate::windows::win16_windows) public_dde_advise_acks:
+        super::super::win16_public_dde_advise_ack::AckReceipts,
+    pub(in crate::windows::win16_windows) public_dde_terminations:
+        super::super::win16_public_dde::TerminationPosts,
+    pub(in crate::windows::win16_windows) public_dde_sends:
+        Vec<super::super::win16_public_dde::NativeSend>,
     pub(in crate::windows::win16_windows) active_classic_dde_operations:
         Vec<ActiveClassicDdeOperation>,
     pub(in crate::windows::win16_windows) pending_classic_dde_ingress:

@@ -352,12 +352,16 @@ pub(super) fn copy_native_queued_message(
     let Ok(message) = u16::try_from(native.message) else {
         return Ok(None);
     };
+    if native.message == super::super::win16_public_dde::TERMINATE {
+        return super::super::win16_public_dde::queued_terminate(state, native, false);
+    }
     let window = if native.hwnd.is_null() {
         None
     } else {
         Some(worker::token_for_native(state, native.hwnd)?)
     };
-    let thread_input = native.hwnd.is_null() && runtime::Win16WindowInputMessage::accepts(message);
+    let thread_input = native.hwnd.is_null()
+        && super::super::win16_message_loop::thread_input_uses_guest_bits(message);
     // A copied MSG has no synchronous origin capability for native -1. Keep
     // the whole GETDLGCODE operation on its native default path instead of
     // publishing a lossy HWND16 value to the guest dialog procedure.
@@ -435,6 +439,17 @@ pub(super) fn copy_native_queued_message(
             Win16MessageParam::Scalar(native.lParam as u32)
         } else if Win16ScalarMessage::from_raw(message).is_some() {
             Win16MessageParam::Scalar(native.lParam as u32)
+        } else if window.is_some_and(|window| {
+            super::super::win16_message_calls::registered_queue_input(
+                state,
+                window,
+                native.hwnd,
+                native.message,
+                native.wParam,
+                native.lParam,
+            )
+        }) {
+            Win16MessageParam::Scalar(0)
         } else if native.message >= 0x0400 {
             Win16MessageParam::GuestBits(native.lParam as u32)
         } else {

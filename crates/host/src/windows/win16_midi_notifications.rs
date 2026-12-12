@@ -16,6 +16,7 @@ const HEADER_MESSAGES: [u32; 3] = [MM_MOM_DONE, MM_MIM_LONGDATA, MM_MIM_LONGERRO
 
 pub(super) fn peek(
     host: &mut Win16MidiHost,
+    deferred: &std::collections::BTreeSet<DeviceToken>,
 ) -> Result<Option<Win16HostMidiNotification>, RuntimeError> {
     if let Some(error) = super::callback::unknown_context_failure() {
         return Err(error);
@@ -23,11 +24,13 @@ pub(super) fn peek(
     for device in &host.devices {
         if let Some(error) = device.callback.take_failure() { return Err(error); }
     }
-    let candidate = host.devices.iter().enumerate().filter(|(_, device)| !device.orphaned)
+    let candidate = host.devices.iter().enumerate()
+        .filter(|(_, device)| !device.orphaned && !deferred.contains(&device.token))
         .filter_map(|(index, device)| {
-        let event = device.callback.peek()?;
-        Some((event.sequence, index, event))
-    }).min_by_key(|(sequence, _, _)| *sequence);
+            let event = device.callback.peek()?;
+            Some((event.sequence, index, event))
+        })
+        .min_by_key(|(sequence, _, _)| *sequence);
     let Some((_, index, raw)) = candidate else { return Ok(None); };
     if let Some(projected) = host.devices[index].projected.as_ref() {
         if projected.sequence == raw.sequence { return Ok(Some(projected.clone())); }

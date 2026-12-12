@@ -25,7 +25,7 @@ use crate::{
 // The Win16 SDK DLGWINDOWEXTRA is 30 bytes. It documents three DWORD slots:
 // DWL_MSGRESULT and DWL_DLGPROC belong to USER; DWL_USER is one app DWORD.
 // The remaining 18 bytes are reserved for dialog-manager use.
-const DLGWINDOWEXTRA_BYTES: usize = 30;
+use win16_abi::user_abi::DLGWINDOWEXTRA as DLGWINDOWEXTRA_BYTES;
 const DIALOG_RESULT_RANGE: std::ops::Range<usize> =
     DWL_MSGRESULT as usize..DWL_MSGRESULT as usize + 4;
 const DIALOG_PROC_RANGE: std::ops::Range<usize> =

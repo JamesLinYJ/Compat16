@@ -168,6 +168,16 @@ mod dde_guest_context;
 mod classic_dde_dispatch;
 #[path = "win16_classic_dde_operation.rs"]
 mod classic_dde_operation;
+#[path = "win16_public_dde.rs"]
+mod public_dde;
+#[path = "win16_public_dde_advise_receive.rs"]
+mod public_dde_advise_receive;
+#[path = "win16_public_dde_data_receive.rs"]
+mod public_dde_data_receive;
+#[path = "win16_public_dde_native_dispatch.rs"]
+mod public_dde_native_dispatch;
+#[path = "win16_public_dde_request_receive.rs"]
+mod public_dde_request_receive;
 #[path = "win16_classic_dde_atoms.rs"]
 mod classic_dde_atoms;
 #[path = "win16_classic_dde_memory.rs"]
@@ -607,37 +617,26 @@ pub(super) struct DdeGuestExecutionContext {
 }
 
 impl ImportBinding {
-    fn matches(&self, module: &[u8], target: &NeImportTarget) -> bool {
+    fn matches(
+        &self,
+        module: &[u8],
+        target: &NeImportTarget,
+        requested: Option<&Win16ExportDescriptor>,
+    ) -> bool {
         match self {
-            Self::Supported(descriptor) => {
-                let lookup = match target {
-                    NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
-                    NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
-                };
-                lookup_export(module, lookup).is_some_and(|found| found.id == descriptor.id)
-            }
-            Self::Unavailable {
-                module: existing,
-                target: previous,
-            } => {
+            Self::Supported(descriptor) => requested.is_some_and(|found| found.id == descriptor.id),
+            Self::Unavailable { module: existing, target: previous } => {
                 if existing.eq_ignore_ascii_case(module) && previous == target {
                     return true;
                 }
-                // Capability changes preserve the gate slot. Names and
-                // ordinals resolving to the same descriptor remain aliases.
-                let descriptor = |module: &[u8], target: &NeImportTarget| {
-                    lookup_export(
-                        module,
-                        match target {
-                            NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
-                            NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
-                        },
-                    )
+                // An unavailable thunk can still have both an ordinal and a
+                // name. Two unknown symbols have no shared catalog identity.
+                let Some(requested) = requested else { return false; };
+                let lookup = match previous {
+                    NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
+                    NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
                 };
-                match (descriptor(existing, previous), descriptor(module, target)) {
-                    (Some(left), Some(right)) => left.id == right.id,
-                    _ => false,
-                }
+                lookup_export(existing, lookup).is_some_and(|found| found.id == requested.id)
             }
         }
     }
@@ -840,6 +839,17 @@ pub(crate) struct Win16State {
     mapls_selectors: BTreeMap<u16, selector_ownership::MapLsEntry>,
     mapls_bases: BTreeMap<u32, u16>,
     window_classes: classes::GuestWindowClasses,
+    // Native USER assigns IDs across applications. This state records successful
+    // registrations eligible for generic zero-parameter delivery in this runtime.
+    public_dde_item_acks: public_dde::ItemAcks,
+    posted_dde_advises: public_dde::PostedDdeAdvises,
+    posted_dde_blocks: public_dde::PostedDdeBlocks,
+    posted_dde_requests: public_dde::PostedDdeRequests,
+    terminate_receipts: public_dde::TerminateReceipts,
+    received_scalar_dde: public_dde_request_receive::ReceivedScalarDde,
+    received_dde_data: public_dde_data_receive::ReceivedData,
+    received_dde_advise: BTreeMap<crate::Win16ClassicDdeTransferId, public_dde_advise_receive::ReceivedAdvise>,
+    registered_window_messages: BTreeSet<crate::Win16RegisteredMessageId>,
     window_handles: BTreeMap<u16, crate::Win16HostWindow>,
     /// System-class role retained per live guest HWND. In particular, only an
     /// HWND created from the exact predefined MDIClient alias may select the
@@ -926,7 +936,7 @@ impl Win16State {
 
 #[cfg(test)]
 #[path = "win16_test_support.rs"]
-mod test_support;
+pub(crate) mod test_support;
 
 #[cfg(test)]
 #[path = "win16_service_segment_tests.rs"]

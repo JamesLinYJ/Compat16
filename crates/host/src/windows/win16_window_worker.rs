@@ -114,6 +114,7 @@ mod com_api;
 mod com_sta;
 
 pub(super) struct WindowWorker {
+    pub(super) registered_messages: Arc<crate::windows::win16_registered_names::RegisteredMessages>,
     sender: Sender<WorkerCommand>,
     wake_event: Arc<OwnedHandle>,
     multimedia_wake: super::super::multimedia_wake::MultimediaWakeSender,
@@ -323,6 +324,8 @@ impl WindowWorker {
             super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention::new(),
         ));
         let worker_toolbar_bitmap_retention = Arc::clone(&toolbar_bitmap_retention);
+        let registered_messages = Arc::new(crate::windows::win16_registered_names::RegisteredMessages::default());
+        let worker_registered_messages = Arc::clone(&registered_messages);
         // Win16Windows retains the receipt reader after worker shutdown. Move
         // this publisher handle into WorkerState with the native HDROP owners.
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
@@ -343,6 +346,7 @@ impl WindowWorker {
                     identity_source,
                     worker_modal_control,
                     native_drop_retirements,
+                    worker_registered_messages,
                     ready_sender,
                 )
             }) {
@@ -407,6 +411,7 @@ impl WindowWorker {
             }
         };
         Ok(Self {
+            registered_messages,
             sender,
             wake_event,
             multimedia_wake,

@@ -26,3 +26,32 @@ pub(super) fn host_minmax_info(data: MinMaxInfo16) -> Win16HostMinMaxInfo {
         max_track_size: point(data.pt_max_track_size),
     }
 }
+
+/// Merge the callback's POINT16 edits with the native input owned by this
+/// callback. The reserved icon-size seed follows its existing Win16 projection.
+pub(super) fn callback_minmax_info(
+    original: Win16HostMinMaxInfo,
+    edited: MinMaxInfo16,
+) -> Win16HostMinMaxInfo {
+    let coordinate = |original: i32, edited: i16| {
+        if original as i16 == edited { original } else { i32::from(edited) }
+    };
+    let point = |original: Win16HostPoint, edited: Point16| Win16HostPoint {
+        x: coordinate(original.x, edited.x),
+        y: coordinate(original.y, edited.y),
+    };
+    Win16HostMinMaxInfo {
+        reserved: Win16HostPoint {
+            x: i32::from(edited.pt_reserved.x),
+            y: i32::from(edited.pt_reserved.y),
+        },
+        max_size: point(original.max_size, edited.pt_max_size),
+        max_position: point(original.max_position, edited.pt_max_position),
+        min_track_size: point(original.min_track_size, edited.pt_min_track_size),
+        max_track_size: point(original.max_track_size, edited.pt_max_track_size),
+    }
+}
+
+#[cfg(test)]
+#[path = "win16_minmax_callback_tests.rs"]
+mod tests;

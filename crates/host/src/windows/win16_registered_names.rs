@@ -1,21 +1,68 @@
 //! Windows-managed names for registered messages and clipboard formats.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use runtime::{DiagnosticKind as Kind, RuntimeError};
+use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 use windows_sys::Win32::System::DataExchange::{GetClipboardFormatNameW, RegisterClipboardFormatW};
+use windows_sys::Win32::UI::Controls::{
+    DRAGLISTMSGSTRING,
+    Dialogs::{FINDMSGSTRINGW, HELPMSGSTRINGW},
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
 
 use super::guest_text::GuestTextCodec;
 
+/// USER keeps registered message numbers for the session. Keep the numbers
+/// this guest registered with its own worker, including during nested callbacks.
+pub(super) struct RegisteredMessages([AtomicU64; 256]);
+
+impl Default for RegisteredMessages {
+    fn default() -> Self {
+        Self([const { AtomicU64::new(0) }; 256])
+    }
+}
+
+impl RegisteredMessages {
+    pub(super) fn contains(&self, message: u32) -> bool {
+        (0xc000..=0xffff).contains(&message)
+            && self.0[((message - 0xc000) / 64) as usize].load(Ordering::Acquire)
+                & (1u64 << (message % 64))
+                != 0
+    }
+}
+
 pub(super) fn register_message(
     codec: GuestTextCodec,
     name: Option<&[u8]>,
+    registered: Option<&RegisteredMessages>,
 ) -> Result<u16, RuntimeError> {
     let Some(name) = native_name(codec, name)? else {
         return Ok(0);
     };
     // SAFETY: The owned UTF-16 name remains valid throughout the synchronous
     // call. Windows owns registration, name matching and the returned ID.
-    Ok(unsafe { RegisterWindowMessageW(name.as_ptr()) } as u16)
+    let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+    if !(0xc000..=0xffff).contains(&message) {
+        return Ok(0);
+    }
+    if let Some(registered) = registered {
+        // These protocols use their own pointer/handle translators. Compare
+        // native names before publishing the ID, even before a dialog or
+        // MakeDragList control has created its first callback sidecar.
+        let generic = [FINDMSGSTRINGW, HELPMSGSTRINGW, DRAGLISTMSGSTRING]
+            .into_iter()
+            .all(|reserved| {
+                // SAFETY: Both names are NUL-terminated UTF-16 and live through this call.
+                let result = unsafe { CompareStringOrdinal(name.as_ptr(), -1, reserved, -1, 1) };
+                result != 0 && result != CSTR_EQUAL
+            });
+        if generic {
+            registered.0[((message - 0xc000) / 64) as usize]
+                .fetch_or(1u64 << (message % 64), Ordering::Release);
+        }
+    }
+    Ok(message as u16)
 }
 
 pub(super) fn register_clipboard_format(

@@ -54,6 +54,11 @@ impl RuntimeHost for ProbeHost {
         self.probes.push(source.to_vec());
         model_probe(self.utf8, source)
     }
+    fn win16_ansi_prev_offset(&mut self, source: &[u8], current: usize) -> Result<usize, RuntimeError> {
+        assert_eq!(source, &[b'A', 0x81, 0x40]);
+        assert_eq!(current, source.len());
+        Ok(1)
+    }
     fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
     fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
     fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
@@ -100,19 +105,24 @@ fn fixture(bytes: &[u8], rights: AccessRights) -> (Runtime, u32) {
 }
 
 fn prepare(runtime: &mut Runtime, export: (&[u8], u16), pointer: u32) -> (u16, u16, u16) {
+    prepare_pointers(runtime, export, &[pointer])
+}
+
+fn prepare_pointers(runtime: &mut Runtime, export: (&[u8], u16), pointers: &[u32]) -> (u16, u16, u16) {
     let descriptor = lookup_export(export.0, ExportLookupTarget::Ordinal(export.1)).unwrap();
     assert_eq!(descriptor.return_kind, Win16ReturnKind::FarPointer);
     let Win16ExportStackCleanup::Fixed(cleanup) = descriptor.stack_cleanup else {
-        panic!("AnsiNext must use a fixed Pascal frame");
+        panic!("expected a fixed Pascal frame");
     };
-    assert_eq!((cleanup.callee_pop_bytes, cleanup.caller_pop_bytes), (4, 0));
+    let argument_bytes = (pointers.len() * 4) as u16;
+    assert_eq!((cleanup.callee_pop_bytes, cleanup.caller_pop_bytes), (argument_bytes, 0));
     let return_cs = runtime.cpu.regs.cs;
     let return_ip = 0x12_u16;
     let stack = runtime.cpu.regs.sp();
     let state = runtime.win16.as_mut().unwrap();
     let mut frame = Vec::from(return_ip.to_le_bytes());
     frame.extend_from_slice(&return_cs.to_le_bytes());
-    frame.extend_from_slice(&pointer.to_le_bytes());
+    for pointer in pointers.iter().rev() { frame.extend_from_slice(&pointer.to_le_bytes()); }
     let stack_pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
     state.selectors.write(&mut runtime.memory, stack_pointer, &frame).unwrap();
     let slot = state.bindings.len();
@@ -121,7 +131,7 @@ fn prepare(runtime: &mut Runtime, export: (&[u8], u16), pointer: u32) -> (u16, u
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(AX_SENTINEL);
     runtime.cpu.regs.set_dx(DX_SENTINEL);
-    (return_cs, return_ip, stack + 8)
+    (return_cs, return_ip, stack + 4 + argument_bytes)
 }
 
 fn dispatch(runtime: &mut Runtime, host: &mut impl RuntimeHost) -> Result<u32, RuntimeError> {
@@ -175,6 +185,19 @@ fn ansi_next_preserves_alias_and_every_original_selector_bit() {
             prepare(&mut runtime, export, pointer);
             assert_eq!(dispatch(&mut runtime, &mut ProbeHost::default()).unwrap(), pointer + 1);
         }
+    }
+}
+
+#[test]
+fn ansi_prev_preserves_the_current_selector_word_after_a_dbcs_character() {
+    for export in [(b"USER".as_slice(), 473), (b"KERNEL".as_slice(), 78)] {
+        let (mut runtime, start) = fixture(&[b'A', 0x81, 0x40, 0], AccessRights::read_only());
+        let alias = runtime.win16.as_mut().unwrap().selectors
+            .alloc_block(PhysAddr(BASE), 4, AccessRights::read_only(), &runtime.memory).unwrap();
+        let current = SegmentedPointer::new(alias, 3).far_value() | (7 << 16);
+        let return_to = prepare_pointers(&mut runtime, export, &[start, current]);
+        assert_eq!(dispatch(&mut runtime, &mut ProbeHost::default()).unwrap(), current - 2);
+        assert_eq!((runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()), return_to);
     }
 }
 

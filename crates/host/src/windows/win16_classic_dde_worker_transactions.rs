@@ -65,11 +65,6 @@ pub(super) fn transaction_for_incoming(
     let conversation = conversation?;
     let worker = state.borrow();
     let endpoint = worker.classic_dde_endpoints.get(&endpoint)?;
-    let item = match message {
-        Win16ClassicDdeMessage::Ack { value: Win16ClassicDdeAckValue::ItemAtom(item), .. }
-        | Win16ClassicDdeMessage::Data { item, .. } => item.as_ref(),
-        _ => None,
-    };
     let mut matches = endpoint.transactions.iter().filter(|(_, tx)| {
         tx.awaiting_peer_ack && tx.peer == peer && tx.conversation == conversation
             && match (tx.message, message_id) {
@@ -78,16 +73,46 @@ pub(super) fn transaction_for_incoming(
                     value: Win16ClassicDdeAckValue::ExecuteTransfer(Some(id)), .. }
                     if tx.transfer == Some(*id))
             }
-            (runtime::WM_DDE_REQUEST, runtime::WM_DDE_DATA | runtime::WM_DDE_ACK) =>
-                atoms_equal(tx.item.as_ref(), item),
-            (runtime::WM_DDE_ADVISE | runtime::WM_DDE_UNADVISE | runtime::WM_DDE_POKE
+            (runtime::WM_DDE_REQUEST, runtime::WM_DDE_DATA) =>
+                matches!(message, Win16ClassicDdeMessage::Data { item, .. }
+                    if atoms_equal(tx.item.as_ref(), item.as_ref())),
+            (runtime::WM_DDE_REQUEST | runtime::WM_DDE_ADVISE | runtime::WM_DDE_UNADVISE | runtime::WM_DDE_POKE
                 | runtime::WM_DDE_DATA,
-                runtime::WM_DDE_ACK) => atoms_equal(tx.item.as_ref(), item),
+                runtime::WM_DDE_ACK) =>
+                matches!(message, Win16ClassicDdeMessage::Ack { value, .. }
+                    if item_ack_matches(value, tx.item.as_ref())),
             _ => false,
         }
     });
     let first = *matches.next()?.0;
     if matches.next().is_some() { None } else { Some(first) }
+}
+
+/// ItemAtom(None) is the actual zero atom of a wildcard UNADVISE. Other
+/// ACK encodings never acquire an item by omitting one.
+fn item_ack_matches(value: &Win16ClassicDdeAckValue, item: Option<&Win16ClassicDdeAtom>) -> bool {
+    matches!(value, Win16ClassicDdeAckValue::ItemAtom(reply) if atoms_equal(reply.as_ref(), item))
+}
+
+#[cfg(test)]
+mod item_ack_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_null_item_ack_matches_wildcard_unadvise() {
+        use Win16ClassicDdeAckValue::{ExecuteTransfer, InitiateAtoms, ItemAtom, Unmatched};
+
+        assert!(item_ack_matches(&ItemAtom(None), None));
+        for other in [
+            ItemAtom(Some(Win16ClassicDdeAtom::Integer(42))),
+            ExecuteTransfer(None),
+            ExecuteTransfer(Some(Win16ClassicDdeTransferId(42))),
+            InitiateAtoms { application: None, topic: None },
+            Unmatched,
+        ] {
+            assert!(!item_ack_matches(&other, None));
+        }
+    }
 }
 
 pub(super) fn bind_incoming_event_transaction(

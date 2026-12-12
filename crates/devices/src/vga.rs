@@ -12,7 +12,7 @@ pub mod ports;
 pub mod frame;
 pub mod vbe;
 pub(crate) mod svga;
-mod vbe_state;
+pub(crate) mod vbe_state;
 
 #[cfg(test)]
 mod ports_tests;

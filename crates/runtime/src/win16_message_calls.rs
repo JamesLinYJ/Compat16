@@ -21,8 +21,13 @@ use crate::{
 mod dialog_item_messages;
 #[path = "win16_message_calls/send_message.rs"]
 mod send_message;
+#[cfg(test)]
+#[path = "win16_scroll_message_tests.rs"]
+mod scroll_message_tests;
 #[path = "win16_message_calls/broadcast.rs"]
 mod broadcast;
+#[path = "win16_message_calls/registered.rs"]
+mod registered;
 #[path = "win16_message_calls/timers.rs"]
 mod timers;
 pub(super) use timers::{Win16TimerRegistration, Win16TimerRegistrations};
@@ -102,50 +107,59 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if window == HWND_BROADCAST {
-                    let Some(call) = broadcast::prepare_broadcast_call(
-                        message, w_param, l_param, host, false,
-                    ) else {
-                        return self.complete_return(
-                            registers, return_to.0, return_to.1, return_to.2,
-                            0, Win16ReturnKind::Word,
-                        );
+                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_POKE | crate::WM_DDE_ADVISE | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+                    let post = match message {
+                        crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE => {
+                            use crate::win16_host_message_calls::DdeScalarPost;
+                            let kind = if message == crate::WM_DDE_REQUEST { DdeScalarPost::Request } else { DdeScalarPost::Unadvise };
+                            self.prepare_public_dde_scalar_post(kind, window, w_param, l_param)
+                        }
+                        crate::WM_DDE_POKE => self.prepare_public_dde_poke_post(window, w_param, l_param, memory)?,
+                        crate::WM_DDE_DATA => self.prepare_public_dde_data_post(window, w_param, l_param, memory)?,
+                        _ => self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?,
                     };
-                    return self.begin_message_call(
-                        registers, memory, host, call,
-                        Win16MessageCallContinuation::Boolean {
-                            return_kind: Win16ReturnKind::Word,
-                        }, return_to,
-                    );
+                    let Some((call, continuation)) = post else {
+                        return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
+                            0, Win16ReturnKind::Word);
+                    };
+                    return self.begin_message_call(registers, memory, host, call, continuation, return_to);
                 }
-                let Some((target, parameter, guest_class)) =
+                let call = if let Some(call) = self.registered_message_call(
+                    window, message, w_param, l_param, true,
+                ) {
+                    Some(call)
+                } else if message == crate::WM_DDE_ACK {
+                    self.public_dde_item_ack_post(window, w_param, l_param)
+                } else if message == crate::WM_DDE_TERMINATE {
+                    self.public_dde_terminate_post(window, w_param, l_param)
+                } else if window == HWND_BROADCAST {
+                    broadcast::prepare_broadcast_call(self, message, w_param, l_param, host, false)
+                } else {
                     self.prepare_message_call(window, message, w_param, l_param, host, false)?
-                else {
+                        .map(|(window, l_param, guest_class)| Win16MessageCall::PostMessage {
+                            window, message, w_param, l_param, guest_class,
+                        })
+                };
+                let Some(call) = call else {
                     return self.complete_return(
-                        registers,
-                        return_to.0,
-                        return_to.1,
-                        return_to.2,
-                        0,
-                        Win16ReturnKind::Word,
+                        registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word,
                     );
                 };
-                self.begin_message_call(
-                    registers,
-                    memory,
-                    host,
-                    Win16MessageCall::PostMessage {
-                        window: target,
-                        message,
-                        w_param,
-                        l_param: parameter,
-                        guest_class,
-                    },
-                    Win16MessageCallContinuation::Boolean {
-                        return_kind: Win16ReturnKind::Word,
-                    },
-                    return_to,
-                )
+                let continuation = if let Win16MessageCall::PostMessage { window, l_param, .. } = &call
+                    && let Some(ack) = l_param.dde_item_ack()
+                {
+                    Win16MessageCallContinuation::DdeItemAckPost {
+                        owner: self.tasks.current().ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "posted item ACK lost its task"))?,
+                        recipient: *window, ack,
+                    }
+                } else if let Win16MessageCall::PostMessage {
+                    window: recipient, l_param: Win16MessageParam::DdeTerminate { peer: sender }, ..
+                } = &call {
+                    Win16MessageCallContinuation::DdeTerminatePost { sender: *sender, recipient: *recipient, guest_peer: window }
+                } else {
+                    Win16MessageCallContinuation::Boolean { return_kind: Win16ReturnKind::Word }
+                };
+                self.begin_message_call(registers, memory, host, call, continuation, return_to)
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::PostAppMessage {

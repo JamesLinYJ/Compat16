@@ -62,6 +62,7 @@ pub struct NeModule {
     pub resident_names: Vec<NeNamedEntry>,
     pub nonresident_names: Vec<NeNamedEntry>,
     pub imported_modules: Vec<NeImportModule>,
+    pub resource_alignment_shift: u16,
     pub resource_types: Vec<NeResourceType>,
 }
 
@@ -115,6 +116,7 @@ pub struct NeResourceType {
 pub struct NeResource {
     pub id: NeResourceId,
     pub file_offset: usize,
+    /// Bytes stored in the file, excluding any absent final alignment padding.
     pub byte_length: usize,
     pub flags: u16,
     pub handle: u16,
@@ -235,7 +237,7 @@ pub fn parse_ne(bytes: &[u8]) -> Result<NeModule, FormatError> {
     let import_names_table = checked_range(bytes, imported_names_start, entry_table_start - imported_names_start, "NE imported names")?;
     let entry_table = checked_range(bytes, entry_table_start, usize::from(header.entry_table_length), "NE entry table")?;
 
-    let resource_types = parse_resource_table(bytes, ne_header_offset, &header)?;
+    let (resource_alignment_shift, resource_types) = parse_resource_table(bytes, ne_header_offset, &header)?;
     let resident_names = parse_name_table(resident_table, "NE resident names")?;
     let nonresident_names = parse_nonresident_names(bytes, &header)?;
     let mut segments = parse_segments(bytes, segment_table, &header)?;
@@ -251,6 +253,7 @@ pub fn parse_ne(bytes: &[u8]) -> Result<NeModule, FormatError> {
         resident_names,
         nonresident_names,
         imported_modules,
+        resource_alignment_shift,
         resource_types,
     })
 }
@@ -532,9 +535,11 @@ fn decode_fixup_target(
     }
 }
 
-fn parse_resource_table(bytes: &[u8], ne_base: usize, header: &NeHeader) -> Result<Vec<NeResourceType>, FormatError> {
+fn parse_resource_table(
+    bytes: &[u8], ne_base: usize, header: &NeHeader,
+) -> Result<(u16, Vec<NeResourceType>), FormatError> {
     if header.resource_table_offset == 0 || header.resource_table_offset == header.resident_name_table_offset {
-        return Ok(Vec::new());
+        return Ok((0, Vec::new()));
     }
     if header.resource_table_offset > header.resident_name_table_offset {
         return Err(FormatError::InvalidNe("resource table ends before it starts"));
@@ -570,11 +575,19 @@ fn parse_resource_table(bytes: &[u8], ne_base: usize, header: &NeHeader) -> Resu
             let byte_length = u32::from(resource_length).checked_shl(u32::from(shift)).ok_or(FormatError::ArithmeticOverflow)?;
             let byte_offset = usize::try_from(byte_offset).map_err(|_| FormatError::ArithmeticOverflow)?;
             let byte_length = usize::try_from(byte_length).map_err(|_| FormatError::ArithmeticOverflow)?;
-            checked_range(bytes, byte_offset, byte_length, "NE resource data")?;
+            // Lengths count whole alignment units. Some linkers leave the final
+            // unit unpadded at EOF. Every declared unit must still contain data.
+            let end = byte_offset.checked_add(byte_length).ok_or(FormatError::ArithmeticOverflow)?;
+            let missing = end.saturating_sub(bytes.len());
+            if byte_offset > bytes.len() || missing >= 1_usize << shift {
+                return Err(FormatError::Truncated {
+                    context: "NE resource data", offset: byte_offset, needed: byte_length,
+                });
+            }
             resources.push(NeResource {
                 id: parse_resource_id(table, raw_id)?,
                 file_offset: byte_offset,
-                byte_length,
+                byte_length: byte_length - missing,
                 flags,
                 handle,
                 usage,
@@ -583,7 +596,7 @@ fn parse_resource_table(bytes: &[u8], ne_base: usize, header: &NeHeader) -> Resu
         types.push(NeResourceType { id: parse_resource_id(table, raw_type)?, resources });
     }
     if !terminated { return Err(FormatError::InvalidNe("resource table has no zero-type terminator")); }
-    Ok(types)
+    Ok((shift, types))
 }
 
 fn parse_resource_id(table: &[u8], raw: u16) -> Result<NeResourceId, FormatError> {

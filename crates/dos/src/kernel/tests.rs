@@ -94,6 +94,7 @@ pub(super) struct TestHost {
     extended_open_error: Option<DosErrorCode>,
     extended_open_result_override: Option<DosFileOpenResult>,
     file_close_error: Option<DosErrorCode>,
+    file_close_errors: VecDeque<DosErrorCode>,
     file_commit_calls: Vec<DosHostFile>,
     file_commit_error: Option<DosErrorCode>,
     duplicate_token_override: Option<DosHostFile>,
@@ -200,6 +201,7 @@ impl DosHost for TestHost {
     fn write_stdout(&mut self, input: &[u8]) -> Result<usize, DosHostError> { self.stdout.extend_from_slice(input); Ok(input.len()) }
     fn write_stderr(&mut self, input: &[u8]) -> Result<usize, DosHostError> { self.stderr.extend_from_slice(input); Ok(input.len()) }
     fn flush_stdin(&mut self) -> Result<(), DosHostError> { self.input.clear(); Ok(()) }
+    fn stdin_has_console_buffer(&self) -> bool { !self.redirected_standard_streams }
 
     fn file_create(&mut self, path: &[u8], attributes: u8) -> Result<DosHostFile, DosHostError> {
         self.attributes.insert(path.to_vec(), attributes);
@@ -276,7 +278,9 @@ impl DosHost for TestHost {
     }
     fn file_close(&mut self, file: DosHostFile) -> Result<(), DosHostError> {
         self.file_close_calls += 1;
-        if let Some(code) = self.file_close_error { return Err(DosHostError::new(code)); }
+        if let Some(code) = self.file_close_errors.pop_front().or(self.file_close_error) {
+            return Err(DosHostError::new(code));
+        }
         self.handles.remove(&file).map(|_| ()).ok_or(DosHostError::new(DosErrorCode::InvalidHandle))
     }
     fn file_commit(&mut self, file: DosHostFile) -> Result<(), DosHostError> {
@@ -834,6 +838,68 @@ fn invalid_read_buffer_does_not_advance_host_file() {
 }
 
 #[test]
+fn buffered_input_echoes_return_and_keeps_line_feed_out_of_the_buffer() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers { ds: 0x1000, ..Default::default() };
+    regs.set_ax(0x0a00);
+    regs.set_dx(0x0100);
+    // Room for exactly two characters followed by CR.
+    memory.put(0x10100, &[3, 0, 0xcc, 0xcc, 0xcc, 0xa5]);
+    host.input.extend(b"\n\nA\nB\n\rZ");
+
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(!regs.carry());
+    assert_eq!(&memory.0[0x10100..0x10106], &[3, 2, b'A', b'B', b'\r', 0xa5]);
+    assert_eq!(host.stdout, b"\r\nA\r\nB\r\n\r");
+    assert_eq!(host.input.front(), Some(&b'Z'));
+}
+
+#[test]
+fn zero_capacity_buffered_input_preserves_count_and_input() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    host.input.push_back(b'x');
+    dos.pending_input = Some(b'p');
+    let mut memory = TestMemory::new();
+    memory.put(0x10100, &[0, 0xa5]);
+    let mut regs = Registers::default();
+    regs.ds = 0x1000;
+    regs.set_dx(0x0100);
+    regs.set_ah(0x0a);
+
+    let action = dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(action, DosAction::Continue);
+    assert!(!regs.carry());
+    assert_eq!(memory.0[0x10101], 0xa5);
+    assert_eq!(dos.pending_input, Some(b'p'));
+    assert_eq!(host.input.front(), Some(&b'x'));
+    assert!(host.stdout.is_empty());
+}
+
+#[test]
+fn flush_then_zero_capacity_buffered_input_needs_no_output_space() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    host.input.push_back(b'x');
+    dos.pending_input = Some(b'p');
+    let mut memory = TestMemory::new();
+    // Only the maximum-length byte is mapped.
+    let mut regs = Registers::default();
+    regs.ds = 0x1fff;
+    regs.set_dx(0x000f);
+    regs.set_ax(0x0c0a);
+
+    let action = dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(action, DosAction::Continue);
+    assert!(!regs.carry());
+    assert_eq!(dos.pending_input, None);
+    assert!(host.input.is_empty());
+    assert!(host.stdout.is_empty());
+}
+
+#[test]
 fn buffered_input_checks_full_guest_output_before_consuming_console_input() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
@@ -1187,6 +1253,56 @@ fn add_test_file(host: &mut TestHost, path: &[u8], attributes: u8, bytes: &[u8])
 }
 
 #[test]
+fn force_duplicate_retries_failed_cleanup_without_changing_guest_handles_or_error() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers { ds: 0x1000, ..Registers::default() };
+    for (name, expected) in [(b"source\0".as_slice(), 3), (b"target\0", 4)] {
+        memory.put(0x10100, name);
+        regs.set_ax(0x3c00);
+        regs.set_dx(0x0100);
+        regs.set_cx(0);
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        assert!(!regs.carry());
+        assert_eq!(regs.ax(), expected);
+    }
+    let handles = dos.handles.clone();
+    let jft: Vec<_> = dos.file_table.live_handles().collect();
+    let before = host.handles.clone();
+    host.file_close_errors.extend([DosErrorCode::SharingViolation, DosErrorCode::AccessDenied]);
+    regs.set_ax(0x4600);
+    regs.set_bx(3);
+    regs.set_cx(4);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert!(regs.carry());
+    assert_eq!(regs.ax(), DosErrorCode::SharingViolation as u16);
+    regs.set_ax(0x5900);
+    regs.set_bx(0);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    assert_eq!(regs.ax(), DosErrorCode::SharingViolation as u16);
+    assert_eq!(dos.handles, handles);
+    assert_eq!(dos.file_table.live_handles().collect::<Vec<_>>(), jft);
+    assert!(before.iter().all(|(file, id)| host.handles.get(file) == Some(id)));
+    let temporary: Vec<_> = host.handles.keys().filter(|f| !before.contains_key(f)).copied().collect();
+    assert_eq!(temporary.len(), 1);
+    assert_eq!(dos.orphan_file_handles, temporary);
+    for guest in [3, 4] {
+        regs.set_ax(0x3e00);
+        regs.set_bx(guest);
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        assert!(!regs.carry());
+    }
+    host.file_close_error = Some(DosErrorCode::AccessDenied);
+    assert!(dos.close_all_handles_checked(&mut host).is_err());
+    assert_eq!(dos.orphan_file_handles, temporary);
+    host.file_close_error = None;
+    dos.close_all_handles_checked(&mut host).unwrap();
+    assert!(host.handles.is_empty());
+    assert!(dos.orphan_file_handles.is_empty());
+}
+
+#[test]
 fn duplicate_services_reject_owned_tokens_without_closing_or_replacing_handles() {
     for service in [0x45, 0x46] {
         for reused_token in 0..3 {
@@ -1323,7 +1439,7 @@ fn character_input_follows_forced_duplicate_without_consuming_console_cache() {
             let mut result = [0; 3];
             memory.read(PhysAddr(0x10101), &mut result).unwrap();
             assert_eq!(result, [1, 0, b'\r']);
-            assert_eq!(host.stdout, b"\0\r\n");
+            assert_eq!(host.stdout, b"\0\r");
         } else {
             assert_eq!(regs.al(), 0); // NUL is data, not EOF.
             assert_eq!(host.stdout.as_slice(), if service == 0x01 { b"\0".as_slice() } else { b"".as_slice() });

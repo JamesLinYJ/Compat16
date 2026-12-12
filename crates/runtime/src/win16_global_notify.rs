@@ -153,6 +153,20 @@ impl Win16State {
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
         let owner = self.current_task_owner()?;
+        // A movable main data segment has a KERNEL handle, but was placed
+        // by the NE loader before the GlobalHeap arena. Never pass this
+        // request to discard/retry or substitute a heap allocation for it.
+        if let GlobalHeapOperation::Reallocate {
+            handle, identity: None, size, flags: 0, ..
+        } = operation
+            && handle == self.instance_handle
+            && self.current_task_handle()? == self.first_task_handle
+            && cpu.regs.ds == self.instance_selector.raw().0
+            && cpu.regs.ss == cpu.regs.ds
+        {
+            let value = self.try_grow_main_instance(handle, size, memory)?;
+            return self.return_immediate_global_heap(operation, u32::from(value), cpu, return_to);
+        }
         let pending_discard = match operation {
             GlobalHeapOperation::Reallocate {
                 handle,
@@ -180,14 +194,18 @@ impl Win16State {
             }
         } else if pending_discard.is_none() {
             let value = self.try_global_heap_operation(operation, memory, host)?;
-            let (size, flags, invalid) = match operation {
-                GlobalHeapOperation::Allocate { size, flags, .. } => (size, flags, false),
+            let (size, flags, can_retry) = match operation {
+                GlobalHeapOperation::Allocate { size, flags, .. } => (size, flags, flags & GMEM_MODIFY == 0),
                 GlobalHeapOperation::Reallocate {
                     size,
                     flags,
                     identity,
                     ..
-                } => (size, flags, identity.is_none()),
+                } => (size, flags, identity.is_some_and(|identity| {
+                    // A nonzero request on a discarded block takes grealloc's
+                    // allocation path even when GMEM_MODIFY was specified.
+                    flags & GMEM_MODIFY == 0 || self.heap.info(identity).is_ok_and(|block| block.discarded)
+                })),
                 GlobalHeapOperation::Compact { .. } => unreachable!(),
             };
             // Windows 3.1 GlobalAlloc: GMEM_NOCOMPACT does not compact or
@@ -195,8 +213,7 @@ impl Win16State {
             // discard only. Reallocation still requires both flags.
             if value != 0
                 || size == 0
-                || invalid
-                || flags & GMEM_MODIFY != 0
+                || !can_retry
                 || self
                     .heap
                     .maximum_available()

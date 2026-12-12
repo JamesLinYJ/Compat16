@@ -12,7 +12,7 @@ use runtime::{
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_CHANGECBCHAIN, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_SYSCOMMAND, WM_USER,
+    WM_COMMAND, WM_DESTROY, WM_HSCROLL, WM_SYSCOMMAND, WM_USER, WM_VSCROLL,
 };
 
 use super::win16_window_worker::{self as worker, WorkerCommand, WorkerState};
@@ -51,6 +51,12 @@ pub(super) fn encode_mdi_message_call(
     mdi_queue::encode_dispatch(state, Some(window), hwnd, message, queued)
 }
 
+// Guest PostAppMessage carriers are recovered before native MSG decoding.
+pub(super) fn thread_input_uses_guest_bits(message: u16) -> bool {
+    Win16WindowInputMessage::accepts(message)
+        && !matches!(u32::from(message), WM_HSCROLL | WM_VSCROLL)
+}
+
 pub(super) enum WaitResult {
     Command(WorkerCommand),
     NativeInput,
@@ -83,6 +89,7 @@ pub(super) fn get_message(
         }
         if let Some((queued, from_deferred)) = peek_matching(state, native_filter, PM_REMOVE)? {
             if !filter_is_alive(state, native_filter) {
+                super::win16_public_dde_advise_retirement::discard(state, &queued);
                 drop_files::retire_if_native_drop(state, &queued, true)?;
                 return Ok(MessagePoll::Error);
             }
@@ -137,6 +144,7 @@ pub(super) fn peek_message(
             };
         };
         if !filter_is_alive(state, native_filter) {
+            if native_flags & PM_REMOVE != 0 { super::win16_public_dde_advise_retirement::discard(state, &queued); }
             drop_files::retire_if_native_drop(state, &queued, native_flags & PM_REMOVE != 0)?;
             return Ok(MessagePoll::Error);
         }
@@ -193,6 +201,12 @@ fn translate_keyboard_message(
         return Ok(false);
     };
     let (native_message_id, native_w_param, l_param) = match message.l_param {
+        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } => return Ok(false),
+        Win16MessageParam::DdeTerminateRetired { .. } => return Ok(false),
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, hwnd, message, peer) else { return Ok(false) };
+            (super::win16_public_dde::TERMINATE, from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?
@@ -245,6 +259,16 @@ pub(super) fn dispatch_message(
 ) -> Result<Win16WindowResult, RuntimeError> {
     require_guest_source(message)?;
     validate_window_input_tag(message)?;
+    // These three original payloads are consumable resources. A native WndProc
+    // returning zero has accepted the message; a missing receipt or window has not.
+    match message.l_param {
+        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } => return Ok(Win16WindowResult::DdeDispatched(
+            super::win16_public_dde_request::dispatch_original(state, message))),
+        Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } =>
+            return Ok(Win16WindowResult::DdeDispatched(
+                super::win16_public_dde_advise::dispatch_original(state, message))),
+        _ => {}
+    }
     let Some(hwnd) = resolve_message_window(state, message.window)? else {
         return Ok(Win16WindowResult::Dispatched(0));
     };
@@ -272,6 +296,15 @@ pub(super) fn dispatch_message(
     }
     let native_message_id = u32::from(message.message);
     let (native_w_param, native_l_param) = match message.l_param {
+        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } =>
+            unreachable!("owned DDE payloads use checked native dispatch"),
+        Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. } => return Ok(Win16WindowResult::Dispatched(
+            super::win16_public_dde_advise_ack::dispatch(state, message)?)),
+        Win16MessageParam::DdeTerminateRetired { .. } => return Ok(Win16WindowResult::Dispatched(0)),
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, hwnd, message, peer) else { return Ok(Win16WindowResult::Dispatched(0)) };
+            (from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?
@@ -307,6 +340,21 @@ pub(super) fn dispatch_message(
                 Kind::InternalInvariant,
                 "callback-scoped control-color HDC reached queued native dispatch",
             ));
+        }
+        Win16MessageParam::Scalar(value) if message.message >= 0xc000 => {
+            if !message.window.is_some_and(|window| {
+                super::win16_message_calls::registered_queue_input(
+                    state,
+                    window,
+                    hwnd,
+                    u32::from(message.message),
+                    usize::from(message.w_param),
+                    value as isize,
+                )
+            }) {
+                return Ok(Win16WindowResult::Dispatched(0));
+            }
+            (0, 0)
         }
         Win16MessageParam::Scalar(value) => {
             let Some(native_w) = super::win16_character_messages::to_native(
@@ -397,6 +445,7 @@ pub(super) fn dispatch_message(
         && message.message < WM_USER as u16
         && !matches!(message.l_param, Win16MessageParam::WindowInput(_))
         && !matches!(message.l_param, Win16MessageParam::Mdi(_))
+        && !matches!(message.l_param, Win16MessageParam::DdeTerminate { .. })
         && !matches!(
             message.l_param,
             Win16MessageParam::ActivationApp(_) | Win16MessageParam::ParentNotification(_)

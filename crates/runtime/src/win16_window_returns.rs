@@ -2,7 +2,17 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::win16_runtime) enum DdeDispatchKind {
+    Request,
+    Unadvise,
+    Advise,
+    Data,
+    Poke,
+}
+
 pub(in crate::win16_runtime) enum WindowReturn {
+    DdeDispatch { kind: DdeDispatchKind, receipt: crate::Win16ClassicDdeTransferId },
     Dde(super::super::runtime_dde::Win16DdeContinuation),
     UpdateRegion(super::super::user_services_update_region::Win16UpdateContinuation),
     ScrollBar(super::super::scroll_bar::Win16ScrollBarContinuation),
@@ -93,9 +103,12 @@ pub(in crate::win16_runtime) enum WindowReturn {
         original_error: std::sync::Arc<RuntimeError>,
     },
     GetMessage {
+        queue: crate::Win16HostTaskQueue,
         output: super::super::guest_ranges::GuestOutputRange,
     },
     PeekMessage {
+        queue: crate::Win16HostTaskQueue,
+        remove: bool,
         output: super::super::guest_ranges::GuestOutputRange,
     },
     TranslateMessage,

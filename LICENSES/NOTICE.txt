@@ -10,3 +10,24 @@ Registry crate licenses and notices are collected in LICENSES/DEPENDENCIES.txt. 
 
 The native integer JIT uses Cranelift from the Bytecode Alliance. Additional
 registry dependency licenses and notices are in LICENSES/JIT-DEPENDENCIES.txt.
+
+Historical ABI references
+-------------------------
+
+The contract fixture in crates/build-tools/tests/fixtures/win31-sdk-abi.tsv
+records calling conventions from Microsoft Windows SDK 3.10 disk 03 (1992).
+PCjs archive https://diskettes.pcjs.org/pcx86/sdk/windows/3.10/WIN31SDK-DISK03.json
+The SDK and its libraries are excluded. Their rights remain with the original
+owners. The source hashes and import verification are in scripts/verify-win31-sdk.py.
+
+The ABI catalog retains earlier Wine-derived and Open Watcom references, including
+Wine's dlls/user.exe16/user.exe16.spec for USER.399. The pre-migration declarations
+are in revision f8ab8e0393c8df86ab5a54ef462d73cc89fa596d. Historical SDK, WOW and
+native references by export, including the narrower WINNLS provenance, are in
+crates/win16/ABI_EVIDENCE.md at revision ca58b63a4e51db06fe6e8f81044ab64c30870610.
+These references carry no new license grant or claim of clean-room provenance.
+
+Programmer's File Editor 1.01 is a separate freeware test program supplied by
+the author at https://www.lancaster.ac.uk/~steveb/cpaap/pfe/ and excluded from
+this distribution. Its terms require intact distribution, limit charges to
+reasonable distribution costs and require agreement for commercial bundling.

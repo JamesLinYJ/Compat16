@@ -121,7 +121,7 @@ impl Win16State {
             },
             Win16ApiRequest::KernelString(request) => match request {
                 Win16KernelStringRequest::Lstrcatn { destination, source, limit } => {
-                    self.kernel_lstrcatn(destination, &source, limit, memory)?
+                    self.kernel_lstrcatn(destination, source, limit, memory)?
                 }
                 Win16KernelStringRequest::Lstrcpyn { destination, source, limit } => {
                     self.kernel_lstrcpyn(destination, &source, limit, memory)?

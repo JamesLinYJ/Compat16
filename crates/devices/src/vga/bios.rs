@@ -86,6 +86,9 @@ fn dispatch_palette(
     regs: &mut Registers,
     memory: &mut impl GuestMemory,
 ) -> Result<(), DeviceError> {
+    if let Some(table) = PaletteTable::decode(regs) {
+        return table.dispatch(vga, &mut RealPaletteBuffer { memory, segment: regs.es, offset: regs.dx() });
+    }
     match regs.al() {
         0x00 => {
             let index = usize::from(regs.bl());
@@ -99,20 +102,6 @@ fn dispatch_palette(
             }
         }
         0x01 => set_attribute_register(vga, ATTRIBUTE_OVERSCAN, regs.bh() & COLOR_REGISTER_MASK),
-        0x02 => {
-            let mut bytes = read_guest_buffer(memory, regs.es, regs.dx(), 17)?;
-            for byte in &mut bytes {
-                *byte &= COLOR_REGISTER_MASK;
-            }
-            let mut state = vga.borrow_mut();
-            let changed = state.attribute[..16] != bytes[..16]
-                || state.attribute[ATTRIBUTE_OVERSCAN] != bytes[16];
-            if changed {
-                state.attribute[..16].copy_from_slice(&bytes[..16]);
-                state.attribute[ATTRIBUTE_OVERSCAN] = bytes[16];
-                state.mark_changed();
-            }
-        }
         0x03 => match regs.bl() {
             0 => set_attribute_bit(vga, ATTRIBUTE_MODE_CONTROL, 0x08, false),
             1 => set_attribute_bit(vga, ATTRIBUTE_MODE_CONTROL, 0x08, true),
@@ -125,16 +114,6 @@ fn dispatch_palette(
             }
         }
         0x08 => regs.set_bh(vga.borrow().attribute[ATTRIBUTE_OVERSCAN] & COLOR_REGISTER_MASK),
-        0x09 => {
-            let state = vga.borrow();
-            let mut values = state.attribute[..16]
-                .iter()
-                .map(|value| value & COLOR_REGISTER_MASK)
-                .collect::<Vec<_>>();
-            values.push(state.attribute[ATTRIBUTE_OVERSCAN] & COLOR_REGISTER_MASK);
-            drop(state);
-            write_guest_buffer(memory, regs.es, regs.dx(), &values)?;
-        }
         0x10 => {
             let index = regs.bx();
             if index <= u16::from(u8::MAX) {
@@ -143,30 +122,6 @@ fn dispatch_palette(
                     index as u8,
                     [regs.dh(), regs.ch(), regs.cl()],
                 );
-            }
-        }
-        0x12 => {
-            let first = regs.bx();
-            if first > u16::from(u8::MAX) {
-                return Ok(());
-            }
-            let count = usize::from(regs.cx());
-            let length = checked_buffer_length(count, 3, 0x12)?;
-            let bytes = read_guest_buffer(memory, regs.es, regs.dx(), length)?;
-            if count != 0 {
-                let mut state = vga.borrow_mut();
-                let mut changed = false;
-                for (index, triple) in bytes.chunks_exact(3).enumerate() {
-                    let slot = usize::from((first as u8).wrapping_add(index as u8));
-                    let value = [triple[0] & COLOR_REGISTER_MASK,
-                                 triple[1] & COLOR_REGISTER_MASK,
-                                 triple[2] & COLOR_REGISTER_MASK];
-                    if state.palette[slot] != value {
-                        state.palette[slot] = value;
-                        changed = true;
-                    }
-                }
-                if changed { state.mark_changed(); }
             }
         }
         0x13 => {
@@ -182,22 +137,6 @@ fn dispatch_palette(
                 regs.set_ch(color[1] & COLOR_REGISTER_MASK);
                 regs.set_cl(color[2] & COLOR_REGISTER_MASK);
             }
-        }
-        0x17 => {
-            let first = regs.bx();
-            if first > u16::from(u8::MAX) {
-                return Ok(());
-            }
-            let count = usize::from(regs.cx());
-            let length = checked_buffer_length(count, 3, 0x17)?;
-            let state = vga.borrow();
-            let mut bytes = Vec::with_capacity(length);
-            for index in 0..count {
-                let color = state.palette[usize::from((first as u8).wrapping_add(index as u8))];
-                bytes.extend(color.map(|component| component & COLOR_REGISTER_MASK));
-            }
-            drop(state);
-            write_guest_buffer(memory, regs.es, regs.dx(), &bytes)?;
         }
         0x18 => {
             let mut state = vga.borrow_mut();
@@ -272,30 +211,122 @@ fn grayscale_palette(vga: &VgaDevice, first: u8, count: u16) {
     if changed { state.mark_changed(); }
 }
 
-fn checked_buffer_length(count: usize, record_size: usize, function: u16) -> Result<usize, DeviceError> {
-    count.checked_mul(record_size).ok_or(DeviceError::InvalidRequest {
-        interrupt: 0x10,
-        function,
-        detail: "video palette buffer length overflow",
-    })
+/// One complete ES:DX operand. The caller supplies the address domain and
+/// validates the entire transfer before accessing guest memory.
+pub trait PaletteBuffer {
+    type Error;
+    fn read(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error>;
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Self::Error>;
 }
 
-fn read_guest_buffer(
+/// The four INT 10h table operations preserve all registers and FLAGS.
+pub enum PaletteTable {
+    SetAttributes,
+    GetAttributes,
+    SetDac { first: u8, count: u16 },
+    GetDac { first: u8, count: u16 },
+    Empty,
+}
+
+impl PaletteTable {
+    pub fn decode(regs: &Registers) -> Option<Self> {
+        match regs.ax() {
+            0x1002 => Some(Self::SetAttributes),
+            0x1009 => Some(Self::GetAttributes),
+            // Neither case dereferences ES:DX, even when ES is null.
+            0x1012 | 0x1017 if regs.bx() > 255 || regs.cx() == 0 => Some(Self::Empty),
+            0x1012 => Some(Self::SetDac { first: regs.bl(), count: regs.cx() }),
+            0x1017 => Some(Self::GetDac { first: regs.bl(), count: regs.cx() }),
+            _ => None,
+        }
+    }
+
+    pub fn dispatch<B: PaletteBuffer>(self, vga: &VgaDevice, buffer: &mut B) -> Result<(), B::Error> {
+        // Guest memory can itself map this VGA device. Never hold a VGA
+        // borrow across a transfer, or change the palette before a full read.
+        match self {
+            Self::Empty => {}
+            Self::SetAttributes => {
+                let mut bytes = [0; 17];
+                buffer.read(&mut bytes)?;
+                let values = bytes.map(|value| value & COLOR_REGISTER_MASK);
+                let mut state = vga.borrow_mut();
+                if state.attribute[..16] != values[..16] || state.attribute[ATTRIBUTE_OVERSCAN] != values[16] {
+                    state.attribute[..16].copy_from_slice(&values[..16]);
+                    state.attribute[ATTRIBUTE_OVERSCAN] = values[16];
+                    state.mark_changed();
+                }
+            }
+            Self::GetAttributes => {
+                let state = vga.borrow();
+                let mut values = [0; 17];
+                values[..16].copy_from_slice(&state.attribute[..16]);
+                values[16] = state.attribute[ATTRIBUTE_OVERSCAN];
+                drop(state);
+                buffer.write(&values.map(|value| value & COLOR_REGISTER_MASK))?;
+            }
+            Self::SetDac { first, count } => {
+                let mut bytes = vec![0; usize::from(count) * 3];
+                buffer.read(&mut bytes)?;
+                let mut state = vga.borrow_mut();
+                let mut changed = false;
+                for (index, triple) in bytes.chunks_exact(3).enumerate() {
+                    let slot = usize::from(first.wrapping_add(index as u8));
+                    let value = [triple[0], triple[1], triple[2]].map(|component| component & COLOR_REGISTER_MASK);
+                    if state.palette[slot] != value {
+                        state.palette[slot] = value;
+                        changed = true;
+                    }
+                }
+                if changed { state.mark_changed(); }
+            }
+            Self::GetDac { first, count } => {
+                let mut bytes = Vec::with_capacity(usize::from(count) * 3);
+                let state = vga.borrow();
+                for index in 0..count {
+                    let color = state.palette[usize::from(first.wrapping_add(index as u8))];
+                    bytes.extend(color.map(|component| component & COLOR_REGISTER_MASK));
+                }
+                drop(state);
+                buffer.write(&bytes)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct RealPaletteBuffer<'a, M> {
+    memory: &'a mut M,
+    segment: u16,
+    offset: u16,
+}
+
+impl<M: GuestMemory> PaletteBuffer for RealPaletteBuffer<'_, M> {
+    type Error = DeviceError;
+
+    fn read(&mut self, bytes: &mut [u8]) -> Result<(), DeviceError> {
+        read_guest_buffer(self.memory, self.segment, self.offset, bytes)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), DeviceError> {
+        write_guest_buffer(self.memory, self.segment, self.offset, bytes)
+    }
+}
+
+pub(crate) fn read_guest_buffer(
     memory: &impl GuestMemory,
     segment: u16,
     offset: u16,
-    length: usize,
-) -> Result<Vec<u8>, DeviceError> {
-    if length == 0 { return Ok(Vec::new()); }
-    let chunks = far_buffer_chunks(segment, offset, length);
+    bytes: &mut [u8],
+) -> Result<(), DeviceError> {
+    let chunks = far_buffer_chunks(segment, offset, bytes.len());
     for (address, _, chunk_length) in &chunks {
         memory.validate_read(*address, *chunk_length)?;
     }
-    let mut bytes = vec![0; length];
     for (address, output_offset, chunk_length) in chunks {
         memory.read(address, &mut bytes[output_offset..output_offset + chunk_length])?;
     }
-    Ok(bytes)
+    Ok(())
 }
 
 fn write_guest_buffer(
@@ -374,41 +405,47 @@ fn dispatch_functionality_state(
     regs: &mut Registers,
     memory: &mut impl GuestMemory,
 ) -> Result<(), DeviceError> {
-    if regs.bx() != 0 {
-        regs.set_al(0);
-        return Ok(());
-    }
-
-    let state = vga.borrow();
-    let Some(info) = modes::mode_info(state.bios_mode) else {
+    let Some(bytes) = functionality_state(vga, regs.bx(), memory, FUNCTIONALITY_SEGMENT)? else {
         regs.set_al(0);
         return Ok(());
     };
+    write_guest_buffer(memory, regs.es, regs.di(), &bytes)?;
+    regs.set_al(0x1b);
+    Ok(())
+}
+
+/// INT 10h/AH=1Bh includes a far pointer to the static ROM table.
+/// Its segment word must be valid in the caller's address space.
+pub fn functionality_state(
+    vga: &VgaDevice,
+    request: u16,
+    memory: &impl GuestMemory,
+    table_segment: u16,
+) -> Result<Option<[u8; STATE_BYTES]>, DeviceError> {
+    if request != 0 { return Ok(None); }
+    let state = vga.borrow();
+    let Some(info) = modes::mode_info(state.bios_mode) else { return Ok(None) };
     let mode = state.bios_mode;
     let mode_register_3x8 = state.cga_mode_control;
     let mode_register_3x9 = state.cga_color_control;
     let blinking = state.attribute[ATTRIBUTE_MODE_CONTROL] & 0x08 != 0;
     drop(state);
 
-    for (address, _, chunk_length) in far_buffer_chunks(regs.es, regs.di(), STATE_BYTES) {
-        memory.validate_write(address, chunk_length)?;
-    }
     let mut bda = [0; crate::bios::BDA_SIZE];
     memory.read(PhysAddr(BDA_BASE), &mut bda)?;
-    let state_bytes = build_state_buffer(
+    Ok(Some(build_state_buffer(
+        table_segment,
         info,
         mode,
         mode_register_3x8,
         mode_register_3x9,
         blinking,
         &bda,
-    );
-    write_guest_buffer(memory, regs.es, regs.di(), &state_bytes)?;
-    regs.set_al(0x1b);
-    Ok(())
+    )))
 }
 
 fn build_state_buffer(
+    table_segment: u16,
     info: ModeInfo,
     mode: u8,
     mode_register_3x8: u8,
@@ -418,7 +455,7 @@ fn build_state_buffer(
 ) -> [u8; STATE_BYTES] {
     let mut state = [0; STATE_BYTES];
     state[0..2].copy_from_slice(&FUNCTIONALITY_OFFSET.to_le_bytes());
-    state[2..4].copy_from_slice(&FUNCTIONALITY_SEGMENT.to_le_bytes());
+    state[2..4].copy_from_slice(&table_segment.to_le_bytes());
 
     state[4] = mode;
     state[5..7].copy_from_slice(&info.columns.to_le_bytes());

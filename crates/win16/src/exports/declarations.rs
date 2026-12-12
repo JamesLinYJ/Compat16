@@ -3,6 +3,7 @@
 //! Historical declaration hints remain available to metadata consumers; runtime
 //! descriptors use canonical semantic signatures. Host bridges stay handwritten.
 
+use abi_schema::strip_module_suffix;
 pub use abi_schema::ExportAttributes;
 
 use super::ExportLookupTarget;
@@ -205,18 +206,6 @@ fn metadata_module_matches(import_name: &[u8], entry: &ExportMetadata) -> bool {
             entry.module == module
                 && normalized.eq_ignore_ascii_case(strip_module_suffix(alias.as_bytes()))
         })
-}
-
-fn strip_module_suffix(module: &[u8]) -> &[u8] {
-    [b".EXE".as_slice(), b".DLL", b".DRV", b".MOD"]
-        .into_iter()
-        .find_map(|suffix| {
-            let start = module.len().checked_sub(suffix.len())?;
-            module[start..]
-                .eq_ignore_ascii_case(suffix)
-                .then_some(&module[..start])
-        })
-        .unwrap_or(module)
 }
 
 #[cfg(test)]

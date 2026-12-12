@@ -391,8 +391,33 @@ fn dispatch_window_proc(
         Some(Win16HostMessage::MdiQueued(payload))
     } else if let Some(input) = decoded_input {
         Some(Win16HostMessage::WindowInput(input))
+    } else if let Some(kind) = u16::try_from(message).ok().and_then(runtime::Win16SettingChange::from_raw) {
+        // SAFETY: USER owns the optional settings name for this callback.
+        match unsafe { super::win16_setting_messages::capture(&state, kind, l_param) } {
+            Ok(payload) => payload,
+            Err(error) => {
+                fail_worker(&state, error);
+                return canceled_native_result(hwnd, message, w_param, l_param);
+            }
+        }
     } else {
         match message {
+            super::win16_public_dde::TERMINATE => match super::win16_public_dde::terminate_callback_peer(&state, identity.window, w_param, l_param) {
+                Ok(peer) => peer.map(|peer| Win16HostMessage::DdeTerminate { peer }),
+                Err(error) => {
+                    fail_worker(&state, error);
+                    return canceled_native_result(hwnd, message, w_param, l_param);
+                }
+            },
+            msg if super::win16_public_dde::is_handshake_message(msg) => {
+                match super::win16_public_dde::capture(&state, identity.window, msg, w_param, l_param) {
+                    Ok(payload) => payload,
+                    Err(error) => {
+                        fail_worker(&state, error);
+                        return canceled_native_result(hwnd, message, w_param, l_param);
+                    }
+                }
+            }
             WM_ACTIVATEAPP => super::win16_window_input::decode_activation_app(w_param, l_param)
                 .map(Win16HostMessage::ActivationApp),
             WM_PARENTNOTIFY => match super::win16_window_input::decode_parent_notification(
@@ -716,13 +741,9 @@ fn dispatch_window_proc(
                     }
                 }
             }
-            _ if host_class.is_some() && message >= 0x0400 && message <= u32::from(u16::MAX) => {
-                Some(Win16HostMessage::GuestOpaque {
-                    message: message as u16,
-                    w_param: w_param as u16,
-                    l_param: l_param as u32,
-                })
-            }
+            _ if message >= 0x0400 => super::win16_message_calls::private_callback_input(
+                &state, host_class.is_some(), message, w_param, l_param,
+            ),
             _ => Win16ScalarMessage::from_raw(message as u16)
                 .filter(|_| message <= u32::from(u16::MAX))
                 .and_then(|kind| {
@@ -1364,6 +1385,13 @@ pub(super) fn native_callback_context(
     payload: &Win16HostMessage,
 ) -> Option<NativeCallbackContext> {
     match (message, payload) {
+        (super::win16_public_dde::TERMINATE, Win16HostMessage::DdeTerminate { peer }) => {
+            Some(NativeCallbackContext::DdeTerminate { peer: *peer })
+        }
+        (_, Win16HostMessage::DdeInitiate { client: peer, atoms }
+            | Win16HostMessage::DdeInitiateAck { server: peer, atoms }) => {
+            Some(NativeCallbackContext::PublicDde { peer: *peer, atoms: *atoms })
+        }
         (
             windows_sys::Win32::UI::WindowsAndMessaging::WM_COMPAREITEM,
             Win16HostMessage::OwnerDraw(runtime::Win16OwnerDrawMessage::Compare { .. }),

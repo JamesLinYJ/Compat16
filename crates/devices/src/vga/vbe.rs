@@ -3,13 +3,15 @@
 mod control;
 mod info;
 
+pub use info::{mode_info_block, protected_controller_block};
+
 use super::VgaDevice;
 use crate::DeviceError;
 use guest_core::{GuestMemory, PhysAddr, Registers, real_address};
 
 const VBE_FUNCTION: u8 = 0x4f;
-const VBE_SUCCESS: u16 = 0x004f;
-const VBE_FAILURE: u16 = 0x014f;
+pub const VBE_SUCCESS: u16 = 0x004f;
+pub const VBE_FAILURE: u16 = 0x014f;
 
 /// Dispatch INT 10h VBE functions. Unknown VBE functions return the standard
 /// VBE failure status; non-VBE BIOS calls are left to the caller.

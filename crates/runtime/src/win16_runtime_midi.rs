@@ -68,7 +68,7 @@ pub(super) enum MidiDispatch { Idle, Progress, CallbackEntered }
 #[derive(Debug)]
 pub(super) struct Win16MidiState {
     notification_progress: u64,
-    next_guest_device: u32,
+    next_guest_device: Option<u16>,
     devices: Vec<MidiDeviceRecord>,
     headers: Vec<MidiHeaderRecord>,
     dispatching: Option<Win16MidiDispatch>,
@@ -178,7 +178,7 @@ impl Default for Win16MidiState {
     fn default() -> Self {
         Self {
             notification_progress: 0,
-            next_guest_device: 1,
+            next_guest_device: Some(1),
             devices: Vec::new(),
             headers: Vec::new(),
             dispatching: None,
@@ -225,15 +225,6 @@ impl Win16MidiState {
     {
         self.headers.iter_mut().find(|record| record.guest_device == guest_device
             && record.header_far == header_far)
-    }
-
-    pub(super) fn reserve_guest_device(&mut self) -> Option<u16> {
-        let candidate = self.next_guest_device;
-        if candidate == 0 || candidate > u32::from(u16::MAX) {
-            return None;
-        }
-        self.next_guest_device = candidate.checked_add(1)?;
-        Some(candidate as u16)
     }
 
     pub(super) fn warned_gap(&mut self, ordinal: u16) -> bool {

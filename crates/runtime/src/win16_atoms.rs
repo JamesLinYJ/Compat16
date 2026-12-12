@@ -53,8 +53,14 @@ impl Win16State {
     ) -> Result<u16, RuntimeError> {
         if let Win16AtomName::String(bytes) = &name {
             let lower = host.win16_ansi_lower_string(bytes)?;
-            if let Some(atom) = self.registered_class_atom_by_lower_name(&lower) {
-                return Ok(atom);
+            if let Some(class_atom) = self.registered_class_atom_by_lower_name(&lower) {
+                // Windows uses distinct USER and global atom tables. Preserve a live
+                // global atom's identity even when a guest class has the same name.
+                return match host.win16_global_find_atom(host_name(&name)) {
+                    Ok(0) => Ok(class_atom),
+                    Err(error) if error.kind() == DiagnosticKind::CompatibilityGap => Ok(class_atom),
+                    result => result,
+                };
             }
         }
         host.win16_global_find_atom(host_name(&name))
@@ -68,17 +74,20 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
         let Some(output_buffer) = output_buffer else { return Ok(0); };
-        if let Some(name) = self.registered_class_name(atom) {
-            let copied = name.len().min(usize::from(output_buffer.capacity).saturating_sub(1));
-            let mut bytes = name[..copied].to_vec();
-            bytes.push(0);
-            self.write_output(memory, output_buffer, &bytes)?;
-            return Ok(copied as u16);
+        if output_buffer.capacity == 0 { return Ok(0); }
+        let class_name = self.registered_class_name(atom);
+        match host.win16_query_global_atom_name(atom, output_buffer.capacity) {
+            Ok(Some((bytes, copied))) => {
+                self.write_output(memory, output_buffer, &bytes)?;
+                return Ok(copied);
+            }
+            Ok(None) => {}
+            Err(error) if error.kind() == DiagnosticKind::CompatibilityGap && class_name.is_some() => {}
+            Err(error) => return Err(error),
         }
-        let (bytes, copied) = host.win16_global_get_atom_name(atom, output_buffer.capacity)?;
-        if !bytes.is_empty() {
-            self.write_output(memory, output_buffer, &bytes)?;
-        }
+        let Some(name) = class_name else { return Ok(0); };
+        let (copied, bytes) = super::text::bounded_class_name(name, output_buffer.capacity, host)?;
+        self.write_output(memory, output_buffer, &bytes)?;
         Ok(copied)
     }
 }

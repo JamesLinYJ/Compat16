@@ -9,7 +9,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
 use crate::{
-    DosError, DosErrorCode, DosFileStatus, DosHost, DosIoctlObjectInfo, DosIoctlStream,
+    DosError, DosErrorCode, DosFileStatus, DosHost, DosHostError, DosIoctlObjectInfo, DosIoctlStream,
 };
 use guest_core::{GuestMemory, real_address};
 
@@ -188,34 +188,36 @@ impl FileTable {
         Some(index)
     }
 
-    /// Alias `target` to the SFT object referenced by `source`, replacing any
-    /// previous target entry. This is also the table operation for DOS forcedup.
+    #[cfg(test)]
     pub(super) fn duplicate_handle(&mut self, source: u16, target: u16) -> bool {
-        if source == target {
-            return self.handles.contains_key(&source);
-        }
-        if target >= MAX_JFT_LEN {
-            return false;
-        }
-        let Some(source_index) = self.handles.get(&source).copied() else {
-            return false;
-        };
-        if self.handles.get(&target) == Some(&source_index) { return true; }
-        let shared_pool = Rc::clone(&self.pool);
-        let mut pool = shared_pool.borrow_mut();
-        let Some(source_entry) = pool.entries[source_index as usize].as_mut() else {
-            return false;
-        };
-        let Some(new_count) = source_entry.references.checked_add(1) else {
-            return false;
-        };
-        source_entry.references = new_count;
+        self.duplicate_handle_after(source, target, || Ok(())).is_ok()
+    }
 
-        if let Some(old_index) = self.handles.remove(&target) {
-            release_entry(&mut pool, old_index);
+    /// Reserve a source reference before closing the target. On close failure
+    /// both JFT entries retain their original SFT indices and reference counts.
+    pub(super) fn duplicate_handle_after(
+        &mut self,
+        source: u16,
+        target: u16,
+        close_target: impl FnOnce() -> Result<(), DosHostError>,
+    ) -> Result<(), DosHostError> {
+        let full = || DosHostError::new(DosErrorCode::TooManyOpenFiles);
+        if target >= MAX_JFT_LEN { return Err(full()); }
+        let source_index = self.handles.get(&source).copied().ok_or_else(full)?;
+        if self.handles.get(&target) == Some(&source_index) { return close_target(); }
+        {
+            let mut pool = self.pool();
+            let entry = pool.entries[source_index as usize].as_mut().ok_or_else(full)?;
+            entry.references = entry.references.checked_add(1).ok_or_else(full)?;
         }
-        self.handles.insert(target, source_index);
-        true
+        if let Err(error) = close_target() {
+            release_entry(&mut self.pool(), source_index);
+            return Err(error);
+        }
+        if let Some(old_index) = self.handles.insert(target, source_index) {
+            release_entry(&mut self.pool(), old_index);
+        }
+        Ok(())
     }
 
     pub(super) fn remove_handle(&mut self, guest_handle: u16) {

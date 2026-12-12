@@ -21,6 +21,8 @@ const FCB_INPUTS: [[u8; 16]; 2] = [
 
 #[derive(Default)]
 struct ExecHost {
+    child_image: Option<Vec<u8>>,
+    exit_codes: Vec<u8>,
     open: bool,
     opens: usize,
     closes: usize,
@@ -46,6 +48,7 @@ impl DosHost for ExecHost {
         assert!(!self.open);
         self.open = true;
         self.opens += 1;
+        self.cursor = 0;
         Ok(DosHostFile(1))
     }
     fn file_open_with_sharing(&mut self, _path: &[u8], _access: DosFileAccess, _sharing: DosFileSharing) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
@@ -60,7 +63,7 @@ impl DosHost for ExecHost {
     fn file_read(&mut self, file: DosHostFile, output: &mut [u8]) -> Result<usize, DosHostError> {
         assert_eq!(file, DosHostFile(1));
         assert!(self.open);
-        let image = [0xcd, 0x20];
+        let image = self.child_image.as_deref().unwrap_or(&[0xcd, 0x20]);
         let count = output.len().min(image.len() - self.cursor);
         output[..count].copy_from_slice(&image[self.cursor..self.cursor + count]);
         self.cursor += count;
@@ -96,9 +99,12 @@ impl DosHost for ExecHost {
 }
 
 impl RuntimeHost for ExecHost {
-    fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
+    fn observe_dos_service(&mut self, _: u64, before: &Registers, _: &Registers) {
+        if before.ah() == 0x4c { self.exit_codes.push(before.al()); }
+    }
+    fn epoch_seconds(&self) -> i64 { 0 }
     fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
+    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { Ok(()) }
 }
 
 impl crate::RuntimeDdeHost for ExecHost {
@@ -131,6 +137,60 @@ fn fixture() -> (Runtime, ExecHost) {
     assert_eq!(runtime.dos.interrupt(0x21, &mut regs, &mut runtime.memory.bus(), &mut host).unwrap(), DosAction::Continue);
     assert!(!regs.carry());
     (runtime, host)
+}
+
+/// Shrink the parent COM, EXEC CHILD.COM, and propagate its 4Dh exit status.
+fn parent_exec_com() -> Vec<u8> {
+    let mut image = vec![
+        0xbb, 0x00, 0x10,       // mov bx,1000h (keep the parent's full stack)
+        0xb4, 0x4a, 0xcd, 0x21, // resize the parent block
+        0x72, 0x15,             // jc error
+        0xba, 0x30, 0x01,       // mov dx,0130h (path)
+        0xbb, 0x40, 0x01,       // mov bx,0140h (EXEC parameters)
+        0xb8, 0x00, 0x4b, 0xcd, 0x21,
+        0x72, 0x08,             // jc error
+        0xb4, 0x4d, 0xcd, 0x21, // read child status
+        0xb4, 0x4c, 0xcd, 0x21, // exit with that status
+        0xb8, 0xfe, 0x4c, 0xcd, 0x21, // error: exit with FEh
+    ];
+    image.resize(0x30, 0);
+    image.extend_from_slice(PATH);
+    image.resize(0x40 + 14, 0);
+    image
+}
+
+#[test]
+fn real_mode_exec_publishes_inherited_jft_before_first_child_instruction() {
+    // Read standard output's SFT slot from the child's own PSP before calling DOS.
+    let mut host = ExecHost {
+        child_image: Some(vec![0xa0, 0x19, 0x00, 0xb4, 0x4c, 0xcd, 0x21]),
+        ..Default::default()
+    };
+    let mut runtime = Runtime::load(&parent_exec_com(), &[], b"PARENT.COM").unwrap();
+    let result = runtime.run(&mut host, 100);
+    assert_eq!(host.exit_codes.first(), Some(&1));
+    assert_eq!(result.unwrap(), 1);
+}
+
+#[test]
+fn real_mode_exec_resumes_parent_after_one_child_exit() {
+    let mut host = ExecHost {
+        child_image: Some(vec![0xb8, 0x2a, 0x4c, 0xcd, 0x21]),
+        ..Default::default()
+    };
+    let mut runtime = Runtime::load(&parent_exec_com(), &[], b"PARENT.COM").unwrap();
+    let parent = runtime.dos.psp_segment();
+    runtime.enable_instruction_trace().unwrap();
+    assert_eq!(runtime.run(&mut host, 100).unwrap(), 0x2a);
+    let trace = runtime.format_instruction_trace().unwrap();
+    let (_, after_child_entry) = trace.split_once("bytes=B82A4CCD21")
+        .expect("trace must show the child's first instruction");
+    let parent_ds = format!("DS={parent:04X} ");
+    assert!(after_child_entry.lines().any(|line|
+        line.contains(&parent_ds) && line.contains("AX=00004B00 ") && line.contains("bytes=CF")
+    ), "trace must show the resumed parent's EXEC IRET");
+    assert_eq!(host.exit_codes, [0x2a, 0x2a]);
+    assert_eq!((host.opens, host.closes), (1, 1));
 }
 
 fn parameter_block(pointers: [(u16, u16); 2]) -> [u8; 14] {

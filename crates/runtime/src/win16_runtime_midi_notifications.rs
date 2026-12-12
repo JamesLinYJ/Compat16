@@ -50,7 +50,18 @@ impl Win16State {
         }
         self.retry_pending_midi_close_projections(memory, host)?;
         self.retry_closed_midi_device_retirement(host)?;
-        let Some(notification) = host.win16_midi_peek_notification()? else {
+        // Each device has its own FIFO. Leave a live noncurrent task's queue
+        // intact while allowing delivery or cancellation on the other devices.
+        let current = self.tasks.current();
+        let deferred = self.midi.devices.iter().filter_map(|device| match device.callback {
+            MidiCallbackRoute::Task(task) if current != Some(task.owner)
+                && self.midi_task_identity_for(task.owner, task.handle) == Some(task) =>
+            {
+                Some(device.host)
+            }
+            _ => None,
+        }).collect();
+        let Some(notification) = host.win16_midi_peek_notification_excluding(&deferred)? else {
             return Ok(None);
         };
         let identity = Win16HostMidiNotificationId {
@@ -730,3 +741,7 @@ impl Win16State {
 fn midi_invariant(message: &'static str) -> RuntimeError {
     RuntimeError::new(Kind::InternalInvariant, message)
 }
+
+#[cfg(test)]
+#[path = "win16_midi_task_notification_tests.rs"]
+mod task_notification_tests;

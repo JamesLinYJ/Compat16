@@ -47,6 +47,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check tracked build inputs and external test media
+        run: |
+          git ls-files --error-unmatch -- Cargo.lock LICENSE LICENSES/NOTICE.txt LICENSES/DEPENDENCIES.txt LICENSES/JIT-DEPENDENCIES.txt LICENSES/Microsoft-MS-DOS-MIT.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Missing dependency lock or license file.' }
+          $external = @(git ls-files -- ':(icase,glob)**/pfe101.zip' ':(icase,glob)**/pfe.exe' ':(icase,glob)**/pfedos.exe' ':(icase,glob)**/win31sdk-disk03.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect tracked test media.' }
+          if ($external.Count) { throw "External test media in Git: $external" }
+
       - name: Install the repository-pinned Rust toolchain
         id: toolchain
         timeout-minutes: 10
@@ -98,6 +106,7 @@ jobs:
             '-p abi-codegen',
             '-p build-tools',
             '-p x86-cpu',
+            '-p compat16-jit',
             '-p text-codec',
             '-p dos-kernel',
             '-p runtime --lib multiplex::tests::',
@@ -127,13 +136,19 @@ jobs:
             '-p runtime --lib external_module_usage_',
             '-p host-services --lib shell_process_liveness_',
             '-p host-services --lib clipboard_close_',
+            '-p runtime --lib user_services_controls::clipboard::tests::',
             '-p runtime --lib driver_contract_',
             '-p runtime --lib ole_remainder_contract_',
             '-p runtime --lib library_remainder_contract_',
             '-p runtime --lib session_exit_',
             '-p runtime --lib callback_instance_',
+            '-p runtime --lib ne_video_',
+            '-p runtime --lib debug_break_',
+            '-p runtime --lib ne_system_queries_',
             '-p runtime --lib module_lookup_',
             '-p runtime --lib global_notify_',
+            '-p runtime --lib global_page_locks_',
+            '-p runtime --lib global_realloc_main_data_',
             '-p host-services --lib session_exit_',
             '-p host-services --lib system_timer_native_ -- --ignored --test-threads=1',
             '-p host-services --lib host_timer_native_ -- --ignored --test-threads=1',
@@ -157,6 +172,14 @@ jobs:
             '-p runtime --lib local_realloc_zero',
             '-p host-services --lib local_atom_',
             '-p runtime --lib class_data_',
+            '-p runtime --lib class_menu_tests::',
+            '-p host-services --lib wc_dialog_native_template_',
+            '-p runtime --lib nested_rejected_begin',
+            '-p runtime --lib gdi_handle_',
+            '-p runtime --lib local_init_global_size_',
+            '-p runtime --lib local_segment_growth_',
+            '-p runtime --lib callback_code_alias_',
+            '-p runtime --lib get_heap_spaces_',
             '-p runtime --lib system_colors_tests',
             '-p runtime --lib gdi_spool',
             '-p runtime --lib open_icon_tests',
@@ -249,11 +272,13 @@ jobs:
             '-p runtime --lib win16_runtime::dispatch_user::window_management_tests::'
             '-p runtime --lib win16_runtime::gdi_services::scalable_font_tests::'
             '-p runtime --lib win16_runtime::gdi_services::font_data_tests::'
+            '-p runtime --lib win31_gdi_constant_tests::'
             '-p runtime --lib win16_runtime::joystick::tests::'
             '-p runtime --lib win16_runtime::kernel_path_info::short_path_profile_struct_tests::'
             '-p runtime --lib win16_profile_integer::tests::'
             '-p runtime --lib win16_runtime::profile::contract_tests::'
             '-p host-services --lib windows::win16_common::profile_contract_tests::'
+            '-p host-services --lib windows::win16_profile_sections::tests::'
             '-p runtime --lib win16_runtime::kernel_file_system::drive_volume_tests::'
             '-p runtime --lib win16_runtime::kernel_task::tests::'
             '-p runtime --lib win16_runtime::media_time::timer_tests::'
@@ -279,9 +304,27 @@ jobs:
             '-p runtime --lib edit_scroll_' = 1
             '-p runtime --lib task_ds_' = 1
             '-p runtime --lib callback_instance_' = 1
-            '-p runtime --lib module_lookup_' = 6
+            '-p runtime --lib ne_video_' = 13
+            '-p runtime --lib debug_break_' = 2
+            '-p runtime --lib class_data_' = 51
+            '-p runtime --lib class_menu_tests::' = 11
+            '-p host-services --lib wc_dialog_native_template_' = 1
+            '-p runtime --lib nested_rejected_begin' = 3
+            '-p runtime --lib gdi_handle_' = 4
+            '-p runtime --lib local_init_global_size_' = 1
+            '-p runtime --lib local_segment_growth_' = 6
+            '-p runtime --lib callback_code_alias_' = 2
+            '-p host-services --lib clipboard_close_' = 4
+            '-p runtime --lib user_services_controls::clipboard::tests::' = 7
+            '-p runtime --lib get_heap_spaces_' = 2
+            '-p runtime --lib get_outline_text_metrics' = 16
+            '-p runtime --lib ne_system_queries_' = 2
+            '-p runtime --lib module_lookup_' = 8
+            '-p runtime --lib resource_metadata_' = 5
             '-p runtime --lib global_notify_' = 12
-            '-p runtime --lib dialog_icon_title_' = 14
+            '-p runtime --lib global_page_locks_' = 2
+            '-p runtime --lib global_realloc_main_data_' = 2
+            '-p runtime --lib dialog_icon_title_' = 15
             '-p host-services --lib session_exit_' = 2
             '-p host-services --lib system_timer_native_ -- --ignored --test-threads=1' = 2
             '-p host-services --lib host_timer_native_ -- --ignored --test-threads=1' = 8
@@ -304,7 +347,7 @@ jobs:
             '-p runtime --lib win16_runtime::catch_throw::tests::' = 15
             '-p runtime --lib escape_' = 13
             '-p host-services --lib escape_' = 4
-            '-p runtime --lib win16_runtime::print_abort::tests::' = 8
+            '-p runtime --lib win16_runtime::print_abort::tests::' = 9
             '-p host-services --lib dde_completion_' = 5
             '-p runtime --lib metafile::tests' = 8
             '-p host-services --lib metafile_native_ -- --ignored --test-threads=1' = 9
@@ -322,23 +365,25 @@ jobs:
             '-p runtime --lib win16_runtime::dispatch_user::window_management_tests::' = 5
             '-p runtime --lib win16_runtime::gdi_services::scalable_font_tests::' = 5
             '-p runtime --lib win16_runtime::gdi_services::font_data_tests::' = 3
+            '-p runtime --lib win31_gdi_constant_tests::' = 5
             '-p runtime --lib win16_runtime::joystick::tests::' = 10
             '-p runtime --lib win16_runtime::kernel_path_info::short_path_profile_struct_tests::' = 9
             '-p runtime --lib win16_profile_integer::tests::' = 3
             '-p runtime --lib win16_runtime::profile::contract_tests::' = 8
-            '-p host-services --lib windows::win16_common::profile_contract_tests::' = 4
+            '-p host-services --lib windows::win16_common::profile_contract_tests::' = 5
+            '-p host-services --lib windows::win16_profile_sections::tests::' = 6
             '-p runtime --lib win16_runtime::kernel_file_system::drive_volume_tests::' = 8
             '-p runtime --lib win16_runtime::kernel_task::tests::' = 6
             '-p runtime --lib win16_runtime::media_time::timer_tests::' = 7
             '-p runtime --lib win16_runtime::mixer_tests::' = 4
-            '-p runtime --lib win16_runtime::multimedia_buffers::tests::' = 13
+            '-p runtime --lib win16_runtime::multimedia_buffers::tests::' = 29
             '-p runtime --lib win16_host_mixer::session_tests::' = 1
             '-p runtime --lib win16_runtime::user_drag::drag_tests::' = 8
-            '-p runtime --lib win16_runtime::winmem32::tests::' = 4
+            '-p runtime --lib win16_runtime::winmem32::tests::' = 6
             '-p runtime --lib win16_runtime::media_io::buffer_tests::' = 10
             '-p runtime --lib win16_runtime::message_calls::timers::tests::' = 5
             '-p runtime --lib win16_runtime::user_hooks::tests::' = 1
-            '-p runtime --lib win16_runtime::dispatch::input_event_tests::' = 2
+            '-p runtime --lib win16_runtime::dispatch::input_event_tests::' = 3
             '-p runtime --lib win16_runtime::ole1::tests::' = 8
             '-p host-services --lib windows::win16_media_services::timer::tests::' = 3
           }
@@ -527,7 +572,7 @@ jobs:
             throw 'BLOCKED: Visual Studio developer command script unavailable for owned memory DC outline metrics.'
           }
           $cargo = (Get-Command cargo.exe -CommandType Application -ErrorAction Stop).Source
-          $filter = 'windows::win16_gdi::outline_metrics::native_tests::get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes'
+          $filter = 'windows::win16_gdi::outline_metrics::native_tests::get_outline_text_metrics_native_matches_fixed_and_scaled_modes'
           Write-Host 'Compare packed outline metrics with an independent native TrueType oracle on an owned memory DC.'
           $command = 'call "{0}" -arch={1} -host_arch={1} && "{2}" test --locked --target {3} -p host-services --lib {4} -- --ignored --exact --test-threads=1 --nocapture' -f $vsDevCmd, $env:VS_ARCHITECTURE, $cargo, $env:RUST_TARGET, $filter
           & $env:ComSpec /d /c $command 2>&1 | Tee-Object -Variable probeOutput
@@ -705,6 +750,9 @@ jobs:
           }
           if (($probeOutput -join "`n") -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') {
             throw 'BLOCKED: the exact hidden dialog icon integration fixture did not execute once.'
+          }
+          if (($probeOutput -join "`n") -match 'RefCell already (mutably )?borrowed') {
+            throw 'Dialog icon reentry triggered a RefCell panic inside the native callback.'
           }
 
       - name: Exercise hidden iconic window arrangement

@@ -262,6 +262,14 @@ fn pack_words(low: i32, high: i32) -> u32 {
     u32::from(low as u16) | (u32::from(high as u16) << 16)
 }
 
+/// Win16 POINT and SIZE have two signed ints. A wider DC result must
+/// fit both axes before a query can publish either coordinate.
+fn signed_pair(x: i32, y: i32) -> Option<u32> {
+    let x = i16::try_from(x).ok()?;
+    let y = i16::try_from(y).ok()?;
+    Some(pack_words(i32::from(x), i32::from(y)))
+}
+
 fn drawing_rect(left: i16, top: i16, right: i16, bottom: i16) -> Win16DrawingRect {
     Win16DrawingRect {
         left: i32::from(left),

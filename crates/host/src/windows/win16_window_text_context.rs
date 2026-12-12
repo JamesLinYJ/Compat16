@@ -323,6 +323,15 @@ pub(super) fn native_text_length_upper_bound(
     Ok(guest_upper_bound as i32)
 }
 
+/// A null creation title must remain distinct from a pointer to an empty
+/// string in both CreateWindowExW and the CREATESTRUCTW passed to a WNDPROC.
+pub(super) fn wide_creation_title(
+    state: &Rc<RefCell<WorkerState>>,
+    title: Option<&[u8]>,
+) -> Result<Option<GuestTextBuffer>, RuntimeError> {
+    title.map(|bytes| wide_z_from_guest(state, bytes)).transpose()
+}
+
 pub(super) fn wide_z_from_guest(
     state: &Rc<RefCell<WorkerState>>,
     bytes: &[u8],

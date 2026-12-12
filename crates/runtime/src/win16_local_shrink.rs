@@ -37,6 +37,8 @@ impl Win16State {
             let mut heap = match LocalHeap::open(&mut bytes) {
                 Ok(heap) => heap,
                 Err(LocalHeapError::Uninitialized | LocalHeapError::OutOfMemory) => return Ok(0),
+                Err(_) if self.truncated_local_heap(selector, address, old_size as usize, memory)? =>
+                    return Ok(0),
                 Err(error) => return Err(heap_error(error)),
             };
             let floor = floor.saturating_sub(u32::from(heap.first_offset())) as u16;

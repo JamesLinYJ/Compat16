@@ -178,6 +178,7 @@ impl Win16State {
             entry_phase: WindowCallbackEntryPhase::Preparing,
             setup: WindowCallbackSetupJournal::preparing(),
             guest_notification,
+            public_dde_peer: None,
             mdi_child_creation: None,
             callback_address: address,
             class_root,

@@ -119,14 +119,23 @@ impl DosKernel {
             }
             Err(error) => return Err(error),
         };
+        if let Err(error) = self.reserve_file_cleanup_slot() {
+            self.failure(regs, error);
+            return Ok(DosAction::Continue);
+        }
         match host.file_open_with_sharing(&path, access, sharing) {
             Ok(file) => {
+                if self.owns_file_token(file) {
+                    return Err(DosError::HostContractViolation(
+                        "file_open returned an already owned file token",
+                    ));
+                }
                 if self
                     .file_table
                     .register_open(handle, u16::from(mode))
                     .is_none()
                 {
-                    let _ = host.file_close(file);
+                    self.close_or_retain_file(file, host)?;
                     self.failure(regs, DosHostError::new(DosErrorCode::TooManyOpenFiles));
                     return Ok(DosAction::Continue);
                 }
@@ -389,48 +398,11 @@ impl DosKernel {
     ) -> Result<DosAction, DosError> {
         // DOS 4 $DUP checks JFNFree before CheckOwner, so a full JFT takes
         // precedence over an invalid source handle (HANDLE.ASM, lines 673–689).
-        let new_id = self.first_free_handle();
-        let Some(new_id) = new_id else {
+        let Some(new_id) = self.first_free_handle() else {
             self.failure(regs, DosHostError::new(DosErrorCode::TooManyOpenFiles));
             return Ok(DosAction::Continue);
         };
-        let source = match self.handles.get(&regs.bx()).copied() {
-            Some(handle) => handle,
-            None => {
-                self.failure(regs, DosHostError::new(DosErrorCode::InvalidHandle));
-                return Ok(DosAction::Continue);
-            }
-        };
-        if !self.file_table.can_duplicate_handle(regs.bx(), new_id) {
-            self.failure(regs, DosHostError::new(DosErrorCode::TooManyOpenFiles));
-            return Ok(DosAction::Continue);
-        }
-        let target = match source {
-            Handle::Standard(kind) => Handle::Standard(kind),
-            Handle::File(file) => match host.file_duplicate(file) {
-                Ok(copy) if !self.owns_file_token(copy) => Handle::File(copy),
-                Ok(_) => {
-                    return Err(DosError::HostContractViolation(
-                        "file_duplicate returned an already owned file token",
-                    ));
-                }
-                Err(error) => {
-                    self.failure(regs, error);
-                    return Ok(DosAction::Continue);
-                }
-            },
-        };
-        if !self.file_table.duplicate_handle(regs.bx(), new_id) {
-            if let Handle::File(file) = target {
-                let _ = host.file_close(file);
-            }
-            self.failure(regs, DosHostError::new(DosErrorCode::TooManyOpenFiles));
-            return Ok(DosAction::Continue);
-        }
-        self.handles.insert(new_id, target);
-        regs.set_ax(new_id);
-        Self::success(regs);
-        Ok(DosAction::Continue)
+        self.duplicate_file_to(regs, new_id, host)
     }
 
     pub(super) fn force_duplicate_file(
@@ -438,8 +410,16 @@ impl DosKernel {
         regs: &mut Registers,
         host: &mut impl DosHost,
     ) -> Result<DosAction, DosError> {
+        self.duplicate_file_to(regs, regs.cx(), host)
+    }
+
+    fn duplicate_file_to(
+        &mut self,
+        regs: &mut Registers,
+        target_id: u16,
+        host: &mut impl DosHost,
+    ) -> Result<DosAction, DosError> {
         let source_id = regs.bx();
-        let target_id = regs.cx();
         let Some(source) = self.handles.get(&source_id).copied() else {
             self.failure(regs, DosHostError::new(DosErrorCode::InvalidHandle));
             return Ok(DosAction::Continue);
@@ -454,6 +434,10 @@ impl DosKernel {
         }
         if source_id == target_id {
             Self::success(regs);
+            return Ok(DosAction::Continue);
+        }
+        if matches!(source, Handle::File(_)) && let Err(error) = self.reserve_file_cleanup_slot() {
+            self.failure(regs, error);
             return Ok(DosAction::Continue);
         }
         let replacement = match source {
@@ -471,20 +455,18 @@ impl DosKernel {
                 }
             },
         };
-        if let Some(Handle::File(old)) = self.handles.get(&target_id).copied() {
-            if let Err(error) = host.file_close(old) {
-                if let Handle::File(copy) = replacement {
-                    let _ = host.file_close(copy);
-                }
-                self.failure(regs, error);
-                return Ok(DosAction::Continue);
+        let old = self.handles.get(&target_id).copied();
+        let replaced = self.file_table.duplicate_handle_after(source_id, target_id, || {
+            if let Some(Handle::File(file)) = old {
+                host.file_close(file)?;
             }
-        }
-        if !self.file_table.duplicate_handle(source_id, target_id) {
-            if let Handle::File(copy) = replacement {
-                let _ = host.file_close(copy);
+            Ok(())
+        });
+        if let Err(error) = replaced {
+            if let Handle::File(file) = replacement {
+                self.close_or_retain_file(file, host)?;
             }
-            self.failure(regs, DosHostError::new(DosErrorCode::TooManyOpenFiles));
+            self.failure(regs, error);
             return Ok(DosAction::Continue);
         }
         self.handles.insert(target_id, replacement);

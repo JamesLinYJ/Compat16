@@ -4,7 +4,7 @@ use guest_core::memory::Memory;
 use win16_abi::owner_draw::{
     CompareItemStruct16, DeleteItemStruct16, DrawItemStruct16, MeasureItemStruct16,
 };
-use super::{Win16State, window_payloads::GuestWindowPayload};
+use super::{Win16State, window_payloads::{CallbackOutput, GuestWindowPayload}};
 use crate::{DiagnosticKind as Kind, RuntimeError,
     Win16OwnerDrawMessage as Item, Win16OwnerDrawTarget as Target};
 
@@ -79,7 +79,7 @@ impl Win16State {
         Ok(GuestWindowPayload {
             message, w_param, l_param: pointer.far_value(), allocation: Some(allocation),
             output: (message == crate::win16_host_owner_draw::WM_MEASUREITEM)
-                .then_some((pointer, MeasureItemStruct16::SIZE as u16)),
+                .then_some(CallbackOutput::Buffer(pointer, MeasureItemStruct16::SIZE as u16)),
             callback_dc, command_control: None, command_parent: None, common_dialog_request: None,
         })
     }

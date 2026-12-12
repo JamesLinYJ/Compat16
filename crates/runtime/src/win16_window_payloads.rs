@@ -8,11 +8,11 @@ use guest_core::{OwnerId, memory::Memory};
 use win16_abi::{AllocationFlags, GlobalHandle, SegmentedPointer};
 
 use super::Win16State;
-use super::geometry::{WM_GETMINMAXINFO, host_minmax_info};
+use super::geometry::{WM_GETMINMAXINFO, callback_minmax_info};
 use win16_abi::window_geometry::MinMaxInfo16;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMessageResult,
-    Win16HostMessageOutput, Win16HostDc, Win16HostWindow,
+    Win16HostMessageOutput, Win16HostDc, Win16HostMinMaxInfo, Win16HostWindow,
 };
 
 #[path = "win16_window_queued_messages.rs"]
@@ -27,13 +27,19 @@ const WM_CTLCOLOR: u16 = 0x0019;
 const WIN16_COLOR_ENDCOLORS: u16 = 20;
 const WINDOW_PAYLOAD_OWNER: OwnerId = OwnerId(1);
 
+#[derive(Clone, Copy)]
+pub(super) enum CallbackOutput {
+    Buffer(SegmentedPointer, u16),
+    MinMaxInfo { pointer: SegmentedPointer, original: Win16HostMinMaxInfo },
+}
+
 /// Win16 callback arguments plus ownership metadata for any temporary buffer.
 pub(super) struct GuestWindowPayload {
     pub message: u16,
     pub w_param: u16,
     pub l_param: u32,
     pub allocation: Option<GlobalHandle>,
-    pub output: Option<(SegmentedPointer, u16)>,
+    pub output: Option<CallbackOutput>,
     /// Guest HDC token for WM_ERASEBKGND, retired when its WndProc returns.
     pub callback_dc: Option<(u16, Win16HostDc)>,
     /// Opaque control HWND used to translate a nested DefWindowProc call.
@@ -44,7 +50,7 @@ pub(super) struct GuestWindowPayload {
     pub common_dialog_request: Option<u64>,
 }
 
-// This copyable view contains only checked guest message data. Allocation
+// This view copies checked arguments and any original callback coordinates. Allocation
 // and HDC ownership stay on the callback frame; cloning the owner-bearing
 // payload would duplicate retirement obligations.
 #[derive(Clone, Copy)]
@@ -52,7 +58,7 @@ pub(in crate::win16_runtime) struct WindowPayloadProjection {
     message: u16,
     w_param: u16,
     l_param: u32,
-    output: Option<(SegmentedPointer, u16)>,
+    output: Option<CallbackOutput>,
     common_dialog_request: Option<u64>,
 }
 
@@ -81,6 +87,10 @@ impl Win16State {
         let WindowPayloadProjection {
             message, w_param, l_param, output, common_dialog_request,
         } = projection;
+        let buffer = match output {
+            Some(CallbackOutput::Buffer(pointer, length)) => Some((pointer, length)),
+            _ => None,
+        };
         let result: Result<Win16HostMessageResult, RuntimeError> = (|| {
             let output = if let Some(request_id) = common_dialog_request {
                 Win16HostMessageOutput::FindReplace { request_id,
@@ -112,10 +122,10 @@ impl Win16State {
                     if count == u32::MAX {
                         Win16HostMessageOutput::None
                     } else {
-                        self.read_gettext_result(count, w_param, output, memory)?
+                        self.read_gettext_result(count, w_param, buffer, memory)?
                     }
                 } else {
-                    self.read_gettext_result(value, w_param, output, memory)?
+                    self.read_gettext_result(value, w_param, buffer, memory)?
                 }
             } else if message == WM_CTLCOLOR {
                 // Windows 3.1 WINDOWSX.H SetDlgMsgResult excludes WM_CTLCOLOR
@@ -125,7 +135,7 @@ impl Win16State {
                 if dialog_proc && value == 0 {
                     Win16HostMessageOutput::None
                 } else {
-                    let (pointer, _) = output.ok_or_else(|| RuntimeError::new(
+                    let (pointer, _) = buffer.ok_or_else(|| RuntimeError::new(
                         Kind::InternalInvariant, "Win16 MEASUREITEM has no owned output record"))?;
                     let mut bytes = [0; win16_abi::owner_draw::MeasureItemStruct16::SIZE];
                     self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
@@ -141,19 +151,22 @@ impl Win16State {
                         value, output: Win16HostMessageOutput::None,
                     });
                 }
-                let (pointer, _) = output.filter(|(_, size)| usize::from(*size) == MinMaxInfo16::SIZE)
-                    .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 WM_GETMINMAXINFO has no owned geometry buffer"))?;
+                let Some(CallbackOutput::MinMaxInfo { pointer, original }) = output else {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "Win16 WM_GETMINMAXINFO has no owned geometry buffer"));
+                };
                 let mut bytes = [0_u8; MinMaxInfo16::SIZE];
                 self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
-                Win16HostMessageOutput::MinMaxInfo(host_minmax_info(MinMaxInfo16::decode(&bytes)))
+                Win16HostMessageOutput::MinMaxInfo(callback_minmax_info(
+                    original, MinMaxInfo16::decode(&bytes),
+                ))
             } else if message == nonclient_payloads::WM_NCCALCSIZE {
                 nonclient_payloads::finish_callback_payload(
-                    self, w_param, l_param, output, value, dialog_proc, memory,
+                    self, w_param, l_param, buffer, value, dialog_proc, memory,
                 )?
             } else if message == window_position_payloads::WM_WINDOWPOSCHANGING {
                 window_position_payloads::finish_callback_payload(
-                    self, true, l_param, output, value, dialog_proc, memory,
+                    self, true, l_param, buffer, value, dialog_proc, memory,
                 )?
             } else if message == window_position_payloads::WM_WINDOWPOSCHANGED && output.is_none() {
                 Win16HostMessageOutput::None

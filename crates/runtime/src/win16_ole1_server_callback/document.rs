@@ -151,6 +151,7 @@ impl super::super::Win16State {
                 return Ok(Err(status));
             }
         };
+        self.ole1_server_state.acknowledge_committed_sync_source(host);
         let document_generation = self
             .ole1_server_state
             .document(event.owner, document)

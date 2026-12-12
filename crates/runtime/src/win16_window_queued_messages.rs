@@ -9,6 +9,80 @@ use crate::{
     Win16MessageSource,
 };
 
+impl Win16HostQueuedMessage {
+    pub(in crate::win16_runtime) fn checked_queue_target(
+        &self,
+        registered: &std::collections::BTreeSet<crate::Win16RegisteredMessageId>,
+    ) -> Result<Option<crate::Win16GuestNotificationTarget>, RuntimeError> {
+        use Win16MessageParam as Param;
+        use Win16MessageSource as Source;
+
+        if matches!(self.message, crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) || matches!(self.l_param,Param::DdeRequest{..} | Param::DdeUnadvise{..}) {
+            return Err(RuntimeError::new(Kind::InternalInvariant, "scalar DDE message bypassed its receipt projection"));
+        }
+        // A same-task PostAppMessage may carry the same numeric ID. Its
+        // checked guest notification keeps both WORDs and the DWORD in the
+        // guest namespace; only a native POKE requires a shared block.
+        if self.message == crate::WM_DDE_DATA
+            || (self.message == crate::WM_DDE_POKE && self.source != Source::GuestNotification)
+            || matches!(self.l_param, Param::DdeData { .. } | Param::DdePoke { .. })
+        {
+            return Err(RuntimeError::new(Kind::InternalInvariant,
+                "queued DDE payload requires its checked transfer snapshot"));
+        }
+        if self.message == crate::WM_DDE_ADVISE || matches!(self.l_param, Param::DdeAdvise { .. }) {
+            return Err(RuntimeError::new(Kind::InternalInvariant,
+                "queued WM_DDE_ADVISE requires its exact options receipt"));
+        }
+        if self.message == crate::WM_DDE_ACK || self.l_param.dde_item_ack().is_some() {
+            return match (self.source, self.message, self.window, self.w_param, self.l_param.dde_item_ack()) {
+                (Source::NativeQueue, crate::WM_DDE_ACK, Some(window), 0, Some(ack))
+                    if window.0 != 0 && ack.peer.0 != 0 && ack.kind.accepts_fields(ack.item, ack.status) && ack.transfer.0 != 0 => Ok(None),
+                _ => Err(RuntimeError::new(Kind::InvalidInput, "queued WM_DDE_ACK lacks its item transfer")),
+            };
+        }
+        if self.message == crate::WM_DDE_TERMINATE || matches!(self.l_param, Param::DdeTerminate { .. } | Param::DdeTerminateRetired { .. }) {
+            return match (self.source, self.message, self.window, self.w_param, self.l_param) {
+                (Source::NativeQueue, crate::WM_DDE_TERMINATE, Some(window), 0, Param::DdeTerminate { peer } | Param::DdeTerminateRetired { peer })
+                    if window.0 != 0 && peer.0 != 0 => Ok(None),
+                _ => Err(RuntimeError::new(Kind::InternalInvariant,
+                    "queued WM_DDE_TERMINATE requires a native target and a typed sender")),
+            };
+        }
+        match (self.source, self.l_param) {
+            (Source::GuestNotification, Param::GuestNotification { provenance, .. }) => {
+                if provenance.source.id == 0 || provenance.source.generation == 0
+                    || provenance.source.sequence == 0
+                {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "owned notification MSG has a zero source identity or sequence"));
+                }
+                Ok(Some(provenance.target))
+            }
+            (Source::GuestNotification, _) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "owned notification MSG lost its source provenance")),
+            (_, Param::GuestNotification { .. }) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "native queue message acquired guest notification provenance")),
+            (Source::GuestMessage, _) => Err(RuntimeError::new(Kind::InternalInvariant,
+                "native USER queue returned a guest-origin MSG")),
+            (Source::NativeQueue, param) if matches!(self.message, 0x0114 | 0x0115)
+                && !matches!(param, Param::WindowInput(input) if input.message_id() == self.message) =>
+                Err(RuntimeError::new(Kind::InternalInvariant,
+                    "native scroll MSG has no matching typed window-input payload")),
+            (Source::NativeQueue, Param::Scalar(value)) if self.message >= 0xc000 => {
+                if self.window.is_none() || crate::Win16RegisteredMessageId::registered_zero(
+                    registered, self.message, self.w_param, value,
+                ).is_none() {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "native registered scalar MSG lacks its window, registration or zero parameters"));
+                }
+                Ok(None)
+            }
+            (Source::NativeQueue, _) => Ok(None),
+        }
+    }
+}
+
 impl Win16State {
     pub(in crate::win16_runtime) fn write_queued_message(
         &mut self,
@@ -18,31 +92,7 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
         let Some(message) = message else { return Ok(0); };
-        if !matches!(message.source, Win16MessageSource::NativeQueue
-            | Win16MessageSource::GuestNotification)
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native USER queue returned a guest-origin MSG"));
-        }
-        let notification_target = match (message.source, message.l_param) {
-            (Win16MessageSource::GuestNotification,
-                Win16MessageParam::GuestNotification { provenance, .. }) => {
-                if provenance.source.id == 0 || provenance.source.generation == 0
-                    || provenance.source.sequence == 0
-                {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "owned notification MSG has a zero source identity or sequence"));
-                }
-                Some(provenance.target)
-            }
-            (Win16MessageSource::GuestNotification, _) => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "guest notification queue record lost its owned provenance")),
-            (_, Win16MessageParam::GuestNotification { .. }) => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "native queue message acquired guest notification provenance")),
-            _ => None,
-        };
+        let notification_target = message.checked_queue_target(&self.registered_window_messages)?;
         let mut w_param = message.w_param;
         let mut output_message_id = message.message;
         let timer_registration = match &message.l_param {
@@ -120,6 +170,8 @@ impl Win16State {
             // Resolve a retained timer before looking up a live HWND. A
             // queued generation must not allocate a new guest window token.
             (None, Some((owner, _, _))) => owner,
+            (None, None) if message.message == crate::WM_DDE_TERMINATE =>
+                message.dde_terminate_receiver(&self.window_handles, &self.owned_window_handles)?,
             (None, None) if mdi_receiver_guest.is_some() => mdi_receiver_guest.unwrap(),
             (None, None) => match message.window {
                 Some(native) => self.map_window_handle(native, false)?,
@@ -127,6 +179,19 @@ impl Win16State {
             },
         };
         let l_param = match message.l_param {
+            Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. } => return Err(RuntimeError::new(Kind::InvalidInput,
+                "posted DDE advisory ACK requires its pending transfer and receiver")),
+            Win16MessageParam::DdeUnadvise {..} | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } => return Err(RuntimeError::new(Kind::InternalInvariant,
+                "WM_DDE_ADVISE options bypassed its owning queue projection")),
+            Win16MessageParam::DdeTerminateRetired { peer } => {
+                w_param = self.terminate_receipts.alias(message.window, peer).ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
+                    "retired DDE reply has no proven guest sender alias"))?;
+                0
+            }
+            Win16MessageParam::DdeTerminate { peer } => {
+                w_param = self.map_window_handle(peer, false)?;
+                0
+            }
             Win16MessageParam::ActivationApp(input) => {
                 if message.source != Win16MessageSource::NativeQueue
                     || message.message != 0x001c
@@ -249,6 +314,7 @@ impl Win16State {
         };
         output_message.write_to(&self.selectors, memory, output)
             .map_err(crate::runtime_error)?;
+        self.terminate_receipts.observed(&message, output_message);
         if get {
             Ok(u32::from(message.message != 0x0012))
         } else {

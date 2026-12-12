@@ -75,14 +75,14 @@ impl Win16State {
             force_background,
         })?;
         match result {
-            HostResult::Object(Some(previous)) => {
-                if let Some(handle) = self.guest_gdi.existing_object(previous) {
-                    return Ok(u32::from(handle));
-                }
-                Ok(u32::from(
-                    self.guest_gdi.allocate_object(previous).unwrap_or(0),
-                ))
-            }
+            HostResult::Object(Some(previous)) => self.guest_gdi.previous_selection(previous, || {
+                let restored = host.win16_gdi_device(Operation::SelectPalette {
+                    dc,
+                    palette: previous,
+                    force_background,
+                })?;
+                Ok(matches!(restored, HostResult::Object(Some(displaced)) if displaced == palette))
+            }).map(u32::from),
             HostResult::Object(None) => Ok(0),
             _ => Err(wrong_device_result("SelectPalette")),
         }

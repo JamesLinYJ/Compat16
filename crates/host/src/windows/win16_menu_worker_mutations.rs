@@ -9,7 +9,8 @@ use runtime::{
     Win16MenuOperation, Win16MenuResult,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, DeleteMenu, InsertMenuW, MF_BYPOSITION, MF_POPUP, ModifyMenuW, RemoveMenu,
+    AppendMenuW, DeleteMenu, GetMenuItemCount, HMENU, InsertMenuW, MF_BYPOSITION, MF_POPUP,
+    ModifyMenuW, RemoveMenu,
 };
 
 use super::super::win16_menu_attachment as attachment;
@@ -180,15 +181,102 @@ pub(super) fn execute(
             position,
             flags,
             item,
-        } => modify_item(state, bitmaps, menu, u32::from(position), flags, item),
+        } => modify_item(state, bitmaps, menu, position, flags, item),
         Win16MenuOperation::RemoveMenu { menu, item, flags } => {
-            remove_item(state, menu, u32::from(item), flags)
+            remove_item(state, menu, item, flags)
         }
         Win16MenuOperation::DeleteMenu { menu, item, flags } => {
-            delete_item(state, menu, u32::from(item), flags)
+            delete_item(state, menu, item, flags)
         }
         _ => unreachable!("only menu mutations are routed here"),
     }
+}
+
+enum Selection {
+    Append,
+    Insert(u32),
+    Existing(u16),
+}
+
+struct MutationTarget {
+    parent: Win16HostMenu,
+    native: HMENU,
+    position: u32,
+    expected_command: Option<u16>,
+}
+
+fn mutation_target(
+    state: &Rc<RefCell<WorkerState>>,
+    root: Win16HostMenu,
+    selection: Selection,
+    flags: u16,
+) -> Result<Option<MutationTarget>, RuntimeError> {
+    let Some(native) = super::native_menu(state, root) else {
+        return Ok(None);
+    };
+    if attachment::cached_menu_tree_is_retiring(state, root) {
+        return Ok(None);
+    }
+    let tree = attachment::refresh_menu_tree(state, root)?;
+    if attachment::menu_tree_is_retiring(state, &tree) {
+        return Ok(None);
+    }
+
+    let append = MutationTarget {
+        parent: root,
+        native,
+        position: u32::MAX,
+        expected_command: None,
+    };
+    let selector = match selection {
+        Selection::Append => return Ok(Some(append)),
+        Selection::Insert(position) if position == u32::MAX || position == u32::from(u16::MAX) => {
+            return Ok(Some(append));
+        }
+        Selection::Insert(position) => {
+            let Ok(word) = u16::try_from(position) else {
+                return Ok(None);
+            };
+            if has_menu_flag(flags, MF_BYPOSITION) {
+                // Win16 inserts at the end when the requested slot is absent.
+                // SAFETY: the worker owns this live native menu identity.
+                let count = unsafe { GetMenuItemCount(native) };
+                if count < 0 {
+                    return Ok(None);
+                }
+                if position >= count as u32 {
+                    return Ok(Some(append));
+                }
+            }
+            word
+        }
+        Selection::Existing(word) => word,
+    };
+    let (parent_native, position) =
+        match super::checked_menu_state_position(native, selector, flags) {
+            Ok(Some(target)) => target,
+            Ok(None) if matches!(selection, Selection::Insert(_)) => return Ok(Some(append)),
+            Ok(None) | Err(()) => return Ok(None),
+        };
+    // Bind destructive preflight to the menu that physically contains this slot.
+    // A command search from an ancestor can select a descendant popup.
+    let parent = state
+        .borrow()
+        .menus_by_native
+        .get(&(parent_native as usize))
+        .copied();
+    let Some(parent) = parent.filter(|token| {
+        tree.get(token) == Some(&(parent_native as usize))
+            && super::native_menu(state, *token) == Some(parent_native)
+    }) else {
+        return Ok(None);
+    };
+    Ok(Some(MutationTarget {
+        parent,
+        native: parent_native,
+        position,
+        expected_command: (!has_menu_flag(flags, MF_BYPOSITION)).then_some(selector),
+    }))
 }
 
 fn insert_item(
@@ -200,16 +288,14 @@ fn insert_item(
     item: Win16MenuItem,
     insert: bool,
 ) -> Result<bool, RuntimeError> {
-    let Some(native) = super::native_menu(state, menu) else {
+    let selection = if insert {
+        Selection::Insert(position)
+    } else {
+        Selection::Append
+    };
+    let Some(target) = mutation_target(state, menu, selection, flags)? else {
         return Ok(false);
     };
-    if attachment::cached_menu_tree_is_retiring(state, menu) {
-        return Ok(false);
-    }
-    let parent_tree = attachment::refresh_menu_tree(state, menu)?;
-    if attachment::menu_tree_is_retiring(state, &parent_tree) {
-        return Ok(false);
-    }
     let submenu = if has_menu_flag(flags, MF_POPUP) {
         match item.identity {
             Win16MenuItemIdentity::Submenu(token) => Some(token),
@@ -226,7 +312,9 @@ fn insert_item(
             return Ok(false);
         }
         let child_tree = attachment::refresh_menu_tree(state, child)?;
-        if child_tree.contains_key(&menu) || attachment::menu_tree_is_retiring(state, &child_tree) {
+        if child_tree.contains_key(&target.parent)
+            || attachment::menu_tree_is_retiring(state, &child_tree)
+        {
             return Ok(false);
         }
         if !attachment::menu_token_matches(state, child, native_child) {
@@ -237,22 +325,38 @@ fn insert_item(
         return Ok(false);
     };
     let mut roots = vec![menu];
+    if target.parent != menu {
+        roots.push(target.parent);
+    }
     if let Some(child) = submenu {
         roots.push(child);
     }
     let _owners = attachment::retain_menu_call_owners(state, &roots)?;
+    if target.expected_command.is_some()
+        && !matches!(
+            super::query_submenu(
+                state,
+                target.native,
+                target.position,
+                target.expected_command
+            )?,
+            Some(None)
+        )
+    {
+        return Ok(false);
+    }
     // SAFETY: With MF_STRING, InsertMenuW and AppendMenuW read a caller-owned UTF-16 buffer that stays live for this synchronous call. MF_BITMAP, MF_OWNERDRAW, and MF_SEPARATOR pass an integer or null and do not dereference it.
     let succeeded = unsafe {
         if insert {
             InsertMenuW(
-                native,
-                position,
-                u32::from(flags),
+                target.native,
+                target.position,
+                u32::from(flags) | MF_BYPOSITION,
                 item.value,
                 item.pointer(),
             )
         } else {
-            AppendMenuW(native, u32::from(flags), item.value, item.pointer())
+            AppendMenuW(target.native, u32::from(flags), item.value, item.pointer())
         }
     } != 0;
     // A failure return can still follow callback reentry. Reconcile either
@@ -260,6 +364,7 @@ fn insert_item(
     reconcile_after_native(
         state,
         menu,
+        target.parent,
         if insert { "InsertMenuW" } else { "AppendMenuW" },
         succeeded,
     )?;
@@ -270,22 +375,22 @@ fn modify_item(
     state: &Rc<RefCell<WorkerState>>,
     bitmaps: &BTreeMap<Win16HostGdiObject, Option<usize>>,
     menu: Win16HostMenu,
-    position: u32,
+    position: u16,
     flags: u16,
     item: Win16MenuItem,
 ) -> Result<Win16MenuResult, RuntimeError> {
-    let Some(native) = super::native_menu(state, menu) else {
+    let Some(target) = mutation_target(state, menu, Selection::Existing(position), flags)? else {
         return Ok(super::boolean(false));
     };
-    if attachment::cached_menu_tree_is_retiring(state, menu) {
+    let Some(previous) = super::query_submenu(
+        state,
+        target.native,
+        target.position,
+        target.expected_command,
+    )?
+    else {
         return Ok(super::boolean(false));
-    }
-    let parent_tree = attachment::refresh_menu_tree(state, menu)?;
-    if attachment::menu_tree_is_retiring(state, &parent_tree) {
-        return Ok(super::boolean(false));
-    }
-    let previous =
-        super::query_submenu(state, native, position, has_menu_flag(flags, MF_BYPOSITION))?;
+    };
     let next = if has_menu_flag(flags, MF_POPUP) {
         match item.identity {
             Win16MenuItemIdentity::Submenu(token) => Some(token),
@@ -304,7 +409,7 @@ fn modify_item(
             }
             let next_tree = attachment::refresh_menu_tree(state, next)?;
             if attachment::menu_tree_is_retiring(state, &next_tree)
-                || (Some(next) != previous && next_tree.contains_key(&menu))
+                || (Some(next) != previous && next_tree.contains_key(&target.parent))
                 || !attachment::menu_token_matches(state, next, next_native)
             {
                 return Ok(super::boolean(false));
@@ -320,10 +425,12 @@ fn modify_item(
         return Ok(super::boolean(false));
     };
     let old_tree = match previous.filter(|old| Some(*old) != next) {
-        Some(previous) => match attachment::preflight_consume_submenu(state, menu, previous)? {
-            Some(tree) => Some(tree),
-            None => return Ok(super::boolean(false)),
-        },
+        Some(previous) => {
+            match attachment::preflight_consume_submenu(state, target.parent, previous)? {
+                Some(tree) => Some(tree),
+                None => return Ok(super::boolean(false)),
+            }
+        }
         None => None,
     };
     if old_tree
@@ -336,6 +443,9 @@ fn modify_item(
         return Ok(super::boolean(false));
     }
     let mut roots = vec![menu];
+    if target.parent != menu {
+        roots.push(target.parent);
+    }
     roots.extend(previous);
     roots.extend(next);
     let _owners = attachment::retain_menu_call_owners(state, &roots)?;
@@ -346,15 +456,16 @@ fn modify_item(
     // SAFETY: With MF_STRING, ModifyMenuW reads a caller-owned UTF-16 buffer that stays live for this synchronous call. MF_BITMAP, MF_OWNERDRAW, and MF_SEPARATOR pass an integer or null and do not dereference it.
     let succeeded = unsafe {
         ModifyMenuW(
-            native,
-            position,
-            u32::from(flags),
+            target.native,
+            target.position,
+            u32::from(flags) | MF_BYPOSITION,
             item.value,
             item.pointer(),
         ) != 0
     };
     drop(_reservation);
-    let reconciliation = reconcile_after_native(state, menu, "ModifyMenuW", succeeded);
+    let reconciliation =
+        reconcile_after_native(state, menu, target.parent, "ModifyMenuW", succeeded);
     let invalidated = old_tree.as_ref().map_or_else(Vec::new, |tree| {
         attachment::invalidate_menu_identities(state, tree, succeeded)
     });
@@ -368,26 +479,36 @@ fn modify_item(
 fn remove_item(
     state: &Rc<RefCell<WorkerState>>,
     menu: Win16HostMenu,
-    item: u32,
+    item: u16,
     flags: u16,
 ) -> Result<Win16MenuResult, RuntimeError> {
-    let Some(native) = super::native_menu(state, menu) else {
+    let Some(target) = mutation_target(state, menu, Selection::Existing(item), flags)? else {
         return Ok(super::boolean(false));
     };
-    if attachment::cached_menu_tree_is_retiring(state, menu) {
+    let Some(child) = super::query_submenu(
+        state,
+        target.native,
+        target.position,
+        target.expected_command,
+    )?
+    else {
         return Ok(super::boolean(false));
-    }
-    let parent_tree = attachment::refresh_menu_tree(state, menu)?;
-    if attachment::menu_tree_is_retiring(state, &parent_tree) {
-        return Ok(super::boolean(false));
-    }
-    let child = super::query_submenu(state, native, item, has_menu_flag(flags, MF_BYPOSITION))?;
+    };
     let mut roots = vec![menu];
+    if target.parent != menu {
+        roots.push(target.parent);
+    }
     roots.extend(child);
     let _owners = attachment::retain_menu_call_owners(state, &roots)?;
     // SAFETY: RemoveMenu takes a menu handle and integer parameters.
-    let succeeded = unsafe { RemoveMenu(native, item, u32::from(flags)) != 0 };
-    reconcile_after_native(state, menu, "RemoveMenu", succeeded)?;
+    let succeeded = unsafe {
+        RemoveMenu(
+            target.native,
+            target.position,
+            u32::from(flags) | MF_BYPOSITION,
+        ) != 0
+    };
+    reconcile_after_native(state, menu, target.parent, "RemoveMenu", succeeded)?;
     // RemoveMenu detaches the submenu without consuming it; refreshed native
     // edges mark it as a root only if no other parent still owns it.
     Ok(super::boolean(succeeded))
@@ -396,28 +517,32 @@ fn remove_item(
 fn delete_item(
     state: &Rc<RefCell<WorkerState>>,
     menu: Win16HostMenu,
-    item: u32,
+    item: u16,
     flags: u16,
 ) -> Result<Win16MenuResult, RuntimeError> {
-    let Some(native) = super::native_menu(state, menu) else {
+    let Some(target) = mutation_target(state, menu, Selection::Existing(item), flags)? else {
         return Ok(super::boolean(false));
     };
-    if attachment::cached_menu_tree_is_retiring(state, menu) {
+    let Some(child) = super::query_submenu(
+        state,
+        target.native,
+        target.position,
+        target.expected_command,
+    )?
+    else {
         return Ok(super::boolean(false));
-    }
-    let parent_tree = attachment::refresh_menu_tree(state, menu)?;
-    if attachment::menu_tree_is_retiring(state, &parent_tree) {
-        return Ok(super::boolean(false));
-    }
-    let child = super::query_submenu(state, native, item, has_menu_flag(flags, MF_BYPOSITION))?;
+    };
     let old_tree = match child {
-        Some(child) => match attachment::preflight_consume_submenu(state, menu, child)? {
+        Some(child) => match attachment::preflight_consume_submenu(state, target.parent, child)? {
             Some(tree) => Some(tree),
             None => return Ok(super::boolean(false)),
         },
         None => None,
     };
     let mut roots = vec![menu];
+    if target.parent != menu {
+        roots.push(target.parent);
+    }
     roots.extend(child);
     let _owners = attachment::retain_menu_call_owners(state, &roots)?;
     let _reservation = match old_tree.as_ref() {
@@ -425,9 +550,16 @@ fn delete_item(
         None => None,
     };
     // SAFETY: DeleteMenu takes a menu handle and integer parameters.
-    let succeeded = unsafe { DeleteMenu(native, item, u32::from(flags)) != 0 };
+    let succeeded = unsafe {
+        DeleteMenu(
+            target.native,
+            target.position,
+            u32::from(flags) | MF_BYPOSITION,
+        ) != 0
+    };
     drop(_reservation);
-    let reconciliation = reconcile_after_native(state, menu, "DeleteMenu", succeeded);
+    let reconciliation =
+        reconcile_after_native(state, menu, target.parent, "DeleteMenu", succeeded);
     let invalidated = old_tree.as_ref().map_or_else(Vec::new, |tree| {
         attachment::invalidate_menu_identities(state, tree, succeeded)
     });
@@ -440,21 +572,25 @@ fn delete_item(
 
 fn reconcile_after_native(
     state: &Rc<RefCell<WorkerState>>,
-    menu: Win16HostMenu,
+    root: Win16HostMenu,
+    parent: Win16HostMenu,
     operation: &str,
     native_result: bool,
 ) -> Result<(), RuntimeError> {
-    attachment::refresh_menu_tree(state, menu)
-        .map(|_| ())
-        .map_err(|error| {
-            RuntimeError::with_source(
-                error.kind(),
-                format!(
-                    "{operation} returned BOOL {native_result}; refresh its native owner graph"
-                ),
-                error,
-            )
-        })
+    // A callback can detach the containing popup from the original root.
+    let refreshed = attachment::refresh_menu_tree(state, root).and_then(|tree| {
+        if !tree.contains_key(&parent) {
+            attachment::refresh_menu_tree(state, parent)?;
+        }
+        Ok(())
+    });
+    refreshed.map_err(|error| {
+        RuntimeError::with_source(
+            error.kind(),
+            format!("{operation} returned BOOL {native_result}; refresh its native owner graph"),
+            error,
+        )
+    })
 }
 
 fn has_menu_flag(flags: u16, native_flag: u32) -> bool {

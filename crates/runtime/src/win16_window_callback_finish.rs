@@ -369,6 +369,9 @@ impl Win16State {
                 "Win16 window callback retirement lost its exact cleaned frame",
             ));
         }
+        if matches!(frame.payload.message, crate::WM_DDE_DATA | crate::WM_DDE_POKE) {
+            self.finish_received_dde_data_callback(callback_id)?;
+        }
         self.retire_callback_binding(CallbackKind::Window, callback_id)?;
         // The identity binding and its cleaned payload frame are paired LIFO
         // owners. Keeping this frame would hide the suspended outer callback

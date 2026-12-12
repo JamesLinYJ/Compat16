@@ -457,3 +457,6 @@ fn reply_message_text_uses_native_early_reply_copyback_semantics() {
         assert_eq!(&text[..8], &[114, 101, 116, 105, 114, 101, 100, 0]);
     }
 }
+
+#[path = "win16_menu_mutation_selection_tests.rs"]
+mod menu_mutation_selection_tests;

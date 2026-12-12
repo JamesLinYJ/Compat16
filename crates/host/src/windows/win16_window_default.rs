@@ -169,6 +169,7 @@ pub(super) fn send_message(
             | Win16HostMessage::Mdi(_)
             | Win16HostMessage::Paint { .. }
             | Win16HostMessage::SetText(_)
+            | Win16HostMessage::SettingChange { .. }
             | Win16HostMessage::GetText { .. }
             | Win16HostMessage::GetTextLength
             | Win16HostMessage::SetFont { .. }
@@ -448,6 +449,24 @@ fn message_with_invocation(
                 0,
                 source,
             )
+        }
+        Win16HostMessage::DdeTerminate { peer } => {
+            let Some(frame) = live else { return Ok(None) };
+            if frame.native_message_context != Some(NativeCallbackContext::DdeTerminate { peer })
+                || frame.l_param != 0 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND) {
+                return Ok(None);
+            }
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
+        }
+        Win16HostMessage::DdeInitiate { client: peer, atoms }
+        | Win16HostMessage::DdeInitiateAck { server: peer, atoms } => {
+            let Some(frame) = live else { return Ok(None); };
+            if frame.native_message_context != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
+            {
+                return Ok(None);
+            }
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, frame.l_param)
         }
         Win16HostMessage::DragListNotification(notification) => {
             let Some(frame) = live else {
@@ -756,6 +775,14 @@ fn message_with_invocation(
                 return Ok(None);
             };
             result
+        }
+        Win16HostMessage::SettingChange { kind, name } => {
+            // The Win16 sender has no action code. A nested default call for
+            // a system WM_SETTINGCHANGE can retain the original SPI action.
+            let native_w = live.map_or(0, |frame| frame.w_param);
+            super::win16_setting_messages::invoke(
+                state, invocation, hwnd, kind, native_w, name.as_deref(),
+            )?
         }
         Win16HostMessage::SetText(text) => {
             let _text_context = super::win16_window_text_context::enter(
@@ -1175,10 +1202,7 @@ fn default_creation(
         },
         None => std::ptr::null_mut(),
     };
-    let title = super::win16_window_text_context::wide_z_from_guest(
-        state,
-        data.title.as_deref().unwrap_or_default(),
-    )?;
+    let title = super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = state
         .borrow()
         .text_codec
@@ -1206,7 +1230,7 @@ fn default_creation(
         y: i32::from(data.y),
         x: i32::from(data.x),
         style: data.style as i32,
-        lpszName: title.as_ptr(),
+        lpszName: title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
         lpszClass: class_name.as_ptr(),
         dwExStyle: data.ex_style,
     };
@@ -1471,6 +1495,10 @@ fn message_id(message: &Win16HostMessage) -> Option<u32> {
             }
         }
         Win16HostMessage::SetText(_) => WM_SETTEXT,
+        Win16HostMessage::DdeInitiate { .. } => u32::from(runtime::WM_DDE_INITIATE),
+        Win16HostMessage::DdeTerminate { .. } => super::win16_public_dde::TERMINATE,
+        Win16HostMessage::DdeInitiateAck { .. } => u32::from(runtime::WM_DDE_ACK),
+        Win16HostMessage::SettingChange { kind, .. } => u32::from(kind.message_id()),
         Win16HostMessage::GetText { .. } => WM_GETTEXT,
         Win16HostMessage::GetTextLength => WM_GETTEXTLENGTH,
         Win16HostMessage::SetFont { .. } => WM_SETFONT,

@@ -43,14 +43,10 @@ impl Win16State {
                 self.complete_return(&mut cpu.regs, return_to.0, return_to.1,
                     return_to.2, 0, Win16ReturnKind::Void)
             }
-            Win16KernelDiagnosticRequest::DebugBreak => {
-                self.complete_return(&mut cpu.regs, return_to.0, return_to.1,
-                    return_to.2, 0, Win16ReturnKind::Void)?;
-                // DebugBreak is a guest breakpoint exception. An absent guest
-                // vector stays a typed compatibility gap; the host is untouched.
-                self.begin_software_interrupt(3, cpu, memory)?;
-                Ok(None)
-            }
+            // Dispatch enters the guest breakpoint once this return is committed.
+            Win16KernelDiagnosticRequest::DebugBreak => self.complete_return(
+                &mut cpu.regs, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Void,
+            ),
             Win16KernelDiagnosticRequest::FatalAppExit { action, message } => {
                 if action != 0 {
                     host.report_diagnostic(&Diagnostic::warning(Kind::InvalidInput,

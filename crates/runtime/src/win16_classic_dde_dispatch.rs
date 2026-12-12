@@ -26,6 +26,8 @@ use super::ole1::Ole1ServerShutdownPending;
 
 pub(super) struct ClassicDdeRuntimeState {
     pub(super) event_tracker: Win16ClassicDdeEventTracker,
+    /// One empty, fully retired owner poll gives other sources a polling turn.
+    pub(super) empty_poll_owner: Option<guest_core::OwnerId>,
     pub(super) operations: Vec<ClassicDdeOperationFrame>,
     pub(super) pending_begins: Vec<ClassicDdePendingBegin>,
     pub(super) callbacks: Vec<ClassicDdeGuestCallbackFrame>,
@@ -53,6 +55,7 @@ impl Default for ClassicDdeRuntimeState {
     fn default() -> Self {
         Self {
             event_tracker: Win16ClassicDdeEventTracker::default(),
+            empty_poll_owner: None,
             operations: Vec::new(),
             pending_begins: Vec::new(),
             callbacks: Vec::new(),
@@ -213,10 +216,10 @@ pub(super) struct ClassicDdeOperationFrame {
     /// retry this exact reply instead of routing the still-suspended callback
     /// through business code a second time.
     pub(super) pending_callback_resume: Option<Win16HostClassicDdeCallbackReply>,
-    /// An accepted Untranslated reply is a retained fact until the host's
+    /// An accepted callback reply is a retained fact until the host's
     /// matching callback/source retirement is consumed. Parked USER waits may
     /// return Started before their terminal receipt can be collected.
-    pub(super) accepted_untranslated_callbacks: Vec<Win16HostClassicDdeCallbackReply>,
+    pub(super) accepted_callbacks: Vec<(crate::Win16ClassicDdeCallbackSource, Win16HostClassicDdeCallbackReply)>,
     /// Exact local cleanup phases after the host accepted a synchronous
     /// callback reply. Keep this journal through guest GlobalFree and atom
     /// deletion failures so a terminal operation cannot be popped while either

@@ -9,12 +9,6 @@ pub(super) fn midi_call(
     host.win16_midi.execute(call, host.win16_dcs.text_codec())
 }
 
-pub(super) fn midi_peek(
-    host: &mut WindowsHost,
-) -> Result<Option<runtime::Win16HostMidiNotification>, RuntimeError> {
-    host.win16_midi.peek_notification()
-}
-
 pub(super) fn midi_ack(
     host: &mut WindowsHost,
     device: runtime::Win16HostMidiDevice,

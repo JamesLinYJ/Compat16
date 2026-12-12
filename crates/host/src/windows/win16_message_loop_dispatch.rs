@@ -25,6 +25,7 @@ pub(super) fn expose_or_dispatch(
 ) -> Result<Option<Win16HostQueuedDelivery>, RuntimeError> {
     let removed = peek_flags & PM_REMOVE != 0;
     if !filter_is_alive(state, filter) {
+        if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
         super::drop_files::retire_if_native_drop(state, &native, removed)?;
         return Ok(None);
     }
@@ -115,6 +116,39 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
+    if matches!(u16::try_from(native.message),Ok(runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE)) {
+        match super::super::win16_public_dde_request::queued(state, &native, removed) {
+            Ok(Some(message)) => return Ok(Some(Win16HostQueuedDelivery::message(message))),
+            Err(error) => {
+                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                return Err(error);
+            }
+            Ok(None) => return dispatch_native(state, native, filter, peek_flags, from_deferred),
+        }
+    }
+    if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)) {
+        match super::super::win16_public_dde_advise::queued(state, &native, removed) {
+            Ok(Some(delivery)) => return Ok(Some(delivery)),
+            Err(error) => {
+                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                return Err(error);
+            }
+            Ok(None) => {}
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
+    if native.message == u32::from(runtime::WM_DDE_ACK) {
+        if let Some(message) = super::super::win16_public_dde_advise_ack::queued(state, &native, removed)? {
+            return Ok(Some(Win16HostQueuedDelivery::message(message)));
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
+    if native.message == super::super::win16_public_dde::TERMINATE {
+        if let Some(message) = super::super::win16_public_dde::queued_terminate(state, &native, removed)? {
+            return Ok(Some(Win16HostQueuedDelivery::message(message)));
+        }
+        return dispatch_native(state, native, filter, peek_flags, from_deferred);
+    }
     if let Some(message) = mdi_queue::capture_native_queued_message(state, &native)? {
         return Ok(Some(Win16HostQueuedDelivery::message(message)));
     }
@@ -331,9 +365,7 @@ pub(super) fn expose_or_dispatch(
     let native_nonclient_suppression =
         native.message == WM_NCACTIVATE && native.lParam == -1 && !native.hwnd.is_null();
     if Win16WindowInputMessage::accepts(message_id) && !native_nonclient_suppression {
-        if native.hwnd.is_null() {
-            // PostAppMessage preserves window-input IDs as a thread
-            // message. Its LPARAM remains guest bits, not native HWND data.
+        if native.hwnd.is_null() && super::thread_input_uses_guest_bits(message_id) {
             return Ok(Some(Win16HostQueuedDelivery::message(
                 Win16HostQueuedMessage {
                     source: Win16MessageSource::NativeQueue,
@@ -354,7 +386,9 @@ pub(super) fn expose_or_dispatch(
             .windows_by_native
             .get(&(native.hwnd as usize))
             .map(|identity| identity.window);
-        if let Some(window) = window {
+        // Native thread scroll MSGs also carry a thumb word and an optional
+        // full control HWND. A guest post with opaque bits was handled above.
+        if window.is_some() || native.hwnd.is_null() {
             let input = if native.message == WM_NCACTIVATE {
                 // NCACTIVATE's inferred minimized word comes from its receiver,
                 // while its native -1 sentinel never becomes a guest HWND.
@@ -382,7 +416,7 @@ pub(super) fn expose_or_dispatch(
                 return Ok(Some(Win16HostQueuedDelivery::message(
                     Win16HostQueuedMessage {
                         source: Win16MessageSource::NativeQueue,
-                        window: Some(window),
+                        window,
                         message: message_id,
                         // The typed payload carries all Win16 words and native
                         // handle identities; runtime derives the guest WPARAM.
@@ -566,12 +600,12 @@ pub(super) fn expose_or_dispatch(
     }
 
     if native.message >= WM_USER && !native.hwnd.is_null() {
-        let guest_window = {
+        let mapped = {
             let state = state.borrow();
             state
                 .windows_by_native
                 .get(&(native.hwnd as usize))
-                .and_then(|identity| {
+                .map(|identity| {
                     let registered = identity
                         .class
                         .is_some_and(|class| state.classes.contains_key(&class));
@@ -579,28 +613,38 @@ pub(super) fn expose_or_dispatch(
                         .dialog_routes_by_native
                         .get(&(native.hwnd as usize))
                         .is_some_and(|route| route.window == identity.window);
-                    (registered || dialog).then_some(identity.window)
+                    (identity.window, registered || dialog)
                 })
         };
-        if let Some(window) = guest_window {
-            return Ok(Some(Win16HostQueuedDelivery::message(
-                Win16HostQueuedMessage {
-                    source: Win16MessageSource::NativeQueue,
-                    window: Some(window),
-                    message: message_id,
-                    w_param: native.wParam as u16,
-                    // WM_USER and above are application-defined. This HWND is
-                    // served by a registered private guest WndProc, so its guest
-                    // LPARAM is retained as bits and never interpreted as a
-                    // native pointer by the worker.
-                    l_param: Win16MessageParam::GuestBits(native.lParam as u32),
-                    time: native.time,
-                    point: runtime::Win16HostPoint {
-                        x: native.pt.x,
-                        y: native.pt.y,
+        if let Some((window, private_guest_proc)) = mapped {
+            let parameter = if super::super::win16_message_calls::registered_queue_input(
+                state,
+                window,
+                native.hwnd,
+                native.message,
+                native.wParam,
+                native.lParam,
+            ) {
+                Some(Win16MessageParam::Scalar(0))
+            } else {
+                private_guest_proc.then_some(Win16MessageParam::GuestBits(native.lParam as u32))
+            };
+            if let Some(l_param) = parameter {
+                return Ok(Some(Win16HostQueuedDelivery::message(
+                    Win16HostQueuedMessage {
+                        source: Win16MessageSource::NativeQueue,
+                        window: Some(window),
+                        message: message_id,
+                        w_param: native.wParam as u16,
+                        l_param,
+                        time: native.time,
+                        point: runtime::Win16HostPoint {
+                            x: native.pt.x,
+                            y: native.pt.y,
+                        },
                     },
-                },
-            )));
+                )));
+            }
         }
     }
 
@@ -681,7 +725,18 @@ fn dispatch_native(
         }
         native = actual;
     }
-    if !filter_is_alive(state, filter) {
+    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE));
+    let rejected_public = public_dde && (crate::windows::win32_safe::is_window(native.hwnd) == 0
+        || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(|window| {
+            native.message == u32::from(runtime::WM_DDE_ADVISE)
+                || super::super::win16_public_dde_data::has_guest_receiver(state, window, native.hwnd)
+        }));
+    if !filter_is_alive(state, filter) || rejected_public {
+        if rejected_public && matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)) {
+            super::super::win16_window_position::report_diagnostic(state, Kind::CompatibilityGap,
+                "public DDE data could not be projected for this Win16 window");
+        }
+        super::super::win16_public_dde_advise_retirement::discard(state, &native);
         return Ok(None);
     }
     // SAFETY: Only an owned native queue MSG reaches this function. Removal

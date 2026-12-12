@@ -74,41 +74,7 @@ impl Runtime {
             return Ok(action);
         }
         if matches!(&action, DosAction::Unhandled) {
-            if number == 0x16 && self.devices.keyboard.is_empty() {
-                if let Some(key) = host.try_read_bios_key()? {
-                    if !self.devices.push_key(key) {
-                        return Err(RuntimeError::new(Kind::InternalInvariant, "empty BIOS keyboard queue rejected input"));
-                    }
-                }
-            }
-            loop {
-                let writer = self.cpu.regs.clone();
-                let mut memory = GuestMemoryWriteObserver::new(
-                    self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
-                    &writer, GuestWriteBoundary::BiosDeviceService,
-                );
-                let response = self.devices.dispatch_interrupt(number, &mut self.cpu.regs, &mut memory, host.epoch_seconds())
-                    .map_err(|error| service_context(runtime_error(error), number, request))?;
-                let mut retry = false;
-                for action in response.actions {
-                    match action {
-                        DeviceAction::RenderText(screen) => {
-                            host.render_text(&screen)?;
-                            self.rendered_video_version = screen.version;
-                        }
-                        DeviceAction::AwaitKeyboard => {
-                            // Guest programs often draw directly into text
-                            // memory immediately before a blocking read.
-                            self.flush_video(host)?;
-                            let key = host.read_bios_key()?;
-                            if !self.devices.push_key(key) { return Err(RuntimeError::new(Kind::InternalInvariant, "BIOS keyboard queue rejected requested input")); }
-                            retry = true;
-                        }
-                        DeviceAction::SetHostMousePosition { x, y } => host.set_mouse_position(x, y)?,
-                    }
-                }
-                if !retry { break; }
-            }
+            self.dispatch_bios_device(number, request, host)?;
         }
         if self.cpu.has_architectural_context() {
             let regs = &self.cpu.regs;
@@ -151,6 +117,63 @@ impl Runtime {
         Ok(DosAction::Continue)
     }
 
+    /// The caller validates its mode-specific return frame before entering.
+    /// Both modes use the actual CPU registers for BIOS writes and host input.
+    pub(crate) fn dispatch_bios_device(
+        &mut self,
+        number: u8,
+        request: (u16, u16, u16, u16),
+        host: &mut impl RuntimeHost,
+    ) -> Result<(), RuntimeError> {
+        let keyboard_peek = number == 0x16 && matches!(self.cpu.regs.ah(), 0x01 | 0x11);
+        loop {
+            let writer = self.cpu.regs.clone();
+            let mut memory = GuestMemoryWriteObserver::new(
+                self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
+                &writer, GuestWriteBoundary::BiosDeviceService,
+            );
+            let response = self.devices.dispatch_interrupt(number, &mut self.cpu.regs, &mut memory, host.epoch_seconds())
+                .map_err(|error| service_context(runtime_error(error), number, request))?;
+            let mut await_key = false;
+            for action in response.actions {
+                match action {
+                    DeviceAction::RenderText(screen) => {
+                        host.render_text(&screen)?;
+                        self.rendered_video_version = screen.version;
+                    }
+                    DeviceAction::AwaitKeyboard => await_key = true,
+                    DeviceAction::SetHostMousePosition { x, y } => host.set_mouse_position(x, y)?,
+                }
+            }
+            if !await_key && !(keyboard_peek && self.cpu.regs.eflags & (1 << 6) != 0) {
+                break;
+            }
+            // A legacy read/peek can discard enhanced-only keys before it
+            // reaches the empty ring. Only then may we consume host input.
+            if !self.devices.can_accept_host_key(&mut memory)
+                .map_err(|error| service_context(runtime_error(error), number, request))? {
+                if await_key {
+                    return Err(RuntimeError::new(Kind::CompatibilityGap,
+                        "blocking BIOS input needs an external change to a keyboard ring with no usable slot"));
+                }
+                break;
+            }
+            let key = if let Some(key) = host.try_read_bios_key()? {
+                key
+            } else if await_key {
+                self.flush_video(host)?;
+                host.read_bios_key()?
+            } else {
+                break;
+            };
+            self.enqueue_bios_key(key)?;
+            // AX is unspecified after an empty peek. Restore the caller's
+            // function before BIOS dispatches the newly published key.
+            self.cpu.regs.set_ax(request.0);
+        }
+        Ok(())
+    }
+
     pub(crate) fn call_xms(&mut self) -> Result<(), RuntimeError> {
         let prepared = if self.cpu.regs.ah() == 0x0b {
             let mut descriptor = [0; MoveRequest::BYTE_LEN];
@@ -176,6 +199,19 @@ impl Runtime {
         Ok(())
     }
 
+    /// Both host reads run while guest instruction execution is suspended, so
+    /// the verified empty ring still has a slot when the host returns a key.
+    fn enqueue_bios_key(&mut self, key: devices::keyboard::KeyStroke) -> Result<(), RuntimeError> {
+        let mut memory = GuestMemoryWriteObserver::new(
+            self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
+            &self.cpu.regs, GuestWriteBoundary::BiosDeviceService,
+        );
+        if !self.devices.push_key_to_bda(key, &mut memory).map_err(runtime_error)? {
+            return Err(RuntimeError::new(Kind::InternalInvariant, "empty BIOS keyboard queue rejected host input"));
+        }
+        Ok(())
+    }
+
 }
 
 fn service_context(error: RuntimeError, number: u8, request: (u16, u16, u16, u16)) -> RuntimeError {
@@ -184,3 +220,7 @@ fn service_context(error: RuntimeError, number: u8, request: (u16, u16, u16, u16
         request.0, request.1, request.2, request.3,
     ))
 }
+
+#[cfg(test)]
+#[path = "bios_keyboard_service_tests.rs"]
+mod keyboard_tests;

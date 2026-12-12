@@ -781,12 +781,12 @@ pub(super) fn decode_packed_message(
                 atom_leases.push(lease);
             }
             let bytes = wire::snapshot_global_block(handle)?;
-            let (wire_format, raw_flags) = wire::parse_advise_header(&bytes)?;
+            let (options, wire_format) = runtime::Win16ClassicDdeAdviseOptions::decode_block(&bytes)?;
             globals_after_positive_ack.push(handle);
             Ok(Win16ClassicDdeMessage::Advise {
                 item,
                 format: wire_format,
-                options: wire::advise_options(raw_flags),
+                options,
                 global: runtime::Win16ClassicDdeGlobalBlock {
                     transfer: None,
                     guest_global: None,

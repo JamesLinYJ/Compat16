@@ -225,7 +225,7 @@ impl Win16State {
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::RegisterWindowMessage { name },
-            )) => u32::from(host.win16_register_window_message(name.as_deref())?),
+            )) => u32::from(self.register_window_message(name.as_deref(), host)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Text(
                 win16_abi::Win16UserTextRequest::RegisterClipboardFormat { name },
             )) => u32::from(host.win16_register_clipboard_format(name.as_deref())?),

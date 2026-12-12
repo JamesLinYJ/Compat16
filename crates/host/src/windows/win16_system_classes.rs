@@ -20,6 +20,7 @@ pub(super) fn name(class: Win16HostSystemClass) -> &'static [u8] {
         Win16HostSystemClass::ComboBox => b"COMBOBOX\0",
         Win16HostSystemClass::ScrollBar => b"SCROLLBAR\0",
         Win16HostSystemClass::MdiClient => b"MDICLIENT\0",
+        Win16HostSystemClass::Dialog => b"#32770\0",
     }
 }
 
@@ -36,9 +37,15 @@ pub(super) fn native_template(class: Win16HostSystemClass) -> Option<WNDCLASSEXW
     let wide = name.iter().map(|byte| u16::from(*byte)).collect::<Vec<_>>();
     let mut unicode = WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         ..WNDCLASSEXW::default() };
-    // SAFETY: The class name is terminated owned UTF-16 data. USER writes the
-    // complete Unicode structure; NULL instance selects a system class.
-    if unsafe { GetClassInfoExW(std::ptr::null_mut(), wide.as_ptr(), &mut unicode) } == 0 {
+    let class_name = if class == Win16HostSystemClass::Dialog {
+        // MAKEINTATOM(WC_DIALOG) is the predefined USER identity on both ABIs.
+        usize::from(win16_abi::user_abi::WC_DIALOG) as *const u16
+    } else {
+        wide.as_ptr()
+    };
+    // SAFETY: A fixed system atom or terminated UTF-16 name and a writable
+    // WNDCLASSEXW. NULL instance selects a system class.
+    if unsafe { GetClassInfoExW(std::ptr::null_mut(), class_name, &mut unicode) } == 0 {
         return None;
     }
     Some(unicode)
@@ -74,6 +81,9 @@ pub(super) fn query(
     // The documented EDIT exception is fixed: Win3.1 reserved six bytes (XP
     // wow32/wuwind.c, Get/SetWindowWord), with a different native handle width.
     if kind == Win16HostSystemClass::Edit { window_extra = 6; }
+    if kind == Win16HostSystemClass::Dialog {
+        window_extra = win16_abi::user_abi::DLGWINDOWEXTRA as i16;
+    }
     let Some(procedure) = super::win16_native_procedures::capture_system_class(
         state, kind, &unicode,
     )? else { return Ok(None); };
@@ -82,4 +92,13 @@ pub(super) fn query(
         icon: unicode.hIcon as usize, cursor: unicode.hCursor as usize,
         background: unicode.hbrBackground as usize,
     }))
+}
+
+#[cfg(test)]
+#[test]
+fn wc_dialog_native_template_resolves_the_system_atom() {
+    let dialog = native_template(Win16HostSystemClass::Dialog).expect("predefined USER dialog");
+    assert!(dialog.lpfnWndProc.is_some());
+    assert!(dialog.cbWndExtra >= windows_sys::Win32::UI::WindowsAndMessaging::DLGWINDOWEXTRA as i32);
+    assert_eq!(name(Win16HostSystemClass::Dialog), b"#32770\0");
 }

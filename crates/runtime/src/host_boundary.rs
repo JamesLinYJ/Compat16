@@ -286,7 +286,7 @@ pub enum Win16HostClassResource {
     Style(u16),
 }
 
-/// A Windows predefined control class exposed through a runtime-owned alias.
+/// A Windows predefined class exposed through a runtime-owned alias.
 /// Its native class name and procedure stay on the host side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Win16HostSystemClass {
@@ -297,6 +297,7 @@ pub enum Win16HostSystemClass {
     ComboBox,
     ScrollBar,
     MdiClient,
+    Dialog,
 }
 
 /// Copied Win16 class attributes after guest handles have been translated.
@@ -1835,6 +1836,17 @@ pub trait RuntimeHost:
             DiagnosticKind::CompatibilityGap,
             "host Win16 global atom name lookup is unavailable",
         ))
+    }
+    /// With a positive capacity, Some confirms the public atom was found.
+    /// Its byte vector is exactly the guest write, which can be empty after
+    /// an encoding failure. A successful empty prefix contains a terminator.
+    fn win16_query_global_atom_name(
+        &mut self,
+        atom: u16,
+        capacity: u16,
+    ) -> Result<Option<(Vec<u8>, u16)>, RuntimeError> {
+        let output = self.win16_global_get_atom_name(atom, capacity)?;
+        Ok((!output.0.is_empty()).then_some(output))
     }
     fn win16_wnet_get_caps(&mut self, _index: u16) -> Result<u16, RuntimeError> {
         Err(RuntimeError::new(

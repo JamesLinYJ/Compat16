@@ -852,6 +852,10 @@ pub(super) fn is_message(
         None => return Ok(Win16HostDialogResult::MessageHandled(false)),
     };
     let (native_message, w_param, l_param) = match message.l_param {
+        Win16MessageParam::DdeTerminate { peer } => {
+            let Some(from) = super::win16_public_dde::replay_terminate(state, window, message, peer) else { return Ok(Win16HostDialogResult::MessageHandled(false)) };
+            (super::win16_public_dde::TERMINATE, from, 0)
+        }
         Win16MessageParam::WindowInput(input) => {
             let Some((native_message, native_w, native_l)) =
                 super::win16_window_input::encode_window_input(state, input)?
@@ -865,6 +869,21 @@ pub(super) fn is_message(
                 ));
             }
             (native_message, native_w, native_l)
+        }
+        Win16MessageParam::Scalar(value) if message.message >= 0xc000 => {
+            if !message.window.is_some_and(|token| {
+                super::win16_message_calls::registered_queue_input(
+                    state,
+                    token,
+                    window,
+                    u32::from(message.message),
+                    usize::from(message.w_param),
+                    value as isize,
+                )
+            }) {
+                return Ok(Win16HostDialogResult::MessageHandled(false));
+            }
+            (u32::from(message.message), 0, 0)
         }
         Win16MessageParam::Scalar(value)
             if runtime::Win16ScalarMessage::from_raw(message.message).is_some() =>

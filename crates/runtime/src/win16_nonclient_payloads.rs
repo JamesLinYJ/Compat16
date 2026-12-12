@@ -13,7 +13,7 @@ use win16_abi::{Access, SegmentedPointer};
 use win16_abi::window_geometry::{Rect16, WindowPos16};
 use win16_abi::window_nonclient::NonClientCalcSize16;
 
-use super::GuestWindowPayload;
+use super::{CallbackOutput, GuestWindowPayload};
 use super::window_position_payloads::{guest_wire_position, host_position};
 use super::super::{Win16State, guest_ranges::GuestOutputRange};
 use crate::{
@@ -284,7 +284,7 @@ pub(in crate::win16_runtime) fn prepare_callback_payload(
         w_param,
         l_param: pointer.far_value(),
         allocation: Some(allocation),
-        output: Some((pointer, size as u16)),
+        output: Some(CallbackOutput::Buffer(pointer, size as u16)),
         callback_dc: None,
         command_control: None,
         command_parent: None,

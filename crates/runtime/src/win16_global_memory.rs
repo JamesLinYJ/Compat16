@@ -9,9 +9,7 @@ use win16_abi::global::{
     GMEM_DDESHARE, GMEM_DISCARDABLE, GMEM_INVALID_HANDLE, GMEM_LOCKCOUNT_MASK, GMEM_MODIFY,
     GMEM_MOVEABLE, GMEM_NOCOMPACT, GMEM_NODISCARD, GMEM_NOTIFY, GMEM_ZEROINIT,
 };
-use win16_abi::{
-    AccessRights, AllocationFlags, GlobalHandle, GuestMemoryOwner, SelectorRef, Win16Error,
-};
+use win16_abi::{AllocationFlags, GlobalHandle, GuestMemoryOwner, SelectorRef, Win16Error};
 
 use super::{module_registry::ModuleState, Win16State, TASK_DATABASE_PREFIX_SIZE};
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost};
@@ -95,8 +93,7 @@ impl Win16State {
         let Some(identity) = self.global_handles.get(&guest_handle).copied() else {
             return Ok(0);
         };
-        let discarded_zero_realloc = size == 0
-            && self.heap.info(identity).is_ok_and(|block| block.discarded);
+        let discarded = self.heap.info(identity).map_err(crate::runtime_error)?.discarded;
         if self.queued_drop_files.iter().any(|entry|
             entry.guest_handle == guest_handle
                 && entry.allocation == identity
@@ -112,7 +109,7 @@ impl Win16State {
             return Ok(0);
         }
         let shared_owner = if flags & (GMEM_MODIFY | GMEM_DDESHARE)
-            == (GMEM_MODIFY | GMEM_DDESHARE) && !discarded_zero_realloc
+            == (GMEM_MODIFY | GMEM_DDESHARE) && !discarded
         {
             // GMEM_DDESHARE takes the owner of the calling code. Resolve it
             // before changing flags or handles, including internal builtin
@@ -123,7 +120,7 @@ impl Win16State {
             None
         };
         let modified_handle = if flags & (GMEM_MODIFY | GMEM_MOVEABLE)
-            == (GMEM_MODIFY | GMEM_MOVEABLE) && !discarded_zero_realloc
+            == (GMEM_MODIFY | GMEM_MOVEABLE) && !discarded
         {
             let Some(selector) = primary else {
                 return Err(RuntimeError::new(Kind::InternalInvariant,
@@ -187,8 +184,7 @@ impl Win16State {
         }
     }
 
-    /// Returns the stored Win16 memory attributes plus the live lock/discard
-    /// state. The historical invalid-handle result is GMEM_INVALID_HANDLE.
+    /// Returns the Win16 discard flags and lock count for a guest HGLOBAL.
     pub(super) fn kernel_global_flags(&self, guest_handle: u16) -> u32 {
         if let Some(block) = self.dos_global_blocks.get(&guest_handle) {
             return u32::from(block.fix_count.saturating_add(block.wire_count)
@@ -384,7 +380,10 @@ impl Win16State {
             return Ok(0);
         };
         match self.heap.unfix(identity) {
-            Ok(remaining) => Ok(remaining),
+            Ok(remaining) => {
+                if remaining == 0 { self.retry_dde_advise_free(guest_handle)?; }
+                Ok(remaining)
+            }
             Err(Win16Error::InvalidHandle | Win16Error::LockUnderflow) => Ok(0),
             Err(error) => Err(crate::runtime_error(error)
                 .with_context(format!("Win16 GlobalUnfix for HGLOBAL 0x{guest_handle:04X}"))),
@@ -670,19 +669,8 @@ impl Win16State {
                 | Win16Error::InvalidSize) => return Ok(0),
             Err(error) => return Err(crate::runtime_error(error)),
         };
-        let selector_result = if discarded {
-            self.selectors.reserve_unbacked()
-        } else {
-            let base = self.heap.info(handle).map_err(crate::runtime_error)?.base;
-            match selector_slot {
-                Some(slot) => self.selectors.alloc_block_at_slot(
-                    slot, base, size, AccessRights::read_write(), memory,
-                ),
-                None => self.selectors.alloc_block(
-                    base, size, AccessRights::read_write(), memory,
-                ),
-            }
-        };
+        let block = self.heap.info(handle).map_err(crate::runtime_error)?;
+        let selector_result = self.selectors.alloc_global_selector(&block, selector_slot, memory);
         let selector = match selector_result {
             Ok(selector) => selector,
             Err(Win16Error::SelectorTableFull | Win16Error::OutOfMemory) => {
@@ -745,6 +733,11 @@ impl Win16State {
             return Ok(guest_handle);
         }
         let Some(&handle) = self.global_handles.get(&guest_handle) else { return Ok(guest_handle); };
+        if self.retain_peeked_advise_on_free(guest_handle, handle)
+            || self.retain_peeked_data_on_free(guest_handle, handle)
+        {
+            return Ok(guest_handle);
+        }
         let queued_drop = self.queued_drop_files.iter().position(|entry|
             entry.guest_handle == guest_handle
                 && entry.allocation == handle
@@ -783,6 +776,7 @@ impl Win16State {
         }
         match self.free_runtime_global_on_teardown(handle)? {
             GlobalTeardownResult::Freed => {
+                self.note_dde_data_global_freed(guest_handle, handle);
                 self.queued_drop_files.retain(|entry|
                     entry.guest_handle != guest_handle || entry.allocation != handle);
                 Ok(0)
@@ -870,6 +864,7 @@ impl Win16State {
             Ok(remaining) => {
                 if !remaining {
                     self.retry_finished_queued_drop_file(guest_handle)?;
+                    self.retry_dde_advise_free(guest_handle)?;
                 }
                 Ok(u16::from(remaining))
             }
@@ -878,13 +873,29 @@ impl Win16State {
         }
     }
 
+    /// GlobalSize and GlobalFlags also accept a movable allocation's primary
+    /// selector. A later selector in a huge block does not name the allocation.
+    pub(super) fn global_query_handle(&self, word: u16) -> u16 {
+        if self.global_handles.contains_key(&word) || self.dos_global_blocks.contains_key(&word) {
+            return word;
+        }
+        if let Some(handle) = word.checked_sub(1)
+            && self.global_selectors.get(&handle).is_some_and(|selector| selector.raw().0 == word)
+        {
+            return handle;
+        }
+        word
+    }
+
     pub(super) fn global_size(&self, guest_handle: u16) -> Result<u32, RuntimeError> {
         if self.task_handles.values().any(|handle| *handle == guest_handle) {
             return Ok(TASK_DATABASE_PREFIX_SIZE as u32);
         }
         if let Some((_, size)) = self.module_memory_info(guest_handle) { return Ok(size); }
         if let Some(block) = self.dos_global_blocks.get(&guest_handle) { return Ok(block.size); }
-        let Some(&handle) = self.global_handles.get(&guest_handle) else { return Ok(0); };
+        let Some(&handle) = self.global_handles.get(&self.global_query_handle(guest_handle)) else {
+            return Ok(0);
+        };
         match self.heap.info(handle) {
             Ok(info) => Ok(info.size),
             Err(Win16Error::InvalidHandle) => Ok(0),

@@ -20,6 +20,7 @@ const SP_APPABORT: u16 = 0xfffe;
 #[derive(Default)]
 struct Host {
     calls: Vec<Operation>,
+    start_doc_result: Option<i32>,
 }
 
 impl DosHost for Host {
@@ -122,8 +123,13 @@ impl DosHost for Host {
 
 impl RuntimeHost for Host {
     fn win16_gdi_device(&mut self, operation: Operation) -> Result<HostResult, RuntimeError> {
+        let result = if matches!(operation, Operation::StartDoc { .. }) {
+            self.start_doc_result.unwrap_or(1)
+        } else {
+            1
+        };
         self.calls.push(operation);
-        Ok(HostResult::Count(1))
+        Ok(HostResult::Count(result))
     }
     fn win16_delete_dc(&mut self, dc: Win16HostDc) -> Result<bool, RuntimeError> {
         assert_eq!(dc, NATIVE);
@@ -685,6 +691,23 @@ fn accept_start_doc(runtime: &mut Runtime, host: &mut Host, dc: u16, info: u32) 
     retf(runtime, host).unwrap();
     assert_return(runtime, return_to, 1);
     assert_idle(runtime);
+}
+
+#[test]
+fn start_doc_projects_host_job_ids_to_a_signed_win16_success_or_sp_error() {
+    for (native, expected) in [
+        (32767, 32767), (32768, 32767), (65536, 32767), (i32::MAX, 32767),
+        (0, SP_ERROR), (-1, SP_ERROR), (-65535, SP_ERROR),
+    ] {
+        let (mut runtime, dc, _) = fixture(4);
+        let info = doc_info(&mut runtime);
+        let mut host = Host { start_doc_result: Some(native), ..Default::default() };
+        let return_to = invoke(&mut runtime, 377, &dword_word(info, dc));
+        dispatch(&mut runtime, &mut host).unwrap();
+        assert_return(&runtime, return_to, expected);
+        assert_eq!(runtime.win16.as_ref().unwrap().guest_gdi.print_document_open(dc), native > 0);
+        assert_eq!(host.calls, [started_document()]);
+    }
 }
 
 #[test]

@@ -255,11 +255,11 @@ impl DosKernel {
         max: u8,
     ) -> Result<DosAction, DosError> {
         if max == 0 {
-            memory.write_caller_range(pointer, 1, &[0], DosSpanPolicy::Linear)?;
             return Ok(DosAction::Continue);
         }
         let capacity = usize::from(max - 1);
         let mut line = Vec::with_capacity(capacity);
+        let mut first_byte = true;
         loop {
             let byte = match self.read_console_byte(host) {
                 Ok(byte) => byte,
@@ -268,16 +268,28 @@ impl DosKernel {
                     return Ok(DosAction::Continue);
                 }
             };
-            if byte == b'\r' {
-                let _ = self.write_console(regs, host, b"\r\n")?;
-                break;
-            }
-            if line.len() < capacity {
-                if !self.write_console(regs, host, &[byte])? {
-                    return Ok(DosAction::Continue);
+            // MS-DOS KSTRIN.ASM: NEWLIN skips one leading LF (e.g. after a
+            // redirected CRLF). ENDLIN echoes CR; PHYCRLF displays later LFs.
+            match byte {
+                b'\r' => {
+                    let _ = self.write_console(regs, host, b"\r")?;
+                    break;
                 }
-                line.push(byte);
+                b'\n' if first_byte => {}
+                b'\n' => {
+                    if !self.write_console(regs, host, b"\r\n")? {
+                        return Ok(DosAction::Continue);
+                    }
+                }
+                _ if line.len() < capacity => {
+                    if !self.write_console(regs, host, &[byte])? {
+                        return Ok(DosAction::Continue);
+                    }
+                    line.push(byte);
+                }
+                _ => {}
             }
+            first_byte = false;
         }
         let mut result = Vec::with_capacity(line.len() + 2);
         result.push(line.len() as u8);
@@ -306,27 +318,34 @@ impl DosKernel {
         memory: &mut impl DosCallAddressSpace,
         host: &mut impl DosHost,
     ) -> Result<DosAction, DosError> {
-        if regs.al() == 0x0a {
-            // Validate the nested output buffer before flushing stdin, which
-            // changes host stream state even if the caller pointer is invalid.
-            let (pointer, max) = preflight_buffered_input(regs, memory)?;
+        // Validate a nested line buffer before consuming any console input.
+        let line_buffer = if regs.al() == 0x0a {
+            Some(preflight_buffered_input(regs, memory)?)
+        } else {
+            None
+        };
+        // MS-DOS 4.0 CPMIO2.ASM ($STD_CON_INPUT_FLUSH) flushes the object
+        // bound to JFT slot 0. DEV.ASM treats a file flush here as a no-op.
+        if matches!(self.handles.get(&0), Some(Handle::Standard(StandardHandle::Input)))
+            && host.stdin_has_console_buffer()
+        {
             if let Err(error) = host.flush_stdin() {
                 self.failure(regs, error);
                 return Ok(DosAction::Continue);
             }
             self.pending_input = None;
+        }
+        if let Some((pointer, max)) = line_buffer {
             return self.buffered_input_with_target(regs, memory, host, pointer, max);
         }
-        if let Err(error) = host.flush_stdin() {
-            self.failure(regs, error);
-            return Ok(DosAction::Continue);
-        }
-        self.pending_input = None;
         match regs.al() {
             0x01 => self.console_input(regs, host, true),
             0x06 => self.direct_console_io(regs, host),
             0x07 | 0x08 => self.console_input(regs, host, false),
-            _ => Ok(DosAction::Continue),
+            _ => {
+                regs.set_al(0);
+                Ok(DosAction::Continue)
+            }
         }
     }
 
@@ -359,6 +378,11 @@ fn preflight_buffered_input(
     let mut max_byte = [0];
     memory.read_caller_range(pointer, 0, &mut max_byte, DosSpanPolicy::Linear)?;
     let max = max_byte[0];
+    // INT 21h/AH=0Ah returns immediately for a zero maximum. There is no
+    // output count or character data to validate in that case.
+    if max == 0 {
+        return Ok((pointer, max));
+    }
     // The second byte is the returned count; remaining bytes hold text and CR.
     let output_len = usize::from(max) + 1;
     memory.validate_caller_range(

@@ -36,6 +36,7 @@ fn linear_metadata(definition: &NeModule, info: u16) -> Option<ResourceMetadata>
                     type_index,
                     offset: resource.file_offset,
                     length: resource.byte_length,
+                    declared_length: resource.byte_length,
                     flags: resource.flags,
                 });
             }

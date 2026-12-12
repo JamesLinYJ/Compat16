@@ -1,14 +1,20 @@
 //! Checked Win16 interrupt entry, firmware chaining and resume ownership.
 
+use devices::vga::bios::PaletteBuffer;
+use video_buffers::VideoService;
 use dos_kernel::{DosAction, DosKernel};
 use guest_core::{GuestMemory, PhysAddr, Registers, Selector};
 use guest_core::memory::Memory;
-use win16_abi::{Access, SegmentedPointer, SelectorRef};
+use win16_abi::{Access, SegmentedPointer, SelectorRef, SelectorTable, Win16Error};
 use x86_cpu::Cpu;
 
 use super::{dos_interrupts, Win16State};
+use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
 use crate::win16_loader::Win16Segments;
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, runtime_error};
+use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
+
+#[path = "win16_video_buffers.rs"]
+mod video_buffers;
 
 // This bounds runtime ownership metadata, not the guest interrupt ABI.
 const MAX_ACTIVE_INTERRUPT_FRAMES: usize = 65_536;
@@ -116,12 +122,112 @@ impl Win16State {
     }
 }
 
+// ES:DX names one protected descriptor. Resolve it only when the BIOS
+// requests a transfer, and check its entire span without real-mode wrapping.
+struct ProtectedPaletteBuffer<'a, M> {
+    selectors: &'a SelectorTable,
+    memory: M,
+    es: Selector,
+    dx: u16,
+}
+
+impl<M: GuestMemory> PaletteBuffer for ProtectedPaletteBuffer<'_, M> {
+    type Error = Win16Error;
+
+    fn read(&mut self, bytes: &mut [u8]) -> Result<(), Win16Error> {
+        let pointer = self.selectors.pointer_from_raw(self.es, self.dx)?;
+        self.selectors.read(&self.memory, pointer, bytes)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Win16Error> {
+        let pointer = self.selectors.pointer_from_raw(self.es, self.dx)?;
+        self.selectors.write(&mut self.memory, pointer, bytes)
+    }
+}
+
+// Only register arguments have the same meaning in both modes. In particular
+// a selector in ES cannot be used as the segment of a real-mode buffer.
+fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
+    match vector {
+        0x10 => match regs.ah() {
+            0x00..=0x03 | 0x05..=0x0a | 0x0c..=0x0f => true,
+            // Single palette/DAC registers and grayscale use no ES:DX table.
+            0x10 => matches!(regs.al(), 0x00 | 0x01 | 0x03 | 0x07 | 0x08 | 0x10
+                | 0x15 | 0x18 | 0x19 | 0x1b),
+            0x12 => regs.bl() == 0x10,
+            0x1a => matches!(regs.al(), 0x00 | 0x01),
+            0x4f => matches!(regs.al(), 0x02 | 0x03 | 0x05..=0x08),
+            _ => false,
+        },
+        0x11 | 0x12 => true,
+        0x15 => regs.ah() == 0x88,
+        0x16 => matches!(regs.ah(), 0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12),
+        _ => false,
+    }
+}
+
+impl Runtime {
+    /// A guest hook runs normally until it chains to a registered ROM entry.
+    pub(super) fn intercept_win16_firmware_service(
+        &mut self,
+        host: &mut impl RuntimeHost,
+    ) -> Result<Option<(u8, DosAction)>, RuntimeError> {
+        if !self.cpu.allows_real_mode_service_intercepts() {
+            return Ok(None);
+        }
+        let state = self.win16.as_mut().ok_or_else(|| {
+            RuntimeError::new(Kind::InternalInvariant, "Win16 execution state disappeared")
+        })?;
+        let Some(vector) = dos_interrupts::firmware_service_at(
+            state, self.cpu.regs.cs, self.cpu.regs.ip(), &self.memory,
+        )? else {
+            return Ok(None);
+        };
+        let before = self.cpu.regs.clone();
+        let action = if vector == 0x10 && let Some(service) = VideoService::decode(&before) {
+            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
+                // Selector addresses use physical memory without A20 masking.
+                let mut memory = GuestMemoryWriteObserver::new(
+                    &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
+                    &before, GuestWriteBoundary::BiosDeviceService,
+                );
+                let screen = service.dispatch(state, &mut self.devices, &mut self.cpu.regs, &mut memory)?;
+                if let Some(screen) = screen {
+                    host.render_text(&screen)?;
+                    self.rendered_video_version = screen.version;
+                }
+                Ok(DosAction::Continue)
+            })
+        } else if is_register_bios_service(vector, &before) {
+            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|frame| {
+                let request = (before.ax(), before.bx(), before.cx(), before.dx());
+                self.dispatch_bios_device(vector, request, host)?;
+                // A guest hook may change live FLAGS after PUSHF. None of
+                // these video functions returns status bits in FLAGS.
+                if vector != 0x10 { frame.store_status(&self.cpu.regs, &mut self.memory)?; }
+                Ok(DosAction::Continue)
+            })
+        } else {
+            call_firmware_service(
+                state, &mut self.dos, &mut self.devices, vector,
+                &mut self.cpu.regs, &mut self.memory, host,
+            )
+        }
+        .map_err(|error| error.with_context(format!("Win16 INT {vector:02X}h AX={:04X}", before.ax())))?;
+        if vector == 0x21 {
+            host.observe_dos_service(self.instructions, &before, &self.cpu.regs);
+        }
+        Ok(Some((vector, action)))
+    }
+}
+
 /// Run a typed service at a checked ROM selector alias. Both software INT and
 /// PUSHF/CALL FAR reach this entry with an ordinary 16-bit interrupt frame.
 /// The caller executes the ROM IRET after this method returns Continue.
 pub(super) fn call_firmware_service(
     state: &mut Win16State,
     dos: &mut DosKernel,
+    devices: &mut devices::BiosDevices,
     vector: u8,
     regs: &mut Registers,
     memory: &mut Memory,
@@ -140,6 +246,13 @@ pub(super) fn call_firmware_service(
             // is also valid at a protected-selector firmware entry. DOS
             // directory drives continue through their separate file APIs.
             devices::disk_bios::dispatch(regs, memory).map_err(runtime_error)?;
+            DosAction::Continue
+        }
+        0x1a if matches!(regs.ah(), 0x00 | 0x02 | 0x04) => {
+            // These RTC reads return scalars. The BDA and midnight receipt
+            // belong to the same emulated clock used by real-mode callers.
+            devices.dispatch_interrupt(vector, regs, memory, host.epoch_seconds())
+                .map_err(runtime_error)?;
             DosAction::Continue
         }
         0x2a => match crate::network::int2a(regs) {
@@ -220,3 +333,7 @@ impl ProtectedServiceFrame {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "win16_rtc_tests.rs"]
+mod rtc_tests;

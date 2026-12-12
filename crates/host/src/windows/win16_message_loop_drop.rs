@@ -147,6 +147,9 @@ pub(in super::super) fn expose_native_drop_files(
     Ok(Some(Win16HostQueuedDelivery {
         message: Some(message),
         drop_files: Some(queued),
+        dde_advise: None,
+        dde_data: None,
+        dde_poke: None,
     }))
 }
 

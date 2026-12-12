@@ -21,6 +21,21 @@ pub(super) fn dispatch_state(
     regs: &mut Registers,
     memory: &mut impl GuestMemory,
 ) -> Result<(), DeviceError> {
+    let (segment, offset) = (regs.es, regs.bx());
+    dispatch_buffered(
+        vga, regs, memory,
+        |memory, bytes| codec::read_far_buffer(memory, segment, offset, bytes),
+        |memory, bytes| codec::write_far_buffer(memory, segment, offset, bytes),
+    )
+}
+
+pub(crate) fn dispatch_buffered<M: GuestMemory, E: From<DeviceError>>(
+    vga: &VgaDevice,
+    regs: &mut Registers,
+    memory: &mut M,
+    mut read: impl FnMut(&M, &mut [u8]) -> Result<(), E>,
+    write: impl FnOnce(&mut M, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
     let requested = regs.cx();
     if requested & !codec::SUPPORTED_STATE_MASK != 0 {
         regs.set_ax(FAILURE);
@@ -36,11 +51,8 @@ pub(super) fn dispatch_state(
             regs.set_bx(blocks);
             regs.set_ax(SUCCESS);
         }
+        1 | 2 if requested == 0 => regs.set_ax(SUCCESS),
         1 => {
-            if requested == 0 {
-                regs.set_ax(SUCCESS);
-                return Ok(());
-            }
             let encoded = {
                 let state = vga.borrow();
                 let Some(bytes) = encode_state(&state, requested, memory)? else {
@@ -49,20 +61,16 @@ pub(super) fn dispatch_state(
                 };
                 bytes
             };
-            codec::write_far_buffer(memory, regs.es, regs.bx(), &encoded)?;
+            write(memory, &encoded)?;
             regs.set_ax(SUCCESS);
         }
         2 => {
-            if requested == 0 {
-                regs.set_ax(SUCCESS);
-                return Ok(());
-            }
-            let Some(snapshot) = read_and_decode_state(memory, regs.es, regs.bx(), requested)? else {
+            let Some(snapshot) = read_and_decode_state(requested, |bytes| read(memory, bytes))? else {
                 regs.set_ax(FAILURE);
                 return Ok(());
             };
-            apply_state(vga, memory, requested, snapshot)?;
-            regs.set_ax(SUCCESS);
+            let restored = apply_state(vga, memory, requested, snapshot)?;
+            regs.set_ax(if restored { SUCCESS } else { FAILURE });
         }
         _ => regs.set_ax(FAILURE),
     }

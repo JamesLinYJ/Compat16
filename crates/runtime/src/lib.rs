@@ -296,7 +296,9 @@ pub use win16_host_gdi_objects::{
     Win16GdiObjectOperation, Win16HostBitmapInfo, Win16HostDib, Win16HostGdiObjectRecord, Win16HostLogBrush,
     Win16HostLogFont, Win16HostLogPen,
 };
-pub use win16_host_message_calls::{Win16MessageCall, Win16MessageCallResult};
+pub use win16_host_message_calls::{
+    Win16DdeAtomPair, Win16DdeRequestMatch, Win16MessageCall, Win16MessageCallResult, Win16RegisteredMessageId, Win16RegisteredMessageTarget,
+};
 pub use win16_host_user_services::{
     Win16HostClipboardData, Win16HostClipboardOperation, Win16HostClipboardResult,
     Win16HostDialogAtom, Win16HostDialogControlOperation, Win16HostDialogControlResult,
@@ -344,15 +346,15 @@ pub use host_boundary_dde::RuntimeDdeHost;
 
 pub use win16_host_messages::{
     Win16HostCreationData, Win16HostMdiChildCreation, Win16HostClassName, Win16HostMessage, Win16HostDialogMessage,
-    Win16HostMessageResult, Win16ScalarMessage, Win16HostActivationApp,
+    Win16HostMessageResult, Win16ScalarMessage, Win16SettingChange, Win16HostActivationApp,
     Win16HostParentNotification, Win16HostParentNotificationData,
     Win16HostControlColor, Win16HostControlColorBrush,
     Win16HostWindowCreationResult, Win16NativeWindowApiReturn,
     Win16HostStaticIconOperation, Win16HostStaticIconResult,
     Win16HostRect, Win16HostPaintInfo,
-    Win16HostQueuedMessage, Win16HostQueuedDelivery, Win16HostQueuedDropFiles,
+    Win16HostQueuedMessage, Win16HostQueuedDelivery, Win16HostQueuedDropFiles, Win16HostQueuedDdeAdvise, Win16HostQueuedDdeData, Win16HostQueuedDdePoke,
     Win16HostDropRetirementReceipt,
-    Win16HostDropFilesLease, Win16MessageFilter, Win16MessageParam, Win16MessageSource,
+    Win16DdeItemAck, Win16DdeItemAckKind, Win16HostDropFilesLease, Win16MessageFilter, Win16MessageParam, Win16MessageSource,
     Win16MessageWindow,
     Win16CreationId, Win16HostCallback, Win16HostWindowOperationId, Win16WindowOperation,
     Win16WindowReply, Win16WindowResult,

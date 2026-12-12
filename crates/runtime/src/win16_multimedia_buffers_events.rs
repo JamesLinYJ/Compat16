@@ -66,6 +66,11 @@ impl Win16State {
             ));
         };
         let device = self.wave_audio.devices[device_index];
+        if event_sequence <= device.last_received_sequence {
+            return Err(wave_invariant(
+                "WAVE host event sequence moved backwards for one device generation",
+            ));
+        }
         match &mut event.kind {
             Win16HostWaveEventKind::Open => {
                 if let Some(callback) = device.callback.filter(|_| deliver_callbacks) {
@@ -159,9 +164,9 @@ impl Win16State {
                             "Win16 WAVE header address or length changed while queued",
                         ));
                     }
-                    self.commit_header_state(
+                    self.commit_header_state_for_record(
+                        &record,
                         memory,
-                        buffer,
                         header,
                         (record.direction == Win16WaveDirection::Input)
                             .then_some(input_bytes.as_slice()),
@@ -216,11 +221,6 @@ impl Win16State {
             .iter_mut()
             .find(|record| record.host == event.device)
         {
-            if event_sequence <= record.last_received_sequence {
-                return Err(wave_invariant(
-                    "WAVE host event sequence moved backwards for one device generation",
-                ));
-            }
             record.last_received_sequence = event_sequence;
             if is_close_event {
                 record.close_event_sequence = Some(event_sequence);

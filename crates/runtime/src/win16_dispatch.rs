@@ -189,6 +189,7 @@ impl Win16State {
                     return_to, descriptor.return_kind);
             }
             Win16ApiRequest::KernelDiagnostics(request) => {
+                let breakpoint = matches!(request, win16_abi::Win16KernelDiagnosticRequest::DebugBreak);
                 let callback_context = cpu.capture_context();
                 let call_owner = self.capture_legacy_cpu_call_frame(cpu, dos, memory)?;
                 let previous_window_context = self
@@ -209,10 +210,19 @@ impl Win16State {
                                 owner, direct_return, cpu, dos, memory,
                             )?;
                         }
-                        self.drive_pending_window_completion(cpu, memory, dos, host)?;
+                        if breakpoint {
+                            // INT 3 must save the far caller's IP, CS and flags.
+                            // Release the service frame before switching contexts,
+                            // including when the guest has no handler installed.
+                            self.begin_software_interrupt(3, cpu, memory)?;
+                        } else {
+                            self.drive_pending_window_completion(cpu, memory, dos, host)?;
+                        }
                         Ok(value)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => Err(self.rollback_unconsumed_dispatch(
+                        unconsumed_owner, direct_return, cpu, dos, memory, error,
+                    )),
                 };
             }
             Win16ApiRequest::WindowEnumeration(request) => {
@@ -298,7 +308,9 @@ impl Win16State {
                 self.drive_pending_window_completion(cpu, memory, dos, host)?;
                 Ok(value)
             }
-            other => other,
+            Err(error) => Err(self.rollback_unconsumed_dispatch(
+                unconsumed_owner, direct_return, cpu, dos, memory, error,
+            )),
         }
     }
 
@@ -332,8 +344,30 @@ impl Win16State {
                 self.drive_pending_window_completion(cpu, memory, dos, host)?;
                 Ok(value)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(self.rollback_unconsumed_dispatch(
+                unconsumed_owner, direct_return, cpu, dos, memory, error,
+            )),
         }
+    }
+
+    fn rollback_unconsumed_dispatch(
+        &mut self,
+        owner: Option<u64>,
+        target: Option<LegacyRegisterTransfer>,
+        cpu: &mut Cpu,
+        dos: &mut dos_kernel::DosKernel,
+        memory: &mut Memory,
+        primary: RuntimeError,
+    ) -> RuntimeError {
+        // A synchronous host failure inside LibMain must not leave a call
+        // above the module callback. Leave transferred or staged owners alone.
+        let (Some(owner), None) = (owner, target) else { return primary; };
+        if !self.legacy_cpu_frame_is_top(owner)
+            || !self.legacy_cpu_frame_matches_context(owner, &cpu.capture_context())
+        {
+            return primary;
+        }
+        self.rollback_legacy_cpu_setup(owner, cpu.regs.clone(), cpu, dos, memory, primary)
     }
 
     fn finish_unconsumed_dispatch_call(

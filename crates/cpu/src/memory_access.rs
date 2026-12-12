@@ -187,6 +187,7 @@ pub(crate) trait CpuBus {
     fn stack32(&self) -> bool;
     fn protected_mode_format_hint(&self) -> bool;
     fn execution_mode(&self) -> Option<CpuExecutionMode>;
+    fn application_selector_queries(&self) -> Option<&dyn crate::ApplicationSelectorQueries>;
     fn current_privilege_level(&self) -> Option<u8>;
     fn architectural_mode_active(&self) -> bool;
 }
@@ -606,6 +607,14 @@ impl<M: GuestMemory, S: SegmentResolver> CpuBus for CpuMemoryAccess<'_, M, S> {
     fn system_mut(&mut self) -> &mut CpuSystem {
         self.invalidate_plans();
         self.system
+    }
+
+    fn application_selector_queries(&self) -> Option<&dyn crate::ApplicationSelectorQueries> {
+        if self.uses_legacy_projection() {
+            self.resolver.application_selector_queries()
+        } else {
+            None
+        }
     }
 
     fn execution_mode(&self) -> Option<CpuExecutionMode> {

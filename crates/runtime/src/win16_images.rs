@@ -5,9 +5,10 @@ mod copying;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use formats::{NeCursorResourceTable, NeIconResourceTable, NeResourceId};
+use formats::NeImageResourceKind;
 use win16_abi::Win16ResourceName;
 
+use super::resources::ResourceKey;
 use super::Win16State;
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostCursor, Win16HostIcon};
 
@@ -28,8 +29,7 @@ pub(super) struct GuestImageHandles {
     system_cursors: BTreeMap<u16, u16>,
     /// USER class-template images remain shared for the class-cache lifetime.
     class_images: BTreeSet<u16>,
-    module_icons: Vec<(u16, NeResourceId, u16)>,
-    module_cursors: Vec<(u16, NeResourceId, u16)>,
+    module_images: BTreeMap<ResourceKey, u16>,
     next_handle: u16,
 }
 
@@ -63,8 +63,7 @@ impl GuestImageHandles {
         self.class_images.remove(&handle);
         self.system_icons.retain(|_, cached| *cached != handle);
         self.system_cursors.retain(|_, cached| *cached != handle);
-        self.module_icons.retain(|(_, _, cached)| *cached != handle);
-        self.module_cursors.retain(|(_, _, cached)| *cached != handle);
+        self.module_images.retain(|_, cached| *cached != handle);
     }
 
     fn prune_dead_cache_entries(&mut self) {
@@ -78,8 +77,7 @@ impl GuestImageHandles {
         }
         self.system_icons.retain(|_, handle| live_icons.contains(handle));
         self.system_cursors.retain(|_, handle| live_cursors.contains(handle));
-        self.module_icons.retain(|(_, _, handle)| live_icons.contains(handle));
-        self.module_cursors.retain(|(_, _, handle)| live_cursors.contains(handle));
+        self.module_images.retain(|_, handle| self.images.contains_key(handle));
     }
 
     pub(super) fn allocate_icon(&mut self, icon: Win16HostIcon) -> Option<(u16, bool)> {
@@ -143,7 +141,6 @@ impl GuestImageHandles {
         };
         host.win16_release_icon(icon)?;
         self.images.remove(&handle);
-        self.module_icons.retain(|(_, _, cached)| *cached != handle);
         Ok(true)
     }
 
@@ -163,20 +160,19 @@ impl GuestImageHandles {
         };
         host.win16_release_cursor(cursor)?;
         self.images.remove(&handle);
-        self.module_cursors.retain(|(_, _, cached)| *cached != handle);
         Ok(true)
     }
 
     fn retained_icon(&self, handle: u16) -> bool {
         self.class_images.contains(&handle)
             || self.system_icons.values().any(|cached| *cached == handle)
-            || self.module_icons.iter().any(|(_, _, cached)| *cached == handle)
+            || self.module_images.values().any(|cached| *cached == handle)
     }
 
     fn retained_cursor(&self, handle: u16) -> bool {
         self.class_images.contains(&handle)
             || self.system_cursors.values().any(|cached| *cached == handle)
-            || self.module_cursors.iter().any(|(_, _, cached)| *cached == handle)
+            || self.module_images.values().any(|cached| *cached == handle)
     }
 
     pub(super) fn icon(&self, handle: u16) -> Option<Win16HostIcon> {
@@ -192,31 +188,6 @@ impl GuestImageHandles {
             GuestImage::Icon(_) => None,
         }
     }
-}
-
-fn resource_id(name: Win16ResourceName) -> NeResourceId {
-    match name {
-        Win16ResourceName::Id(id) => NeResourceId::Numeric(id),
-        Win16ResourceName::Name(bytes) => NeResourceId::Name(bytes),
-    }
-}
-
-fn same_resource_id(left: &NeResourceId, right: &NeResourceId) -> bool {
-    match (left, right) {
-        (NeResourceId::Numeric(a), NeResourceId::Numeric(b)) => a == b,
-        (NeResourceId::Name(a), NeResourceId::Name(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
-    }
-}
-
-fn cached_module_handle(
-    cache: &[(u16, NeResourceId, u16)],
-    module: u16,
-    id: &NeResourceId,
-) -> Option<u16> {
-    cache.iter().find_map(|(cached_module, cached, handle)| {
-        (*cached_module == module && same_resource_id(cached, id)).then_some(*handle)
-    })
 }
 
 impl Win16State {
@@ -279,10 +250,7 @@ impl Win16State {
     }
 
     pub(super) fn forget_module_image_cache(&mut self, module_handle: u16) {
-        self.guest_images.module_icons
-            .retain(|(owner, _, _)| *owner != module_handle);
-        self.guest_images.module_cursors
-            .retain(|(owner, _, _)| *owner != module_handle);
+        self.guest_images.module_images.retain(|key, _| key.module != module_handle);
     }
 
     pub(super) fn load_icon(
@@ -300,31 +268,7 @@ impl Win16State {
             self.guest_images.system_icons.insert(id, handle);
             return Ok(handle);
         }
-        let Some(module_handle) = self.module_handle_for_instance(instance) else { return Ok(0); };
-        let id = resource_id(name);
-        if let Some(handle) = cached_module_handle(
-            &self.guest_images.module_icons, module_handle, &id,
-        ) {
-            return Ok(handle);
-        }
-        let resources = {
-            let Some(record) = self.modules.records.get(&module_handle) else { return Ok(0); };
-            let Some(definition) = record.definition.as_ref() else { return Ok(0); };
-            NeIconResourceTable::from_module(&record.image, definition)
-                .map_err(crate::runtime_error)?
-        };
-        let Some(group) = resources.group_icon(&id)
-            .map_err(crate::runtime_error)? else { return Ok(0); };
-        let Some(image_id) = host.win16_select_icon_image(&group)? else { return Ok(0); };
-        let Some(bytes) = resources.icon_image(image_id)
-            .map_err(crate::runtime_error)? else { return Ok(0); };
-        let Some(icon) = host.win16_create_icon(&bytes)? else { return Ok(0); };
-        let Some(handle) = self.guest_images.allocate(GuestImage::Icon(icon)) else {
-            host.win16_release_icon(icon)?;
-            return Ok(0);
-        };
-        self.guest_images.module_icons.push((module_handle, id, handle));
-        Ok(handle)
+        self.load_module_image(instance, name, NeImageResourceKind::Icon, host)
     }
 
     pub(super) fn load_cursor(
@@ -342,31 +286,53 @@ impl Win16State {
             self.guest_images.system_cursors.insert(id, handle);
             return Ok(handle);
         }
-        let Some(module_handle) = self.module_handle_for_instance(instance) else { return Ok(0); };
-        let id = resource_id(name);
-        if let Some(handle) = cached_module_handle(
-            &self.guest_images.module_cursors, module_handle, &id,
-        ) {
-            return Ok(handle);
-        }
-        let resources = {
-            let Some(record) = self.modules.records.get(&module_handle) else { return Ok(0); };
-            let Some(definition) = record.definition.as_ref() else { return Ok(0); };
-            NeCursorResourceTable::from_module(&record.image, definition)
-                .map_err(crate::runtime_error)?
+        self.load_module_image(instance, name, NeImageResourceKind::Cursor, host)
+    }
+
+    fn load_module_image(
+        &mut self, instance: u16, name: Win16ResourceName,
+        kind: NeImageResourceKind, host: &mut impl RuntimeHost,
+    ) -> Result<u16, RuntimeError> {
+        let Some(module) = self.module_handle_for_instance(instance) else { return Ok(0); };
+        let group_info = self.find_resource(module, &name, &Win16ResourceName::Id(kind.group_type()), host)?;
+        if group_info == 0 { return Ok(0); }
+        let key = ResourceKey { module, info: group_info };
+        if let Some(&handle) = self.guest_images.module_images.get(&key) { return Ok(handle); }
+
+        let Some(group) = self.image_resource_bytes(key)? else { return Ok(0); };
+        kind.validate_directory(group).map_err(crate::runtime_error)?;
+        let selected = match kind {
+            NeImageResourceKind::Icon => host.win16_select_icon_image(group)?,
+            NeImageResourceKind::Cursor => host.win16_select_cursor_image(group)?,
         };
-        let Some(group) = resources.group_cursor(&id)
-            .map_err(crate::runtime_error)? else { return Ok(0); };
-        let Some(image_id) = host.win16_select_cursor_image(&group)? else { return Ok(0); };
-        let Some(bytes) = resources.cursor_image(image_id)
-            .map_err(crate::runtime_error)? else { return Ok(0); };
-        let Some(cursor) = host.win16_create_cursor(&bytes)? else { return Ok(0); };
-        let Some(handle) = self.guest_images.allocate(GuestImage::Cursor(cursor)) else {
-            host.win16_release_cursor(cursor)?;
+        let Some(id) = selected else { return Ok(0); };
+        let info = self.find_resource(module, &Win16ResourceName::Id(id),
+            &Win16ResourceName::Id(kind.image_type()), host)?;
+        if info == 0 { return Ok(0); }
+        let Some(bytes) = self.image_resource_bytes(ResourceKey { module, info })? else { return Ok(0); };
+        kind.validate_image_prefix(bytes).map_err(crate::runtime_error)?;
+        let image = match kind {
+            NeImageResourceKind::Icon => host.win16_create_icon(bytes)?.map(GuestImage::Icon),
+            NeImageResourceKind::Cursor => host.win16_create_cursor(bytes)?.map(GuestImage::Cursor),
+        };
+        let Some(image) = image else { return Ok(0); };
+        let Some(handle) = self.guest_images.allocate(image) else {
+            match image {
+                GuestImage::Icon(icon) => host.win16_release_icon(icon)?,
+                GuestImage::Cursor(cursor) => host.win16_release_cursor(cursor)?,
+            }
             return Ok(0);
         };
-        self.guest_images.module_cursors.push((module_handle, id, handle));
+        self.guest_images.module_images.insert(key, handle);
         Ok(handle)
+    }
+
+    fn image_resource_bytes(&self, key: ResourceKey) -> Result<Option<&[u8]>, RuntimeError> {
+        let Some(metadata) = self.resource_metadata(key.module, key.info) else { return Ok(None); };
+        let Some(module) = self.modules.records.get(&key.module) else { return Ok(None); };
+        module.image.get(metadata.offset..).and_then(|tail| tail.get(..metadata.length))
+            .map(Some).ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
+                "Win16 image resource range exceeds its module image"))
     }
 
     pub(super) fn close_images(&mut self, host: &mut impl RuntimeHost) -> Result<(), RuntimeError> {

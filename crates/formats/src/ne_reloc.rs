@@ -202,16 +202,13 @@ fn apply_fixup(
                 let value = if additive { existing.wrapping_add(value) } else { value };
                 write_stage(image, base, &value.to_le_bytes(), "NE constant-fixup source")?;
             }
-            NeFixupAddressType::Selector | NeFixupAddressType::FarPointer32 => {
+            NeFixupAddressType::Selector | NeFixupAddressType::FarPointer32 | NeFixupAddressType::FarPointer48 => {
                 return Err(FormatError::UnsupportedNeFixup(
                     "constant target used as a selector or far pointer",
                 ));
             }
-            NeFixupAddressType::FarPointer48 => {
-                return Err(FormatError::UnsupportedNeFixup("48-bit far pointer relocation"));
-            }
             NeFixupAddressType::Offset32 => {
-                return Err(FormatError::UnsupportedNeFixup("32-bit offset relocation"));
+                write_wide_offset(image, base, value, additive)?;
             }
             NeFixupAddressType::Unknown(_) => {
                 return Err(FormatError::UnsupportedNeFixup("unknown NE source address type"));
@@ -259,14 +256,31 @@ fn apply_fixup(
             write_stage(image, selector_offset, &target.selector.0.to_le_bytes(), "NE far-pointer fixup selector")?;
         }
         NeFixupAddressType::FarPointer48 => {
-            return Err(FormatError::UnsupportedNeFixup("48-bit far pointer relocation"));
+            write_wide_offset(image, base, target.offset, additive)?;
+            write_stage(image, base + 4, &target.selector.0.to_le_bytes(), "NE far-pointer selector")?;
         }
         NeFixupAddressType::Offset32 => {
-            return Err(FormatError::UnsupportedNeFixup("32-bit offset relocation"));
+            write_wide_offset(image, base, scalar_value, additive)?;
         }
         NeFixupAddressType::Unknown(_) => {
             return Err(FormatError::UnsupportedNeFixup("unknown NE source address type"));
         }
     }
+    Ok(())
+}
+
+// A 16-bit NE target can be referenced by a 386 operand in a 16-bit
+// segment. The relocation field, including its addend, is a full DWORD.
+fn write_wide_offset(
+    image: &mut [u8],
+    base: usize,
+    value: u16,
+    additive: bool,
+) -> Result<(), FormatError> {
+    let field: &mut [u8; 4] = image.get_mut(base..)
+        .and_then(|tail| tail.first_chunk_mut())
+        .ok_or(FormatError::InvalidNeLoad("truncated NE 32-bit offset fixup"))?;
+    let addend = if additive { u32::from_le_bytes(*field) } else { 0 };
+    *field = addend.wrapping_add(u32::from(value)).to_le_bytes();
     Ok(())
 }

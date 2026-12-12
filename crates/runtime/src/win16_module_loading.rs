@@ -316,16 +316,15 @@ impl Win16State {
             NeImportTarget::Ordinal(ordinal) => ExportLookupTarget::Ordinal(*ordinal),
             NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
         };
-        let native_thunk = super::thunk_capability::native_thunk_descriptor_for_import(
-            module, target,
-        );
-        let descriptor = if native_thunk.is_some() && !self.native_thunks_available {
-            None
-        } else {
-            lookup_export(module, lookup)
-        };
+        // Resolve once, before scanning existing gate slots. Capability
+        // filtering changes availability, but must preserve slot identity.
+        let requested = lookup_export(module, lookup);
+        let native_thunk = requested.filter(|d| super::thunk_capability::is_native_thunk_descriptor(d));
+        let descriptor = requested.filter(|_| native_thunk.is_none() || self.native_thunks_available);
         if descriptor.is_none() && !allow_missing { return Ok(None); }
-        let index = if let Some(index) = self.bindings.iter().position(|binding| binding.matches(module, target)) {
+        let index = if let Some(index) = self.bindings.iter()
+            .position(|binding| binding.matches(module, target, requested))
+        {
             if let Some(descriptor) = native_thunk {
                 self.bindings[index] = if self.native_thunks_available {
                     ImportBinding::Supported(descriptor)
@@ -437,6 +436,12 @@ impl Win16State {
     pub(super) fn resolve_module_import_bindings(&mut self, definition: &NeModule,
         host: &mut impl RuntimeHost) -> Result<Result<ModuleImportBindings, u16>, RuntimeError> {
         use formats::NeFixupTarget;
+        // Owners are stable for this synchronous walk only. Another load
+        // may bind the same name to a different module.
+        let mut owners = Vec::new();
+        owners.try_reserve_exact(definition.imported_modules.len()).map_err(|error|
+            RuntimeError::with_source(Kind::ResourceExhausted, "reserve NE import owners", error))?;
+        owners.resize(definition.imported_modules.len(), None);
         let mut imports = Vec::new();
         for segment in &definition.segments {
             for fixup in &segment.fixups {
@@ -447,10 +452,27 @@ impl Win16State {
                         (*module_index, Win16ProcReference::Name(name.clone())),
                     _ => continue,
                 };
-                let dependency = definition.imported_modules.iter().find(|entry| entry.index == index)
+                let (dependency, cached) = definition.imported_modules.iter().zip(&mut owners)
+                    .find(|(entry, _)| entry.index == index)
                     .ok_or_else(|| RuntimeError::new(Kind::InvalidInput, "NE import module index is invalid"))?;
-                let owner = self.modules.by_name(&dependency.name)
-                    .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "discovered NE dependency is missing"))?;
+                if imports.iter().any(|(name, symbol, _): &(Vec<u8>, NeImportTarget, NeImportValue)| {
+                    name.eq_ignore_ascii_case(&dependency.name) && match (symbol, &target) {
+                        (NeImportTarget::Ordinal(a), Win16ProcReference::Ordinal(b)) => a == b,
+                        (NeImportTarget::Name(a), Win16ProcReference::Name(b)) => a == b,
+                        _ => false,
+                    }
+                }) {
+                    continue;
+                }
+                let owner = match *cached {
+                    Some(handle) => handle,
+                    None => {
+                        let handle = self.modules.by_name(&dependency.name)
+                            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "discovered NE dependency is missing"))?;
+                        *cached = Some(handle);
+                        handle
+                    }
+                };
                 let address = match self.module_import_value(owner, &target, true) {
                     Ok(Some(value)) => value,
                     Ok(None) => {
@@ -485,13 +507,9 @@ impl Win16State {
                     Win16ProcReference::Ordinal(ordinal) => NeImportTarget::Ordinal(ordinal),
                     Win16ProcReference::Name(name) => NeImportTarget::Name(name),
                 };
-                if !imports.iter().any(|(name, symbol, _): &(Vec<u8>, NeImportTarget, NeImportValue)|
-                    name.eq_ignore_ascii_case(&dependency.name) && symbol == &target)
-                {
-                    imports.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                        Kind::ResourceExhausted, "reserve resolved NE import bindings", error))?;
-                    imports.push((dependency.name.clone(), target, address));
-                }
+                imports.try_reserve(1).map_err(|error| RuntimeError::with_source(
+                    Kind::ResourceExhausted, "reserve resolved NE import bindings", error))?;
+                imports.push((dependency.name.clone(), target, address));
             }
         }
         Ok(Ok(imports))
@@ -771,4 +789,46 @@ fn module_format_failure(error: FormatError, host: &mut impl RuntimeHost)
     host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
         format!("Win16 library load returns {code}: {error}")));
     Ok(Err(code))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Runtime, win16_loader::Win16Segments, win16_runtime::test_support::tiny_ne_executable};
+    use guest_core::{GuestMemory, io::NoPorts};
+
+    #[test]
+    fn wide_fixups_execute_in_a_16_bit_ne_code_segment() {
+        let mut image = tiny_ne_executable();
+        let code_length = 0x1b_u16;
+        image[0x80..0x82].copy_from_slice(&1_u16.to_le_bytes()); // Sector 1 at 512 bytes.
+        image[0x82..0x84].copy_from_slice(&code_length.to_le_bytes());
+        image[0x84..0x86].copy_from_slice(&0x0100_u16.to_le_bytes()); // Relocation records follow.
+        image.resize(0x200 + usize::from(code_length), 0);
+        // MOV EBX, imm32 (additive fixup); JMP ptr16:32 (chained fixup).
+        image[0x200..0x20e].copy_from_slice(&[
+            0x66, 0xbb, 0xff, 0xff, 0, 0,
+            0x66, 0xea, 0xff, 0xff, 0, 0, 0, 0,
+        ]);
+        image[0x218..0x21b].copy_from_slice(&[0xb8, 0xef, 0xbe]); // MOV AX, 0xBEEF
+        image.extend_from_slice(&[
+            2, 0,
+            13, 4, 2, 0, 1, 0, 2, 0, // DWORD at +2, add segment 1 offset 2.
+            11, 0, 8, 0, 1, 0, 0x18, 0, // FAR48 at +8, jump to segment 1 offset 0x18.
+        ]);
+
+        let mut runtime = Runtime::load(&image, &[], br"C:\WIDE.EXE").unwrap();
+        let state = runtime.win16.as_mut().unwrap();
+        state.begin_program_modules(&mut runtime.cpu, &mut runtime.dos, &mut runtime.memory,
+            &mut crate::win16_runtime::test_support::NoHost).unwrap();
+        let segments = Win16Segments {
+            selectors: &state.selectors,
+            memory_len: runtime.memory.len(),
+        };
+        for _ in 0..3 {
+            runtime.cpu.step_with_context(&mut runtime.memory.bus(), &mut NoPorts, &segments).unwrap();
+        }
+        assert_eq!(runtime.cpu.regs.ebx, 0x0001_0001);
+        assert_eq!(runtime.cpu.regs.ax(), 0xbeef);
+        assert_eq!(runtime.cpu.regs.eip, u32::from(code_length));
+    }
 }

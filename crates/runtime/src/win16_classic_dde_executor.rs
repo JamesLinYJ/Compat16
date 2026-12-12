@@ -65,10 +65,14 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        if self.ole1_server_state.retry_sync_source_retirement(host)? {
+            return Ok(true);
+        }
         let returned_callback = self.classic_dde.callbacks.last().is_some_and(|frame|
             frame.returned_value.is_some());
         if !returned_callback
-            && (self.classic_dde.operations.is_empty() || !self.callback_kinds.is_empty())
+            && (self.classic_dde.operations.is_empty() || !self.callback_kinds.is_empty()
+                || self.classic_dde_waits_for_ole1_unblock())
         {
             return Ok(false);
         }
@@ -97,7 +101,7 @@ impl Win16State {
         // Classic WM_DDE has its own USER worker and ownership ledger. The
         // DDEML `dde_runtime_quiesced` bit must not strand its callbacks or
         // exact EventId cleanup.
-        if !self.callback_kinds.is_empty() {
+        if !self.callback_kinds.is_empty() || self.classic_dde_waits_for_ole1_unblock() {
             return Ok(false);
         }
         let owned = self.service_classic_dde_sources(cpu, dos, memory, host)?;
@@ -151,6 +155,12 @@ impl Win16State {
             )?;
             return Ok(false);
         }
+        // The pre-instruction pump can retire an empty poll between scheduler
+        // turns. Starting its replacement immediately would reserve the CPU
+        // again before the other callback sources have ever been polled.
+        if self.classic_dde.empty_poll_owner.take() == Some(owner) {
+            return Ok(false);
+        }
         self.begin_classic_dde_host_call(
             Win16HostClassicDdeCall::PollOwner { owner },
             ClassicDdeOperationOwner::PollOwner { owner },
@@ -160,7 +170,7 @@ impl Win16State {
         Ok(false)
     }
 
-    fn service_classic_dde_operation(
+    pub(in crate::win16_runtime) fn service_classic_dde_operation(
         &mut self,
         cpu: &mut Cpu,
         dos: &mut DosKernel,

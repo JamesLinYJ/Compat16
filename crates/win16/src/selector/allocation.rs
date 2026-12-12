@@ -202,6 +202,15 @@ impl SelectorTable {
         base: PhysAddr,
         size: u32,
     ) -> Result<Vec<(SelectorRef, SelectorRef)>, Win16Error> {
+        self.unback_global_allocation_selector(base, size, None)
+    }
+
+    pub(crate) fn unback_global_allocation_selector(
+        &mut self,
+        base: PhysAddr,
+        size: u32,
+        public_primary: Option<(SelectorRef, u16)>,
+    ) -> Result<Vec<(SelectorRef, SelectorRef)>, Win16Error> {
         if size == 0 { return Err(Win16Error::InvalidSize); }
         let start = u64::from(base.0);
         let end = start.checked_add(u64::from(size)).ok_or(Win16Error::InvalidRange)?;
@@ -242,10 +251,13 @@ impl SelectorTable {
             }
             match_ref = Some(self.reference_for(index, 0).ok_or(Win16Error::StaleSelector)?);
         }
+        if public_primary.is_some_and(|(primary, _)| Some(primary) != match_ref) {
+            return Err(Win16Error::SelectorBlockInterior);
+        }
         let Some(reference) = match_ref else { return Ok(Vec::new()); };
         let mut updates = Vec::new();
         updates.try_reserve_exact(1).map_err(|_| Win16Error::OutOfMemory)?;
-        let replacement = self.mark_unbacked(reference)?;
+        let replacement = self.mark_unbacked(reference, public_primary.map(|(_, owner)| owner))?;
         updates.push((reference, replacement));
         Ok(updates)
     }

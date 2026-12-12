@@ -23,9 +23,6 @@ const DDE_FIXED_HEADER_BYTES: usize = 4;
 // DDE.H `DDEADVISE`, `DDEDATA`, and `DDEPOKE` definitions. In particular,
 // DDEPOKE's fRelease is bit 13; the older reversed interpretation mentioned
 // by that header is intentionally not used.
-const DDEADVISE_DEFER_UPDATES: u16 = 0x4000;
-const DDEADVISE_ACK_REQUESTED: u16 = 0x8000;
-const DDEADVISE_UNUSED_MASK: u16 = 0x3fff;
 const DDEDATA_RESPONSE: u16 = 0x1000;
 const DDEDATA_RELEASE: u16 = 0x2000;
 const DDEDATA_RESERVED: u16 = 0x4000;
@@ -35,9 +32,8 @@ const DDEPOKE_RELEASE: u16 = 0x2000;
 const DDEPOKE_RESERVED_MASK: u16 = 0xc000;
 const DDEPOKE_UNUSED_MASK: u16 = 0x1fff;
 
-/// DDE lParams backed by PackDDElParam. Ownership transfers to USER/receiver
-/// only after the corresponding native send/post call has been entered and
-/// accepted. On preflight or failed PostMessage, Drop frees the exact block.
+/// A message-specific PackDDElParam result. USER owns the result after a
+/// successful post. Some message types encode two inline WORDs.
 pub(super) struct PackedDdeLParam {
     message: u32,
     value: LPARAM,
@@ -66,6 +62,20 @@ impl NativeGlobalBlockLease {
         if handle.is_null() {
             return Err(last_error("GlobalAlloc classic DDE block"));
         }
+        // DDE recipients may snapshot all GlobalSize bytes. GlobalAlloc can
+        // round the requested size up, so initialize its extra bytes as well.
+        // SAFETY: This handle is still owned exclusively by this allocation.
+        let capacity = unsafe { GlobalSize(handle) };
+        let Some(padding) = capacity.checked_sub(bytes.len()) else {
+            // SAFETY: The newly allocated handle has not been locked or posted.
+            if !unsafe { GlobalFree(handle) }.is_null() {
+                return Err(last_error("GlobalFree undersized classic DDE block"));
+            }
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "GlobalSize returned less than the requested classic DDE block size",
+            ));
+        };
         // SAFETY: `handle` is the exact movable block allocated immediately above.
         let pointer = unsafe { GlobalLock(handle) };
         if pointer.is_null() {
@@ -80,8 +90,13 @@ impl NativeGlobalBlockLease {
             }
             return Err(error);
         }
-        // SAFETY: The block is locked and has the exact requested byte extent.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.cast::<u8>(), bytes.len()) };
+        // SAFETY: The locked destination has capacity bytes. The source
+        // slice is independent, and the two writes cover disjoint ranges.
+        unsafe {
+            let dest = pointer.cast::<u8>();
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+            std::ptr::write_bytes(dest.add(bytes.len()), 0, padding);
+        }
         // Zero can mean a successful final unlock or an error; inspect the
         // thread's last-error value immediately as required by GlobalUnlock.
         (crate::windows::win32_safe::set_last_error(0));
@@ -150,11 +165,13 @@ fn last_error(context: &'static str) -> RuntimeError {
 
 impl PackedDdeLParam {
     pub(super) fn new(message: u16, low: usize, high: usize) -> Result<Self, RuntimeError> {
+        let all_links = message == runtime::WM_DDE_UNADVISE && low == 0 && high == 0;
         let message = u32::from(message);
-        // SAFETY: PackDDElParam receives the exact documented DDE message ID
-        // and two scalar DDE words/handles. It creates the opaque LPARAM block.
+        // SAFETY: The message ID selects the representation of these DDE words/handles.
         let value = unsafe { PackDDElParam(message, low, high) };
-        if value == 0 {
+        // A scalar WM_DDE_UNADVISE with two zero WORDs has the valid LPARAM 0.
+        // ACK, even a wildcard NACK with both fields zero, requires an envelope.
+        if value == 0 && !all_links {
             return Err(RuntimeError::new(
                 Kind::ResourceExhausted,
                 "PackDDElParam could not allocate a native DDE parameter",
@@ -163,7 +180,7 @@ impl PackedDdeLParam {
         Ok(Self {
             message,
             value,
-            owned: true,
+            owned: value != 0,
         })
     }
 
@@ -420,6 +437,15 @@ impl Drop for NativeGlobalAtomLease {
 /// Copy one live native DDE HGLOBAL using its exact GlobalSize. The caller
 /// decides protocol ownership/freeing; this helper only balances its lock.
 pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeError> {
+    snapshot_global_bytes(handle, None)
+}
+
+/// Inspect only the fixed header before choosing a data-format-specific decoder.
+pub(super) fn snapshot_global_prefix(handle: HGLOBAL, length:usize) -> Result<Vec<u8>, RuntimeError> {
+    snapshot_global_bytes(handle, Some(length))
+}
+
+fn snapshot_global_bytes(handle:HGLOBAL, prefix:Option<usize>) -> Result<Vec<u8>, RuntimeError> {
     if handle.is_null() {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -435,6 +461,10 @@ pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeE
             "GlobalSize returned zero for a required classic DDE block",
         ));
     }
+    if prefix.is_some_and(|length| length > size) {
+        return Err(RuntimeError::new(Kind::InvalidInput,"classic DDE block is shorter than its header"));
+    }
+    let size = prefix.unwrap_or(size);
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(size).map_err(|error| {
         RuntimeError::with_source(
@@ -472,14 +502,6 @@ pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeE
     Ok(bytes)
 }
 
-/// Parse the exact four-byte DDEADVISE wire header; trailing bytes are retained
-/// by the caller's whole-block snapshot and never inferred as a value length.
-pub(super) fn parse_advise_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError> {
-    let flags = first_word(bytes, "DDEADVISE")?;
-    let format = word_at(bytes, 2, "DDEADVISE")?;
-    Ok((format, flags))
-}
-
 pub(super) fn parse_data_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError> {
     let flags = first_word(bytes, "DDEDATA")?;
     let format = word_at(bytes, 2, "DDEDATA")?;
@@ -490,15 +512,6 @@ pub(super) fn parse_poke_header(bytes: &[u8]) -> Result<(u16, u16), RuntimeError
     let flags = first_word(bytes, "DDEPOKE")?;
     let format = word_at(bytes, 2, "DDEPOKE")?;
     Ok((format, flags))
-}
-
-pub(super) fn advise_options(raw_flags: u16) -> runtime::Win16ClassicDdeAdviseOptions {
-    runtime::Win16ClassicDdeAdviseOptions {
-        raw_flags,
-        unused_bits: raw_flags & DDEADVISE_UNUSED_MASK,
-        defer_updates: raw_flags & DDEADVISE_DEFER_UPDATES != 0,
-        acknowledge_each_update: raw_flags & DDEADVISE_ACK_REQUESTED != 0,
-    }
 }
 
 pub(super) fn data_flags(raw_flags: u16) -> runtime::Win16ClassicDdeDataFlags {
@@ -539,4 +552,31 @@ fn word_at(bytes: &[u8], offset: usize, kind: &'static str) -> Result<u16, Runti
         )
     })?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NativeGlobalBlockLease, PackedDdeLParam, snapshot_global_block, unpack_without_free};
+
+    #[test]
+    fn all_links_unadvise_and_zero_status_ack_round_trip_with_their_own_message_types() {
+        for message in [runtime::WM_DDE_UNADVISE, runtime::WM_DDE_ACK] {
+            let parameter = PackedDdeLParam::new(message, 0, 0).unwrap();
+            assert_eq!(unpack_without_free(message, parameter.value()).unwrap(), (0, 0));
+            if message == runtime::WM_DDE_ACK {
+                assert_ne!(parameter.value(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn copied_dde_block_initializes_every_byte_visible_through_global_size() {
+        for length in 1..=64 {
+            let bytes = vec![0xa5; length];
+            let block = NativeGlobalBlockLease::copy_from(&bytes).unwrap();
+            let snapshot = snapshot_global_block(block.handle()).unwrap();
+            assert_eq!(snapshot.get(..length), Some(bytes.as_slice()));
+            assert!(snapshot[length..].iter().all(|byte| *byte == 0));
+        }
+    }
 }

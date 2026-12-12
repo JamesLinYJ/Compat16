@@ -140,13 +140,14 @@ impl Win16State {
                 "DDE runtime owner ledger remains after its exact native shutdown receipt",
             ));
         }
-        let callback_owner = receipt.owner.ok_or_else(|| {
-            invariant("DDE callback cleanup receipt omitted its native owner identity")
-        })?;
-        let worker_generation = receipt.worker_generation.ok_or_else(|| {
-            invariant("DDE callback cleanup receipt omitted its worker generation")
-        })?;
         for callback in &receipt.cancelled_callbacks {
+            // A worker that never started has no identity and no callbacks to retire.
+            let callback_owner = receipt.owner.ok_or_else(|| {
+                invariant("DDE callback cleanup receipt omitted its native owner identity")
+            })?;
+            let worker_generation = receipt.worker_generation.ok_or_else(|| {
+                invariant("DDE callback cleanup receipt omitted its worker generation")
+            })?;
             if callback.status != crate::Win16DdeCallbackCancellationStatus::FrameAcknowledged
                 || !matches!(
                     callback.source,

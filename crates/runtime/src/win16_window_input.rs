@@ -19,6 +19,8 @@ const WM_SETCURSOR: u16 = 0x0020;
 const WM_MOUSEACTIVATE: u16 = 0x0021;
 const WM_NEXTDLGCTL: u16 = 0x0028;
 const WM_NCACTIVATE: u16 = 0x0086;
+const WM_HSCROLL: u16 = 0x0114;
+const WM_VSCROLL: u16 = 0x0115;
 
 impl Win16State {
     /// Convert Win16 wParam/lParam fields into owned host window identities.
@@ -40,6 +42,12 @@ impl Win16State {
         };
 
         Some(match message {
+            WM_HSCROLL | WM_VSCROLL => Win16WindowInputMessage::Scroll {
+                vertical: message == WM_VSCROLL,
+                request: w_param,
+                position: l_param as u16,
+                control: host_window((l_param >> 16) as u16)?,
+            },
             WM_ACTIVATE => Win16WindowInputMessage::Activate {
                 state: w_param,
                 minimized: (l_param >> 16) as u16,
@@ -94,6 +102,10 @@ impl Win16State {
         input: Win16WindowInputMessage,
     ) -> Result<(u16, u16, u32), RuntimeError> {
         let (w_param, l_param) = match input {
+            Win16WindowInputMessage::Scroll { request, position, control, .. } => {
+                let control = self.guest_window(control)?;
+                (request, Win16WindowInputMessage::scroll_guest_lparam(position, control))
+            }
             Win16WindowInputMessage::Activate { state, minimized, other } => {
                 let other = self.guest_window(other)?;
                 (state, u32::from(other) | (u32::from(minimized) << 16))

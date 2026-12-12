@@ -436,7 +436,18 @@ fn profile_string(
         if ordinary_default {
             encode_profile_string(codec, &wide, native_copied, wide_capacity, buffer)
         } else {
-            encode_profile_multisz(codec, &wide, native_copied, buffer)
+            // Each separator doubles as the last item's NUL if the next
+            // name does not fit. Keep the full scalar prefix up to nSize-2.
+            let names = super::win16_profile_sections::encode_profile_output(
+                codec,
+                &wide[..native_copied],
+                native_multisz_truncated,
+                buffer,
+            )?;
+            Ok(ProfileStringOutput {
+                buffer: names.buffer,
+                copied: u32::from(names.copied),
+            })
         }
     } else {
         encode_profile_string(codec, &wide, native_copied as usize, wide_capacity, buffer)
@@ -545,85 +556,6 @@ fn encode_profile_string(
         capacity.saturating_sub(1)
     } else {
         byte_count
-    };
-    Ok(ProfileStringOutput {
-        buffer,
-        copied: copied as u32,
-    })
-}
-
-fn encode_profile_multisz(
-    codec: GuestTextCodec,
-    wide: &[u16],
-    native_copied: usize,
-    mut buffer: Vec<u8>,
-) -> Result<ProfileStringOutput, RuntimeError> {
-    let capacity = buffer.len();
-    let data_capacity = capacity.saturating_sub(2);
-    let mut position = 0_usize;
-    let mut truncated = native_copied >= wide.len().saturating_sub(2);
-    let mut start = 0_usize;
-
-    while start < wide.len() {
-        if wide[start] == 0 {
-            if wide.get(start + 1) == Some(&0) {
-                break;
-            }
-            // An empty item also denotes the MULTI_SZ terminator if the next
-            // unit is outside the native output buffer.
-            break;
-        }
-        let Some(relative_end) = wide[start..].iter().position(|unit| *unit == 0) else {
-            truncated = true;
-            break;
-        };
-        let end = start + relative_end;
-        let last_entry = wide.get(end + 1) == Some(&0) || end + 1 >= wide.len();
-        let remaining = data_capacity.saturating_sub(position);
-        if !last_entry && remaining == 0 {
-            truncated = true;
-            break;
-        }
-        let scalar_capacity = if last_entry {
-            remaining
-        } else {
-            remaining.saturating_sub(1)
-        };
-        let mut source_end = end;
-        if truncated
-            && last_entry
-            && source_end > start
-            && (0xD800..=0xDBFF).contains(&wide[source_end - 1])
-        {
-            // The native W buffer can end between a UTF-16 surrogate pair.
-            // Preserve a complete guest encoding and keep the truncation flag.
-            source_end -= 1;
-        }
-        let encoded = codec.from_wide_bounded(&wide[start..source_end], scalar_capacity)?;
-        buffer[position..position + encoded.bytes.len()].copy_from_slice(&encoded.bytes);
-        position += encoded.bytes.len();
-        if encoded.truncated {
-            truncated = true;
-            break;
-        }
-        if last_entry {
-            break;
-        }
-        // Preserve the separator between completed entries. The final two
-        // bytes remain zero in the caller's initialized guest buffer.
-        buffer[position] = 0;
-        position += 1;
-        start = end + 1;
-    }
-
-    let copied = if truncated {
-        data_capacity
-    } else if position == 0 {
-        0
-    } else {
-        // Windows' complete MULTI_SZ count includes the final entry's NUL,
-        // while its truncation count is the guest byte capacity minus two.
-        position + 1
     };
     Ok(ProfileStringOutput {
         buffer,
