@@ -120,3 +120,52 @@ fn scroll_clips_bottom_and_right_to_the_active_text_geometry() {
     assert_eq!(video.snapshot().cells[0].character, b'A');
     assert_eq!(video.snapshot().cells[TEXT_COLS * TEXT_ROWS - 1].character, b' ');
 }
+
+#[test]
+fn ah13_real_mode_wraps_bp_and_interprets_controls_without_moving_the_cursor() {
+    let mut bios = crate::BiosDevices::new();
+    let mut memory = Memory::new();
+    bios.initialize(&mut memory).unwrap();
+    // 1000:FFFF rolls over to 1000:0000 in real mode. Every control
+    // consumes one character and its attribute, including BEL and BS.
+    memory.put(0x1ffff, b"A");
+    memory.put(0x10000, b"\x1e\x07\x51B\x2f\x08\x52C\x3d\r\x53\n\x54D\x4c");
+    memory.put(0x20000, &[0xff; 15]);
+    let mut regs = Registers { es: 0x1000, ..Default::default() };
+    regs.set_ax(0x1302);
+    regs.set_bp(0xffff);
+    regs.set_cx(8);
+    regs.set_dx(0x0102);
+    let before = regs.clone();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(regs, before);
+    assert_eq!(bios.video.cursor(), (0, 0));
+    assert_eq!(memory.read_u16(PhysAddr(0x450)).unwrap(), 0);
+    let start = 0xb8000 + 2 * (TEXT_COLS + 2);
+    assert_eq!(&memory.0[start..start + 6], b"A\x1eC\x3d \x07");
+    let next = 0xb8000 + 4 * TEXT_COLS;
+    assert_eq!(&memory.0[next..next + 2], b"D\x4c");
+}
+
+#[test]
+fn ah13_wraps_and_scrolls_only_the_selected_hidden_page() {
+    let mut bios = crate::BiosDevices::new();
+    let mut memory = Memory::new();
+    bios.initialize(&mut memory).unwrap();
+    let original = bios.video.snapshot();
+    memory.put(0x300, b"XY");
+    let mut regs = Registers::default();
+    regs.set_ax(0x1301);
+    regs.set_bx(0x013e);
+    regs.set_bp(0x300);
+    regs.set_cx(2);
+    regs.set_dx(0x184f);
+    let outcome = bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert!(outcome.actions.is_empty());
+    assert_eq!(bios.video.snapshot(), original);
+    assert_eq!(memory.read_u16(PhysAddr(0x450)).unwrap(), 0);
+    assert_eq!(memory.read_u16(PhysAddr(0x452)).unwrap(), 0x1801);
+    let bottom = 0xb9000 + 2 * 24 * TEXT_COLS;
+    assert_eq!(&memory.0[bottom - 2..bottom + 2], b"X\x3eY\x3e");
+    assert_eq!(memory.read_u16(PhysAddr(0xb8000 + 3998)).unwrap(), 0x0720);
+}

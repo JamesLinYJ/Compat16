@@ -210,9 +210,8 @@ impl BiosDevices {
                 } else {
                     self.video.dispatch_int10(regs, memory, self.bda_initialized)?
                 };
-                self.sync_video_bda(memory, update)?;
-                if self.video.is_text() && self.video.version() != old_version {
-                    outcome.actions.push(DeviceAction::RenderText(self.video.snapshot()));
+                if let Some(screen) = self.finish_video(memory, update, old_version)? {
+                    outcome.actions.push(DeviceAction::RenderText(screen));
                 }
             }
             0x11 | 0x12 | 0x15 => crate::system_bios::dispatch(self, interrupt, regs, memory)?,
@@ -224,6 +223,31 @@ impl BiosDevices {
             _ => return Err(DeviceError::UnsupportedInterrupt { interrupt, function: u16::from(regs.ah()) }),
         }
         Ok(outcome)
+    }
+
+    /// INT 10h/AH=13h with a mode-specific ES:BP reader. The reader is
+    /// called at most once and only when the service consumes input.
+    pub fn write_text_string<M: GuestMemory, E: From<DeviceError>>(
+        &mut self,
+        regs: &Registers,
+        memory: &mut M,
+        read: impl FnOnce(&M, &mut [u8]) -> Result<(), E>,
+    ) -> Result<Option<ConsoleSnapshot>, E> {
+        let old_version = self.video.version();
+        self.video.refresh_from_guest(memory).map_err(DeviceError::from)?;
+        let update = self.video.write_string(regs, memory, read)?;
+        Ok(self.finish_video(memory, update, old_version)?)
+    }
+
+    fn finish_video(
+        &self,
+        memory: &mut impl GuestMemory,
+        update: VideoBdaUpdate,
+        old_version: u64,
+    ) -> Result<Option<ConsoleSnapshot>, DeviceError> {
+        self.sync_video_bda(memory, update)?;
+        Ok((self.video.is_text() && self.video.version() != old_version)
+            .then(|| self.video.snapshot()))
     }
 
     fn sync_video_bda(

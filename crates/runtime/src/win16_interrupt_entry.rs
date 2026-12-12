@@ -1,12 +1,14 @@
 //! Checked Win16 interrupt entry, firmware chaining and resume ownership.
 
+use devices::vga::bios::{PaletteBuffer, PaletteTable};
 use dos_kernel::{DosAction, DosKernel};
 use guest_core::{GuestMemory, PhysAddr, Registers, Selector};
 use guest_core::memory::Memory;
-use win16_abi::{Access, SegmentedPointer, SelectorRef};
+use win16_abi::{Access, SegmentedPointer, SelectorRef, SelectorTable, Win16Error};
 use x86_cpu::Cpu;
 
 use super::{dos_interrupts, Win16State};
+use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
 use crate::win16_loader::Win16Segments;
 use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
 
@@ -116,6 +118,29 @@ impl Win16State {
     }
 }
 
+// ES:DX names one protected descriptor. Resolve it only when the BIOS
+// requests a transfer, and check its entire span without real-mode wrapping.
+struct ProtectedPaletteBuffer<'a, M> {
+    selectors: &'a SelectorTable,
+    memory: M,
+    es: Selector,
+    dx: u16,
+}
+
+impl<M: GuestMemory> PaletteBuffer for ProtectedPaletteBuffer<'_, M> {
+    type Error = Win16Error;
+
+    fn read(&mut self, bytes: &mut [u8]) -> Result<(), Win16Error> {
+        let pointer = self.selectors.pointer_from_raw(self.es, self.dx)?;
+        self.selectors.read(&self.memory, pointer, bytes)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Win16Error> {
+        let pointer = self.selectors.pointer_from_raw(self.es, self.dx)?;
+        self.selectors.write(&mut self.memory, pointer, bytes)
+    }
+}
+
 // Only register arguments have the same meaning in both modes. In particular
 // a selector in ES cannot be used as the segment of a real-mode buffer.
 fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
@@ -158,7 +183,37 @@ impl Runtime {
             return Ok(None);
         };
         let before = self.cpu.regs.clone();
-        let action = if is_register_bios_service(vector, &before) {
+        let action = if vector == 0x10 && let Some(table) = PaletteTable::decode(&before) {
+            // A hook may have changed live FLAGS after PUSHF. These functions
+            // return no status bits, so let IRET restore the saved word intact.
+            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
+                // Selector addresses use physical memory without A20 masking.
+                let memory = GuestMemoryWriteObserver::new(
+                    &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
+                    &before, GuestWriteBoundary::BiosDeviceService,
+                );
+                table.dispatch(self.devices.video.vga(), &mut ProtectedPaletteBuffer {
+                    selectors: &state.selectors, memory, es: Selector(before.es), dx: before.dx(),
+                })?;
+                Ok(DosAction::Continue)
+            })
+        } else if vector == 0x10 && before.ah() == 0x13 {
+            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
+                let mut memory = GuestMemoryWriteObserver::new(
+                    &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
+                    &before, GuestWriteBoundary::BiosDeviceService,
+                );
+                let screen = self.devices.write_text_string(&before, &mut memory, |memory, bytes| {
+                    let pointer = state.selectors.pointer_from_raw(Selector(before.es), before.bp())?;
+                    state.selectors.read(memory, pointer, bytes).map_err(runtime_error)
+                })?;
+                if let Some(screen) = screen {
+                    host.render_text(&screen)?;
+                    self.rendered_video_version = screen.version;
+                }
+                Ok(DosAction::Continue)
+            })
+        } else if is_register_bios_service(vector, &before) {
             ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|frame| {
                 let request = (before.ax(), before.bx(), before.cx(), before.dx());
                 self.dispatch_bios_device(vector, request, host)?;
