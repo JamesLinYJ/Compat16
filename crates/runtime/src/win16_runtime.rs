@@ -617,37 +617,26 @@ pub(super) struct DdeGuestExecutionContext {
 }
 
 impl ImportBinding {
-    fn matches(&self, module: &[u8], target: &NeImportTarget) -> bool {
+    fn matches(
+        &self,
+        module: &[u8],
+        target: &NeImportTarget,
+        requested: Option<&Win16ExportDescriptor>,
+    ) -> bool {
         match self {
-            Self::Supported(descriptor) => {
-                let lookup = match target {
-                    NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
-                    NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
-                };
-                lookup_export(module, lookup).is_some_and(|found| found.id == descriptor.id)
-            }
-            Self::Unavailable {
-                module: existing,
-                target: previous,
-            } => {
+            Self::Supported(descriptor) => requested.is_some_and(|found| found.id == descriptor.id),
+            Self::Unavailable { module: existing, target: previous } => {
                 if existing.eq_ignore_ascii_case(module) && previous == target {
                     return true;
                 }
-                // Capability changes preserve the gate slot. Names and
-                // ordinals resolving to the same descriptor remain aliases.
-                let descriptor = |module: &[u8], target: &NeImportTarget| {
-                    lookup_export(
-                        module,
-                        match target {
-                            NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
-                            NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
-                        },
-                    )
+                // An unavailable thunk can still have both an ordinal and a
+                // name. Two unknown symbols have no shared catalog identity.
+                let Some(requested) = requested else { return false; };
+                let lookup = match previous {
+                    NeImportTarget::Ordinal(number) => ExportLookupTarget::Ordinal(*number),
+                    NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
                 };
-                match (descriptor(existing, previous), descriptor(module, target)) {
-                    (Some(left), Some(right)) => left.id == right.id,
-                    _ => false,
-                }
+                lookup_export(existing, lookup).is_some_and(|found| found.id == requested.id)
             }
         }
     }

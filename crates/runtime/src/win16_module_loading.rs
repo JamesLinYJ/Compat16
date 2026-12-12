@@ -316,16 +316,15 @@ impl Win16State {
             NeImportTarget::Ordinal(ordinal) => ExportLookupTarget::Ordinal(*ordinal),
             NeImportTarget::Name(name) => ExportLookupTarget::Name(name),
         };
-        let native_thunk = super::thunk_capability::native_thunk_descriptor_for_import(
-            module, target,
-        );
-        let descriptor = if native_thunk.is_some() && !self.native_thunks_available {
-            None
-        } else {
-            lookup_export(module, lookup)
-        };
+        // Resolve once, before scanning existing gate slots. Capability
+        // filtering changes availability, but must preserve slot identity.
+        let requested = lookup_export(module, lookup);
+        let native_thunk = requested.filter(|d| super::thunk_capability::is_native_thunk_descriptor(d));
+        let descriptor = requested.filter(|_| native_thunk.is_none() || self.native_thunks_available);
         if descriptor.is_none() && !allow_missing { return Ok(None); }
-        let index = if let Some(index) = self.bindings.iter().position(|binding| binding.matches(module, target)) {
+        let index = if let Some(index) = self.bindings.iter()
+            .position(|binding| binding.matches(module, target, requested))
+        {
             if let Some(descriptor) = native_thunk {
                 self.bindings[index] = if self.native_thunks_available {
                     ImportBinding::Supported(descriptor)
@@ -437,6 +436,12 @@ impl Win16State {
     pub(super) fn resolve_module_import_bindings(&mut self, definition: &NeModule,
         host: &mut impl RuntimeHost) -> Result<Result<ModuleImportBindings, u16>, RuntimeError> {
         use formats::NeFixupTarget;
+        // Owners are stable for this synchronous walk only. Another load
+        // may bind the same name to a different module.
+        let mut owners = Vec::new();
+        owners.try_reserve_exact(definition.imported_modules.len()).map_err(|error|
+            RuntimeError::with_source(Kind::ResourceExhausted, "reserve NE import owners", error))?;
+        owners.resize(definition.imported_modules.len(), None);
         let mut imports = Vec::new();
         for segment in &definition.segments {
             for fixup in &segment.fixups {
@@ -447,10 +452,27 @@ impl Win16State {
                         (*module_index, Win16ProcReference::Name(name.clone())),
                     _ => continue,
                 };
-                let dependency = definition.imported_modules.iter().find(|entry| entry.index == index)
+                let (dependency, cached) = definition.imported_modules.iter().zip(&mut owners)
+                    .find(|(entry, _)| entry.index == index)
                     .ok_or_else(|| RuntimeError::new(Kind::InvalidInput, "NE import module index is invalid"))?;
-                let owner = self.modules.by_name(&dependency.name)
-                    .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "discovered NE dependency is missing"))?;
+                if imports.iter().any(|(name, symbol, _): &(Vec<u8>, NeImportTarget, NeImportValue)| {
+                    name.eq_ignore_ascii_case(&dependency.name) && match (symbol, &target) {
+                        (NeImportTarget::Ordinal(a), Win16ProcReference::Ordinal(b)) => a == b,
+                        (NeImportTarget::Name(a), Win16ProcReference::Name(b)) => a == b,
+                        _ => false,
+                    }
+                }) {
+                    continue;
+                }
+                let owner = match *cached {
+                    Some(handle) => handle,
+                    None => {
+                        let handle = self.modules.by_name(&dependency.name)
+                            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "discovered NE dependency is missing"))?;
+                        *cached = Some(handle);
+                        handle
+                    }
+                };
                 let address = match self.module_import_value(owner, &target, true) {
                     Ok(Some(value)) => value,
                     Ok(None) => {
@@ -485,13 +507,9 @@ impl Win16State {
                     Win16ProcReference::Ordinal(ordinal) => NeImportTarget::Ordinal(ordinal),
                     Win16ProcReference::Name(name) => NeImportTarget::Name(name),
                 };
-                if !imports.iter().any(|(name, symbol, _): &(Vec<u8>, NeImportTarget, NeImportValue)|
-                    name.eq_ignore_ascii_case(&dependency.name) && symbol == &target)
-                {
-                    imports.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                        Kind::ResourceExhausted, "reserve resolved NE import bindings", error))?;
-                    imports.push((dependency.name.clone(), target, address));
-                }
+                imports.try_reserve(1).map_err(|error| RuntimeError::with_source(
+                    Kind::ResourceExhausted, "reserve resolved NE import bindings", error))?;
+                imports.push((dependency.name.clone(), target, address));
             }
         }
         Ok(Ok(imports))

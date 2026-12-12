@@ -224,3 +224,100 @@ fn module_handle_rejects_a_task_handle_and_a_missing_module_is_null() {
         u32::from(main) | (u32::from(state.modules.first) << 16)
     );
 }
+
+#[test]
+fn module_lookup_disabled_thunk_keeps_one_gate_across_aliases_and_capability_changes() {
+    use formats::NeImportTarget::{Name, Ordinal};
+    let mut runtime = crate::Runtime::load(&tiny_ne_executable(), &[], br"C:\APP.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    state.set_native_thunks_available(false);
+    let name = Name(b"loadlibraryex32w".to_vec());
+    let first = state
+        .bind_builtin(b"KERNEL", &Ordinal(513), true)
+        .unwrap()
+        .unwrap();
+    let count = state.bindings.len();
+    for available in [false, true, false] {
+        state.set_native_thunks_available(available);
+        assert_eq!(
+            state.bind_builtin(b"kernel.dll", &name, false).unwrap(),
+            available.then_some(first)
+        );
+        assert_eq!(
+            state.bind_builtin(b"kernel.dll", &name, true).unwrap(),
+            Some(first)
+        );
+        assert_eq!(
+            state.bind_builtin(b"KERNEL", &Ordinal(513), true).unwrap(),
+            Some(first)
+        );
+        assert_eq!(state.bindings.len(), count);
+    }
+
+    let missing = state
+        .bind_builtin(b"USER", &Ordinal(65000), true)
+        .unwrap()
+        .unwrap();
+    assert_ne!(missing, first);
+    assert_eq!(
+        state.bind_builtin(b"user", &Ordinal(65000), true).unwrap(),
+        Some(missing)
+    );
+    assert_eq!(
+        state.bind_builtin(b"USER", &Ordinal(65000), false).unwrap(),
+        None
+    );
+    assert_ne!(
+        state.bind_builtin(b"USER", &Ordinal(65001), true).unwrap(),
+        Some(missing)
+    );
+    assert_ne!(
+        state.bind_builtin(b"GDI", &Ordinal(65000), true).unwrap(),
+        Some(missing)
+    );
+}
+
+#[test]
+fn module_lookup_repeated_fixups_preserve_first_use_order_and_module_scope() {
+    use crate::win16_runtime::test_support::NoHost;
+    use formats::{
+        NeFixup, NeFixupAddressType, NeFixupTarget, NeImportModule, NeImportTarget,
+        NeRelocationKind,
+    };
+
+    let image = tiny_ne_executable();
+    let mut runtime = crate::Runtime::load(&image, &[], br"C:\APP.NE").unwrap();
+    let state = runtime.win16.as_mut().unwrap();
+    let mut module = formats::parse_ne(&image).unwrap();
+    for (index, name) in [(1, b"USER".as_slice()), (2, b"kernel"), (3, b"Kernel")] {
+        module.imported_modules.push(NeImportModule {
+            index,
+            name_table_offset: 0,
+            name: name.to_vec(),
+        });
+    }
+    for (index, ordinal) in [(2, 5), (1, 5), (2, 5), (3, 5), (3, 3), (1, 5)] {
+        module.segments[0].fixups.push(NeFixup {
+            source_offset: 0,
+            address_type: NeFixupAddressType::FarPointer32,
+            relocation_kind: NeRelocationKind::ImportByOrdinal,
+            additive: false,
+            target: NeFixupTarget::ImportOrdinal {
+                module_index: index,
+                ordinal,
+            },
+            raw_target1: index,
+            raw_target2: ordinal,
+        });
+    }
+    let imports = state
+        .resolve_module_import_bindings(&module, &mut NoHost)
+        .unwrap()
+        .unwrap();
+    assert_eq!(imports.len(), 3);
+    assert_eq!(imports[0].0, b"kernel");
+    assert_eq!(imports[1].0, b"USER");
+    assert_ne!(imports[0].2, imports[1].2);
+    assert_eq!(imports[2].1, NeImportTarget::Ordinal(3));
+    assert_eq!(imports[2].0, b"Kernel");
+}
