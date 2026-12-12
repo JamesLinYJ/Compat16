@@ -170,6 +170,7 @@ jobs:
             '-p runtime --lib local_realloc_zero',
             '-p host-services --lib local_atom_',
             '-p runtime --lib class_data_',
+            '-p runtime --lib nested_rejected_begin',
             '-p runtime --lib gdi_handle_',
             '-p runtime --lib system_colors_tests',
             '-p runtime --lib gdi_spool',
@@ -295,6 +296,7 @@ jobs:
             '-p runtime --lib callback_instance_' = 1
             '-p runtime --lib ne_video_' = 13
             '-p runtime --lib debug_break_' = 2
+            '-p runtime --lib nested_rejected_begin' = 3
             '-p runtime --lib gdi_handle_' = 4
             '-p runtime --lib get_outline_text_metrics' = 16
             '-p runtime --lib ne_system_queries_' = 2

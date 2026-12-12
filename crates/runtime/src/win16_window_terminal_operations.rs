@@ -5,12 +5,25 @@ use dos_kernel::DosKernel;
 use x86_cpu::Cpu;
 use guest_core::memory::Memory;
 
+#[cfg(test)]
+#[path = "win16_window_terminal_operations_tests.rs"]
+mod tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::win16_runtime) enum WindowTerminalRetirementStep {
     WindowFrameRetired,
     DdeFrameRetired,
     BlockedBySource(crate::Win16WindowTerminalSourceTop),
     AllRuntimeFramesRetired,
+}
+
+fn user_source(ack: &crate::Win16WindowTerminalAck) -> crate::Win16WindowTerminalSourceTop {
+    crate::Win16WindowTerminalSourceTop::User {
+        operation: ack.operation.operation_id,
+        kind: ack.operation.kind,
+        state: ack.state,
+        worker_generation: ack.worker_generation,
+    }
 }
 
 impl Win16State {
@@ -84,12 +97,7 @@ impl Win16State {
             return Ok(());
         }
         let top = host.win16_window_terminal_source_top(receipt)?;
-        if top != Some(crate::Win16WindowTerminalSourceTop::User {
-            operation,
-            kind: failure.operation.kind,
-            state: failure.state,
-            worker_generation: failure.worker_generation,
-        }) {
+        if top != Some(user_source(&ack)) {
             return Err(RuntimeError::new(Kind::HostFailure,
                 "USER POST failure is not the exact top source in the shared host ledger"));
         }
@@ -213,7 +221,9 @@ impl Win16State {
         if matches!(lifecycle, WindowOperationLifecycle::GuestOnly
             | WindowOperationLifecycle::NeverStarted)
         {
-            if let Some(source) = source_top {
+            if let Some(source) = source_top
+                && !self.terminal_source_belongs_to_user_ancestor(source, receipt)?
+            {
                 return Ok(WindowTerminalRetirementStep::BlockedBySource(source));
             }
             self.retire_terminal_window_operation_top(ended, cpu, dos, memory, host)?;
@@ -260,15 +270,7 @@ impl Win16State {
                 "started USER frame produced no exact source acknowledgement")
         })?;
         match source_top {
-            Some(crate::Win16WindowTerminalSourceTop::User {
-                operation,
-                kind,
-                state,
-                worker_generation,
-            }) if operation == expected.operation.operation_id
-                && kind == expected.operation.kind
-                && state == expected.state
-                && worker_generation == expected.worker_generation => {}
+            Some(source) if source == user_source(&expected) => {}
             Some(source @ crate::Win16WindowTerminalSourceTop::User {
                 kind: crate::Win16NativeWindowOperationKind::PostGuestNotification,
                 ..
@@ -281,6 +283,41 @@ impl Win16State {
         }
         self.retire_terminal_window_operation_top(ended, cpu, dos, memory, host)?;
         Ok(WindowTerminalRetirementStep::WindowFrameRetired)
+    }
+
+    /// A callback may enter guest-only calls or fail a nested begin before
+    /// the host pushes another source. Only skip those local frames when
+    /// locating the enclosing USER owner. Its ACK stays pending until the
+    /// owner itself reaches the top of the runtime stack.
+    fn terminal_source_belongs_to_user_ancestor(
+        &self,
+        source: crate::Win16WindowTerminalSourceTop,
+        receipt: &crate::Win16WindowAbortReceipt,
+    ) -> Result<bool, RuntimeError> {
+        use crate::Win16NativeWindowOperationKind as OperationKind;
+        use WindowOperationLifecycle as Lifecycle;
+
+        let crate::Win16WindowTerminalSourceTop::User { operation, kind, .. } = source else {
+            return Ok(false);
+        };
+        if matches!(kind, OperationKind::PostGuestNotification | OperationKind::Dde) {
+            return Ok(false);
+        }
+        let Some(owner) = self.window_operations.iter().rev().skip(1).find(|frame| {
+            !matches!(frame.lifecycle, Lifecycle::GuestOnly | Lifecycle::NeverStarted)
+        }) else {
+            return Ok(false);
+        };
+        if !matches!(owner.lifecycle, Lifecycle::Started | Lifecycle::ReturnedWithError
+            | Lifecycle::TerminalModalCancelled)
+            || owner.host_operation != Some(operation)
+            || owner.terminal_ack_attempted
+            || matches!(owner.continuation(), Some(WindowReturn::Dde(_)))
+        {
+            return Ok(false);
+        }
+        Ok(self.terminal_user_operation_ack(owner, receipt)?
+            .is_some_and(|ack| user_source(&ack) == source))
     }
 
     /// A projected native result can be terminally abandoned only after the
