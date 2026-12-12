@@ -437,6 +437,7 @@ fn one_segment(
         resident_names: Vec::new(),
         nonresident_names: Vec::new(),
         imported_modules: Vec::new(),
+        resource_alignment_shift: 0,
         resource_types: Vec::new(),
     }
 }

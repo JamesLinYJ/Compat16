@@ -93,8 +93,7 @@ fn import_by_name_fixups_are_decoded_from_the_import_name_table() {
     assert_eq!(fixup.target, NeFixupTarget::ImportName { module_index: 1, name: b"GetVersion".to_vec() });
 }
 
-#[test]
-fn resource_table_parses_numeric_type_and_resource_ids() {
+fn with_resource() -> Vec<u8> {
     let mut bytes = minimal_ne();
     bytes[0xa4..0xa6].copy_from_slice(&0x60_u16.to_le_bytes()); // resource table starts at NE+0x60
     bytes[0xa6..0xa8].copy_from_slice(&0x80_u16.to_le_bytes()); // resident names start at NE+0x80
@@ -120,6 +119,12 @@ fn resource_table_parses_numeric_type_and_resource_ids() {
     bytes[0x113..0x119].copy_from_slice(b"KERNEL");
     bytes[0x130..0x136].copy_from_slice(&[1, 1, 0, 0, 0, 0]);
     bytes[0x160] = 0xaa;
+    bytes
+}
+
+#[test]
+fn resource_table_parses_numeric_type_and_resource_ids() {
+    let mut bytes = with_resource();
     let parsed = parse_ne(&bytes).expect("valid NE resources");
     let resource_type = parsed.resource_types.first().expect("resource type");
     assert_eq!(resource_type.id, NeResourceId::Numeric(3));
@@ -137,6 +142,48 @@ fn resource_table_parses_numeric_type_and_resource_ids() {
     assert_eq!(parsed.segments[0].file_offset, Some(0x200));
     let resource = &parsed.resource_types[0].resources[0];
     assert_eq!((resource.file_offset, resource.byte_length), (0x160, 1));
+}
+
+#[test]
+fn final_resource_can_end_inside_its_last_alignment_unit() {
+    let mut bytes = with_resource();
+    // GLVIDEO stores 82 bytes of its last RT_RCDATA in a 256-byte unit.
+    bytes[0xe0..0xe2].copy_from_slice(&8_u16.to_le_bytes());
+    bytes[0xe2..0xe4].copy_from_slice(&0x800a_u16.to_le_bytes());
+    bytes[0xea..0xec].copy_from_slice(&2_u16.to_le_bytes());
+    bytes.resize(0x252, 0xa5);
+    let module = parse_ne(&bytes).unwrap();
+    let row = &module.resource_types[0].resources[0];
+    assert_eq!((row.file_offset, row.byte_length), (0x200, 82));
+    assert_eq!(formats::extract_ne_resource(&bytes, row).unwrap(), [0xa5; 82]);
+    assert!(formats::extract_ne_resource(&bytes[..0x251], row).is_err());
+}
+
+#[test]
+fn resource_truncation_cannot_hide_a_missing_unit_or_invalid_offset() {
+    let mut bytes = with_resource();
+    for shift in 0..=15_u16 {
+        let unit = 1_usize << shift;
+        let start = 0x200_usize.max(unit);
+        bytes[0xe0..0xe2].copy_from_slice(&shift.to_le_bytes());
+        bytes[0xea..0xec].copy_from_slice(&((start >> shift) as u16).to_le_bytes());
+        bytes[0xec..0xee].copy_from_slice(&2_u16.to_le_bytes());
+        bytes.resize(start + 2 * unit + 1, 0x5a);
+        for available in [0, unit - 1, unit, unit + 1, 2 * unit - 1, 2 * unit, 2 * unit + 1] {
+            let parsed = parse_ne(&bytes[..start + available]);
+            if available <= unit {
+                assert!(matches!(parsed, Err(FormatError::Truncated { context: "NE resource data", .. })));
+            } else {
+                let parsed = parsed.unwrap();
+                let row = &parsed.resource_types[0].resources[0];
+                assert_eq!(row.byte_length, available.min(2 * unit));
+            }
+        }
+        bytes[0xec..0xee].copy_from_slice(&0_u16.to_le_bytes());
+        assert!(parse_ne(&bytes[..start]).is_ok());
+        assert!(matches!(parse_ne(&bytes[..start - 1]),
+            Err(FormatError::Truncated { context: "NE resource data", .. })));
+    }
 }
 
 #[path = "ne_parser/text_profile.rs"]

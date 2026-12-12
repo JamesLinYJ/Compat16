@@ -8,6 +8,8 @@ mod bios_keyboard_tests;
 mod system_tests;
 #[path = "win16_bios_video_tests.rs"]
 mod bios_video_tests;
+#[path = "win16_resource_tail_tests.rs"]
+mod resource_tail_tests;
 
 use super::Kind;
 use crate::*;

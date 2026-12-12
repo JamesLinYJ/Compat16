@@ -293,6 +293,7 @@ jobs:
             '-p runtime --lib ne_video_' = 13
             '-p runtime --lib ne_system_queries_' = 2
             '-p runtime --lib module_lookup_' = 6
+            '-p runtime --lib resource_metadata_' = 5
             '-p runtime --lib global_notify_' = 12
             '-p runtime --lib dialog_icon_title_' = 15
             '-p host-services --lib session_exit_' = 2
