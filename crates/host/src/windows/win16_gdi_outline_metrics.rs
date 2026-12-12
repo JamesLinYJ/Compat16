@@ -1,15 +1,10 @@
-//! Bounded fixed-mapping-mode projection of native outline metrics.
-//!
-//! MM_TEXT through MM_TWIPS use the logical units native GDI already returns.
-//! MM_ISOTROPIC and MM_ANISOTROPIC stay rejected. Unrepresentable fields fail
-//! closed. Guest output is not prefilled with a debug poison pattern.
+//! Project GDI's logical units directly into the Win16 layout. Applying
+//! the window and viewport extents again would scale the metrics twice.
 //!
 //! Native offset and layout contract:
 //! https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-outlinetextmetricw
 //! Query/retrieve contract:
 //! https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getoutlinetextmetricsw
-//! Checked narrowing below is a modern safety policy, not original Win16
-//! scaling behavior. The original SDK field layout is summarized in README.
 
 use super::Win16Dcs;
 use runtime::{DiagnosticKind as Kind, RuntimeError, Win16HostDc, Win16HostOutlineTextMetrics};
@@ -47,7 +42,6 @@ impl Win16Dcs {
         };
         // SAFETY: One DC lease covers mapping validation, query, retrieval and
         // copying. No native pointer or borrowed native storage escapes it.
-        // Fixed modes are already in logical units. Extent modes stay unsupported.
         let mode = unsafe { GetMapMode(dc_use.native()) };
         if !runtime::win16_outline_text_map_mode_supported(mode) {
             return Ok(None);

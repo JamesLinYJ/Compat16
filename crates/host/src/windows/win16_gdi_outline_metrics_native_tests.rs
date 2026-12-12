@@ -1,13 +1,20 @@
 //! Opt-in native oracle using only a private memory DC and owned font.
 
-use crate::windows::{guest_text::GuestTextCodec, win16_gdi::Win16Dcs};
-use runtime::Win16HostDc;
+use crate::windows::{
+    guest_text::GuestTextCodec, win16_drawing, win16_gdi::Win16Dcs,
+    win16_gdi_objects::Win16Objects, win16_images::Win16Images,
+};
+use runtime::{
+    Win16DrawingOperation as Op, Win16DrawingResult as DrawResult, Win16HostDc,
+    Win16HostOutlineTextMetrics,
+};
 use std::{mem::size_of, ptr};
+use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
-    ANSI_CHARSET, CreateFontIndirectW, GetMapMode, GetOutlineTextMetricsW, GetTextMetricsW, HDC,
-    HGDIOBJ, LOGFONTW, MM_ANISOTROPIC, MM_HIENGLISH, MM_HIMETRIC, MM_ISOTROPIC, MM_LOENGLISH,
-    MM_LOMETRIC, MM_TEXT, MM_TWIPS, OUTLINETEXTMETRICW, SelectObject, SetMapMode, TEXTMETRICW,
-    TMPF_TRUETYPE,
+    ANSI_CHARSET, CreateFontIndirectW, GetMapMode, GetOutlineTextMetricsW, GetTextMetricsW,
+    GetViewportExtEx, GetWindowExtEx, HDC, HGDIOBJ, LOGFONTW, MM_ANISOTROPIC, MM_HIENGLISH,
+    MM_HIMETRIC, MM_ISOTROPIC, MM_LOENGLISH, MM_LOMETRIC, MM_TEXT, MM_TWIPS, OUTLINETEXTMETRICW,
+    SelectObject, SetMapMode, TEXTMETRICW, TMPF_TRUETYPE,
 };
 use zerocopy::{FromBytes, IntoBytes};
 
@@ -89,7 +96,7 @@ impl Drop for MappingMode {
 
 #[test]
 #[ignore = "requires native Windows GDI and an installed TrueType font"]
-fn get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes() {
+fn get_outline_text_metrics_native_matches_fixed_and_scaled_modes() {
     let dcs = Win16Dcs::with_text_codec(GuestTextCodec::new(1252).unwrap());
     let token = dcs
         .create_compatible(None)
@@ -115,6 +122,92 @@ fn get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes(
     // SAFETY: GetMapMode reads the mapping mode of a live DC.
     assert_eq!(unsafe { GetMapMode(dc) }, MM_TEXT);
 
+    let actual = assert_mode_matches_oracle(&owned_dc.dcs, token, dc, MM_TEXT);
+    for mode in [
+        MM_LOMETRIC,
+        MM_HIMETRIC,
+        MM_LOENGLISH,
+        MM_HIENGLISH,
+        MM_TWIPS,
+        MM_ISOTROPIC,
+        MM_ANISOTROPIC,
+    ] {
+        let mapping = MappingMode {
+            dc,
+            // SAFETY: The leased DC is private to this test.
+            previous: unsafe { SetMapMode(dc, mode) },
+        };
+        assert_eq!(mapping.previous, MM_TEXT);
+        let before = if matches!(mode, MM_ISOTROPIC | MM_ANISOTROPIC) {
+            set_scaled_extents(&owned_dc.dcs, token, mode);
+            let (window, viewport) = extents(dc);
+            assert_eq!(window, (120, 120));
+            if mode == MM_ANISOTROPIC {
+                assert_eq!(viewport, (240, 360));
+            } else {
+                // Isotropic mode can adjust the viewport to the device aspect.
+                assert!(viewport.0 > window.0 && viewport.1 > window.1);
+            }
+            Some((window, viewport))
+        } else {
+            None
+        };
+        assert_mode_matches_oracle(&owned_dc.dcs, token, dc, mode);
+        if let Some(before) = before {
+            assert_eq!(extents(dc), before);
+        }
+        drop(mapping);
+    }
+    assert_eq!(
+        assert_mode_matches_oracle(&owned_dc.dcs, token, dc, MM_TEXT),
+        actual
+    );
+}
+
+fn set_scaled_extents(dcs: &Win16Dcs, token: Win16HostDc, mode: i32) {
+    let mut objects = Win16Objects::new();
+    let images = Win16Images::new(GuestTextCodec::new(1252).unwrap());
+    for op in [
+        Op::SetWindowExtEx {
+            dc: token,
+            x: 120,
+            y: 120,
+        },
+        Op::SetViewportExtEx {
+            dc: token,
+            x: 240,
+            y: 360,
+        },
+    ] {
+        assert!(
+            matches!(
+                win16_drawing::execute(dcs, &mut objects, &images, op).unwrap(),
+                DrawResult::BoolSize { success: true, .. }
+            ),
+            "setting extents for mode {mode}"
+        );
+    }
+}
+
+fn extents(dc: HDC) -> ((i32, i32), (i32, i32)) {
+    let mut window = SIZE { cx: 0, cy: 0 };
+    let mut viewport = SIZE { cx: 0, cy: 0 };
+    // SAFETY: A live DC and a writable SIZE for each synchronous query.
+    unsafe {
+        assert_ne!(GetWindowExtEx(dc, &mut window), 0);
+        assert_ne!(GetViewportExtEx(dc, &mut viewport), 0);
+    }
+    ((window.cx, window.cy), (viewport.cx, viewport.cy))
+}
+
+fn assert_mode_matches_oracle(
+    dcs: &Win16Dcs,
+    token: Win16HostDc,
+    dc: HDC,
+    mode: i32,
+) -> Win16HostOutlineTextMetrics {
+    // SAFETY: GetMapMode reads the mapping mode of a live DC.
+    assert_eq!(unsafe { GetMapMode(dc) }, mode);
     // Independent native oracle: no production parser or fixed-field encoder.
     // SAFETY: GetOutlineTextMetricsW writes into a caller-owned aligned buffer of the byte count passed with it, or null to query the size.
     let required = unsafe { GetOutlineTextMetricsW(dc, 0, ptr::null_mut()) } as usize;
@@ -128,16 +221,16 @@ fn get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes(
     let copied =
         unsafe { GetOutlineTextMetricsW(dc, required.try_into().unwrap(), pointer) } as usize;
     assert!((size_of::<OUTLINETEXTMETRICW>()..=required).contains(&copied));
+    // SAFETY: GDI initialized the complete aligned structure in storage.
     let native = unsafe { &*pointer };
     assert_eq!(
         native.otmSize as usize, copied,
         "native otmSize must describe the returned allocation, including names"
     );
-    let actual = owned_dc
-        .dcs
+    let actual = dcs
         .get_outline_text_metrics(token)
         .unwrap()
-        .expect("MM_TEXT TrueType host helper must return outline metrics");
+        .unwrap_or_else(|| panic!("mapping mode {mode} must return metrics"));
     let fixed = &actual.fixed;
     assert_eq!(fixed.len(), 106);
     assert_eq!(
@@ -245,12 +338,13 @@ fn get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes(
         i32::from(i16::from_le_bytes([fixed[104], fixed[105]])),
         i32::try_from(native.otmsUnderscoreSize).unwrap()
     );
-    assert_ne!(
-        native.otmsUnderscorePosition,
-        i32::try_from(native.otmsUnderscoreSize).unwrap(),
-        "the selected font must distinguish the two underscore fields"
-    );
-
+    if mode == MM_TEXT {
+        assert_ne!(
+            native.otmsUnderscorePosition,
+            i32::try_from(native.otmsUnderscoreSize).unwrap(),
+            "the selected font must distinguish the two underscore fields"
+        );
+    }
     // Native name members contain relative byte offsets, not live pointers.
     // Inspect UTF-16 units directly, independently of copy_outline_name.
     let units: &[u16] = FromBytes::ref_from_bytes(&storage.as_bytes()[..copied & !1])
@@ -276,121 +370,5 @@ fn get_outline_text_metrics_native_matches_fixed_modes_and_rejects_extent_modes(
     }
     assert!(!actual.names[0].is_empty() && !actual.names[1].is_empty());
 
-    for mode in [
-        MM_LOMETRIC,
-        MM_HIMETRIC,
-        MM_LOENGLISH,
-        MM_HIENGLISH,
-        MM_TWIPS,
-    ] {
-        assert_fixed_mode_matches_oracle(&owned_dc.dcs, token, dc, mode);
-    }
-    // SAFETY: GetMapMode reads the mapping mode of a live DC.
-    assert_eq!(unsafe { GetMapMode(dc) }, MM_TEXT);
-    // Extent modes stay rejected until a tested window/viewport path exists.
-    for mode in [MM_ANISOTROPIC, MM_ISOTROPIC] {
-        // SAFETY: SetMapMode takes a live DC and a mode integer.
-        let mapping = MappingMode {
-            dc,
-            previous: unsafe { SetMapMode(dc, mode) },
-        };
-        // SAFETY: GetMapMode reads the mapping mode of a live DC.
-        assert_eq!(unsafe { GetMapMode(dc) }, mode);
-        assert!(
-            owned_dc
-                .dcs
-                .get_outline_text_metrics(token)
-                .unwrap()
-                .is_none()
-        );
-        drop(mapping);
-    }
-    // SAFETY: GetMapMode reads the mapping mode of a live DC.
-    assert_eq!(unsafe { GetMapMode(dc) }, MM_TEXT);
-    assert_eq!(
-        owned_dc
-            .dcs
-            .get_outline_text_metrics(token)
-            .unwrap()
-            .unwrap(),
-        actual
-    );
-    // Reverse drop order restores the font, deletes it, releases the lease,
-    // and finally deletes the memory DC, including on assertion failure.
-}
-
-fn assert_fixed_mode_matches_oracle(dcs: &Win16Dcs, token: Win16HostDc, dc: HDC, mode: i32) {
-    // SAFETY: SetMapMode takes a live DC and a mode integer.
-    let mapping = MappingMode {
-        dc,
-        previous: unsafe { SetMapMode(dc, mode) },
-    };
-    // SAFETY: GetMapMode reads the mapping mode of a live DC.
-    assert_eq!(unsafe { GetMapMode(dc) }, mode);
-    let guest = dcs
-        .get_outline_text_metrics(token)
-        .unwrap()
-        .unwrap_or_else(|| panic!("fixed mapping mode {mode} must return metrics"));
-    let (native, units, copied) = native_outline(dc);
-    assert_eq!(guest.fixed.len(), 106);
-    assert_eq!(
-        &guest.fixed[..2],
-        &[0, 0],
-        "guest size stays with the runtime packer"
-    );
-    let height = i16::from_le_bytes([guest.fixed[2], guest.fixed[3]]);
-    assert_eq!(
-        i32::from(height),
-        native.otmTextMetrics.tmHeight,
-        "mode {mode} height"
-    );
-    let ascent = i16::from_le_bytes([guest.fixed[56], guest.fixed[57]]);
-    assert_eq!(i32::from(ascent), native.otmAscent, "mode {mode} ascent");
-    let em = u16::from_le_bytes([guest.fixed[54], guest.fixed[55]]);
-    assert_eq!(u32::from(em), u32::try_from(native.otmEMSquare).unwrap());
-    assert_eq!(guest.fixed[34], native.otmPanoseNumber.bFamilyType);
-    let position = i16::from_le_bytes([guest.fixed[102], guest.fixed[103]]);
-    assert_eq!(i32::from(position), native.otmsUnderscorePosition);
-    let size = i16::from_le_bytes([guest.fixed[104], guest.fixed[105]]);
-    assert_eq!(
-        i32::from(size),
-        i32::try_from(native.otmsUnderscoreSize).unwrap()
-    );
-    for (index, offset) in [
-        native.otmpFamilyName,
-        native.otmpFaceName,
-        native.otmpStyleName,
-        native.otmpFullName,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = offset as usize;
-        assert!(offset >= size_of::<OUTLINETEXTMETRICW>() && offset < copied && offset % 2 == 0);
-        let tail = &units[offset / 2..];
-        let end = tail
-            .iter()
-            .position(|unit| *unit == 0)
-            .expect("native name terminator");
-        assert_eq!(guest.names[index], tail[..end], "mode {mode} name {index}");
-    }
-    drop(mapping);
-}
-
-fn native_outline(dc: HDC) -> (OUTLINETEXTMETRICW, Vec<u16>, usize) {
-    // SAFETY: GetOutlineTextMetricsW writes into a caller-owned aligned buffer of the byte count passed with it, or null to query the size.
-    let required = unsafe { GetOutlineTextMetricsW(dc, 0, ptr::null_mut()) } as usize;
-    assert!(required >= size_of::<OUTLINETEXTMETRICW>());
-    let mut storage = vec![0usize; required.div_ceil(size_of::<usize>())];
-    let pointer = storage.as_mut_ptr().cast::<OUTLINETEXTMETRICW>();
-    // SAFETY: GetOutlineTextMetricsW writes into a caller-owned aligned buffer of the byte count passed with it, or null to query the size.
-    let copied =
-        unsafe { GetOutlineTextMetricsW(dc, required.try_into().unwrap(), pointer) } as usize;
-    assert!((size_of::<OUTLINETEXTMETRICW>()..=required).contains(&copied));
-    // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-    let native = unsafe { pointer.read() };
-    let units: Vec<u16> = <[u16]>::ref_from_bytes(&storage.as_bytes()[..copied & !1])
-        .expect("aligned outline name bytes")
-        .to_vec();
-    (native, units, copied)
+    actual
 }

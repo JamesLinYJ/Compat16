@@ -76,12 +76,10 @@ pub struct Win16HostOutlineTextMetrics {
     pub names: [Vec<u16>; 4],
 }
 
-/// Public Windows mapping-mode constants. Fixed modes already have a logical
-/// unit, so native outline metrics can be narrowed into the Win16 layout.
-/// `MM_ISOTROPIC` (7) and `MM_ANISOTROPIC` (8) stay rejected until an extent
-/// path is tested. Callers do not prefill the guest buffer with a debug pattern.
+/// GDI reports logical units for every Win16 mapping mode, including
+/// the current window and viewport extents in the two scalable modes.
 pub fn win16_outline_text_map_mode_supported(mode: i32) -> bool {
-    matches!(mode, 1..=6)
+    matches!(mode, 1..=8)
 }
 
 #[cfg(test)]
@@ -116,11 +114,12 @@ mod tests {
     }
 
     #[test]
-    fn outline_text_metrics_keeps_fixed_modes_and_rejects_untested_extents() {
-        for mode in 1..=6 {
-            assert!(win16_outline_text_map_mode_supported(mode), "{mode}");
+    fn get_outline_text_metrics_accepts_only_windows_31_map_modes() {
+        for mode in i16::MIN..=i16::MAX {
+            let mode = i32::from(mode);
+            assert_eq!(win16_outline_text_map_mode_supported(mode), (1..=8).contains(&mode), "{mode}");
         }
-        for mode in [0, 7, 8, 9, -1, i32::MIN, i32::MAX] {
+        for mode in [i32::MIN, 65537, i32::MAX] {
             assert!(!win16_outline_text_map_mode_supported(mode), "{mode}");
         }
     }
