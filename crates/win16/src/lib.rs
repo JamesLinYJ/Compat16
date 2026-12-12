@@ -1,6 +1,7 @@
 //! Bounded Win16 kernel primitives over the shared guest address space.
 #![forbid(unsafe_code)]
 
+pub use abi_schema::strip_module_suffix;
 pub use exports::{
     DibColorTableKind, DibRgbQuad16, DocInfo16, GdiDeviceRequest, PaletteEntry16,
     PaletteTransferKind, PrintOperation, Win16ClassDataRequest, Win16PrinterRequest,

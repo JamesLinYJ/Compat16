@@ -92,11 +92,14 @@ fn module_lookup_builtin_suffix_aliases_remain_available() {
     for query in [
         b"KERNEL.EXE".as_slice(),
         b"kernel.dll",
+        b"kErNel.MoD",
+        b"KERNEL.DrV",
         br"C:\WINDOWS\KERNEL.EXE",
     ] {
         assert_eq!(state.modules.by_name(query), Some(kernel));
     }
     assert_eq!(state.modules.by_name(b"KERNEL.UNKNOWN"), None);
+    assert_eq!(state.modules.by_name(b"KERNEL.MOD.DLL"), None);
     state.modules.records.get_mut(&kernel).unwrap().state = ModuleState::Retired;
     assert_eq!(state.modules.by_load_name(b"KERNEL.EXE"), None);
 }

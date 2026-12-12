@@ -307,14 +307,7 @@ pub(super) fn is_data_only_builtin(record: &ModuleRecord) -> bool {
 /// Removes only known executable suffixes for builtin module-name matching.
 /// Unknown extensions and all other bytes are preserved verbatim.
 pub(super) fn builtin_name(name: &[u8]) -> Vec<u8> {
-    for extension in [b".DLL".as_slice(), b".EXE".as_slice(), b".DRV".as_slice()] {
-        if name.len() >= extension.len()
-            && name[name.len() - extension.len()..].eq_ignore_ascii_case(extension)
-        {
-            return name[..name.len() - extension.len()].to_vec();
-        }
-    }
-    name.to_vec()
+    win16_abi::strip_module_suffix(name).to_vec()
 }
 
 fn basename(path: &[u8]) -> &[u8] {
@@ -326,30 +319,8 @@ fn basename(path: &[u8]) -> &[u8] {
 }
 
 fn module_name_matches(query: &[u8], candidate: &[u8]) -> bool {
-    if query.eq_ignore_ascii_case(candidate) {
-        return true;
-    }
-
-    // Resident names often omit the file suffix while paths include it.
-    if builtin_name(query).eq_ignore_ascii_case(&builtin_name(candidate)) {
-        return true;
-    }
-
-    // A request without an extension also tries the conventional DLL name.
-    if !has_extension(query)
-        && candidate.len() == query.len() + b".DLL".len()
-        && candidate[..query.len()].eq_ignore_ascii_case(query)
-        && candidate[query.len()..].eq_ignore_ascii_case(b".DLL")
-    {
-        return true;
-    }
-    false
-}
-
-fn has_extension(name: &[u8]) -> bool {
-    name.iter()
-        .rposition(|byte| *byte == b'.')
-        .is_some_and(|position| position != 0)
+    win16_abi::strip_module_suffix(query)
+        .eq_ignore_ascii_case(win16_abi::strip_module_suffix(candidate))
 }
 
 #[cfg(test)]

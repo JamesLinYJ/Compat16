@@ -546,13 +546,9 @@ fn nonempty(value: &str, location: &str) -> Result<()> {
 }
 
 fn module_key(value: &str) -> String {
-    let value = value.to_ascii_uppercase();
-    for suffix in [".DLL", ".EXE", ".DRV", ".MOD"] {
-        if let Some(base) = value.strip_suffix(suffix) {
-            return base.to_owned();
-        }
-    }
-    value
+    // The removed suffix is ASCII, so the boundary is always valid UTF-8.
+    let stem = crate::strip_module_suffix(value.as_bytes());
+    value[..stem.len()].to_ascii_uppercase()
 }
 
 fn identifier(value: &str, location: &str) -> Result<()> {
