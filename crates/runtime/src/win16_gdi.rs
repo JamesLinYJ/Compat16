@@ -126,6 +126,9 @@ impl GuestGdiHandles {
     }
 
     fn allocate(&mut self, object: GuestGdiObject) -> Option<u16> {
+        if self.objects.len() == usize::from(u16::MAX - FIRST_GUEST_GDI_HANDLE) + 1 {
+            return None;
+        }
         for _ in FIRST_GUEST_GDI_HANDLE..=u16::MAX {
             let handle = self.next_handle;
             self.next_handle = if handle == u16::MAX {
@@ -141,6 +144,28 @@ impl GuestGdiHandles {
 
     pub(super) fn allocate_dc(&mut self, dc: Win16HostDc) -> Option<u16> {
         self.allocate(GuestGdiObject::Dc(dc))
+    }
+
+    /// Reserve before acquiring a native DC. The synchronous factory has no
+    /// access to this table, so it cannot retire or reuse the reserved token.
+    pub(super) fn acquire_dc(
+        &mut self,
+        acquire: impl FnOnce() -> Result<Option<Win16HostDc>, RuntimeError>,
+    ) -> Result<u16, RuntimeError> {
+        let Some(handle) = self.reserve_dc() else { return Ok(0); };
+        match acquire() {
+            Ok(Some(native)) => {
+                if !self.bind_dc(handle, native) {
+                    return Err(RuntimeError::new(Kind::InternalInvariant,
+                        "synchronous Win16 DC acquisition lost its reserved handle"));
+                }
+                Ok(handle)
+            }
+            failure => {
+                self.cancel_dc(handle);
+                failure.map(|_| 0)
+            }
+        }
     }
 
     /// Reserves one guest HDC value before an asynchronous USER worker call.
@@ -273,6 +298,24 @@ impl GuestGdiHandles {
         }
     }
 
+    /// A successful selection can displace a stock object the guest has
+    /// never seen. Only that case needs another handle. If it cannot be
+    /// returned, restore the original selection before reporting NULL.
+    pub(super) fn previous_selection(
+        &mut self,
+        previous: Win16HostGdiObject,
+        restore: impl FnOnce() -> Result<bool, RuntimeError>,
+    ) -> Result<u16, RuntimeError> {
+        if let Some(handle) = self.existing_object(previous).or_else(|| self.allocate_object(previous)) {
+            return Ok(handle);
+        }
+        if !restore()? {
+            return Err(RuntimeError::new(Kind::HostFailure,
+                "failed to restore the previous Win16 GDI selection after handle exhaustion"));
+        }
+        Ok(0)
+    }
+
     pub(super) fn existing_object(&self, native: Win16HostGdiObject) -> Option<u16> {
         self.objects.iter().find_map(|(&handle, object)| match object {
             GuestGdiObject::Object(found) if *found == native => Some(handle),
@@ -307,14 +350,7 @@ impl Win16State {
         // A nonzero HWND requires a guest-window to native-window mapping.
         // That mapping is established by Win16 window creation, not by GDI.
         if window != 0 { return Ok(0); }
-        let Some(native) = host.win16_acquire_screen_dc(whole_window)? else { return Ok(0); };
-        match self.guest_gdi.allocate(GuestGdiObject::Dc(native)) {
-            Some(handle) => Ok(handle),
-            None => {
-                let _ = host.win16_release_screen_dc(native)?;
-                Ok(0)
-            }
-        }
+        self.guest_gdi.acquire_dc(|| host.win16_acquire_screen_dc(whole_window))
     }
 
     pub(super) fn release_dc(
@@ -344,14 +380,7 @@ impl Win16State {
             let Some(native) = self.guest_gdi.dc(source) else { return Ok(0); };
             Some(native)
         };
-        let Some(native) = host.win16_create_compatible_dc(source)? else { return Ok(0); };
-        match self.guest_gdi.allocate(GuestGdiObject::Dc(native)) {
-            Some(handle) => Ok(handle),
-            None => {
-                let _ = host.win16_delete_dc(native)?;
-                Ok(0)
-            }
-        }
+        self.guest_gdi.acquire_dc(|| host.win16_create_compatible_dc(source))
     }
 
     pub(super) fn delete_dc(
@@ -396,20 +425,22 @@ impl Win16State {
     ) -> Result<u16, RuntimeError> {
         let Some(native_dc) = self.guest_gdi.dc(dc) else { return Ok(0); };
         let Some(native_object) = self.guest_gdi.object(object) else { return Ok(0); };
-        match host.win16_select_object(native_dc, native_object)? {
-            Some(Win16SelectObjectResult::Recorded) => Ok(1),
-            Some(Win16SelectObjectResult::RegionComplexity(value)) => Ok(value),
+        let previous = match host.win16_select_object(native_dc, native_object)? {
+            Some(Win16SelectObjectResult::Recorded) => return Ok(1),
+            Some(Win16SelectObjectResult::RegionComplexity(value)) => return Ok(value),
             Some(Win16SelectObjectResult::CallbackBitmap { object, dc }) => {
                 self.retain_function_bitmap(dc, object)?;
-                if let Some(handle) = self.guest_gdi.existing_object(object) { return Ok(handle); }
-                Ok(self.guest_gdi.allocate(GuestGdiObject::Object(object)).unwrap_or(0))
+                object
             }
-            Some(Win16SelectObjectResult::Object(previous)) => {
-                if let Some(handle) = self.guest_gdi.existing_object(previous) { return Ok(handle); }
-                Ok(self.guest_gdi.allocate(GuestGdiObject::Object(previous)).unwrap_or(0))
-            }
-            None => Ok(0),
-        }
+            Some(Win16SelectObjectResult::Object(previous)) => previous,
+            None => return Ok(0),
+        };
+        self.guest_gdi.previous_selection(previous, || {
+            Ok(matches!(host.win16_select_object(native_dc, previous)?,
+                Some(Win16SelectObjectResult::Object(displaced)
+                    | Win16SelectObjectResult::CallbackBitmap { object: displaced, .. })
+                    if displaced == native_object))
+        })
     }
 
     pub(super) fn unrealize_object(
@@ -543,3 +574,7 @@ impl Win16State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "win16_gdi_handle_tests.rs"]
+mod handle_tests;
