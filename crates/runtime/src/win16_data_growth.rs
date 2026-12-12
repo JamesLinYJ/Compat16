@@ -90,30 +90,9 @@ impl Win16State {
                 let new_size = u32::try_from(size).map_err(|error|
                     RuntimeError::with_source(Kind::InternalInvariant,
                         "convert Win16 automatic-data target extent", error))?;
-                let targets = match self.selectors.in_place_extension_targets(
-                    address, old_size, new_size, memory,
-                ) {
-                    Ok(targets) => targets,
-                    Err(Win16Error::SelectorBlockInterior | Win16Error::OutOfMemory) => return Ok(None),
-                    Err(error) => return Err(crate::runtime_error(error)),
-                };
-                if !targets.iter().any(|(reference, _)| *reference == owner.selector()) {
-                    return Ok(None);
-                }
-                let growth_plan = match self.prepare_legacy_cpu_data_resize(
-                    owner, old_size, new_size, &targets, memory,
-                ) {
-                    Ok(plan) => plan,
-                    Err(super::legacy_cpu_binding::Win16LegacyCpuBindingError::Runtime(error))
-                        if error.kind() == Kind::ResourceExhausted => return Ok(None),
-                    Err(error) => return Err(RuntimeError::with_source(Kind::InternalInvariant,
-                        "prepare exact automatic-data continuation growth receipts", error)),
-                };
-                if let AutomaticDataOwner::Main { module, selector, segment_flags, base, .. } = owner {
-                    self.preflight_module_image_extent_change(
-                        module, selector, base, segment_flags, old_size, new_size,
-                    )?;
-                }
+                let Some(growth_plan) = self.prepare_data_extension(
+                    owner, address, old_size, new_size, memory,
+                )? else { return Ok(None); };
                 if writes.try_reserve(1).is_err() { return Ok(None); }
                 writes.push(original.len()..size);
                 let Some(previous) = copy_ram(memory, address, size)? else { return Ok(None); };
@@ -128,19 +107,93 @@ impl Win16State {
                             GrowthRollbackFailure { primary: primary_error, rollback })),
                     };
                 }
-                if let AutomaticDataOwner::Main { module, selector, segment_flags, base, .. } = owner {
-                    self.commit_module_image_extent_change(
-                        module, selector, base, segment_flags, old_size, new_size,
-                    );
-                }
-                self.commit_legacy_cpu_data_resize(growth_plan);
-                self.update_loaded_data_size(owner, new_size);
+                self.publish_data_extension(owner, old_size, new_size, growth_plan);
                 return Ok(Some(value));
             }
             if size == capacity { return Ok(None); }
             previous_size = size;
             size = capacity;
         }
+    }
+
+    /// GlobalReAlloc with flags == 0 may expose more of the main task's
+    /// private data reserve without moving its live stack. It does not
+    /// initialize a local heap or change the bounds of an existing one.
+    pub(super) fn try_grow_main_instance(
+        &mut self, handle: u16, new_size: u32, memory: &Memory,
+    ) -> Result<u16, RuntimeError> {
+        let Some(reservation) = &self.automatic_data else { return Ok(0); };
+        let (primary, base, old_size) = (reservation.selector, reservation.base, reservation.size);
+        let raw = primary.raw().0;
+        if handle == 0 || primary != self.instance_selector
+            || raw.checked_sub(1) != Some(handle)
+            || self.loaded_segment_handles.get(&raw) != Some(&handle)
+            || self.module_memory_info(handle) != Some((raw, old_size))
+            || self.toolhelp_interrupt_owns_selector(primary)
+            || new_size <= old_size || new_size > reservation.capacity
+        {
+            return Ok(0);
+        }
+        let Some(owner @ AutomaticDataOwner::Main { segment_flags, .. }) =
+            self.local_data_owner(base, old_size as usize)?
+        else { return Ok(0); };
+        if segment_flags & super::NE_SEGMENT_MOVEABLE == 0
+            || self.selectors.describe(primary).map_err(crate::runtime_error)?.rights
+                != win16_abi::AccessRights::read_write()
+        {
+            return Ok(0);
+        }
+        let Some(plan) = self.prepare_data_extension(owner, base, old_size, new_size, memory)?
+        else { return Ok(0); };
+        // No GMEM_ZEROINIT was requested. The loader already reserved this
+        // RAM. Publish the exact extent only after all views pass preflight.
+        self.resize_data_owner(owner, old_size as usize, new_size as usize, memory)?;
+        self.publish_data_extension(owner, old_size, new_size, plan);
+        Ok(handle)
+    }
+
+    fn prepare_data_extension(
+        &mut self, owner: AutomaticDataOwner, address: PhysAddr, old_size: u32,
+        new_size: u32, memory: &Memory,
+    ) -> Result<Option<super::legacy_cpu_binding::LegacyCpuDataResizePlan>, RuntimeError> {
+        let targets = match self.selectors.in_place_extension_targets(
+            address, old_size, new_size, memory,
+        ) {
+            Ok(targets) => targets,
+            Err(Win16Error::SelectorBlockInterior | Win16Error::OutOfMemory) => return Ok(None),
+            Err(error) => return Err(crate::runtime_error(error)),
+        };
+        if !targets.iter().any(|(reference, _)| *reference == owner.selector()) {
+            return Ok(None);
+        }
+        let growth_plan = match self.prepare_legacy_cpu_data_resize(
+            owner, old_size, new_size, &targets, memory,
+        ) {
+            Ok(plan) => plan,
+            Err(super::legacy_cpu_binding::Win16LegacyCpuBindingError::Runtime(error))
+                if error.kind() == Kind::ResourceExhausted => return Ok(None),
+            Err(error) => return Err(RuntimeError::with_source(Kind::InternalInvariant,
+                "prepare exact automatic-data continuation growth receipts", error)),
+        };
+        if let AutomaticDataOwner::Main { module, selector, segment_flags, base, .. } = owner {
+            self.preflight_module_image_extent_change(
+                module, selector, base, segment_flags, old_size, new_size,
+            )?;
+        }
+        Ok(Some(growth_plan))
+    }
+
+    fn publish_data_extension(
+        &mut self, owner: AutomaticDataOwner, old_size: u32, new_size: u32,
+        growth_plan: super::legacy_cpu_binding::LegacyCpuDataResizePlan,
+    ) {
+        if let AutomaticDataOwner::Main { module, selector, segment_flags, base, .. } = owner {
+            self.commit_module_image_extent_change(
+                module, selector, base, segment_flags, old_size, new_size,
+            );
+        }
+        self.commit_legacy_cpu_data_resize(growth_plan);
+        self.update_loaded_data_size(owner, new_size);
     }
 
     pub(super) fn local_data_owner(

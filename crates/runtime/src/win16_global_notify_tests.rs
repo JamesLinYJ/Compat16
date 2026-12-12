@@ -77,6 +77,89 @@ fn discard(runtime: &mut Runtime, handle: u16) {
     api(runtime, 16, &args).unwrap();
 }
 
+fn main_data_fixture() -> Runtime {
+    let mut image = tiny_ne_executable();
+    // Movable automatic data and stack in the same segment. The logical
+    // extent is 2 bytes of data + stack + heap + the loader's 2 bytes.
+    for (offset, word) in [
+        (0x50, 0x1000_u16), (0x52, 0x5000), (0x58, 0),
+        (0x8c, 0x0011), (0x8e, 2),
+    ] {
+        image[offset..offset + 2].copy_from_slice(&word.to_le_bytes());
+    }
+    Runtime::load(&image, &[], br"C:\MAIN.NE").unwrap()
+}
+
+fn resize_main_data(runtime: &mut Runtime, handle: u16, size: u32, flags: u16) -> u16 {
+    let mut args = flags.to_le_bytes().to_vec();
+    args.extend_from_slice(&size.to_le_bytes());
+    args.extend_from_slice(&handle.to_le_bytes());
+    api(runtime, 16, &args).unwrap();
+    runtime.cpu.regs.ax()
+}
+
+#[test]
+fn global_realloc_main_data_grows_without_moving_the_stack() {
+    let mut runtime = main_data_fixture();
+    let (ss, sp) = (runtime.cpu.regs.ss, runtime.cpu.regs.sp());
+    assert_eq!(ss, runtime.cpu.regs.ds);
+    api(&mut runtime, 21, &ss.to_le_bytes()).unwrap();
+    let handle = runtime.cpu.regs.ax();
+    assert_eq!((handle, runtime.cpu.regs.dx()), (ss - 1, ss));
+    let state = runtime.win16.as_mut().unwrap();
+    let primary = state.instance_selector;
+    let base = state.selectors.describe(primary).unwrap().base;
+    assert_eq!(state.global_size(handle).unwrap(), 0x6004);
+    let short = state.selectors.alloc_block(base, 64, win16_abi::AccessRights::read_write(),
+        &runtime.memory).unwrap();
+    runtime.memory.write(base, &0x7304_u16.to_le_bytes()).unwrap();
+
+    assert_eq!(resize_main_data(&mut runtime, handle, 0x8304, 0), handle);
+    assert_eq!((runtime.cpu.regs.ss, runtime.cpu.regs.sp(), runtime.cpu.regs.ds), (ss, sp, ss));
+    api(&mut runtime, 20, &handle.to_le_bytes()).unwrap();
+    assert_eq!((runtime.cpu.regs.dx(), runtime.cpu.regs.ax()), (0, 0x8304));
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.selectors.reference(Selector(ss)).unwrap(), primary);
+    let descriptor = state.selectors.describe(primary).unwrap();
+    assert_eq!((descriptor.base, descriptor.limit), (base, 0x8303));
+    assert_eq!(state.selectors.describe(short).unwrap().limit, 63);
+    assert_eq!(state.global_size(ss).unwrap(), 0x8304);
+    assert!(!state.global_handles.contains_key(&handle));
+    let mut marker = [0; 2];
+    runtime.memory.read_physical(base, &mut marker).unwrap();
+    assert_eq!(marker, 0x7304_u16.to_le_bytes());
+    // A second extension revalidates both copies of the loaded segment.
+    assert_eq!(resize_main_data(&mut runtime, handle, 0x10000, 0), handle);
+    assert_eq!(runtime.win16.as_ref().unwrap().global_size(handle).unwrap(), 0x10000);
+}
+
+#[test]
+fn global_realloc_main_data_rejects_wrong_identity_flags_extent_and_alias() {
+    let mut runtime = main_data_fixture();
+    let state = runtime.win16.as_ref().unwrap();
+    let handle = state.instance_handle;
+    let primary = state.instance_selector;
+    let before = state.selectors.describe(primary).unwrap();
+    let code = runtime.cpu.regs.cs;
+    let module = state.modules.main;
+    for (word, size, flags) in [
+        (module, 0x8304, 0), (code, 0x8304, 0), (primary.raw().0, 0x8304, 0),
+        (handle, 0x8304, GMEM_MODIFY), (handle, 0, GMEM_MOVEABLE),
+        (handle, 0x6003, 0), (handle, 0x10001, 0),
+    ] {
+        assert_eq!(resize_main_data(&mut runtime, word, size, flags), 0);
+    }
+    let state = runtime.win16.as_mut().unwrap();
+    let longer = state.selectors.alloc_block(before.base, 0x6005,
+        win16_abi::AccessRights::read_write(), &runtime.memory).unwrap();
+    assert_eq!(resize_main_data(&mut runtime, handle, 0x8304, 0), 0);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.selectors.describe(primary).unwrap(), before);
+    assert_eq!(state.selectors.describe(longer).unwrap().limit, 0x6004);
+    assert_eq!(state.global_size(handle).unwrap(), 0x6004);
+    assert_eq!(state.automatic_data.as_ref().unwrap().size, 0x6004);
+}
+
 #[test]
 fn global_alloc_import_initializes_resident_and_empty_movable_descriptors() {
     let (mut runtime, _) = fixture();
