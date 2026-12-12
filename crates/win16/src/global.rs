@@ -110,9 +110,11 @@ struct Block {
     base: PhysAddr,
     /// Guest-visible logical size (GlobalSize and selector limit source).
     size: u32,
-    /// Physical heap range reserved for this block. The allocator never gives
-    /// this tail to another allocation while the block remains resident.
+    /// Physical heap range reserved for this block, including any unused tail.
     capacity: u32,
+    /// Only a LocalInit extension above this floor may yield to a new block.
+    /// Explicit reserves (for example WINMEM32) have no such floor.
+    local_tail_floor: Option<u32>,
     owner: OwnerId,
     guest_owner: Option<GuestMemoryOwner>,
     flags: AllocationFlags,
@@ -220,6 +222,7 @@ impl GlobalHeap {
             entry.base = base;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.discarded = false;
             self.blocks_by_base.insert(base.0, handle.raw.0);
             return Ok(handle);
@@ -285,6 +288,7 @@ impl GlobalHeap {
             }
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.selector = selector;
             return Ok(handle);
         }
@@ -308,6 +312,7 @@ impl GlobalHeap {
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
+        entry.local_tail_floor = None;
         entry.selector = None;
         entry.discarded = false;
         Ok(handle)
@@ -405,6 +410,7 @@ impl GlobalHeap {
             entry.base = base;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.discarded = false;
             if let (Some(old), Some(new)) = (primary, replacement) {
                 entry.runtime_primary = Some(new);
@@ -455,6 +461,7 @@ impl GlobalHeap {
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.size = new_size;
             entry.capacity = new_size;
+            entry.local_tail_floor = None;
             entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
             entry.runtime_primary = entry.runtime_primary
                 .map(|old| replacement_for(&replacements, old).unwrap_or(old));
@@ -494,6 +501,7 @@ impl GlobalHeap {
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
+        entry.local_tail_floor = None;
         entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
         entry.runtime_primary = entry.runtime_primary
             .map(|old| replacement_for(&replacements, old).unwrap_or(old));
@@ -524,6 +532,7 @@ impl GlobalHeap {
         entry.base = PhysAddr(0);
         entry.size = 0;
         entry.capacity = 0;
+        entry.local_tail_floor = None;
         entry.selector = None;
         entry.runtime_primary = entry.runtime_primary
             .map(|old| replacement_for(&selector_updates, old).unwrap_or(old));
@@ -610,6 +619,7 @@ impl GlobalHeap {
         let capacity = end.saturating_sub(u64::from(base.0)).min(0x1_0000) as u32;
         if capacity > block.capacity && memory.validate_write(base, capacity as usize).is_ok() {
             if let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0) {
+                entry.local_tail_floor = Some(block.size);
                 entry.capacity = capacity;
             }
         }

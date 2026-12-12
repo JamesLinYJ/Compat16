@@ -580,3 +580,66 @@ fn global_local_tail_requires_the_exact_allocation_and_writable_tail() {
     heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
     assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x10000);
 }
+
+#[test]
+fn global_local_tail_yields_only_unpublished_bytes_under_allocation_pressure() {
+    let mut memory = TestMemory::new(0x10100);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x10000).unwrap();
+    let owner = OwnerId(4);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let base = heap.info(handle).unwrap().base;
+    let primary = selectors.alloc_global_selector(&heap.info(handle).unwrap(), None, &memory).unwrap();
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, base, &plan, &memory);
+    heap.resize_reserved_in_place(handle, owner, 0x810, 0x1113, &mut selectors, &memory).unwrap();
+    let info = heap.info(handle).unwrap();
+    let descriptor = selectors.describe(primary).unwrap();
+    let last = base.0 + info.size - 1;
+    memory.write(PhysAddr(last), &[0x5a]).unwrap();
+
+    let flags = AllocationFlags::fixed().with_zero_init();
+    heap.page_lock(handle).unwrap();
+    assert_eq!(heap.alloc(&mut memory, owner, 8, flags), Err(Win16Error::OutOfMemory));
+    heap.page_unlock(handle).unwrap();
+    assert_eq!(heap.alloc(&mut memory, owner, 0xeee1, flags), Err(Win16Error::OutOfMemory));
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x10000);
+
+    let after = heap.alloc(&mut memory, owner, 0xeee0, flags).unwrap();
+    assert_eq!(heap.info(after).unwrap().base, PhysAddr(base.0 + 0x1120));
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), info.size);
+    assert_eq!(heap.info(handle).unwrap(), info);
+    assert_eq!(selectors.describe(primary).unwrap(), descriptor);
+    assert_eq!(memory.bytes[last as usize], 0x5a);
+    assert_eq!(heap.snapshot_regions().unwrap().len(), 2);
+}
+
+#[test]
+fn global_local_tail_failed_alloc_does_not_consume_room_or_a_private_reservation() {
+    let mut memory = TestMemory::new(0x20100);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x20000).unwrap();
+    let owner = OwnerId(4);
+    let private = heap.alloc_reserved(&mut memory, owner, 0x400, 0x10000,
+        AllocationFlags::fixed()).unwrap();
+    let local = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(local).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    heap.bind_runtime_primary(local, primary).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    heap.reserve_local_heap_tail(local, primary, info.base, &plan, &memory);
+    let flags = AllocationFlags::fixed().with_zero_init();
+    memory.fail_next_write = true;
+    assert!(heap.alloc(&mut memory, owner, 8, flags).is_err());
+    assert_eq!(heap.reserved_capacity(local).unwrap(), 0x10000);
+    assert_eq!(heap.reserved_capacity(private).unwrap(), 0x10000);
+    assert_eq!(heap.allocation_count(), 2);
+    let after = heap.alloc(&mut memory, owner, 8, flags).unwrap();
+    assert_eq!(heap.info(after).unwrap().base.0, info.base.0 + 0x810);
+    assert_eq!(heap.reserved_capacity(private).unwrap(), 0x10000);
+}
