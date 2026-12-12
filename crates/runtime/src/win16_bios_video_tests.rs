@@ -4,6 +4,9 @@ use crate::Runtime;
 use guest_core::{GuestMemory, PhysAddr, Registers, Selector, io::NoPorts, real_address};
 use win16_abi::AccessRights;
 
+#[path = "win16_bios_vbe_tests.rs"]
+mod vbe_tests;
+
 const REPORT_BX: &[u8] = &[0xb8, 0x00, 0x30, 0xcd, 0x21];
 const EXIT: &[u8] = &[0xb8, 0x25, 0x4c, 0xcd, 0x21];
 
@@ -44,21 +47,22 @@ fn ne_video_page_switch_exposes_the_offscreen_cursor_and_text() {
 }
 
 #[test]
-fn ne_video_pointer_services_require_selector_translation() {
-    // Functionality and VBE tables still need ES:DI and embedded far pointers.
+fn ne_video_table_writes_reject_a_readable_code_selector() {
     for ax in [0x1b00_u16, 0x4f00, 0x4f01] {
         let [lo, hi] = ax.to_le_bytes();
-        let code = [
-            &[0xb9, 1, 0, 0xbb, 0, 0, 0xba, 0, 0][..], // count one, page zero, origin
+        let mut code = [
+            &[0x0e, 0x07, 0xbf, 0, 0][..], // ES:DI = CS:0, readable but not writable
+            &[0xb9, 1, 1, 0xbb, 0, 0],      // supported mode 101h and BX=0
             &[0xb8, lo, hi, 0xcd, 0x10], EXIT,
         ].concat();
+        code.resize(256, 0x90);
         let (mut runtime, owner) = fixture_program(&code);
         // A firmware fault triggers teardown before DOS can notify the host of exit.
         let mut host = ExitHost {
             exit_owner: Some(owner), screens: Some(Vec::new()), ..Default::default()
         };
         let error = runtime.run(&mut host, 64).unwrap_err();
-        assert_eq!(error.kind(), Kind::CompatibilityGap, "AX={ax:04X}: {error}");
+        assert_eq!(error.kind(), Kind::GuestFault, "AX={ax:04X}: {error}");
         assert!(host.screens.unwrap().is_empty());
         assert_eq!(host.terminal_dos_calls, 0);
     }
@@ -137,12 +141,12 @@ fn ne_video_string_no_input_does_not_dereference_es_bp() {
     assert!(screen.cells.iter().all(|cell| cell.character == b' ' && cell.attribute == 7));
 }
 
-fn palette_selector(runtime: &mut Runtime, base: u32, size: u32, rights: AccessRights) -> u16 {
+fn video_selector(runtime: &mut Runtime, base: u32, size: u32, rights: AccessRights) -> u16 {
     runtime.win16.as_mut().unwrap().selectors
         .alloc_block(PhysAddr(base), size, rights, &runtime.memory).unwrap().raw().0
 }
 
-fn enter_palette(runtime: &mut Runtime, ax: u16, bx: u16, cx: u16, es: u16, dx: u16) -> Registers {
+fn enter_video(runtime: &mut Runtime, ax: u16, bx: u16, cx: u16, es: u16, dx: u16) -> Registers {
     let mut expected = Registers {
         eax: 0xaabb_0000 | u32::from(ax), ebx: 0xbbbb_0000 | u32::from(bx),
         ecx: 0xcccc_0000 | u32::from(cx), edx: 0xdddd_0000 | u32::from(dx),
@@ -162,12 +166,16 @@ fn enter_palette(runtime: &mut Runtime, ax: u16, bx: u16, cx: u16, es: u16, dx: 
 }
 
 fn palette_call(runtime: &mut Runtime, ax: u16, bx: u16, cx: u16, es: u16, dx: u16) {
-    let expected = enter_palette(runtime, ax, bx, cx, es, dx);
-    // A chaining hook can clear live CF after pushing FLAGS. No palette
-    // table service returns status, so IRET must still restore the saved CF.
+    let expected = enter_video(runtime, ax, bx, cx, es, dx);
+    return_from_video(runtime, expected, &mut ExitHost::default());
+}
+
+fn return_from_video(runtime: &mut Runtime, expected: Registers, host: &mut ExitHost) {
+    // A chaining hook can clear live CF after pushing FLAGS. These calls
+    // return no status flags, so IRET must still restore the saved CF.
     runtime.cpu.regs.set_carry(false);
     runtime.memory.set_a20_enabled(false).unwrap();
-    assert_eq!(runtime.intercept_win16_firmware_service(&mut ExitHost::default()).unwrap(),
+    assert_eq!(runtime.intercept_win16_firmware_service(host).unwrap(),
         Some((0x10, dos_kernel::DosAction::Continue)));
     runtime.memory.set_a20_enabled(true).unwrap();
     let state = runtime.win16.as_mut().unwrap();
@@ -184,8 +192,8 @@ fn palette_call(runtime: &mut Runtime, ax: u16, bx: u16, cx: u16, es: u16, dx: u
 #[test]
 fn ne_video_palette_tables_use_protected_addresses_and_preserve_registers_on_iret() {
     let (mut runtime, _) = fixture_program(&[0xcd, 0x10, 0x90]);
-    let source = palette_selector(&mut runtime, 0x70_0000, 0x1_0000, AccessRights::read_only());
-    let target = palette_selector(&mut runtime, 0x71_0000, 0x31, AccessRights::read_write());
+    let source = video_selector(&mut runtime, 0x70_0000, 0x1_0000, AccessRights::read_only());
+    let target = video_selector(&mut runtime, 0x71_0000, 0x31, AccessRights::read_write());
     let attributes = std::array::from_fn::<_, 17, _>(|i| 0xc0 | i as u8);
     runtime.memory.write(PhysAddr(0x70_ffef), &attributes).unwrap();
     runtime.memory.write(PhysAddr(0x71_001f), &[0xaa; 19]).unwrap();
@@ -223,13 +231,13 @@ fn ne_video_dac_noops_never_resolve_es() {
 #[test]
 fn ne_video_palette_faults_leave_table_memory_vga_and_frame_untouched() {
     let (mut runtime, _) = fixture_program(&[0xcd, 0x10, 0x90]);
-    let short = palette_selector(&mut runtime, 0x70_0000, 16, AccessRights::read_write());
-    let tiled = palette_selector(&mut runtime, 0x70_0000, 0x2_0000, AccessRights::read_write());
-    let read_only = palette_selector(&mut runtime, 0x70_0000, 17, AccessRights::read_only());
-    let no_read = palette_selector(&mut runtime, 0x70_0000, 17, AccessRights::new(false, false, true));
+    let short = video_selector(&mut runtime, 0x70_0000, 16, AccessRights::read_write());
+    let tiled = video_selector(&mut runtime, 0x70_0000, 0x2_0000, AccessRights::read_write());
+    let read_only = video_selector(&mut runtime, 0x70_0000, 17, AccessRights::read_only());
+    let no_read = video_selector(&mut runtime, 0x70_0000, 17, AccessRights::new(false, false, true));
     runtime.memory.write(PhysAddr(0x70_0000), &[0xaa; 17]).unwrap();
     runtime.memory.write(PhysAddr(0x70_fffb), &[0xbb; 6]).unwrap();
-    enter_palette(&mut runtime, 0x1002, 0, 2, short, 0);
+    enter_video(&mut runtime, 0x1002, 0, 2, short, 0);
     let state = runtime.win16.as_ref().unwrap();
     let stack = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), runtime.cpu.regs.sp()).unwrap();
     let frame = state.selectors.translate(stack, win16_abi::Access::Read, 6, &runtime.memory).unwrap();

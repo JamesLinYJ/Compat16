@@ -405,41 +405,47 @@ fn dispatch_functionality_state(
     regs: &mut Registers,
     memory: &mut impl GuestMemory,
 ) -> Result<(), DeviceError> {
-    if regs.bx() != 0 {
-        regs.set_al(0);
-        return Ok(());
-    }
-
-    let state = vga.borrow();
-    let Some(info) = modes::mode_info(state.bios_mode) else {
+    let Some(bytes) = functionality_state(vga, regs.bx(), memory, FUNCTIONALITY_SEGMENT)? else {
         regs.set_al(0);
         return Ok(());
     };
+    write_guest_buffer(memory, regs.es, regs.di(), &bytes)?;
+    regs.set_al(0x1b);
+    Ok(())
+}
+
+/// INT 10h/AH=1Bh includes a far pointer to the static ROM table.
+/// Its segment word must be valid in the caller's address space.
+pub fn functionality_state(
+    vga: &VgaDevice,
+    request: u16,
+    memory: &impl GuestMemory,
+    table_segment: u16,
+) -> Result<Option<[u8; STATE_BYTES]>, DeviceError> {
+    if request != 0 { return Ok(None); }
+    let state = vga.borrow();
+    let Some(info) = modes::mode_info(state.bios_mode) else { return Ok(None) };
     let mode = state.bios_mode;
     let mode_register_3x8 = state.cga_mode_control;
     let mode_register_3x9 = state.cga_color_control;
     let blinking = state.attribute[ATTRIBUTE_MODE_CONTROL] & 0x08 != 0;
     drop(state);
 
-    for (address, _, chunk_length) in far_buffer_chunks(regs.es, regs.di(), STATE_BYTES) {
-        memory.validate_write(address, chunk_length)?;
-    }
     let mut bda = [0; crate::bios::BDA_SIZE];
     memory.read(PhysAddr(BDA_BASE), &mut bda)?;
-    let state_bytes = build_state_buffer(
+    Ok(Some(build_state_buffer(
+        table_segment,
         info,
         mode,
         mode_register_3x8,
         mode_register_3x9,
         blinking,
         &bda,
-    );
-    write_guest_buffer(memory, regs.es, regs.di(), &state_bytes)?;
-    regs.set_al(0x1b);
-    Ok(())
+    )))
 }
 
 fn build_state_buffer(
+    table_segment: u16,
     info: ModeInfo,
     mode: u8,
     mode_register_3x8: u8,
@@ -449,7 +455,7 @@ fn build_state_buffer(
 ) -> [u8; STATE_BYTES] {
     let mut state = [0; STATE_BYTES];
     state[0..2].copy_from_slice(&FUNCTIONALITY_OFFSET.to_le_bytes());
-    state[2..4].copy_from_slice(&FUNCTIONALITY_SEGMENT.to_le_bytes());
+    state[2..4].copy_from_slice(&table_segment.to_le_bytes());
 
     state[4] = mode;
     state[5..7].copy_from_slice(&info.columns.to_le_bytes());

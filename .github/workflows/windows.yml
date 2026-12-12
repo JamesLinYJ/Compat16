@@ -290,7 +290,7 @@ jobs:
             '-p runtime --lib edit_scroll_' = 1
             '-p runtime --lib task_ds_' = 1
             '-p runtime --lib callback_instance_' = 1
-            '-p runtime --lib ne_video_' = 8
+            '-p runtime --lib ne_video_' = 13
             '-p runtime --lib ne_system_queries_' = 2
             '-p runtime --lib module_lookup_' = 6
             '-p runtime --lib global_notify_' = 12

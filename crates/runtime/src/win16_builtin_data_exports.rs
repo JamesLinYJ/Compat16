@@ -143,6 +143,11 @@ impl RuntimeSelectorAliasCatalog {
         }
     }
 
+    pub(crate) fn bios_rom(&self, selectors: &SelectorTable) -> Result<SelectorRef, crate::RuntimeError> {
+        self.resolve(Win16RuntimeSelectorEquate::BiosRomF000, Some(selectors))
+            .map_err(|detail| crate::RuntimeError::new(crate::DiagnosticKind::GuestFault, detail))
+    }
+
     pub(crate) fn owns_selector(&self, selector: u16) -> bool {
         self.entries.values().any(|binding| match binding {
             SelectorAliasBinding::Live(reference) => reference.raw().0 == selector,

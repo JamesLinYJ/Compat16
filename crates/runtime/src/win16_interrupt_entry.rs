@@ -1,6 +1,7 @@
 //! Checked Win16 interrupt entry, firmware chaining and resume ownership.
 
-use devices::vga::bios::{PaletteBuffer, PaletteTable};
+use devices::vga::bios::PaletteBuffer;
+use video_buffers::VideoService;
 use dos_kernel::{DosAction, DosKernel};
 use guest_core::{GuestMemory, PhysAddr, Registers, Selector};
 use guest_core::memory::Memory;
@@ -11,6 +12,9 @@ use super::{dos_interrupts, Win16State};
 use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
 use crate::win16_loader::Win16Segments;
 use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
+
+#[path = "win16_video_buffers.rs"]
+mod video_buffers;
 
 // This bounds runtime ownership metadata, not the guest interrupt ABI.
 const MAX_ACTIVE_INTERRUPT_FRAMES: usize = 65_536;
@@ -152,10 +156,7 @@ fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
                 | 0x15 | 0x18 | 0x19 | 0x1b),
             0x12 => regs.bl() == 0x10,
             0x1a => matches!(regs.al(), 0x00 | 0x01),
-            // The modeled VBE 1.2 interface needs ES:BX for save/restore,
-            // but its state-size query (DL=0) returns the count in BX.
-            0x4f => matches!(regs.al(), 0x02 | 0x03 | 0x05..=0x08)
-                || (regs.al() == 0x04 && regs.dl() == 0),
+            0x4f => matches!(regs.al(), 0x02 | 0x03 | 0x05..=0x08),
             _ => false,
         },
         0x11 | 0x12 => true,
@@ -183,30 +184,14 @@ impl Runtime {
             return Ok(None);
         };
         let before = self.cpu.regs.clone();
-        let action = if vector == 0x10 && let Some(table) = PaletteTable::decode(&before) {
-            // A hook may have changed live FLAGS after PUSHF. These functions
-            // return no status bits, so let IRET restore the saved word intact.
+        let action = if vector == 0x10 && let Some(service) = VideoService::decode(&before) {
             ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
                 // Selector addresses use physical memory without A20 masking.
-                let memory = GuestMemoryWriteObserver::new(
-                    &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
-                    &before, GuestWriteBoundary::BiosDeviceService,
-                );
-                table.dispatch(self.devices.video.vga(), &mut ProtectedPaletteBuffer {
-                    selectors: &state.selectors, memory, es: Selector(before.es), dx: before.dx(),
-                })?;
-                Ok(DosAction::Continue)
-            })
-        } else if vector == 0x10 && before.ah() == 0x13 {
-            ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
                 let mut memory = GuestMemoryWriteObserver::new(
                     &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
                     &before, GuestWriteBoundary::BiosDeviceService,
                 );
-                let screen = self.devices.write_text_string(&before, &mut memory, |memory, bytes| {
-                    let pointer = state.selectors.pointer_from_raw(Selector(before.es), before.bp())?;
-                    state.selectors.read(memory, pointer, bytes).map_err(runtime_error)
-                })?;
+                let screen = service.dispatch(state, &mut self.devices, &mut self.cpu.regs, &mut memory)?;
                 if let Some(screen) = screen {
                     host.render_text(&screen)?;
                     self.rendered_video_version = screen.version;
@@ -217,7 +202,9 @@ impl Runtime {
             ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|frame| {
                 let request = (before.ax(), before.bx(), before.cx(), before.dx());
                 self.dispatch_bios_device(vector, request, host)?;
-                frame.store_status(&self.cpu.regs, &mut self.memory)?;
+                // A guest hook may change live FLAGS after PUSHF. None of
+                // these video functions returns status bits in FLAGS.
+                if vector != 0x10 { frame.store_status(&self.cpu.regs, &mut self.memory)?; }
                 Ok(DosAction::Continue)
             })
         } else {
