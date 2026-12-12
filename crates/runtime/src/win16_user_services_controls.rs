@@ -444,7 +444,7 @@ impl Win16State {
                     // call DefDlgProc from their WndProc. Guest storage stays
                     // separate from Win32's own dialog-manager bytes.
                     if resolved.wnd_proc == 0
-                        || resolved.window_extra_bytes < 30
+                        || resolved.window_extra_bytes < win16_abi::user_abi::DLGWINDOWEXTRA
                     {
                         host.report_diagnostic(&crate::Diagnostic::warning(Kind::CompatibilityGap,
                             "custom Win16 dialog class lacks a valid WndProc or the 30-byte DLGWINDOWEXTRA contract"));

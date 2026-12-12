@@ -233,8 +233,7 @@ impl Win16State {
             owner, &name, lower_name.as_deref(),
         ).map(|index| self.window_classes.entries[index].info);
         let info = if let Some(info) = registered { info } else {
-            let Win16ClassName::Name(bytes) = &name else { return Ok(0); };
-            let Some(kind) = system_control_class(bytes) else { return Ok(0); };
+            let Some(kind) = system_class(&name) else { return Ok(0); };
             let Some(info) = self.system_class_guest_info(kind, memory, host)? else { return Ok(0); };
             info
         };
@@ -401,8 +400,7 @@ impl Win16State {
             return Ok(Some(class));
         }
         let Some(owner) = self.class_instance(instance) else { return Ok(None); };
-        let Win16ClassName::Name(bytes) = name else { return Ok(None); };
-        let Some(kind) = system_control_class(bytes) else { return Ok(None); };
+        let Some(kind) = system_class(name) else { return Ok(None); };
         let Some(index) = self.ensure_system_class(kind, host)? else { return Ok(None); };
         let cached = &self.window_classes.system_classes[index];
         Ok(Some(ResolvedWindowClass {
@@ -546,13 +544,19 @@ impl Win16State {
     }
 }
 
-fn system_control_class(name: &[u8]) -> Option<Win16HostSystemClass> {
+fn system_class(name: &Win16ClassName) -> Option<Win16HostSystemClass> {
+    let name = match name {
+        Win16ClassName::Atom(win16_abi::user_abi::WC_DIALOG) => return Some(Win16HostSystemClass::Dialog),
+        Win16ClassName::Atom(_) => return None,
+        Win16ClassName::Name(name) => name.as_slice(),
+    };
     if name.eq_ignore_ascii_case(b"BUTTON") { Some(Win16HostSystemClass::Button) }
     else if name.eq_ignore_ascii_case(b"EDIT") { Some(Win16HostSystemClass::Edit) }
     else if name.eq_ignore_ascii_case(b"STATIC") { Some(Win16HostSystemClass::Static) }
     else if name.eq_ignore_ascii_case(b"LISTBOX") { Some(Win16HostSystemClass::ListBox) }
     else if name.eq_ignore_ascii_case(b"COMBOBOX") { Some(Win16HostSystemClass::ComboBox) }
     else if name.eq_ignore_ascii_case(b"SCROLLBAR") { Some(Win16HostSystemClass::ScrollBar) }
+    else if name == b"#32770" { Some(Win16HostSystemClass::Dialog) }
     else if name.eq_ignore_ascii_case(b"MDICLIENT") { Some(Win16HostSystemClass::MdiClient) }
     else { None }
 }
@@ -566,5 +570,6 @@ fn system_class_name(kind: Win16HostSystemClass) -> &'static [u8] {
         Win16HostSystemClass::ComboBox => b"COMBOBOX",
         Win16HostSystemClass::ScrollBar => b"SCROLLBAR",
         Win16HostSystemClass::MdiClient => b"MDICLIENT",
+        Win16HostSystemClass::Dialog => b"#32770",
     }
 }

@@ -286,7 +286,7 @@ pub enum Win16HostClassResource {
     Style(u16),
 }
 
-/// A Windows predefined control class exposed through a runtime-owned alias.
+/// A Windows predefined class exposed through a runtime-owned alias.
 /// Its native class name and procedure stay on the host side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Win16HostSystemClass {
@@ -297,6 +297,7 @@ pub enum Win16HostSystemClass {
     ComboBox,
     ScrollBar,
     MdiClient,
+    Dialog,
 }
 
 /// Copied Win16 class attributes after guest handles have been translated.

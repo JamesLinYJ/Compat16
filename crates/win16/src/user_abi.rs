@@ -13,6 +13,10 @@ use guest_core::GuestMemory;
 #[path = "user_abi_wire.rs"]
 pub(crate) mod wire;
 
+/// Windows 3.1 WINDOWS.H, predefined dialog class and guest window storage.
+pub const WC_DIALOG: u16 = 0x8002;
+pub const DLGWINDOWEXTRA: usize = 30;
+
 /// Windows 3.1 `WINDOWPLACEMENT`. Positions are screen coordinates, the same
 /// space as `GetWindowRect`. The host converts Win32 workspace coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

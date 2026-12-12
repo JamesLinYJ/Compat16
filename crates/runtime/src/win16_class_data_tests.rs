@@ -306,7 +306,8 @@ impl RuntimeHost for ClassDataHost {
     {
         Ok(Some(Win16HostSystemClassInfo {
             spec: Win16HostClassSpec {
-                style: 0x2000, class_extra: 8, window_extra: 8,
+                style: 0x2000, class_extra: 8,
+                window_extra: if class == Win16HostSystemClass::Dialog { 30 } else { 8 },
                 icon: None, cursor: None, background: None, system_class: Some(class),
             },
             procedure: Win16HostProcedure(0xffff_0123_4567_89ab),
@@ -1095,4 +1096,60 @@ fn global_get_atom_name_and_get_class_name_choose_their_own_domains_on_collision
     let mut public = [0; 7];
     state.selectors.read(&runtime.memory, output, &mut public).unwrap();
     assert_eq!(&public, b"Public\0");
+}
+
+#[test]
+fn class_data_wc_dialog_atom_and_name_return_one_callable_guest_procedure() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let state = runtime.win16.as_mut().unwrap();
+    let output = (u32::from(runtime.cpu.regs.ds) << 16) | 0x20;
+    let pointer = state.selectors.pointer_from_far(output).unwrap();
+    let sentinel = [0xa5; WndClass16::SIZE];
+    let user = state.modules.by_name(b"USER").unwrap();
+    let mut first = None;
+    for name in [Win16ClassName::Atom(0x8002), Win16ClassName::Name(b"#32770".to_vec())] {
+        state.selectors.write(&mut runtime.memory, pointer, &sentinel).unwrap();
+        assert_eq!(state.get_class_info(0, name.clone(), output, &mut runtime.memory, &mut host).unwrap(), 1);
+        let mut actual = [0; WndClass16::SIZE];
+        state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+        let wc = WndClass16::decode(&actual);
+        assert_eq!(wc.h_instance, state.modules.records[&user].instance);
+        assert_eq!(wc.cb_wnd_extra, 30);
+        assert_eq!((wc.lpsz_menu_name, wc.lpsz_class_name), (0xa5a5_a5a5, 0xa5a5_a5a5));
+        assert_eq!(state.native_procedure_for_address(wc.lpfn_wnd_proc),
+            Some(Win16HostProcedure(0xffff_0123_4567_89ab)));
+        assert_eq!(*first.get_or_insert(wc), wc);
+        let class = state.resolve_window_class_for_create(0, &name, &mut host).unwrap().unwrap();
+        assert_eq!(class.system_kind, Some(Win16HostSystemClass::Dialog));
+        assert_eq!(class.window_extra_bytes, 30);
+        assert_eq!(class.host_class, host.registrations[0].1.class);
+    }
+    assert_eq!(host.registrations.len(), 1);
+    assert_eq!(host.registrations[0].0.system_class, Some(Win16HostSystemClass::Dialog));
+}
+
+#[test]
+fn class_data_wc_dialog_rejects_other_atoms_and_respects_local_class_precedence() {
+    let mut runtime = fixture();
+    let mut host = ClassDataHost::default();
+    let class = named_class(&mut runtime, &mut host, b"#32770", 4);
+    let state = runtime.win16.as_mut().unwrap();
+    let output = (u32::from(runtime.cpu.regs.ds) << 16) | 0x20;
+    let pointer = state.selectors.pointer_from_far(output).unwrap();
+    let sentinel = [0xa5; WndClass16::SIZE];
+    state.selectors.write(&mut runtime.memory, pointer, &sentinel).unwrap();
+    for name in [Win16ClassName::Atom(0x8001), Win16ClassName::Atom(0x8003),
+        Win16ClassName::Name(b"#32770x".to_vec())] {
+        assert_eq!(state.get_class_info(0, name, output, &mut runtime.memory, &mut host).unwrap(), 0);
+    }
+    let mut actual = [0; WndClass16::SIZE];
+    state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+    assert_eq!(actual, sentinel);
+    assert_eq!(state.get_class_info(class.info.h_instance, Win16ClassName::Name(b"#32770".to_vec()),
+        output, &mut runtime.memory, &mut host).unwrap(), 1);
+    state.selectors.read(&runtime.memory, pointer, &mut actual).unwrap();
+    assert_eq!(WndClass16::decode(&actual).lpfn_wnd_proc, class.info.lpfn_wnd_proc);
+    assert_eq!(host.registrations.len(), 1);
+    assert_eq!(host.registrations[0].0.system_class, None);
 }

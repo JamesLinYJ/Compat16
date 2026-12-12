@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError, Win16HostClass, Win16HostClassSpec, Win16HostSystemClass,
+    DiagnosticKind as Kind, RuntimeError, Win16HostClass, Win16HostClassSpec,
     Win16RegisteredClass,
 };
 use windows_sys::Win32::Foundation::HWND;
@@ -36,7 +36,7 @@ pub(super) fn register_class(
         return Ok(None);
     }
     if let Some(system_class) = spec.system_class {
-        let name = predefined_class_name(system_class).to_vec();
+        let name = super::super::win16_system_classes::name(system_class).to_vec();
         state.borrow_mut().classes.insert(
             token,
             Rc::new(NativeClass {
@@ -405,18 +405,6 @@ pub(in super::super) fn shutdown_all(state: &Rc<RefCell<WorkerState>>) -> Result
         super::super::win16_window_identity::retire_all(state);
     }
     result
-}
-
-fn predefined_class_name(class: Win16HostSystemClass) -> &'static [u8] {
-    match class {
-        Win16HostSystemClass::Button => b"BUTTON\0",
-        Win16HostSystemClass::Edit => b"EDIT\0",
-        Win16HostSystemClass::Static => b"STATIC\0",
-        Win16HostSystemClass::ListBox => b"LISTBOX\0",
-        Win16HostSystemClass::ComboBox => b"COMBOBOX\0",
-        Win16HostSystemClass::ScrollBar => b"SCROLLBAR\0",
-        Win16HostSystemClass::MdiClient => b"MDICLIENT\0",
-    }
 }
 
 fn combine_cleanup(
