@@ -517,3 +517,66 @@ fn global_realloc_moveable_flag_does_not_override_fixed_block_retention_pins() {
         assert!(updates.is_empty());
     }
 }
+
+#[test]
+fn global_local_tail_reservation_stops_at_the_next_block_and_preserves_visible_size() {
+    let mut memory = TestMemory::new(0x20000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x1f000).unwrap();
+    let owner = OwnerId(4);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(handle).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let gap = heap.alloc(&mut memory, owner, 0x200, AllocationFlags::fixed()).unwrap();
+    let other = heap.alloc(&mut memory, owner, 0x100, AllocationFlags::fixed()).unwrap();
+    let other_info = heap.info(other).unwrap();
+    heap.free(gap, &mut selectors).unwrap();
+    let plan = crate::prepare_local_heap_init(0x810, 0x10, 0x810).unwrap();
+    let prior = memory.bytes.clone();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &plan, &memory);
+    let size = other_info.base.0 - info.base.0;
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), size);
+    assert_eq!(heap.info(handle).unwrap().size, 0x810);
+    assert_eq!(selectors.describe(primary).unwrap().limit, 0x80f);
+    let later = heap.alloc(&mut memory, owner, 8, AllocationFlags::fixed()).unwrap();
+    assert!(heap.info(later).unwrap().base.0 >= other_info.base.0 + other_info.size);
+    assert_eq!(heap.resize_reserved_in_place(handle, owner, 0x810, size + 1,
+        &mut selectors, &memory), Err(Win16Error::InvalidSize));
+    heap.resize_reserved_in_place(handle, owner, 0x810, size, &mut selectors, &memory).unwrap();
+    assert_eq!(selectors.describe(primary).unwrap().limit, size - 1);
+    assert_eq!(heap.info(other).unwrap(), other_info);
+    assert_eq!(memory.bytes, prior);
+}
+
+#[test]
+fn global_local_tail_requires_the_exact_allocation_and_writable_tail() {
+    let mut memory = TestMemory::new(0x20000);
+    let mut selectors = SelectorTable::new().unwrap();
+    let mut heap = GlobalHeap::new(PhysAddr(0x100), 0x1f000).unwrap();
+    let owner = OwnerId(9);
+    let handle = heap.alloc_with_guest_owner(&mut memory, owner,
+        crate::global::GuestMemoryOwner::from_raw(0x201), 0x810,
+        AllocationFlags::movable(), crate::global::GMEM_MOVEABLE).unwrap();
+    let info = heap.info(handle).unwrap();
+    let primary = selectors.alloc_global_selector(&info, None, &memory).unwrap();
+    let copy = selectors.alloc_selector_copy(primary, &memory).unwrap()[0];
+    heap.bind_runtime_primary(handle, primary).unwrap();
+    let full = crate::prepare_local_heap_init(0x810, 0, 0x400).unwrap();
+    let short = crate::prepare_local_heap_init(0x810, 0x10, 0x80e).unwrap();
+    assert!(!short.owns_segment_tail() && full.owns_segment_tail());
+    heap.reserve_local_heap_tail(handle, primary, info.base, &short, &memory);
+    heap.reserve_local_heap_tail(handle, copy, info.base, &full, &memory);
+    heap.reserve_local_heap_tail(handle, primary, PhysAddr(info.base.0 + 1), &full, &memory);
+    memory.readonly = Some((info.base.0 + 0x810, info.base.0 + 0x900));
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    memory.readonly = None;
+    heap.page_lock(handle).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x810);
+    heap.page_unlock(handle).unwrap();
+    heap.reserve_local_heap_tail(handle, primary, info.base, &full, &memory);
+    assert_eq!(heap.reserved_capacity(handle).unwrap(), 0x10000);
+}

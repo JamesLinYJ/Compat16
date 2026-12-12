@@ -90,7 +90,7 @@ fn fixture() -> Runtime {
     let ds = runtime.cpu.regs.ds;
     // Loading reserves automatic data capacity; InitTask normally installs
     // the local heap. These API-level tests initialize the same tail reserve.
-    assert_eq!(runtime.win16.as_ref().unwrap()
+    assert_eq!(runtime.win16.as_mut().unwrap()
         .local_init(ds, ds, 0, 0x100, &mut runtime.memory).unwrap(), 1);
     runtime
 }
@@ -130,7 +130,7 @@ fn segment(runtime: &mut Runtime, base: u32, size: u32, rights: AccessRights) ->
 
 fn heap_segment(runtime: &mut Runtime, base: u32, size: u16) -> u16 {
     let selector = segment(runtime, base, u32::from(size), AccessRights::read_write()).raw().0;
-    assert_eq!(runtime.win16.as_ref().unwrap()
+    assert_eq!(runtime.win16.as_mut().unwrap()
         .local_init(selector, selector, 0x10, size - 1, &mut runtime.memory).unwrap(), 1);
     selector
 }
@@ -587,7 +587,7 @@ fn local_atom_reinitialized_heap_rejects_stale_atom_metadata() {
     let mut host = AtomHost::default();
     let atom = add(&mut runtime, ds, b"BeforeLocalInit", &mut host);
     assert!(atom >= 0xc000);
-    assert_eq!(runtime.win16.as_ref().unwrap()
+    assert_eq!(runtime.win16.as_mut().unwrap()
         .local_init(ds, ds, 0x10, 4095, &mut runtime.memory).unwrap(), 1);
     // LocalInit preserves the instance header. Its old atom-table pointer
     // must be diagnosed as stale, never followed into now-free storage.

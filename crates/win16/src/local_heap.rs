@@ -500,11 +500,17 @@ impl LocalHeapWrite {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalHeapInitPlan {
     segment_bytes: usize,
+    owns_segment_tail: bool,
     layout: LocalHeapLayout,
     writes: [LocalHeapWrite; LOCAL_HEAP_WRITES],
 }
 
 impl LocalHeapInitPlan {
+    /// True when the caller gave the local heap the whole remaining segment.
+    pub const fn owns_segment_tail(&self) -> bool {
+        self.owns_segment_tail
+    }
+
     /// Resolved in-segment layout.
     pub const fn layout(&self) -> LocalHeapLayout {
         self.layout
@@ -723,8 +729,8 @@ pub fn prepare_local_heap_init(
     put_word(&mut heap_info_bytes, HEAP_FIRST_OFFSET, layout.first_arena);
     put_word(&mut heap_info_bytes, HEAP_RESERVED_END_OFFSET, layout.last_arena);
     put_word(&mut heap_info_bytes, HEAP_LAST_OFFSET, layout.last_arena);
-    put_word(&mut heap_info_bytes, HEAP_OWNS_TAIL_OFFSET,
-        u16::from(start == 0 || heap_end.checked_add(1) == Some(dgroup_bytes)));
+    let owns_segment_tail = start == 0 || heap_end.checked_add(1) == Some(dgroup_bytes);
+    put_word(&mut heap_info_bytes, HEAP_OWNS_TAIL_OFFSET, u16::from(owns_segment_tail));
     put_word(&mut heap_info_bytes, HEAP_HANDLE_DELTA_OFFSET, 0x20);
     put_word(&mut heap_info_bytes, HEAP_EXPANSION_EXTRA_OFFSET, 0x0200);
     put_word(
@@ -756,6 +762,7 @@ pub fn prepare_local_heap_init(
 
     Ok(LocalHeapInitPlan {
         segment_bytes: dgroup_bytes,
+        owns_segment_tail,
         layout,
         writes: [
             write_patch(

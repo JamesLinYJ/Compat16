@@ -14,7 +14,7 @@ fn heap_segment(runtime: &mut Runtime, base: u32) -> u16 {
     let ds = runtime.win16.as_mut().unwrap().selectors
         .alloc_block(PhysAddr(base), 4096, AccessRights::read_write(), &runtime.memory)
         .unwrap().raw().0;
-    assert_eq!(runtime.win16.as_ref().unwrap()
+    assert_eq!(runtime.win16.as_mut().unwrap()
         .local_init(ds, ds, 0x10, 4095, &mut runtime.memory).unwrap(), 1);
     ds
 }

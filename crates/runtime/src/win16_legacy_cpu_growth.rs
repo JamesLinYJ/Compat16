@@ -38,6 +38,18 @@ pub(in crate::win16_runtime) enum AutomaticDataOwner {
 }
 
 impl AutomaticDataOwner {
+    // LocalInit may reserve more adjacent RAM after a neighbour is freed,
+    // but only when the previous reserve has been exhausted. All identities
+    // and the published extent at the join must still match.
+    fn continues(self, mut previous: Self, extent: u32) -> bool {
+        if let Self::Global { capacity, .. } = &mut previous
+            && *capacity == extent && self.capacity() > extent && self.capacity() <= 0x1_0000
+        {
+            *capacity = self.capacity();
+        }
+        previous == self
+    }
+
     pub(in crate::win16_runtime) fn selector(self) -> SelectorRef {
         match self {
             Self::Main { selector, .. } | Self::Library { selector, .. }
@@ -138,7 +150,7 @@ pub(super) fn prepare(
             }
             if !memory.domain_matches(&frame.owner.domain)
                 || root.lease.identity() != root.backing
-                || !growth_history_ends_at(root, owner)
+                || !growth_history_ends_at(root, owner, old_size)
             {
                 return Err(Win16LegacyCpuBindingError::BackingChanged { segment: 1 });
             }
@@ -175,7 +187,7 @@ pub(super) fn prepare(
             if root.lease.identity() != root.backing {
                 return Err(Win16LegacyCpuBindingError::BackingChanged { segment: 1 });
             }
-            if !growth_history_ends_at(root, owner) {
+            if !growth_history_ends_at(root, owner, old_size) {
                 return Err(Win16LegacyCpuBindingError::BackingChanged { segment: 1 });
             }
             let before = if let Some((_, before)) = target {
@@ -260,9 +272,10 @@ pub(super) fn commit(state: &mut Win16State, plan: LegacyCpuDataResizePlan) {
     }
 }
 
-fn growth_history_ends_at(root: &OwnedSelectorRoot, owner: AutomaticDataOwner) -> bool {
+fn growth_history_ends_at(root: &OwnedSelectorRoot, owner: AutomaticDataOwner, old_size: u32) -> bool {
     root_history_is_current(root)
-        && root.growths.last().is_none_or(|receipt| receipt.owner == owner)
+        && root.growths.last().is_none_or(|receipt|
+            receipt.extent_after == old_size && owner.continues(receipt.owner, old_size))
 }
 
 pub(super) fn root_history_is_current(root: &OwnedSelectorRoot) -> bool {
@@ -272,7 +285,7 @@ pub(super) fn root_history_is_current(root: &OwnedSelectorRoot) -> bool {
         if !valid_growth_receipt(root.reference, *receipt)
             || previous.is_some_and(|prior|
                 prior.extent_after != receipt.extent_before
-                    || prior.owner != receipt.owner
+                    || !receipt.owner.continues(prior.owner, receipt.extent_before)
                     || prior.after != receipt.before
                     || prior.backing_after != receipt.backing_before)
         {
@@ -300,7 +313,7 @@ pub(super) fn root_snapshot_is_authorized(
     for receipt in &root.growths {
         if !valid_growth_receipt(root.reference, *receipt)
             || previous.is_some_and(|prior|
-                prior.owner != receipt.owner
+                !receipt.owner.continues(prior.owner, receipt.extent_before)
                     || prior.extent_after != receipt.extent_before
                     || prior.after != receipt.before
                     || prior.backing_after != receipt.backing_before)

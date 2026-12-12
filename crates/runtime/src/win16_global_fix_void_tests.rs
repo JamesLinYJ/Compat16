@@ -376,3 +376,203 @@ fn get_heap_spaces_named_guest_module_reports_its_live_local_heap() {
     invoke_heap_gate(&mut runtime, 7, local);
     assert_eq!(heap_spaces(&mut runtime, main), before);
 }
+
+fn local_segment(runtime: &mut Runtime, end: u16) -> (u16, u16) {
+    invoke_heap_words(runtime, 15, &[0x810, 0, GMEM_MOVEABLE | GMEM_ZEROINIT]);
+    let global = runtime.cpu.regs.ax();
+    assert_ne!(global, 0);
+    invoke_heap_gate(runtime, 18, global);
+    let ds = runtime.cpu.regs.dx();
+    invoke_heap_words(runtime, 4, &[end, 0x10, ds]);
+    assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.cx()), (1, 1));
+    assert_eq!(runtime.win16.as_ref().unwrap().global_size(global).unwrap(), 0x810);
+    (global, ds)
+}
+
+#[test]
+fn local_segment_growth_vb2_preserves_handles_and_the_next_heap() {
+    let mut runtime = fixture();
+    let (first, ds) = local_segment(&mut runtime, 0x810);
+    let (_, other) = local_segment(&mut runtime, 0x810);
+    let state = runtime.win16.as_ref().unwrap();
+    let primary = state.global_selectors[&first];
+    let original = state.selectors.describe(primary).unwrap();
+    let neighbour = state.local_segment(other, false, &runtime.memory).unwrap();
+    assert_eq!(original.limit, 0x80f);
+    runtime.cpu.regs.ds = ds;
+    // Actual VBRUN200 allocation order. The last 49-byte allocation needs
+    // 56 bytes with its header, where only 20 are left in the original heap.
+    let mut handles = Vec::new();
+    for i in 0..23 {
+        let size = if i == 1 { 638 } else { 49 };
+        invoke_heap_words(&mut runtime, 5, &[size, 0x42]);
+        let handle = runtime.cpu.regs.ax();
+        assert_ne!(handle, 0, "LocalAlloc #{i}");
+        assert_eq!(runtime.cpu.regs.cx(), handle);
+        assert!(!handles.contains(&handle));
+        handles.push(handle);
+        let state = runtime.win16.as_ref().unwrap();
+        if i < 22 { assert_eq!(state.global_size(first).unwrap(), 0x810); }
+    }
+    for (index, handle) in handles.into_iter().enumerate() {
+        invoke_heap_gate(&mut runtime, 10, handle);
+        assert!(runtime.cpu.regs.ax() >= if index == 1 { 638 } else { 49 });
+    }
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.global_selectors[&first], primary);
+    let grown = state.selectors.describe(primary).unwrap();
+    assert_eq!(grown.base, original.base);
+    assert!(grown.limit > original.limit && grown.limit < 0x10000);
+    assert_eq!(state.global_size(first).unwrap(), grown.limit + 1);
+    assert_eq!(state.local_segment(other, false, &runtime.memory).unwrap(), neighbour);
+}
+
+#[test]
+fn local_segment_growth_never_consumes_a_preexisting_neighbour_or_partial_tail() {
+    for blocked in [false, true] {
+        let mut runtime = fixture();
+        let (handle, ds) = local_segment(&mut runtime, 0x80e);
+        let other = allocate(&mut runtime, GMEM_ZEROINIT);
+        if blocked {
+            // The next block was already allocated before the full-tail init.
+            invoke_heap_words(&mut runtime, 4, &[0x80f, 0x10, ds]);
+            assert_eq!(runtime.cpu.regs.ax(), 1);
+        }
+        let state = runtime.win16.as_ref().unwrap();
+        assert_eq!(state.heap.reserved_capacity(state.global_handles[&handle]).unwrap(), 0x810);
+        let snapshot = state.local_segment(other, false, &runtime.memory).unwrap();
+        runtime.cpu.regs.ds = ds;
+        invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+        assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.cx()), (0, 0));
+        let state = runtime.win16.as_ref().unwrap();
+        assert_eq!(state.global_size(handle).unwrap(), 0x810);
+        assert_eq!(state.local_segment(other, false, &runtime.memory).unwrap(), snapshot);
+    }
+}
+
+#[test]
+fn local_segment_growth_resolves_low_bits_of_local_init_and_caller_ds() {
+    let mut runtime = fixture();
+    let (handle, ds) = local_segment(&mut runtime, 0x80e);
+    let primary = runtime.win16.as_ref().unwrap().global_selectors[&handle];
+    // Differing low bits name the same slot, unlike a copied descriptor.
+    invoke_heap_words(&mut runtime, 4, &[0x810, 0x10, ds | 3]);
+    assert_eq!(runtime.cpu.regs.ax(), 1);
+    runtime.cpu.regs.ds = ds | 1;
+    invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+    assert_ne!(runtime.cpu.regs.ax(), 0);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.selectors.reference(Selector(runtime.cpu.regs.ds)).unwrap(), primary);
+    let limit = state.selectors.describe(primary).unwrap().limit;
+    assert!(limit >= 0x900);
+    assert_eq!(state.global_size(handle).unwrap(), limit + 1);
+}
+
+#[test]
+fn local_segment_growth_requires_an_extensible_calling_ds() {
+    let mut runtime = fixture();
+    let (handle, ds) = local_segment(&mut runtime, 0x80f);
+    let state = runtime.win16.as_mut().unwrap();
+    let alias = state.alloc_selector(ds, &mut runtime.dos, &mut runtime.memory).unwrap();
+    assert_ne!(alias, 0);
+    let copy = state.selectors.reference(Selector(alias)).unwrap();
+    runtime.cpu.regs.ds = alias;
+    invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    assert_eq!(runtime.win16.as_ref().unwrap().global_size(handle).unwrap(), 0x810);
+    runtime.cpu.regs.ds = ds;
+    invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+    assert_ne!(runtime.cpu.regs.ax(), 0);
+    let state = runtime.win16.as_ref().unwrap();
+    assert_eq!(state.selectors.describe(copy).unwrap().limit, 0x80f);
+    assert!(state.global_size(handle).unwrap() > 0x900);
+    let fixed = runtime.cpu.regs.ax();
+    let snapshot = state.local_segment(ds, false, &runtime.memory).unwrap();
+    runtime.cpu.regs.ds = alias;
+    invoke_heap_gate(&mut runtime, 10, fixed);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    assert_eq!(runtime.win16.as_mut().unwrap().kernel_global_page_lock(ds).unwrap(), 1);
+    invoke_heap_words(&mut runtime, 5, &[8, 0]);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    invoke_heap_words(&mut runtime, 121, &[0, 0]);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    assert_eq!(runtime.win16.as_mut().unwrap().kernel_global_page_unlock(ds).unwrap(), 0);
+    assert_eq!(runtime.win16.as_ref().unwrap().local_segment(ds, false, &runtime.memory).unwrap(), snapshot);
+    runtime.cpu.regs.ds = ds;
+    invoke_heap_gate(&mut runtime, 10, fixed);
+    assert!(runtime.cpu.regs.ax() >= 0x900);
+}
+
+fn restore_frame(runtime: &mut Runtime, frame: u64, registers: guest_core::Registers) {
+    use x86_cpu::{CallEffectPolicy, CallResumeBoundary, LegacyRegisterTransfer, LegacyStackPointerTarget};
+    let target = LegacyRegisterTransfer { registers, stack_pointer: LegacyStackPointerTarget::RegisterValue };
+    let state = runtime.win16.as_mut().unwrap();
+    state.restore_legacy_cpu_call_frame(frame, &mut runtime.cpu, &runtime.memory,
+        CallEffectPolicy::PreserveX87, CallResumeBoundary::NoGuestExecution, target).unwrap();
+    state.release_legacy_cpu_frame(frame, &mut runtime.dos, &mut runtime.memory).unwrap();
+}
+
+#[test]
+fn local_segment_growth_reinit_after_neighbour_release_preserves_a_saved_frame() {
+    use super::super::local_heap::LocalOperation;
+    let mut runtime = fixture();
+    let (handle, ds) = local_segment(&mut runtime, 0x80e);
+    let gap = runtime.win16.as_mut().unwrap()
+        .global_alloc(GMEM_ZEROINIT, 0x200, &mut runtime.memory, &mut NoHost).unwrap();
+    let neighbour = allocate(&mut runtime, GMEM_ZEROINIT);
+    let state = runtime.win16.as_mut().unwrap();
+    assert_eq!(state.global_free(gap).unwrap(), 0);
+    invoke_heap_words(&mut runtime, 4, &[0x810, 0x10, ds]);
+    runtime.cpu.regs.ds = ds;
+    let caller = runtime.cpu.regs.clone();
+    let state = runtime.win16.as_mut().unwrap();
+    let frame = state.capture_legacy_cpu_call_frame(
+        &runtime.cpu, &mut runtime.dos, &mut runtime.memory).unwrap();
+    // Exercise heap notifications without dispatching gates on the parked
+    // CPU. NoGuestExecution requires its entire register file to be intact.
+    let alloc = |size| LocalOperation::Alloc { flags: 0, size };
+    let fixed = state.local_operation(ds, alloc(0x900), &mut runtime.memory).unwrap() as u16;
+    assert_ne!(fixed, 0);
+    assert_eq!(state.global_size(handle).unwrap(), 0xa10);
+    assert_eq!(state.local_operation(ds, LocalOperation::Free { handle: fixed },
+        &mut runtime.memory).unwrap(), 0);
+    assert_eq!(state.global_free(neighbour).unwrap(), 0);
+    assert_eq!(state.local_init(ds, ds, 0x10, 0xa10, &mut runtime.memory).unwrap(), 1);
+    assert_ne!(state.local_operation(ds, alloc(0xb00), &mut runtime.memory).unwrap(), 0);
+    assert!(state.global_size(handle).unwrap() > 0xb00);
+    restore_frame(&mut runtime, frame, caller);
+    assert_eq!(runtime.cpu.regs.ds, ds);
+}
+
+#[test]
+fn local_segment_growth_shrink_regrow_and_failed_oversize_preserve_fixed_bytes() {
+    let mut runtime = fixture();
+    let (handle, ds) = local_segment(&mut runtime, 0x810);
+    runtime.cpu.regs.ds = ds;
+    invoke_heap_words(&mut runtime, 5, &[32, 0]);
+    let offset = runtime.cpu.regs.ax();
+    assert_ne!(offset, 0);
+    let state = runtime.win16.as_ref().unwrap();
+    let ptr = state.selectors.pointer_from_raw(Selector(ds), offset).unwrap();
+    state.selectors.write(&mut runtime.memory, ptr, &[0xab; 32]).unwrap();
+    invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+    let temporary = runtime.cpu.regs.ax();
+    assert_ne!(temporary, 0);
+    let expanded = runtime.win16.as_ref().unwrap().global_size(handle).unwrap();
+    assert!(expanded > 0x900);
+    invoke_heap_gate(&mut runtime, 7, temporary);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    invoke_heap_words(&mut runtime, 121, &[0, 0]);
+    let before = runtime.win16.as_ref().unwrap().global_size(handle).unwrap();
+    assert!(before >= 0x810 && before < expanded);
+    invoke_heap_words(&mut runtime, 5, &[0xffff, 0]);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    assert_eq!(runtime.win16.as_ref().unwrap().global_size(handle).unwrap(), before);
+    invoke_heap_words(&mut runtime, 5, &[0x900, 0]);
+    assert_ne!(runtime.cpu.regs.ax(), 0);
+    let state = runtime.win16.as_ref().unwrap();
+    assert!(state.global_size(handle).unwrap() > 0x900);
+    let mut bytes = [0; 32];
+    state.selectors.read(&runtime.memory, ptr, &mut bytes).unwrap();
+    assert_eq!(bytes, [0xab; 32]);
+}

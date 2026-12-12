@@ -7,7 +7,7 @@
 
 use std::{error::Error, fmt, ops::Range};
 
-use guest_core::{PhysAddr, memory::Memory};
+use guest_core::{PhysAddr, Selector, memory::Memory};
 use win16_abi::local_heap::{LocalHeap, LocalHeapError, LocalHeapGrowthError};
 use win16_abi::Win16Error;
 
@@ -21,6 +21,7 @@ use crate::{DiagnosticKind as Kind, RuntimeError};
 impl Win16State {
     pub(super) fn try_grow_local_operation(
         &mut self,
+        caller_ds: u16,
         address: PhysAddr,
         original: &[u8],
         original_writes: &[Range<usize>],
@@ -91,7 +92,7 @@ impl Win16State {
                     RuntimeError::with_source(Kind::InternalInvariant,
                         "convert Win16 automatic-data target extent", error))?;
                 let Some(growth_plan) = self.prepare_data_extension(
-                    owner, address, old_size, new_size, memory,
+                    owner, caller_ds, address, old_size, new_size, memory,
                 )? else { return Ok(None); };
                 if writes.try_reserve(1).is_err() { return Ok(None); }
                 writes.push(original.len()..size);
@@ -143,7 +144,7 @@ impl Win16State {
         {
             return Ok(0);
         }
-        let Some(plan) = self.prepare_data_extension(owner, base, old_size, new_size, memory)?
+        let Some(plan) = self.prepare_data_extension(owner, raw, base, old_size, new_size, memory)?
         else { return Ok(0); };
         // No GMEM_ZEROINIT was requested. The loader already reserved this
         // RAM. Publish the exact extent only after all views pass preflight.
@@ -153,7 +154,7 @@ impl Win16State {
     }
 
     fn prepare_data_extension(
-        &mut self, owner: AutomaticDataOwner, address: PhysAddr, old_size: u32,
+        &mut self, owner: AutomaticDataOwner, caller_ds: u16, address: PhysAddr, old_size: u32,
         new_size: u32, memory: &Memory,
     ) -> Result<Option<super::legacy_cpu_binding::LegacyCpuDataResizePlan>, RuntimeError> {
         let targets = match self.selectors.in_place_extension_targets(
@@ -163,7 +164,12 @@ impl Win16State {
             Err(Win16Error::SelectorBlockInterior | Win16Error::OutOfMemory) => return Ok(None),
             Err(error) => return Err(crate::runtime_error(error)),
         };
-        if !targets.iter().any(|(reference, _)| *reference == owner.selector()) {
+        // A near offset must be usable through the actual calling DS. An
+        // AllocSelector copy can cover the old extent but keep its old limit.
+        let Ok(caller) = self.selectors.reference(Selector(caller_ds)) else { return Ok(None); };
+        if !targets.iter().any(|(reference, _)| *reference == owner.selector())
+            || !targets.iter().any(|(reference, _)| *reference == caller)
+        {
             return Ok(None);
         }
         let growth_plan = match self.prepare_legacy_cpu_data_resize(
@@ -445,7 +451,7 @@ impl Win16State {
     }
 }
 
-fn copy_ram(memory: &Memory, address: PhysAddr, size: usize) -> Result<Option<Vec<u8>>, RuntimeError> {
+pub(super) fn copy_ram(memory: &Memory, address: PhysAddr, size: usize) -> Result<Option<Vec<u8>>, RuntimeError> {
     memory.validate_ram_range(address, size, true).map_err(crate::runtime_error)?;
     let mut previous = Vec::new();
     if previous.try_reserve_exact(size).is_err() { return Ok(None); }

@@ -17,7 +17,7 @@ fn segment(runtime: &mut Runtime, base: u32, size: u32, rights: AccessRights) ->
 
 fn heap_segment(runtime: &mut Runtime, base: u32, size: u16) -> u16 {
     let ds = segment(runtime, base, u32::from(size), AccessRights::read_write()).raw().0;
-    assert_eq!(runtime.win16.as_ref().unwrap()
+    assert_eq!(runtime.win16.as_mut().unwrap()
         .local_init(ds, ds, 0x10, size - 1, &mut runtime.memory).unwrap(), 1);
     ds
 }

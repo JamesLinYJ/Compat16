@@ -164,7 +164,8 @@ impl Win16State {
         {
             return Ok(None);
         }
-        let (_, mut bytes) = self.local_segment(selector, false, memory)?;
+        let (base, mut bytes) = self.local_segment(selector, false, memory)?;
+        let length = bytes.len();
         match LocalHeap::open(&mut bytes) {
             Ok(heap) => Ok(Some((selector, heap.snapshot_entries().map_err(|error|
                 RuntimeError::with_source(Kind::GuestFault,
@@ -172,9 +173,39 @@ impl Win16State {
             Err(LocalHeapError::Uninitialized) => Ok(None),
             Err(LocalHeapError::OutOfMemory) => Err(RuntimeError::new(Kind::ResourceExhausted,
                 "Win16 local heap snapshot could not reserve temporary storage")),
+            Err(_) if self.truncated_local_heap(selector, base, length, memory)? => Ok(None),
             Err(error) => Err(RuntimeError::with_source(Kind::GuestFault,
                 format!("validate Win16 local heap in selector 0x{selector:04X}"), error)),
         }
+    }
+
+    // A shape-preserving selector copy can cease to cover the terminal
+    // arena after another view grows. Only classify it as a short view if
+    // its own live lease identifies a complete, independently valid heap.
+    pub(super) fn truncated_local_heap(
+        &self, raw: u16, base: PhysAddr, length: usize, memory: &Memory,
+    ) -> Result<bool, RuntimeError> {
+        use super::selector_ownership::SelectorBackingIdentity;
+        let Ok(reference) = self.selectors.reference(Selector(raw)) else { return Ok(false); };
+        let Some(lease) = self.selector_backing_leases.get(&reference.raw().0)
+            .filter(|entry| entry.reference == reference)
+            .and_then(|entry| entry.leases.first()) else { return Ok(false); };
+        let (address, size) = match lease.identity() {
+            SelectorBackingIdentity::GlobalHeap { allocation, .. } => {
+                let info = self.heap.info(allocation).map_err(crate::runtime_error)?;
+                (info.base, info.size as usize)
+            }
+            SelectorBackingIdentity::ModuleImage { base, size, .. } => (base, size as usize),
+            _ => return Ok(false),
+        };
+        if address != base || size <= length || size > LOCAL_SEGMENT_BYTES { return Ok(false); }
+        // Validate the leased bytes without requiring resize permission.
+        // The caller can page-lock the heap after the other view grew.
+        let Some(mut whole) = super::data_growth::copy_ram(memory, base, size)? else {
+            return Err(RuntimeError::new(Kind::ResourceExhausted,
+                "validate Win16 local heap behind a short selector"));
+        };
+        Ok(LocalHeap::open(&mut whole).is_ok())
     }
 
     pub(super) fn local_operation(
@@ -197,6 +228,8 @@ impl Win16State {
                     LocalHeapError::Uninitialized | LocalHeapError::OutOfMemory => {
                         Ok(u32::from(operation.failed_result()))
                     }
+                    _ if self.truncated_local_heap(caller_ds, address, length, memory)? =>
+                        Ok(u32::from(operation.failed_result())),
                     error => {
                         let kind = if matches!(error, LocalHeapError::CallbackRequired) {
                             Kind::CompatibilityGap
@@ -228,7 +261,7 @@ impl Win16State {
         let write_spans = heap.take_write_spans();
         drop(heap);
         if let Some(requested) = growth_request {
-            if let Some(value) = self.try_grow_local_operation(address, &bytes,
+            if let Some(value) = self.try_grow_local_operation(caller_ds, address, &bytes,
                 &write_spans, &operation, requested, memory)? {
                 return Ok(u32::from(value));
             }
@@ -271,7 +304,7 @@ impl Win16State {
     }
 
     pub(super) fn local_init(
-        &self,
+        &mut self,
         selector: u16,
         caller_ds: u16,
         start: u16,
@@ -302,6 +335,15 @@ impl Win16State {
                 "prepare Win16 local heap", error)),
         };
         commit_local_init(memory, address, segment_bytes, &plan)?;
+        let handle = self.global_query_handle(reference.raw().0);
+        if let Some(&allocation) = self.global_handles.get(&handle)
+            && !self.clipboard_state.owns_identity(handle, Some(allocation))
+            && !self.toolhelp_interrupt_owns_selector(reference)
+            && !self.queued_drop_files.iter().any(|entry|
+                entry.allocation == allocation && entry.native_pending)
+        {
+            self.heap.reserve_local_heap_tail(allocation, reference, address, &plan, memory);
+        }
         Ok(1)
     }
 

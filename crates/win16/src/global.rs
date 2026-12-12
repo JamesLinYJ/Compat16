@@ -587,6 +587,34 @@ impl GlobalHeap {
         Ok(self.lookup(handle)?.capacity)
     }
 
+    /// After LocalInit, keep adjacent free RAM available for growth up to
+    /// the near-pointer limit. Neither GlobalSize nor any selector changes.
+    /// A neighbour, a shortened view, or unavailable RAM can limit the
+    /// reservation without invalidating the already initialized heap.
+    pub fn reserve_local_heap_tail(
+        &mut self, handle: GlobalHandle, primary: SelectorRef, base: PhysAddr,
+        plan: &crate::local_heap::LocalHeapInitPlan, memory: &impl GuestMemory,
+    ) {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if !plan.owns_segment_tail() { return; }
+        let Ok(block) = self.lookup(handle) else { return; };
+        if block.discarded || block.runtime_primary != Some(primary)
+            || block.base != base || block.size as usize != plan.segment_bytes()
+            || block.size != block.capacity || block.capacity >= 0x1_0000
+            || block.internal_pin_count != 0 || block.page_lock_count != 0
+        {
+            return;
+        }
+        let end = self.blocks_by_base.range((Excluded(base.0), Unbounded))
+            .next().map_or(self.end, |(&next, _)| u64::from(next));
+        let capacity = end.saturating_sub(u64::from(base.0)).min(0x1_0000) as u32;
+        if capacity > block.capacity && memory.validate_write(base, capacity as usize).is_ok() {
+            if let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0) {
+                entry.capacity = capacity;
+            }
+        }
+    }
+
     /// Grow a module-owned block inside its already-reserved physical range.
     /// This path is intentionally separate from guest GlobalReAlloc: only the
     /// owning module with an internal lifetime pin may use it, and the caller
@@ -620,7 +648,7 @@ impl GlobalHeap {
         if block.size != expected_size || new_size == 0 || new_size > block.capacity {
             return Err(Win16Error::InvalidSize);
         }
-        let selector = block.selector.ok_or(Win16Error::InvalidSelector)?;
+        let selector = block.runtime_primary.or(block.selector).ok_or(Win16Error::InvalidSelector)?;
         let descriptor = selectors.describe(selector)?;
         if !descriptor.present
             || descriptor.base != block.base
