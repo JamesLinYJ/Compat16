@@ -116,6 +116,30 @@ impl Win16State {
     }
 }
 
+// Only register arguments have the same meaning in both modes. In particular
+// a selector in ES cannot be used as the segment of a real-mode buffer.
+fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
+    match vector {
+        0x10 => match regs.ah() {
+            0x00..=0x03 | 0x05..=0x0a | 0x0c..=0x0f => true,
+            // Single palette/DAC registers and grayscale use no ES:DX table.
+            0x10 => matches!(regs.al(), 0x00 | 0x01 | 0x03 | 0x07 | 0x08 | 0x10
+                | 0x15 | 0x18 | 0x19 | 0x1b),
+            0x12 => regs.bl() == 0x10,
+            0x1a => matches!(regs.al(), 0x00 | 0x01),
+            // The modeled VBE 1.2 interface needs ES:BX for save/restore,
+            // but its state-size query (DL=0) returns the count in BX.
+            0x4f => matches!(regs.al(), 0x02 | 0x03 | 0x05..=0x08)
+                || (regs.al() == 0x04 && regs.dl() == 0),
+            _ => false,
+        },
+        0x11 | 0x12 => true,
+        0x15 => regs.ah() == 0x88,
+        0x16 => matches!(regs.ah(), 0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12),
+        _ => false,
+    }
+}
+
 impl Runtime {
     /// A guest hook runs normally until it chains to a registered ROM entry.
     pub(super) fn intercept_win16_firmware_service(
@@ -134,11 +158,7 @@ impl Runtime {
             return Ok(None);
         };
         let before = self.cpu.regs.clone();
-        let scalar_keyboard = vector == 0x16
-            && matches!(before.ah(), 0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12);
-        let action = if scalar_keyboard {
-            // These functions exchange scalars in registers. The ring and shift
-            // bytes reside in the same physical BDA used by real-mode firmware.
+        let action = if is_register_bios_service(vector, &before) {
             ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|frame| {
                 let request = (before.ax(), before.bx(), before.cx(), before.dx());
                 self.dispatch_bios_device(vector, request, host)?;

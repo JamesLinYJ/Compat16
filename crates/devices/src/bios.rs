@@ -2,7 +2,7 @@ use crate::{
     keyboard::{BiosKeyboard, KeyStroke},
     mouse::{GuestCallbackRequest, MouseDevice, MouseInput},
     rtc::{ClockReading, RtcState},
-    video::{ConsoleSnapshot, VideoDevice},
+    video::{ConsoleSnapshot, VideoBdaUpdate, VideoDevice},
     vga::VgaDevice,
 };
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
@@ -65,7 +65,7 @@ pub struct BiosDevices {
     pub keyboard: BiosKeyboard,
     pub mouse: MouseDevice,
     pub(super) rtc: RtcState,
-    pub(super) conventional_memory_kib: u16,
+    pub(super) bda_initialized: bool,
 }
 
 impl Default for BiosDevices {
@@ -86,14 +86,13 @@ impl BiosDevices {
             keyboard: BiosKeyboard::new(),
             mouse: MouseDevice::new(),
             rtc: RtcState::new(),
-            conventional_memory_kib: CONVENTIONAL_MEMORY_KIB,
+            bda_initialized: false,
         }
     }
 
     /// Initialize the BIOS data area and the reset VGA text screen. Requires normal PC low memory
     /// and a mapped color-text aperture in the emulated guest RAM.
     pub fn initialize(&mut self, memory: &mut impl GuestMemory) -> Result<(), DeviceError> {
-        self.conventional_memory_kib = CONVENTIONAL_MEMORY_KIB;
         // Keep the already-wired Rc<RefCell<VgaState>> intact: guest physical
         // memory and the BIOS must continue to address the same VGA device.
         self.video.reset_text_mode();
@@ -135,6 +134,7 @@ impl BiosDevices {
         }
 
         memory.write(PhysAddr(BDA_BASE), &bda)?;
+        self.bda_initialized = true;
         self.keyboard.mark_bda_initialized();
         self.video.sync_to_guest(memory)?;
         Ok(())
@@ -202,16 +202,15 @@ impl BiosDevices {
         match interrupt {
             0x10 => {
                 let old_version = self.video.version();
-                let restoring_bios_data = regs.ax() == 0x4f04 && regs.dl() == 2 && regs.cx() & 2 != 0;
                 self.video.refresh_from_guest(memory)?;
-                if regs.ah() == 0x4f {
-                    self.video.dispatch_vbe(regs, memory)?;
-                } else if !crate::vga::bios::dispatch(self.video.vga(), regs, memory)? {
-                    self.video.dispatch_int10(regs, memory)?;
-                }
-                if !(restoring_bios_data && regs.ax() == 0x004f) {
-                    self.sync_video_bda(memory)?;
-                }
+                let update = if regs.ah() == 0x4f {
+                    self.video.dispatch_vbe(regs, memory)?
+                } else if crate::vga::bios::dispatch(self.video.vga(), regs, memory)? {
+                    VideoBdaUpdate::None
+                } else {
+                    self.video.dispatch_int10(regs, memory, self.bda_initialized)?
+                };
+                self.sync_video_bda(memory, update)?;
                 if self.video.is_text() && self.video.version() != old_version {
                     outcome.actions.push(DeviceAction::RenderText(self.video.snapshot()));
                 }
@@ -227,26 +226,45 @@ impl BiosDevices {
         Ok(outcome)
     }
 
-    fn sync_video_bda(&self, memory: &mut impl GuestMemory) -> Result<(), DeviceError> {
-        let (columns, rows, page_bytes) = {
-            let (_, columns, rows, page_bytes) = self.video.text_layout();
-            (columns, rows, page_bytes)
+    fn sync_video_bda(
+        &self,
+        memory: &mut impl GuestMemory,
+        update: VideoBdaUpdate,
+    ) -> Result<(), MemoryError> {
+        let preserve = match update {
+            VideoBdaUpdate::None => return Ok(()),
+            VideoBdaUpdate::Cursor(page) => return self.sync_cursor_bda(memory, page),
+            VideoBdaUpdate::CursorShape => {
+                return memory.write_u16(PhysAddr(BDA_BASE + 0x60), self.video.cursor_shape());
+            }
+            VideoBdaUpdate::ActivePage => return self.sync_page_bda(memory),
+            VideoBdaUpdate::Mode { preserve } => preserve,
         };
+        let control = memory.read_u8(PhysAddr(BDA_BASE + 0x87))?;
+        let (_, columns, rows, page_bytes) = self.video.text_layout();
         memory.write_u8(PhysAddr(BDA_BASE + 0x49), self.video.mode())?;
         memory.write_u16(PhysAddr(BDA_BASE + 0x4a), columns as u16)?;
         memory.write_u16(PhysAddr(BDA_BASE + 0x4c), page_bytes as u16)?;
-        memory.write_u16(PhysAddr(BDA_BASE + 0x4e), self.video.display_start_bytes() as u16)?;
-        memory.write_u8(PhysAddr(BDA_BASE + 0x62), self.video.active_page())?;
+        self.sync_page_bda(memory)?;
         memory.write_u16(PhysAddr(BDA_BASE + 0x63), self.video.crtc_base())?;
         for page in 0..8_u8 {
-            let (column, row) = self.video.cursor_for_page(page).unwrap_or((0, 0));
-            memory.write_u8(PhysAddr(BDA_BASE + 0x50 + u32::from(page) * 2), column)?;
-            memory.write_u8(PhysAddr(BDA_BASE + 0x51 + u32::from(page) * 2), row)?;
+            self.sync_cursor_bda(memory, page)?;
         }
         memory.write_u16(PhysAddr(BDA_BASE + 0x60), self.video.cursor_shape())?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x84), rows.saturating_sub(1) as u8)?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x85), self.video.char_height())?;
+        memory.write_u8(PhysAddr(BDA_BASE + 0x87), (control & 0x7f) | (u8::from(preserve) << 7))?;
         Ok(())
+    }
+
+    fn sync_page_bda(&self, memory: &mut impl GuestMemory) -> Result<(), MemoryError> {
+        memory.write_u16(PhysAddr(BDA_BASE + 0x4e), self.video.display_start_bytes() as u16)?;
+        memory.write_u8(PhysAddr(BDA_BASE + 0x62), self.video.active_page())
+    }
+
+    fn sync_cursor_bda(&self, memory: &mut impl GuestMemory, page: u8) -> Result<(), MemoryError> {
+        let (column, row) = self.video.cursor_for_page(page).unwrap_or((0, 0));
+        memory.write(PhysAddr(BDA_BASE + 0x50 + u32::from(page) * 2), &[column, row])
     }
 }
 

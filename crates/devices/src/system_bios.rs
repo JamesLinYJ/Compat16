@@ -1,6 +1,6 @@
 use crate::bios::VIDEO_EQUIPMENT_WORD;
-use crate::{BiosDevices, DeviceError};
-use guest_core::{GuestMemory, Registers};
+use crate::{BDA_BASE, BiosDevices, CONVENTIONAL_MEMORY_KIB, DeviceError};
+use guest_core::{GuestMemory, PhysAddr, Registers};
 
 /// INT 11h equipment, INT 12h conventional memory, and INT 15h system services.
 pub(super) fn dispatch(
@@ -10,8 +10,12 @@ pub(super) fn dispatch(
     memory: &impl GuestMemory,
 ) -> Result<(), DeviceError> {
     match interrupt {
-        0x11 => regs.set_ax(VIDEO_EQUIPMENT_WORD),
-        0x12 => regs.set_ax(devices.conventional_memory_kib),
+        // Standalone callers may query the defaults before running POST.
+        // IBM AT BIOS.ASM reads the live BDA words on every subsequent call.
+        0x11 if !devices.bda_initialized => regs.set_ax(VIDEO_EQUIPMENT_WORD),
+        0x12 if !devices.bda_initialized => regs.set_ax(CONVENTIONAL_MEMORY_KIB),
+        0x11 => regs.set_ax(memory.read_u16(PhysAddr(BDA_BASE + 0x10))?),
+        0x12 => regs.set_ax(memory.read_u16(PhysAddr(BDA_BASE + 0x13))?),
         0x15 => match regs.ax() {
             // Extended-size and E820 queries are not implemented. In
             // particular, no memory map is published, so E820 must not return

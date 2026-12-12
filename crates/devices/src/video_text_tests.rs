@@ -50,12 +50,12 @@ fn hidden_page_text_services_use_its_cursor_and_ah13_coordinates() {
     regs.set_ax(0x0200);
     regs.set_bh(1);
     regs.set_dx(0x0304);
-    video.dispatch_int10(&mut regs, &mut memory).unwrap();
+    video.dispatch_int10(&mut regs, &mut memory, false).unwrap();
 
     regs.set_ax(0x0941);
     regs.set_bx(0x011e);
     regs.set_cx(1);
-    video.dispatch_int10(&mut regs, &mut memory).unwrap();
+    video.dispatch_int10(&mut regs, &mut memory, false).unwrap();
     let page_one = 0xb8000 + 0x1000;
     let cursor_cell = 3 * TEXT_COLS + 4;
     assert_eq!(&memory.0[page_one + cursor_cell * 2..page_one + cursor_cell * 2 + 2], b"A\x1e");
@@ -67,7 +67,7 @@ fn hidden_page_text_services_use_its_cursor_and_ah13_coordinates() {
     regs.set_dx(0x0206);
     regs.es = 0;
     regs.set_bp(0x300);
-    video.dispatch_int10(&mut regs, &mut memory).unwrap();
+    video.dispatch_int10(&mut regs, &mut memory, false).unwrap();
     let ah13_cell = 2 * TEXT_COLS + 6;
     assert_eq!(&memory.0[page_one + ah13_cell * 2..page_one + ah13_cell * 2 + 2], b"Z\x4e");
     assert_eq!(video.cursor_for_page(1), Some((4, 3)));

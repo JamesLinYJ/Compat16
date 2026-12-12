@@ -1,15 +1,13 @@
 //! VBE mode transitions share the VGA framebuffer and the BIOS text cache.
 
 use super::*;
-use crate::bios::BDA_BASE;
-use guest_core::PhysAddr;
 
 impl VideoDevice {
     pub(crate) fn dispatch_vbe(
         &mut self,
         regs: &mut Registers,
         memory: &mut impl GuestMemory,
-    ) -> Result<(), DeviceError> {
+    ) -> Result<VideoBdaUpdate, DeviceError> {
         let function = regs.al();
         let requested = regs.bx();
         let restore = function == 4 && regs.dl() == 2;
@@ -20,24 +18,26 @@ impl VideoDevice {
         if function == 2 && requested & 0x3fff < 0x100 {
             if requested & 0x4000 != 0 || !self.set_mode(requested as u8, requested & 0x8000 == 0) {
                 regs.set_ax(0x014f);
-                return Ok(());
+                return Ok(VideoBdaUpdate::None);
             }
             if self.is_text() {
                 if requested & 0x8000 == 0 { self.sync_to_guest(memory)?; }
                 else { self.refresh_from_guest(memory)?; }
             }
             regs.set_ax(0x004f);
-            return Ok(());
+            return Ok(VideoBdaUpdate::Mode { preserve: requested & 0x8000 != 0 });
         }
 
         crate::vga::vbe::dispatch(&self.vga, regs, memory)?;
-        if regs.ax() != 0x004f { return Ok(()); }
+        if regs.ax() != 0x004f { return Ok(VideoBdaUpdate::None); }
         if function == 2 {
             self.active_page = 0;
             self.cursors = [TextCursor::default(); MAX_TEXT_PAGES];
             self.rebuild_cache();
             self.bump_version();
-        } else if restore {
+            return Ok(VideoBdaUpdate::Mode { preserve: requested & 0x8000 != 0 });
+        }
+        if restore {
             if restore_bios {
                 let page = memory.read_u8(PhysAddr(BDA_BASE + 0x62))?;
                 self.active_page = if usize::from(page) < MAX_TEXT_PAGES { page } else { 0 };
@@ -53,7 +53,9 @@ impl VideoDevice {
             self.refresh_from_guest(memory)?;
             self.bump_version();
         }
-        Ok(())
+        // The state codec restores the requested BIOS fields itself. A
+        // hardware-only restore must leave the current BDA bytes intact.
+        Ok(VideoBdaUpdate::None)
     }
 
     pub(super) fn current_info(&self) -> ModeInfo {

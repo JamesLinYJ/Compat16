@@ -375,3 +375,163 @@ fn runtime_real_palette_buffer_memory_fault_is_still_reported() {
     assert_eq!(memory.0, before_memory);
     assert_eq!(bios.video.vga().borrow().attribute, before_attribute);
 }
+
+#[test]
+fn video_queries_and_rejected_probes_do_not_publish_cached_bda_fields() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    write_word(&mut memory, 0x52, 0x0304);
+    write_word(&mut memory, 0x4a, 132);
+    memory.put(BDA_BASE + 0x84, &[42, 8]);
+    let before = memory.0.clone();
+
+    for (ax, bx) in [
+        (0x0300, 0), (0x0800, 0), (0x0f00, 0), (0x1019, 0), (0x1a00, 0),
+        (0x4f03, 0), (0x4f04, 0), (0x4f02, 0x4003), (0x4ffe, 0),
+        (0x007f, 0), (0x0200, 0xff00), (0x05ff, 0), (0x6b77, 0),
+    ] {
+        let mut regs = Registers::default();
+        regs.set_ax(ax);
+        regs.set_bx(bx);
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+        assert!(memory.0 == before, "AX={ax:04x} BX={bx:04x} changed guest memory");
+    }
+}
+
+#[test]
+fn text_services_publish_only_their_own_bda_words() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    write_word(&mut memory, 0x54, 0x0102); // Cursor on an unrelated page.
+    write_word(&mut memory, 0x4a, 132);
+    let mut expected = memory.0[0x400..0x500].to_vec();
+    let mut regs = Registers::default();
+    regs.set_bh(1);
+    regs.set_dx(0x0304);
+    regs.set_ah(0x02);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    expected[0x52..0x54].copy_from_slice(&[4, 3]);
+    assert_eq!(&memory.0[0x400..0x500], expected);
+
+    regs.set_ax(0x0501);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    expected[0x4e..0x50].copy_from_slice(&0x1000u16.to_le_bytes());
+    expected[0x62] = 1;
+    assert_eq!(&memory.0[0x400..0x500], expected);
+
+    regs.set_ax(0x0100);
+    regs.set_cx(0x060c);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    expected[0x60..0x62].copy_from_slice(&0x060cu16.to_le_bytes());
+    assert_eq!(&memory.0[0x400..0x500], expected);
+
+    regs.set_ax(0x0e41);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    expected[0x52] = 5;
+    assert_eq!(&memory.0[0x400..0x500], expected);
+}
+
+#[test]
+fn palette_read_into_a_bda_buffer_keeps_the_returned_bytes() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    let mut regs = Registers::default();
+    regs.set_ax(0x1010);
+    regs.set_dh(0x11);
+    regs.set_cx(0x2233);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+
+    regs.set_ax(0x1017);
+    regs.es = 0x0040;
+    regs.set_dx(0x0052);
+    regs.set_cx(1);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(&memory.0[0x452..0x455], &[0x11, 0x22, 0x33]);
+}
+
+#[test]
+fn successful_legacy_and_vbe_mode_sets_republish_the_full_text_layout() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    let startup = memory.0[0x400..0x500].to_vec();
+    for ax in [0x0003, 0x4f02] {
+        memory.0[0x449..0x465].fill(0xa5);
+        memory.0[0x484..0x486].fill(0xa5);
+        let mut regs = Registers::default();
+        regs.set_ax(ax);
+        regs.set_bx(3);
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+        assert_eq!(&memory.0[0x400..0x500], startup);
+    }
+}
+
+#[test]
+fn bios_text_uses_the_live_cursor_without_moving_scanout_until_page_selection() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    write_word(&mut memory, 0x52, 0x0304);
+    write_word(&mut memory, 0x60, 0x260e);
+    let mut regs = Registers::default();
+    regs.set_bx(0x012e);
+    regs.set_ah(3);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!((regs.dx(), regs.cx()), (0x0304, 0x260e));
+    regs.set_cx(1);
+    for ax in [0x0951, 0x0a57, 0x0800] {
+        regs.set_ax(ax);
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    }
+    assert_eq!(regs.ax(), 0x2e57);
+    assert_eq!(bios.video.cursor(), (0, 0));
+    regs.set_ax(0x0501);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(bios.video.cursor(), (4, 3));
+    regs.set_ax(0x0e58);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(&memory.0[0x452..0x454], &[5, 3]);
+    assert_eq!(&memory.0[0xb91e8..0xb91ea], b"X\x2e");
+    write_word(&mut memory, 0x52, 0x0050); // Column 80 must not alias the next row.
+    let before = memory.0.clone();
+    regs.set_ax(0x0951);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert!(memory.0 == before);
+}
+
+#[test]
+fn bios_mode_reads_live_fields_and_restores_only_the_no_clear_bit() {
+    let mut memory = Memory::new(0x10_0000);
+    let mut bios = BiosDevices::new();
+    bios.initialize(&mut memory).unwrap();
+    let mut regs = Registers::default();
+    regs.set_bx(0xffaa);
+    memory.put(0x449, &[1, 132, 1]);
+    memory.put(0x462, &[2]);
+    memory.put(0x487, &[0x83]);
+    regs.set_ax(0x0f00);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!((regs.ax(), regs.bx()), (0x8481, 0x02aa));
+    regs.set_bx(0);
+    regs.es = 0x2000;
+    regs.set_cx(2);
+    for (ax, dl, control) in [(0x0083, 0, 0x83), (0x4f04, 1, 0x83), (0x0003, 0, 3)] {
+        regs.set_ax(ax);
+        regs.set_dl(dl);
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+        if ax == 0x4f04 { assert_eq!(regs.ax(), 0x004f); }
+        assert_eq!(memory.0[0x487], control);
+    }
+    memory.put(0x487, &[5]);
+    regs.set_ax(0x4f04);
+    regs.set_dl(2);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(regs.ax(), 0x004f);
+    assert_eq!(memory.0[0x487], 0x85);
+    regs.set_ax(0x0f00);
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    assert_eq!(regs.ax(), 0x5083);
+}

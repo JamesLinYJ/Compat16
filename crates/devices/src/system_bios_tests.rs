@@ -1,5 +1,5 @@
 use super::dispatch;
-use crate::BiosDevices;
+use crate::{BiosDevices, DeviceError};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
 struct Memory(Vec<u8>);
@@ -31,6 +31,64 @@ impl GuestMemory for Memory {
         })?;
         target.copy_from_slice(bytes);
         Ok(())
+    }
+}
+
+#[test]
+fn equipment_and_base_memory_queries_read_only_the_current_bda_word() {
+    let mut devices = BiosDevices::new();
+    let mut memory = Memory::new();
+    devices.initialize(&mut memory).unwrap();
+    for (interrupt, address, initial, replacement) in [
+        (0x11, 0x410, 0x0020, 0x9621),
+        (0x12, 0x413, 640, 639),
+    ] {
+        assert_eq!(memory.read_u16(PhysAddr(address)).unwrap(), initial);
+        for word in [initial, replacement, 0, 0xffff] {
+            memory.write_u16(PhysAddr(address), word).unwrap();
+            let before = memory.0[0x400..0x500].to_vec();
+            let mut regs = Registers {
+                eax: 0xdead_beef,
+                edx: 0xfedc_ba98,
+                eflags: 0x0643,
+                ds: 0x4321,
+                ..Registers::default()
+            };
+            let mut expected = regs.clone();
+            expected.eax = 0xdead_0000 | u32::from(word);
+            let result = devices.dispatch_interrupt(interrupt, &mut regs, &mut memory, 0).unwrap();
+            assert!(result.actions.is_empty());
+            assert_eq!(regs, expected);
+            assert_eq!(memory.0[0x400..0x500], before);
+        }
+    }
+}
+
+#[test]
+fn bda_read_failure_preserves_registers_instead_of_returning_post_defaults() {
+    let mut devices = BiosDevices::new();
+    let mut memory = Memory::new();
+    devices.initialize(&mut memory).unwrap();
+    for (interrupt, address) in [(0x12, 0x413), (0x11, 0x410)] {
+        memory.0.truncate(address as usize + 1);
+        let mut regs = Registers { eax: 0xa5a5_5a5a, eflags: 0x0243, ..Registers::default() };
+        let before = regs.clone();
+        assert_eq!(
+            devices.dispatch_interrupt(interrupt, &mut regs, &mut memory, 0),
+            Err(DeviceError::Memory(MemoryError::OutOfBounds { address, length: 2 }))
+        );
+        assert_eq!(regs, before);
+    }
+}
+
+#[test]
+fn standalone_queries_keep_the_machine_defaults_before_post() {
+    let mut devices = BiosDevices::new();
+    let mut memory = Memory(Vec::new());
+    let mut regs = Registers::default();
+    for (interrupt, word) in [(0x11, 0x0020), (0x12, 640)] {
+        devices.dispatch_interrupt(interrupt, &mut regs, &mut memory, 0).unwrap();
+        assert_eq!(regs.ax(), word);
     }
 }
 

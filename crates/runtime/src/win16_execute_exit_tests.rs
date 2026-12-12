@@ -4,6 +4,10 @@
 mod callback_tests;
 #[path = "win16_bios_keyboard_tests.rs"]
 mod bios_keyboard_tests;
+#[path = "win16_bios_system_tests.rs"]
+mod system_tests;
+#[path = "win16_bios_video_tests.rs"]
+mod bios_video_tests;
 
 use super::Kind;
 use crate::*;
@@ -18,6 +22,7 @@ use std::sync::Arc;
 #[derive(Default)]
 struct ExitHost {
     keyboard: Option<bios_keyboard_tests::KeyboardInput>,
+    screens: Option<Vec<ConsoleSnapshot>>,
     active: Option<Win16ClassicDdeOperationIdentity>,
     begins: u64,
     quiesces: usize,
@@ -69,7 +74,7 @@ impl DosHost for ExitHost {
 
 impl RuntimeHost for ExitHost {
     fn epoch_seconds(&self) -> i64 {
-        assert!(self.keyboard.is_some(), "unexpected host clock call");
+        assert!(self.keyboard.is_some() || self.screens.is_some(), "unexpected host clock call");
         0
     }
     fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
@@ -78,9 +83,13 @@ impl RuntimeHost for ExitHost {
     fn try_read_bios_key(&mut self) -> Result<Option<KeyStroke>, RuntimeError> {
         Ok(self.keyboard.as_mut().and_then(|keyboard| keyboard.poll()))
     }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
-        // A blocking BIOS read flushes the guest display before waiting.
-        assert!(self.keyboard.is_some(), "unexpected display update");
+    fn render_text(&mut self, screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        if let Some(screens) = &mut self.screens {
+            screens.push(screen.clone());
+        } else {
+            // A blocking BIOS read flushes the guest display before waiting.
+            assert!(self.keyboard.is_some(), "unexpected display update");
+        }
         Ok(())
     }
     fn win16_get_tick_count(&mut self) -> Result<u32, RuntimeError> { Ok(0) }
