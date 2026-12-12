@@ -1,11 +1,7 @@
 //! Guest class WORD/LONG access for USER.129–132.
 //!
-//! The SDK describes GCW_* fields under the WORD accessors and GCL_WNDPROC /
-//! GCL_MENUNAME under the LONG accessors. A shared constants table does not
-//! establish zero-extension or truncation for other width/index combinations.
-//! Those combinations remain explicit gaps: the Win16 USER GetWC2 / SetWC2
-//! routines can observe or overwrite adjacent fields, which needs its own
-//! checked representation and resource translation rather than discarding bits.
+//! At the start of a registered class FAR field a WORD read stays inside
+//! that field. Wider reads across fields and partial writes remain unsupported.
 //!
 //! Microsoft Windows 3.1 SDK Guide to Programming, section 16.2.4, defines
 //! cbClsExtra as byte storage shared by the windows of a registered class.
@@ -133,6 +129,12 @@ impl Win16State {
         let Some(field) = ClassField::for_index(index) else {
             return Ok(unsupported("has no supported guest class field"));
         };
+        // Win16 class indices are byte offsets (see Wine 950727 GetClassWord).
+        // Read the low word of the stored guest FAR, including MAKEINTRESOURCE
+        // IDs, without resolving a pointer or touching adjacent class fields.
+        if !writing && width == DataWidth::Word && field.declared_width() == DataWidth::Long {
+            return Ok(read_class_field(atom, &info, 0, field) & 0xffff);
+        }
         if field.declared_width() != width {
             return Ok(unsupported("has no supported guest class field at this width"));
         }

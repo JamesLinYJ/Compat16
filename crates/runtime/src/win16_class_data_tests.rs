@@ -578,13 +578,14 @@ fn class_data_wndproc_remains_the_registered_procedure_after_window_subclassing(
     assert_eq!(call(&mut runtime, &mut host, 135, first, -4, None), subclass);
     for hwnd in [first, second] {
         assert_eq!(call(&mut runtime, &mut host, 131, hwnd, -24, None), class.info.lpfn_wnd_proc);
+        assert_eq!(call(&mut runtime, &mut host, 129, hwnd, -24, None), 0x20);
     }
     assert_eq!(call(&mut runtime, &mut host, 135, second, -4, None), class.info.lpfn_wnd_proc);
     assert_eq!(runtime.win16.as_ref().unwrap().class_code_references(), vec![class.info.lpfn_wnd_proc]);
 }
 
 #[test]
-fn class_data_uncommitted_fields_and_long_only_word_accesses_report_gaps() {
+fn class_data_uncommitted_fields_and_partial_writes_report_gaps() {
     let mut runtime = fixture();
     let mut host = ClassDataHost::default();
     let class = named_class(&mut runtime, &mut host, b"Unsupported", 4);
@@ -598,10 +599,6 @@ fn class_data_uncommitted_fields_and_long_only_word_accesses_report_gaps() {
     }
     for index in [-32, -26, -20, -18, -16, -14, -12, -10, -1, i16::MIN] {
         gap(&mut runtime, &mut host, 132, hwnd, index, Some(u32::MAX));
-    }
-    // Cross-width WORD access to a LONG field is not yet implemented.
-    for index in [-24, -8] {
-        gap(&mut runtime, &mut host, 129, hwnd, index, None);
     }
     for index in [-1, i16::MIN] {
         gap(&mut runtime, &mut host, 129, hwnd, index, None);

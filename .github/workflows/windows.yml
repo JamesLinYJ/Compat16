@@ -172,6 +172,7 @@ jobs:
             '-p runtime --lib local_realloc_zero',
             '-p host-services --lib local_atom_',
             '-p runtime --lib class_data_',
+            '-p runtime --lib class_menu_tests::',
             '-p host-services --lib wc_dialog_native_template_',
             '-p runtime --lib nested_rejected_begin',
             '-p runtime --lib gdi_handle_',
@@ -305,6 +306,7 @@ jobs:
             '-p runtime --lib ne_video_' = 13
             '-p runtime --lib debug_break_' = 2
             '-p runtime --lib class_data_' = 51
+            '-p runtime --lib class_menu_tests::' = 11
             '-p host-services --lib wc_dialog_native_template_' = 1
             '-p runtime --lib nested_rejected_begin' = 3
             '-p runtime --lib gdi_handle_' = 4

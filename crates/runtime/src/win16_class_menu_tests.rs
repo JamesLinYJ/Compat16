@@ -142,11 +142,13 @@ fn class_menu_long_preserves_far_bits_copies_dbcs_and_clears_default() {
         let previous = call(&mut runtime, &mut host, 131, second, GCL_MENUNAME, None);
         assert_eq!(call(&mut runtime, &mut host, 132, first, GCL_MENUNAME, Some(id.into())), previous);
         assert_eq!(call(&mut runtime, &mut host, 131, second, GCL_MENUNAME, None), u32::from(id));
+        assert_eq!(call(&mut runtime, &mut host, 129, second, GCL_MENUNAME, None), u32::from(id));
         assert_eq!(menu_name(&runtime, class), Some(Win16ResourceName::Id(id)));
     }
     let pointer = put_string(&mut runtime, &[0x82, 0xa0, b'M', 0]);
     assert_eq!(call(&mut runtime, &mut host, 132, first, GCL_MENUNAME, Some(pointer)), 0xffff);
     assert_eq!(call(&mut runtime, &mut host, 131, second, GCL_MENUNAME, None), pointer);
+    assert_eq!(call(&mut runtime, &mut host, 129, second, GCL_MENUNAME, None), pointer & 0xffff);
     put_string(&mut runtime, b"reused\0");
     assert_eq!(menu_name(&runtime, class), Some(Win16ResourceName::Name(vec![0x82, 0xa0, b'M'])));
     assert_eq!(call(&mut runtime, &mut host, 132, second, GCL_MENUNAME, Some(pointer)), pointer);
