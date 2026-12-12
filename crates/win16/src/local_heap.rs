@@ -614,8 +614,8 @@ impl std::error::Error for LocalHeapInitError {}
 /// Prepares the guest-memory layout created by Win16 `LocalInit`.
 ///
 /// `dgroup_bytes` must be the exact byte length of the selected data segment.
-/// When `start != 0`, `start..=end` is the explicit inclusive byte range from
-/// the LocalInit contract. The historical implementation treats `start == 0` as a special request
+/// For an explicit start, the last offset and the segment length both denote
+/// the segment boundary. A zero start is a separate request
 /// to place a heap of `end` bytes at the end of the segment; this branch uses
 /// the same 0xFFFE maximum endpoint and refuses a reserve that cannot fit,
 /// instead of wrapping a 16-bit subtraction or reporting success.
@@ -648,14 +648,16 @@ pub fn prepare_local_heap_init(
         (usable_last - requested, usable_last)
     } else {
         let end_index = usize::from(end);
-        if usize::from(start) > end_index || end_index >= dgroup_bytes {
+        if start > end || usize::from(start) >= dgroup_bytes || end_index > dgroup_bytes {
             return Err(LocalHeapInitError::RangeOutsideDgroup {
                 start,
                 end,
                 segment_bytes: dgroup_bytes,
             });
         }
-        (usize::from(start), end_index)
+        // VBRUN200 passes GlobalSize here. Treat that one-past endpoint
+        // as the same tail as the final byte, including growth ownership.
+        (usize::from(start), end_index.min(dgroup_bytes - 1))
     };
 
     let first_arena = align4(heap_start.max(INSTANCE_DATA_BYTES))?;

@@ -67,13 +67,19 @@ fn call(runtime: &mut Runtime, ordinal: u16, handle: u16, expected_cx: u16) {
 }
 
 fn invoke_heap_gate(runtime: &mut Runtime, ordinal: u16, handle: u16) {
+    invoke_heap_words(runtime, ordinal, &[handle]);
+}
+
+fn invoke_heap_words(runtime: &mut Runtime, ordinal: u16, stack_words: &[u16]) {
     // Reuse the fixture's bounded stack frame for every service call.
     runtime.cpu.regs.set_sp(0x80);
-    let return_to = (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), 0x86_u16);
+    let return_to = (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), 0x84 + 2 * stack_words.len() as u16);
     let state = runtime.win16.as_mut().unwrap();
     let mut bytes = Vec::from(return_to.1.to_le_bytes());
     bytes.extend_from_slice(&return_to.0.to_le_bytes());
-    bytes.extend_from_slice(&handle.to_le_bytes());
+    for word in stack_words {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
     bytes.extend_from_slice(&[0x12, 0x34]);
     let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), 0x80).unwrap();
     state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
@@ -286,4 +292,41 @@ fn global_flags_reads_the_same_live_lock_count_through_the_primary_selector() {
         invoke_heap_gate(&mut runtime, 22, spelling);
         assert_eq!(runtime.cpu.regs.ax(), GMEM_INVALID_HANDLE);
     }
+}
+
+#[test]
+fn local_init_global_size_round_trip_through_kernel_gates() {
+    let mut runtime = fixture();
+    let caller_ds = runtime.cpu.regs.ds;
+    // VBRUN200 constructs a separate local heap in a zeroed movable segment.
+    invoke_heap_words(&mut runtime, 15, &[0x810, 0, GMEM_MOVEABLE | GMEM_ZEROINIT]);
+    let global = runtime.cpu.regs.ax();
+    assert_ne!(global, 0);
+    invoke_heap_gate(&mut runtime, 18, global);
+    let segment = runtime.cpu.regs.dx();
+    assert_eq!((segment, runtime.cpu.regs.ax()), (global + 1, 0));
+    invoke_heap_gate(&mut runtime, 21, segment);
+    assert_eq!(runtime.cpu.regs.ax(), global);
+    invoke_heap_gate(&mut runtime, 20, global);
+    let len = runtime.cpu.regs.ax();
+    assert_eq!((runtime.cpu.regs.dx(), len), (0, 0x810));
+
+    invoke_heap_words(&mut runtime, 4, &[len, 0x10, segment]);
+    assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.cx()), (1, 1));
+    assert_eq!(runtime.cpu.regs.ds, caller_ds);
+    runtime.cpu.regs.ds = segment;
+    invoke_heap_words(&mut runtime, 5, &[256, 0]);
+    let local = runtime.cpu.regs.ax();
+    assert!((0x10..=len - 256).contains(&local));
+    // Going even one byte past GlobalSize must leave that live block intact.
+    invoke_heap_words(&mut runtime, 4, &[len + 1, 0x10, 0]);
+    assert_eq!((runtime.cpu.regs.ax(), runtime.cpu.regs.cx()), (0, 0));
+    invoke_heap_gate(&mut runtime, 10, local);
+    assert!(runtime.cpu.regs.ax() >= 256);
+    invoke_heap_gate(&mut runtime, 7, local);
+    assert_eq!(runtime.cpu.regs.ax(), 0);
+    runtime.cpu.regs.ds = caller_ds;
+    let state = runtime.win16.as_mut().unwrap();
+    state.global_unlock(global).unwrap();
+    assert_eq!(state.global_free(global).unwrap(), 0);
 }
