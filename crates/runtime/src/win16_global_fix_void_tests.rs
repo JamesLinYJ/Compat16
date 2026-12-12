@@ -576,3 +576,53 @@ fn local_segment_growth_shrink_regrow_and_failed_oversize_preserve_fixed_bytes()
     state.selectors.read(&runtime.memory, ptr, &mut bytes).unwrap();
     assert_eq!(bytes, [0xab; 32]);
 }
+
+#[test]
+fn callback_code_alias_has_its_own_lease_without_mutating_the_suspended_source() {
+    let mut runtime = fixture();
+    let global = allocate(&mut runtime, GMEM_ZEROINIT);
+    let state = runtime.win16.as_mut().unwrap();
+    let identity = state.global_handles[&global];
+    let source = state.global_selectors[&global];
+    assert_eq!(state.presto_chango_selector(global, global, &mut runtime.dos,
+        &mut runtime.memory).unwrap(), global);
+    let before = state.selectors.describe(source).unwrap();
+    assert!(before.rights.executable());
+    runtime.cpu.regs.cs = global;
+    runtime.cpu.regs.set_ip(0);
+    let caller = runtime.cpu.regs.clone();
+    let frame = state.capture_legacy_cpu_call_frame(&runtime.cpu, &mut runtime.dos,
+        &mut runtime.memory).unwrap();
+    assert!(state.legacy_cpu_frame_owns_selector(source));
+    let pins = state.heap.selector_alias_count(identity).unwrap();
+    let alias = state.alloc_cs_to_ds_alias(global, &mut runtime.dos, &mut runtime.memory).unwrap();
+    assert_ne!(alias, 0);
+    assert_ne!(alias, global);
+    let view = state.selectors.reference(Selector(alias)).unwrap();
+    let info = state.selectors.describe(view).unwrap();
+    assert_eq!((info.base, info.limit), (before.base, before.limit));
+    assert!(info.rights.writable() && !info.rights.executable());
+    assert_eq!(state.heap.selector_alias_count(identity).unwrap(), pins + 1);
+    assert_eq!(state.presto_chango_selector(global, global, &mut runtime.dos,
+        &mut runtime.memory).unwrap(), 0);
+    assert_eq!(state.free_selector(global, &mut runtime.dos, &mut runtime.memory).unwrap(), global);
+    assert_eq!(state.global_free(global).unwrap(), global);
+    assert_eq!(state.free_selector(alias, &mut runtime.dos, &mut runtime.memory).unwrap(), 0);
+    assert_eq!(state.heap.selector_alias_count(identity).unwrap(), pins);
+    assert_eq!(state.selectors.describe(source).unwrap(), before);
+    restore_frame(&mut runtime, frame, caller);
+    assert_eq!(runtime.cpu.regs.cs, global);
+    assert_eq!(runtime.win16.as_ref().unwrap().heap.selector_alias_count(identity).unwrap(), 0);
+}
+
+#[test]
+fn callback_code_alias_still_rejects_suspended_data_and_private_gates() {
+    let mut runtime = fixture();
+    let state = runtime.win16.as_mut().unwrap();
+    let frame = state.capture_legacy_cpu_call_frame(&runtime.cpu, &mut runtime.dos,
+        &mut runtime.memory).unwrap();
+    for raw in [runtime.cpu.regs.ds, state.gate_selector.0] {
+        assert_eq!(state.alloc_cs_to_ds_alias(raw, &mut runtime.dos, &mut runtime.memory).unwrap(), 0);
+    }
+    state.release_legacy_cpu_frame(frame, &mut runtime.dos, &mut runtime.memory).unwrap();
+}

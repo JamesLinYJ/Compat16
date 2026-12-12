@@ -672,6 +672,37 @@ impl GlobalHeap {
         Ok(())
     }
 
+    /// Resize a WINMEM32 fixed reservation with a separately managed selector
+    /// run. The visible heap extent must match all tiles after a successful
+    /// rebind so a new selector lease can cover the last tile.
+    pub fn resize_reserved_selector_run(
+        &mut self, handle: GlobalHandle, owner: OwnerId, head: SelectorRef,
+        new_size: u32, selectors: &mut SelectorTable, memory: &impl GuestMemory,
+    ) -> Result<SelectorRef, Win16Error> {
+        let block = self.lookup(handle)?;
+        if block.owner != owner || block.discarded || block.flags != AllocationFlags::fixed()
+            || block.runtime_primary.is_some() || block.selector.is_some()
+        {
+            return Err(Win16Error::InvalidHandle);
+        }
+        if self.retention_pin_count(handle)? != 0 || block.global_lock_count != 0
+            || block.fix_count != 0 || block.segment_lock_count != 0
+        {
+            return Err(Win16Error::Locked);
+        }
+        if new_size == 0 || new_size > block.capacity { return Err(Win16Error::InvalidSize); }
+        if selectors.allocation_range(head)? != (head, block.base, block.size)
+            || selectors.describe(head)?.rights != AccessRights::read_write()
+        {
+            return Err(Win16Error::StaleSelector);
+        }
+        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?;
+        let updated = selectors.rebind(head, block.base, new_size, AccessRights::read_write(), memory)?;
+        entry.size = new_size;
+        Ok(updated)
+    }
+
     pub fn allocation_count(&self) -> usize { self.blocks_by_handle.len() }
 
     /// The allocator's fixed half-open guest reservation, including alignment

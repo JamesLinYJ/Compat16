@@ -176,6 +176,7 @@ jobs:
             '-p runtime --lib gdi_handle_',
             '-p runtime --lib local_init_global_size_',
             '-p runtime --lib local_segment_growth_',
+            '-p runtime --lib callback_code_alias_',
             '-p runtime --lib get_heap_spaces_',
             '-p runtime --lib system_colors_tests',
             '-p runtime --lib gdi_spool',
@@ -307,6 +308,7 @@ jobs:
             '-p runtime --lib gdi_handle_' = 4
             '-p runtime --lib local_init_global_size_' = 1
             '-p runtime --lib local_segment_growth_' = 6
+            '-p runtime --lib callback_code_alias_' = 2
             '-p host-services --lib clipboard_close_' = 4
             '-p runtime --lib user_services_controls::clipboard::tests::' = 7
             '-p runtime --lib get_heap_spaces_' = 2
@@ -369,7 +371,7 @@ jobs:
             '-p runtime --lib win16_runtime::multimedia_buffers::tests::' = 29
             '-p runtime --lib win16_host_mixer::session_tests::' = 1
             '-p runtime --lib win16_runtime::user_drag::drag_tests::' = 8
-            '-p runtime --lib win16_runtime::winmem32::tests::' = 4
+            '-p runtime --lib win16_runtime::winmem32::tests::' = 6
             '-p runtime --lib win16_runtime::media_io::buffer_tests::' = 10
             '-p runtime --lib win16_runtime::message_calls::timers::tests::' = 5
             '-p runtime --lib win16_runtime::user_hooks::tests::' = 1

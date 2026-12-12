@@ -190,40 +190,34 @@ impl Win16State {
         if flags != 0 {
             return Ok(code(WINMEM32_INVALID_FLAGS));
         }
-        let Some(snapshot) = self.winmem32.objects.get(&selector).map(|object| {
-            (
-                object.handle,
-                object.selector,
-                object.max_size,
-                object.size,
-                object.aliases.iter().any(|alias| alias.end > new_size),
-            )
-        }) else {
+        let Some(object) = self.winmem32.objects.get(&selector) else {
             return Ok(code(WINMEM32_INVALID_ARGUMENT));
         };
-        let (handle, selector_ref, max_size, size, alias_past_end) = snapshot;
-        if !object_limit(new_size) || new_size > max_size || alias_past_end {
+        if !object_limit(new_size)
+            || new_size > object.max_size
+            || object.aliases.iter().any(|alias| alias.end > new_size)
+        {
             return Ok(code(WINMEM32_INVALID_ARGUMENT));
         }
-        if new_size == size {
+        if new_size == object.size {
             return Ok(0);
         }
-        let base = self
-            .heap
-            .info(handle)
-            .map_err(|error| crate::runtime_error(error).with_context("WINMEM32 realloc base"))?
-            .base;
+        if self.winmem32_in_use(object)? {
+            return Ok(code(WINMEM32_INVALID_ARGUMENT));
+        }
+        let (handle, selector_ref) = (object.handle, object.selector);
         let capacity = self.heap.reserved_capacity(handle).map_err(|error| {
             crate::runtime_error(error).with_context("WINMEM32 realloc capacity")
         })?;
         if new_size > capacity {
             return Ok(code(WINMEM32_INSUFFICIENT_MEMORY));
         }
-        let updated = match self.selectors.rebind(
+        let updated = match self.heap.resize_reserved_selector_run(
+            handle,
+            object.owner,
             selector_ref,
-            base,
             new_size,
-            AccessRights::read_write(),
+            &mut self.selectors,
             memory,
         ) {
             Ok(updated) => updated,
@@ -253,10 +247,9 @@ impl Win16State {
         if flags != 0 {
             return Ok(code(WINMEM32_INVALID_FLAGS));
         }
-        if !self.winmem32.objects.contains_key(&selector) {
+        if !self.try_free_winmem32_object(selector)? {
             return Ok(code(WINMEM32_INVALID_ARGUMENT));
         }
-        self.destroy_winmem32(selector)?;
         Ok(0)
     }
 
@@ -426,28 +419,46 @@ impl Win16State {
         selector: u16,
         matches: impl Fn(&Alias) -> bool,
     ) -> Result<u32, RuntimeError> {
-        let removed = {
-            let Some(object) = self.winmem32.objects.get_mut(&selector) else {
-                return Ok(code(WINMEM32_INVALID_ARGUMENT));
-            };
-            let Some(index) = object.aliases.iter().position(&matches) else {
-                return Ok(code(WINMEM32_INVALID_ARGUMENT));
-            };
-            (index, object.aliases.remove(index))
+        let Some(object) = self.winmem32.objects.get(&selector) else {
+            return Ok(code(WINMEM32_INVALID_ARGUMENT));
         };
-        let (index, alias) = removed;
-        if let Err(error) = self.selectors.free_block(alias.selector) {
-            self.winmem32
-                .objects
-                .get_mut(&selector)
-                .ok_or_else(|| {
-                    RuntimeError::new(Kind::InternalInvariant, "WINMEM32 object disappeared")
-                })?
-                .aliases
-                .insert(index, alias);
-            return Err(crate::runtime_error(error).with_context("WINMEM32 alias free"));
+        let Some(index) = object.aliases.iter().position(matches) else {
+            return Ok(code(WINMEM32_INVALID_ARGUMENT));
+        };
+        if self.winmem32_in_use(object)? {
+            return Ok(code(WINMEM32_INVALID_ARGUMENT));
         }
+        self.selectors
+            .free_block(object.aliases[index].selector)
+            .map_err(|error| crate::runtime_error(error).with_context("WINMEM32 alias free"))?;
+        self.winmem32.objects.get_mut(&selector).ok_or_else(|| {
+            RuntimeError::new(Kind::InternalInvariant, "WINMEM32 object disappeared")
+        })?.aliases.remove(index);
         Ok(0)
+    }
+
+    // KERNEL aliases and saved CPU frames retain the heap generation, but
+    // WINMEM32 owns its selector runs separately. Check both before retiring
+    // even the first descriptor. A ToolHelp registration can name any tile.
+    fn winmem32_in_use(&self, object: &Object) -> Result<bool, RuntimeError> {
+        if self.heap.retention_pin_count(object.handle).map_err(crate::runtime_error)? != 0
+            || self.heap.info(object.handle).map_err(crate::runtime_error)?.lock_count != 0
+        {
+            return Ok(true);
+        }
+        for head in std::iter::once(object.selector)
+            .chain(object.aliases.iter().map(|alias| alias.selector))
+        {
+            let size = self.selectors.allocation_size(head).map_err(crate::runtime_error)?;
+            for offset in (0..size).step_by(0x1_0000) {
+                let tile = self.selectors.add_bytes(SegmentedPointer::new(head, 0), offset)
+                    .map_err(crate::runtime_error)?;
+                if self.legacy_cpu_frame_owns_selector(tile.selector()) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn rollback_alias(
@@ -513,7 +524,19 @@ impl Win16State {
             .collect();
         let mut failure: Option<RuntimeError> = None;
         for raw in owned {
-            if let Err(error) = self.destroy_winmem32(raw) {
+            // Task cleanup retries after the suspended frames and external
+            // selector views retire. Keep this complete object for that pass.
+            let result = self.try_free_winmem32_object(raw).and_then(|freed| {
+                if freed {
+                    Ok(())
+                } else {
+                    Err(RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "WINMEM32 object still has live selector owners",
+                    ))
+                }
+            });
+            if let Err(error) = result {
                 failure = Some(match failure {
                     None => error,
                     Some(primary) => {
@@ -526,6 +549,17 @@ impl Win16State {
             None => Ok(()),
             Some(error) => Err(error),
         }
+    }
+
+    fn try_free_winmem32_object(&mut self, raw: u16) -> Result<bool, RuntimeError> {
+        let Some(object) = self.winmem32.objects.get(&raw) else {
+            return Ok(false);
+        };
+        if self.winmem32_in_use(object)? {
+            return Ok(false);
+        }
+        self.destroy_winmem32(raw)?;
+        Ok(true)
     }
 
     fn destroy_winmem32(&mut self, raw: u16) -> Result<(), RuntimeError> {

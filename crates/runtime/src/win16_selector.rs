@@ -87,7 +87,9 @@ impl Win16State {
             return Ok(0);
         };
         let canonical_source = source.raw().0;
-        if self.is_protected_selector(canonical_source) {
+        if self.is_runtime_owned_selector(canonical_source)
+            || self.toolhelp_interrupt_owns_selector(source)
+        {
             return Ok(0);
         }
         let backing = match self.selector_backing_lease(source, dos, memory) {
@@ -96,6 +98,17 @@ impl Win16State {
             Err(error) if error.kind() == crate::DiagnosticKind::InvalidInput => return Ok(0),
             Err(error) => return Err(error),
         };
+        // A callback may still be using a guest code segment when its
+        // library needs a separate data view. Only the new descriptor is
+        // allocated here. Retain its own backing lease below and keep every
+        // mutation and free guard on the exact suspended source.
+        if self.legacy_cpu_frame_owns_selector(source)
+            && (!self.selectors.describe(source).map_err(crate::runtime_error)?.rights.executable()
+                || !matches!(backing, Some(selector_ownership::SelectorBackingIdentity::GlobalHeap { .. }
+                    | selector_ownership::SelectorBackingIdentity::ModuleImage { .. })))
+        {
+            return Ok(0);
+        }
         let alias = match self.selectors.alloc_cs_to_ds_alias(source, memory) {
             Ok(alias) => alias,
             Err(error) => return selector_allocation_failure(error),
@@ -600,12 +613,16 @@ impl Win16State {
         Ok(if result { far_pointer } else { 0 })
     }
 
-    fn is_protected_selector(&self, selector: u16) -> bool {
+    fn is_runtime_owned_selector(&self, selector: u16) -> bool {
         self.owns_native_procedure_selector(selector)
             || self.is_service_gate(selector)
             || self.is_callback_gate(selector)
             || self.runtime_arena_backing.owns_selector(selector)
             || self.runtime_selector_aliases.owns_selector(selector)
+    }
+
+    fn is_protected_selector(&self, selector: u16) -> bool {
+        self.is_runtime_owned_selector(selector)
             || self.selectors.reference_including_unbacked(Selector(selector)).ok()
                 .is_some_and(|reference| self.legacy_cpu_frame_owns_selector(reference))
     }
