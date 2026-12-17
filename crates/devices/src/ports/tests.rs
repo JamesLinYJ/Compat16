@@ -3,7 +3,9 @@ use guest_core::io::{PortError, PortIo, PortWidth};
 use super::MachinePorts;
 
 fn write_byte(ports: &mut MachinePorts, port: u16, value: u8) {
-    ports.write(port, PortWidth::Byte, u32::from(value)).unwrap();
+    ports
+        .write(port, PortWidth::Byte, u32::from(value))
+        .unwrap();
 }
 
 fn initialize_pic(ports: &mut MachinePorts) {
@@ -198,7 +200,11 @@ fn unsupported_pic_modes_are_reported_without_completing_initialization() {
 
     assert!(matches!(
         ports.write(0x21, PortWidth::Byte, 0x09), // 8086 mode plus unsupported SFNM.
-        Err(PortError::Unsupported { port: 0x21, width: PortWidth::Byte, write: true })
+        Err(PortError::Unsupported {
+            port: 0x21,
+            width: PortWidth::Byte,
+            write: true
+        })
     ));
     assert_eq!(ports.pic().master_mask(), 0);
     write_byte(&mut ports, 0x21, 0x01); // Retry ICW4 in supported 8086 mode.
@@ -206,7 +212,11 @@ fn unsupported_pic_modes_are_reported_without_completing_initialization() {
 
     assert!(matches!(
         ports.write(0x20, PortWidth::Byte, 0x0c), // OCW3 poll request.
-        Err(PortError::Unsupported { port: 0x20, width: PortWidth::Byte, write: true })
+        Err(PortError::Unsupported {
+            port: 0x20,
+            width: PortWidth::Byte,
+            write: true
+        })
     ));
 }
 
@@ -215,7 +225,11 @@ fn unsupported_pic_8080_initialization_is_a_byte_write_gap_without_side_effects(
     let mut ports = MachinePorts::new();
     assert!(matches!(
         ports.write(0x20, PortWidth::Byte, 0x10), // ICW1 selects unsupported 8080 mode.
-        Err(PortError::Unsupported { port: 0x20, width: PortWidth::Byte, write: true })
+        Err(PortError::Unsupported {
+            port: 0x20,
+            width: PortWidth::Byte,
+            write: true
+        })
     ));
     assert_eq!(ports.pic().master_mask(), 0xff);
 }
@@ -255,7 +269,11 @@ fn unsupported_width_to_a_connected_device_fails_without_side_effects() {
     let mut ports = MachinePorts::new();
     assert!(matches!(
         ports.write(0x40, PortWidth::Word, 0x1234),
-        Err(PortError::Unsupported { port: 0x40, width: PortWidth::Word, write: true })
+        Err(PortError::Unsupported {
+            port: 0x40,
+            width: PortWidth::Word,
+            write: true
+        })
     ));
     assert_eq!(ports.pic().master_mask(), 0xff);
 }
@@ -292,12 +310,20 @@ fn wide_transaction_overlapping_a_connected_port_fails_as_a_whole() {
     let mut ports = MachinePorts::new();
     assert!(matches!(
         ports.write(0x003f, PortWidth::Word, 0x1234),
-        Err(PortError::Unsupported { port: 0x003f, width: PortWidth::Word, write: true })
+        Err(PortError::Unsupported {
+            port: 0x003f,
+            width: PortWidth::Word,
+            write: true
+        })
     ));
     assert_eq!(ports.pit().output(0), Some(false));
 
     assert!(matches!(
         ports.read(0xffff, PortWidth::Word),
-        Err(PortError::Unsupported { port: 0xffff, width: PortWidth::Word, write: false })
+        Err(PortError::Unsupported {
+            port: 0xffff,
+            width: PortWidth::Word,
+            write: false
+        })
     ));
 }

@@ -1,31 +1,31 @@
 //! Runtime ownership for the Win16 MCI call family.
 
-#[path = "win16_mci_calls.rs"]
-mod calls;
-#[path = "win16_mci_begin_retry.rs"]
-mod begin_retry;
-#[path = "win16_mci_completion.rs"]
-mod completion;
 #[path = "win16_mci_active_finish.rs"]
 mod active_finish;
+#[path = "win16_mci_begin_retry.rs"]
+mod begin_retry;
+#[path = "win16_mci_calls.rs"]
+mod calls;
+#[path = "win16_mci_completion.rs"]
+mod completion;
+#[path = "win16_mci_devices.rs"]
+mod devices;
 #[path = "win16_mci_errors.rs"]
 mod errors;
 #[path = "win16_mci_lifecycle.rs"]
 mod lifecycle;
 #[path = "win16_mci_notifications.rs"]
 mod notifications;
-#[path = "win16_mci_producers.rs"]
-mod producers;
 #[path = "win16_mci_parameters.rs"]
 mod parameters;
+#[path = "win16_mci_producers.rs"]
+mod producers;
 #[path = "win16_mci_retry.rs"]
 mod retry;
-#[path = "win16_mci_yield.rs"]
-mod yield_callback;
-#[path = "win16_mci_devices.rs"]
-mod devices;
 #[path = "win16_mci_wire.rs"]
 mod wire;
+#[path = "win16_mci_yield.rs"]
+mod yield_callback;
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -39,8 +39,8 @@ use super::far_callback::{
 };
 use super::{CallbackKind, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciDevice,
-    Win16HostMciStep, Win16HostMciYieldEvent,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciDevice, Win16HostMciStep,
+    Win16HostMciYieldEvent,
 };
 
 const MCI_ALL_DEVICE_ID: u16 = 0xffff;
@@ -283,17 +283,23 @@ impl Win16State {
                 error,
             )
         })?;
-        self.mci.completed_operations.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact native MCI completion proof before Begin",
-                error,
-            )
-        })?;
+        self.mci
+            .completed_operations
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact native MCI completion proof before Begin",
+                    error,
+                )
+            })?;
         if matches!(
             &request,
             Win16MciRequest::SetYieldProc { procedure: 0, .. }
-                | Win16MciRequest::SendCommand { message: 0x0804, .. }
+                | Win16MciRequest::SendCommand {
+                    message: 0x0804,
+                    ..
+                }
                 | Win16MciRequest::SendString { .. }
                 | Win16MciRequest::Execute { .. }
         ) {
@@ -310,8 +316,10 @@ impl Win16State {
         }
         if matches!(
             &request,
-            Win16MciRequest::SendCommand { message: 0x0804, .. }
-                | Win16MciRequest::SendString { .. }
+            Win16MciRequest::SendCommand {
+                message: 0x0804,
+                ..
+            } | Win16MciRequest::SendString { .. }
                 | Win16MciRequest::Execute { .. }
         ) {
             self.mci
@@ -364,8 +372,7 @@ impl Win16State {
         }
         if matches!(
             &request,
-            Win16MciRequest::GetDeviceId { .. }
-                | Win16MciRequest::GetDeviceIdFromElement { .. }
+            Win16MciRequest::GetDeviceId { .. } | Win16MciRequest::GetDeviceIdFromElement { .. }
         ) {
             // Lookup returns the worker's stable host identity. Reserve the
             // runtime map and orphan fallback before entering the host so a
@@ -527,8 +534,7 @@ impl Win16State {
                     event,
                     active_call: None,
                     cpu_context,
-                    caller_code: (u32::from(registers.cs) << 16)
-                        | u32::from(registers.ip()),
+                    caller_code: (u32::from(registers.cs) << 16) | u32::from(registers.ip()),
                     return_to,
                     return_kind,
                     finish_phase: Win16MciFinishPhase::PreEntryPending,
@@ -631,5 +637,4 @@ impl Win16State {
     ) -> Result<bool, RuntimeError> {
         retry::retry_on_run_entry(self, cpu, memory, host)
     }
-
 }

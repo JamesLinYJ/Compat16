@@ -66,10 +66,14 @@ const GFSR_USER_RESOURCES: u16 = 2;
 /// This query exposes counts only and never creates a guest heap selector.
 pub(super) fn wow_system_heap_spaces() -> Result<u32, RuntimeError> {
     let layout = win16_abi::prepare_local_heap_init(0x1_0000, 0x10, u16::MAX)
-        .map_err(|error| RuntimeError::with_source(
-            crate::DiagnosticKind::InternalInvariant,
-            "compute Win16 system resource heap capacity", error,
-        ))?.layout();
+        .map_err(|error| {
+            RuntimeError::with_source(
+                crate::DiagnosticKind::InternalInvariant,
+                "compute Win16 system resource heap capacity",
+                error,
+            )
+        })?
+        .layout();
     let size = u32::from(layout.last_arena - layout.first_arena);
     // Clients truncate 100 * free / size. Round the byte count upward.
     let free = (size * u32::from(WOW_FREE_RESOURCE_PERCENT)).div_ceil(100);
@@ -123,9 +127,7 @@ fn free_system_resources(selector: u16) -> u16 {
 /// USER.21 `GetDoubleClickTime`. Windows 3.1 `UINT` is an unsigned 16-bit
 /// millisecond count. A host value outside that range returns 0 instead of
 /// the low 16 bits. A value that fits is unchanged.
-pub(crate) fn get_double_click_time(
-    host: &mut impl RuntimeHost,
-) -> Result<u32, RuntimeError> {
+pub(crate) fn get_double_click_time(host: &mut impl RuntimeHost) -> Result<u32, RuntimeError> {
     let milliseconds = host.win16_get_double_click_time()?;
     let Ok(milliseconds) = u16::try_from(milliseconds) else {
         return Ok(0);
@@ -148,9 +150,7 @@ pub(crate) fn set_double_click_time(
 /// call fails. `INFINITE` means the caret does not blink, and it does not fit
 /// this word. A host value outside `0..=65535` returns 0 instead of the low
 /// 16 bits. A count that fits is unchanged.
-pub(crate) fn get_caret_blink_time(
-    host: &mut impl RuntimeHost,
-) -> Result<u32, RuntimeError> {
+pub(crate) fn get_caret_blink_time(host: &mut impl RuntimeHost) -> Result<u32, RuntimeError> {
     let milliseconds = host.win16_get_caret_blink_time()?;
     let Ok(milliseconds) = u16::try_from(milliseconds) else {
         return Ok(0);
@@ -172,10 +172,7 @@ pub(crate) fn set_caret_blink_time(
 /// occupies the full 32-bit return. Windows 3.1 indexes run from
 /// `COLOR_SCROLLBAR` (0) through `COLOR_BTNHIGHLIGHT`. An index outside that
 /// table is out of range and returns zero; a later host color is not queried.
-pub(crate) fn get_sys_color(
-    host: &mut impl RuntimeHost,
-    index: u16,
-) -> Result<u32, RuntimeError> {
+pub(crate) fn get_sys_color(host: &mut impl RuntimeHost, index: u16) -> Result<u32, RuntimeError> {
     let Ok(index) = i16::try_from(index) else {
         return Ok(0);
     };
@@ -187,9 +184,7 @@ pub(crate) fn get_sys_color(
 
 /// USER.243 `GetDialogBaseUnits` returns horizontal and vertical units packed
 /// in the low and high words of its 32-bit result.
-pub(crate) fn get_dialog_base_units(
-    host: &mut impl RuntimeHost,
-) -> Result<u32, RuntimeError> {
+pub(crate) fn get_dialog_base_units(host: &mut impl RuntimeHost) -> Result<u32, RuntimeError> {
     host.win16_get_dialog_base_units()
 }
 
@@ -203,8 +198,8 @@ mod double_click_time_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{get_sys_color, WIN16_LAST_SYS_COLOR};
     use super::super::test_support::NoHost;
+    use super::{WIN16_LAST_SYS_COLOR, get_sys_color};
 
     #[test]
     fn get_sys_color_returns_zero_past_the_win31_table() {

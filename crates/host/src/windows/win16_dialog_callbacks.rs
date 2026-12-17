@@ -534,11 +534,23 @@ fn copy_dialog_message(
     }
     let (copied, original_nonclient_position, original_native_high_flags) = match message {
         super::win16_public_dde::TERMINATE => {
-            let peer = super::win16_public_dde::terminate_callback_peer(state, route.window, w_param, l_param)?;
-            return Ok(peer.map(|peer| (Win16HostDialogMessage::Message(Win16HostMessage::DdeTerminate { peer }), None, None)));
+            let peer = super::win16_public_dde::terminate_callback_peer(
+                state,
+                route.window,
+                w_param,
+                l_param,
+            )?;
+            return Ok(peer.map(|peer| {
+                (
+                    Win16HostDialogMessage::Message(Win16HostMessage::DdeTerminate { peer }),
+                    None,
+                    None,
+                )
+            }));
         }
         msg if super::win16_public_dde::is_handshake_message(msg) => {
-            let payload = super::win16_public_dde::capture(state, route.window, msg, w_param, l_param)?;
+            let payload =
+                super::win16_public_dde::capture(state, route.window, msg, w_param, l_param)?;
             return Ok(payload.map(|p| (Win16HostDialogMessage::Message(p), None, None)));
         }
         WM_DROPFILES => {
@@ -808,7 +820,10 @@ fn copy_typed_message(
     if let Some(input) = input {
         return Ok(Some(Win16HostMessage::WindowInput(input)));
     }
-    if let Some(kind) = u16::try_from(message).ok().and_then(runtime::Win16SettingChange::from_raw) {
+    if let Some(kind) = u16::try_from(message)
+        .ok()
+        .and_then(runtime::Win16SettingChange::from_raw)
+    {
         // SAFETY: USER owns the optional settings name for this callback.
         return unsafe { super::win16_setting_messages::capture(state, kind, l_param) };
     }
@@ -896,9 +911,11 @@ fn copy_typed_message(
             Win16HostMessage::MinMaxInfo(super::win16_window_sizing::minmax_for_guest(native))
         }
         WM_NCPAINT => Win16HostMessage::NonClientPaint,
-        _ if message >= 0x0400 => return Ok(super::win16_message_calls::private_callback_input(
-            state, true, message, w_param, l_param,
-        )),
+        _ if message >= 0x0400 => {
+            return Ok(super::win16_message_calls::private_callback_input(
+                state, true, message, w_param, l_param,
+            ));
+        }
         _ if message <= u32::from(u16::MAX) => {
             let Some(kind) = Win16ScalarMessage::from_raw(message as u16) else {
                 return Ok(None);

@@ -37,7 +37,12 @@ pub(super) fn load(b: &mut FunctionBuilder<'_>, state: &State, register: Registe
     };
     b.ins().band_imm_u(value, i64::from(register.mask()))
 }
-pub(super) fn store(b: &mut FunctionBuilder<'_>, state: &mut State, register: Register, value: Value) {
+pub(super) fn store(
+    b: &mut FunctionBuilder<'_>,
+    state: &mut State,
+    register: Register,
+    value: Value,
+) {
     let value = b.ins().band_imm_u(value, i64::from(register.mask()));
     let value = if register.bytes == 4 {
         value

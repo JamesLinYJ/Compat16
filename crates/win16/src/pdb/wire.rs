@@ -1,8 +1,8 @@
 //! Private alignment-one byte layout for the fixed protected PDB prefix.
 
 use super::{
-    PDB_ENVIRONMENT_SELECTOR_OFFSET, PDB_FILE_HANDLE_COUNT_OFFSET,
-    PDB_FILE_HANDLES_POINTER_OFFSET, PDB_PREFIX_LEN,
+    PDB_ENVIRONMENT_SELECTOR_OFFSET, PDB_FILE_HANDLE_COUNT_OFFSET, PDB_FILE_HANDLES_POINTER_OFFSET,
+    PDB_PREFIX_LEN,
 };
 use zerocopy::byteorder::little_endian::{U16, U32};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
@@ -44,13 +44,19 @@ const _: () = {
     assert!(core::mem::offset_of!(PdbPrefixWire, saved_int24) == 0x12);
     assert!(core::mem::offset_of!(PdbPrefixWire, parent_pdb) == 0x16);
     assert!(core::mem::offset_of!(PdbPrefixWire, jft_slots) == 0x18);
-    assert!(core::mem::offset_of!(PdbPrefixWire, environment_selector)
-        == PDB_ENVIRONMENT_SELECTOR_OFFSET as usize);
+    assert!(
+        core::mem::offset_of!(PdbPrefixWire, environment_selector)
+            == PDB_ENVIRONMENT_SELECTOR_OFFSET as usize
+    );
     assert!(core::mem::offset_of!(PdbPrefixWire, saved_stack) == 0x2e);
-    assert!(core::mem::offset_of!(PdbPrefixWire, file_handle_count)
-        == PDB_FILE_HANDLE_COUNT_OFFSET as usize);
-    assert!(core::mem::offset_of!(PdbPrefixWire, file_handles_pointer)
-        == PDB_FILE_HANDLES_POINTER_OFFSET as usize);
+    assert!(
+        core::mem::offset_of!(PdbPrefixWire, file_handle_count)
+            == PDB_FILE_HANDLE_COUNT_OFFSET as usize
+    );
+    assert!(
+        core::mem::offset_of!(PdbPrefixWire, file_handles_pointer)
+            == PDB_FILE_HANDLES_POINTER_OFFSET as usize
+    );
     assert!(core::mem::offset_of!(PdbPrefixWire, file_handles_handle) == 0x38);
     assert!(core::mem::offset_of!(PdbPrefixWire, reserved_3a_4f) == 0x3a);
     assert!(core::mem::offset_of!(PdbPrefixWire, dos_call_stub) == 0x50);

@@ -178,8 +178,13 @@ impl Win16State {
         let Some(procedure) = procedure else {
             // A movable discardable resource may give the guest a handle
             // before its first read. Surface a short read on LockResource.
-            let load = matches!(self.resource_callbacks.last().expect("resource owner").result,
-                ResourceReturn::Load);
+            let load = matches!(
+                self.resource_callbacks
+                    .last()
+                    .expect("resource owner")
+                    .result,
+                ResourceReturn::Load
+            );
             let loaded = if load && metadata.defer_short_read() {
                 if data == 0 {
                     self.global_alloc(metadata.allocation_flags(), 0, memory, host)?

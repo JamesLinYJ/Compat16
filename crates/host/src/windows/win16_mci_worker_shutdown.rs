@@ -8,12 +8,18 @@ pub(super) fn active_yield_shutdown_error(state: &WorkerThreadState) -> RuntimeE
                 .iter()
                 .filter(|invocation| invocation.active_yield.is_some())
                 .count(),
-            active.iter().filter(|invocation| {
-                invocation.active_yield.is_none() && invocation.last_returned_yield.is_none()
-            }).count(),
-            active.iter().filter(|invocation| {
-                invocation.active_yield.is_none() && invocation.last_returned_yield.is_some()
-            }).count(),
+            active
+                .iter()
+                .filter(|invocation| {
+                    invocation.active_yield.is_none() && invocation.last_returned_yield.is_none()
+                })
+                .count(),
+            active
+                .iter()
+                .filter(|invocation| {
+                    invocation.active_yield.is_none() && invocation.last_returned_yield.is_some()
+                })
+                .count(),
         )
     });
     let mut active_yields = Vec::new();
@@ -61,32 +67,40 @@ pub(super) fn active_yield_shutdown_error(state: &WorkerThreadState) -> RuntimeE
             error,
         );
     }
-    if let Err(error) = request.pending_begins.try_reserve_exact(pending_begins.len()) {
+    if let Err(error) = request
+        .pending_begins
+        .try_reserve_exact(pending_begins.len())
+    {
         return RuntimeError::with_source(
             Kind::ResourceExhausted,
             "retain in-flight MCI Begin identities in shutdown receipt",
             error,
         );
     }
-    if let Err(error) = request.returned_yields.try_reserve_exact(returned_yields.len()) {
+    if let Err(error) = request
+        .returned_yields
+        .try_reserve_exact(returned_yields.len())
+    {
         return RuntimeError::with_source(
             Kind::ResourceExhausted,
             "retain exact returned MCI yields in shutdown receipt",
             error,
         );
     }
-    if let Err(error) = request.devices.try_reserve_exact(
-        active_yields.len().saturating_add(returned_yields.len()),
-    ) {
+    if let Err(error) = request
+        .devices
+        .try_reserve_exact(active_yields.len().saturating_add(returned_yields.len()))
+    {
         return RuntimeError::with_source(
             Kind::ResourceExhausted,
             "retain MCI device identities during shutdown",
             error,
         );
     }
-    if let Err(error) = request.registrations.try_reserve_exact(
-        active_yields.len().saturating_add(returned_yields.len()),
-    ) {
+    if let Err(error) = request
+        .registrations
+        .try_reserve_exact(active_yields.len().saturating_add(returned_yields.len()))
+    {
         return RuntimeError::with_source(
             Kind::ResourceExhausted,
             "retain MCI yield registrations during shutdown",
@@ -133,23 +147,47 @@ pub(super) fn active_yield_shutdown_error(state: &WorkerThreadState) -> RuntimeE
         if !request.devices.contains(&owner.device) {
             request.devices.push(owner.device);
         }
-        let registration = state.current_yield_registration(owner.device).map(|registration| {
-            Win16HostMciYieldRegistration {
+        let registration = state
+            .current_yield_registration(owner.device)
+            .map(|registration| Win16HostMciYieldRegistration {
                 device: owner.device,
                 registration,
-            }
-        });
-        if let Some(registration) = registration.filter(|registration| {
-            !request.registrations.contains(registration)
-        }) {
+            });
+        if let Some(registration) =
+            registration.filter(|registration| !request.registrations.contains(registration))
+        {
             request.registrations.push(registration);
         }
     }
     request.pending_begins.extend_from_slice(&pending_begins);
-    retained.extend(request.devices.iter().copied().map(Win16HostMciRetainedOwner::Device));
-    retained.extend(request.registrations.iter().copied().map(Win16HostMciRetainedOwner::Registration));
-    retained.extend(request.pending_begins.iter().copied().map(Win16HostMciRetainedOwner::PendingBegin));
-    retained.extend(request.active_yields.iter().copied().map(Win16HostMciRetainedOwner::ActiveYield));
+    retained.extend(
+        request
+            .devices
+            .iter()
+            .copied()
+            .map(Win16HostMciRetainedOwner::Device),
+    );
+    retained.extend(
+        request
+            .registrations
+            .iter()
+            .copied()
+            .map(Win16HostMciRetainedOwner::Registration),
+    );
+    retained.extend(
+        request
+            .pending_begins
+            .iter()
+            .copied()
+            .map(Win16HostMciRetainedOwner::PendingBegin),
+    );
+    retained.extend(
+        request
+            .active_yields
+            .iter()
+            .copied()
+            .map(Win16HostMciRetainedOwner::ActiveYield),
+    );
     for operation in &request.pending_begins {
         if !retained.contains(&Win16HostMciRetainedOwner::Operation(*operation)) {
             retained.push(Win16HostMciRetainedOwner::Operation(*operation));
@@ -178,22 +216,27 @@ pub(super) fn active_yield_shutdown_error(state: &WorkerThreadState) -> RuntimeE
         if !request.devices.contains(&returned.owner.device) {
             request.devices.push(returned.owner.device);
         }
-        let registration = state.current_yield_registration(returned.owner.device).map(|registration| {
-            Win16HostMciYieldRegistration {
-                device: returned.owner.device,
-                registration,
-            }
-        });
-        if let Some(registration) = registration.filter(|registration| {
-            !request.registrations.contains(registration)
-        }) {
+        let registration =
+            state
+                .current_yield_registration(returned.owner.device)
+                .map(|registration| Win16HostMciYieldRegistration {
+                    device: returned.owner.device,
+                    registration,
+                });
+        if let Some(registration) =
+            registration.filter(|registration| !request.registrations.contains(registration))
+        {
             request.registrations.push(registration);
         }
         if !retained.contains(&Win16HostMciRetainedOwner::YieldReturn(returned)) {
             retained.push(Win16HostMciRetainedOwner::YieldReturn(returned));
         }
-        if !retained.contains(&Win16HostMciRetainedOwner::Operation(returned.owner.operation)) {
-            retained.push(Win16HostMciRetainedOwner::Operation(returned.owner.operation));
+        if !retained.contains(&Win16HostMciRetainedOwner::Operation(
+            returned.owner.operation,
+        )) {
+            retained.push(Win16HostMciRetainedOwner::Operation(
+                returned.owner.operation,
+            ));
         }
         causes.push(Arc::new(RuntimeError::new(
             Kind::CompatibilityGap,

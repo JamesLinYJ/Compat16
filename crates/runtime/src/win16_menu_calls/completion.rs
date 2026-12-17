@@ -143,5 +143,4 @@ impl Win16State {
             bottom: i32::from(word(6)),
         }))
     }
-
 }

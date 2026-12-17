@@ -2,15 +2,11 @@
 
 use super::*;
 
-pub(super) fn entered_yield_failure(
-    error: &RuntimeError,
-) -> Option<MciEnteredYieldFailure> {
+pub(super) fn entered_yield_failure(error: &RuntimeError) -> Option<MciEnteredYieldFailure> {
     super::super::entered_yield_failure(error)
 }
 
-pub(super) fn entered_yield_failure_frame(
-    error: &RuntimeError,
-) -> Option<Win16HostMciYieldFrame> {
+pub(super) fn entered_yield_failure_frame(error: &RuntimeError) -> Option<Win16HostMciYieldFrame> {
     entered_yield_failure(error).and_then(|failure| failure.frame)
 }
 

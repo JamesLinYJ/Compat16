@@ -11,8 +11,8 @@ use super::super::{read_guest_far_bytes, write_guest_far_bytes};
 use super::variant::{clone_variant, element_type_from_descriptor, validate_writable_range};
 use super::variant_rollback::rollback_variant;
 use super::{
-    AutomationFailure, AutomationInterfaceAction as LeaseAction, DISP_E_BADVARTYPE,
-    E_INVALIDARG, E_NOTIMPL, Win16AutomationState,
+    AutomationFailure, AutomationInterfaceAction as LeaseAction, DISP_E_BADVARTYPE, E_INVALIDARG,
+    E_NOTIMPL, Win16AutomationState,
 };
 
 const DISP_E_BADINDEX: u32 = 0x8002_000b;

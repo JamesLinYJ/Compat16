@@ -15,8 +15,9 @@ impl GuestWindowClass {
 
     fn matches_name(&self, name: &Win16ClassName, lower: Option<&[u8]>) -> bool {
         match name {
-            Win16ClassName::Atom(atom) => self.atom == *atom
-                || self.source_name_atom == Some(*atom),
+            Win16ClassName::Atom(atom) => {
+                self.atom == *atom || self.source_name_atom == Some(*atom)
+            }
             Win16ClassName::Name(_) => self.lower_name.as_deref() == lower,
         }
     }
@@ -40,10 +41,18 @@ impl GuestWindowClasses {
         }
         // Separate passes are required: a module may register a local class
         // after a same-named global class, including one it registered itself.
-        self.entries.iter().position(|entry| !entry.is_global()
-            && Some(entry.instance) == owner && entry.matches_name(name, lower))
-            .or_else(|| self.entries.iter().position(|entry| entry.is_global()
-                && entry.matches_name(name, lower)))
+        self.entries
+            .iter()
+            .position(|entry| {
+                !entry.is_global()
+                    && Some(entry.instance) == owner
+                    && entry.matches_name(name, lower)
+            })
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .position(|entry| entry.is_global() && entry.matches_name(name, lower))
+            })
     }
 
     pub(super) fn registration_conflicts(
@@ -56,13 +65,14 @@ impl GuestWindowClasses {
         self.entries.iter().any(|entry| {
             let same_name = entry.lower_name.as_deref() == lower
                 || source_atom.is_some() && entry.source_name_atom == source_atom;
-            same_name && if entry.is_global() {
-                // Only one global registration owns a name. A new local
-                // class may shadow it without replacing or borrowing it.
-                style & CS_GLOBALCLASS != 0
-            } else {
-                entry.instance == owner
-            }
+            same_name
+                && if entry.is_global() {
+                    // Only one global registration owns a name. A new local
+                    // class may shadow it without replacing or borrowing it.
+                    style & CS_GLOBALCLASS != 0
+                } else {
+                    entry.instance == owner
+                }
         })
     }
 }

@@ -6,11 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use runtime::{
-    Diagnostic, DiagnosticKind as Kind, RuntimeError, Win16HostDdeCall,
-    Win16HostDdeCallbackStep, Win16HostDdeOperation, Win16HostDdeResume,
-    Win16HostDdeStep,
-    Win16HostMessageOutput, Win16WindowAbortReceipt, Win16WindowReply,
-    Win16HostWindowOperationId, Win16WindowStep,
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, Win16HostDdeCall, Win16HostDdeCallbackStep,
+    Win16HostDdeOperation, Win16HostDdeResume, Win16HostDdeStep, Win16HostMessageOutput,
+    Win16HostWindowOperationId, Win16WindowAbortReceipt, Win16WindowReply, Win16WindowStep,
 };
 
 use super::super::win16_dde::{DdeBeginFailure, Win16DdeHost};
@@ -18,11 +16,11 @@ use super::{PendingWaitKind, Win16Objects, Win16Windows, WorkerCommand, worker_s
 
 #[path = "win16_windows_dde_completion.rs"]
 mod completion;
-#[path = "win16_windows_dde_retirement.rs"]
-mod retirement;
 #[cfg(test)]
 #[path = "win16_windows_dde_completion_tests.rs"]
 mod dde_completion_tests;
+#[path = "win16_windows_dde_retirement.rs"]
+mod retirement;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PendingSource {
@@ -30,7 +28,9 @@ pub(super) enum PendingSource {
     Dde { operation: Win16HostDdeOperation },
 }
 
-pub(in crate::windows) fn allocate_shared_identity(source: &AtomicU64) -> Result<u64, RuntimeError> {
+pub(in crate::windows) fn allocate_shared_identity(
+    source: &AtomicU64,
+) -> Result<u64, RuntimeError> {
     source
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1).filter(|next| *next != 0)
@@ -150,19 +150,25 @@ impl Win16Windows {
         failure: Arc<runtime::Win16DdeOperationStartedFailure>,
     ) -> Result<Win16WindowStep, RuntimeError> {
         self.require_source(
-            PendingSource::Dde { operation: failure.operation },
+            PendingSource::Dde {
+                operation: failure.operation,
+            },
             "DDE started-failure proof does not match the exact pending source",
         )?;
-        let host = self.dde.as_ref().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "DDE started-failure lost its native owner",
-        ))?;
+        let host = self.dde.as_ref().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "DDE started-failure lost its native owner",
+            )
+        })?;
         if failure.owner.0 == 0
             || failure.worker_generation == 0
             || !host.matches_owner_generation(failure.owner, failure.worker_generation)
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "DDE started-failure does not match its exact native owner generation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "DDE started-failure does not match its exact native owner generation",
+            ));
         }
         Ok(Win16WindowStep::DdeStartedFailure(failure))
     }
@@ -197,10 +203,7 @@ impl Win16Windows {
                     .as_ref()
                     .and_then(|dde| dde.normal_completion_result(operation))
                 {
-                    return self.dde_window_step(
-                        operation,
-                        Win16HostDdeStep::Complete(result),
-                    );
+                    return self.dde_window_step(operation, Win16HostDdeStep::Complete(result));
                 }
                 self.reserve_dde_callback_source_capacity()?;
                 let step = match self.dde_host_mut()?.continue_operation(operation) {
@@ -211,14 +214,9 @@ impl Win16Windows {
                             "Win16 DDE continuation failed after its request was submitted",
                             error,
                         ));
-                        if let Some(failure) = self
-                            .dde
-                            .as_ref()
-                            .and_then(|dde| dde.started_failure_after_submission(
-                                operation,
-                                Arc::clone(&fallback),
-                            ))
-                        {
+                        if let Some(failure) = self.dde.as_ref().and_then(|dde| {
+                            dde.started_failure_after_submission(operation, Arc::clone(&fallback))
+                        }) {
                             return Ok(Win16WindowStep::DdeStartedFailure(failure));
                         }
                         return Err(RuntimeError::with_source(
@@ -273,23 +271,32 @@ impl Win16Windows {
                         "Win16 window reply does not match a suspended native callback",
                     ));
                 }
-                let color_source = awaiting_source.is_some_and(|source| matches!(
-                    source.source,
-                    runtime::Win16NativeCallbackSource::WindowMessage {
-                        message: 0x0132..=0x0138, ..
-                    }
-                ));
-                let color_output = matches!(&reply.result.output,
-                    Win16HostMessageOutput::ControlColor(_));
+                let color_source = awaiting_source.is_some_and(|source| {
+                    matches!(
+                        source.source,
+                        runtime::Win16NativeCallbackSource::WindowMessage {
+                            message: 0x0132..=0x0138,
+                            ..
+                        }
+                    )
+                });
+                let color_output = matches!(
+                    &reply.result.output,
+                    Win16HostMessageOutput::ControlColor(_)
+                );
                 if color_output && !color_source {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "typed HBRUSH result came from a non-control-color callback"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "typed HBRUSH result came from a non-control-color callback",
+                    ));
                 }
                 let native_control_color_result =
                     super::control_color_return::native_control_color_result(objects, &reply)?;
                 if let Some(runtime::Win16NativeCallbackCancellation {
-                    source: runtime::Win16NativeCallbackSource::GrayString { dc }, ..
-                }) = awaiting_source {
+                    source: runtime::Win16NativeCallbackSource::GrayString { dc },
+                    ..
+                }) = awaiting_source
+                {
                     objects.retire_function_bitmaps(dc);
                 }
                 self.worker()?
@@ -312,12 +319,12 @@ impl Win16Windows {
                     ));
                 }
                 let command = match work.kind {
-                    PendingWaitKind::GetMessage => {
-                        WorkerCommand::ContinueGetMessage { id: work.operation_id.0 }
-                    }
-                    PendingWaitKind::WaitMessage => {
-                        WorkerCommand::ContinueWaitMessage { id: work.operation_id.0 }
-                    }
+                    PendingWaitKind::GetMessage => WorkerCommand::ContinueGetMessage {
+                        id: work.operation_id.0,
+                    },
+                    PendingWaitKind::WaitMessage => WorkerCommand::ContinueWaitMessage {
+                        id: work.operation_id.0,
+                    },
                 };
                 self.worker()?
                     .send(command)
@@ -349,14 +356,17 @@ impl Win16Windows {
                     Ok(retired) => retired,
                     Err(error) => {
                         let cause = Arc::new(error);
-                        if let Some(failure) = self.dde_host_mut()?.source_retirement_failure(
-                            operation, Arc::clone(&cause),
-                        ) {
+                        if let Some(failure) = self
+                            .dde_host_mut()?
+                            .source_retirement_failure(operation, Arc::clone(&cause))
+                        {
                             return self.dde_started_failure_step(failure);
                         }
-                        return Err(RuntimeError::with_source(cause.kind(),
+                        return Err(RuntimeError::with_source(
+                            cause.kind(),
                             "DDE source retirement failed without an exact native completion record",
-                            SharedRuntimeFailure(cause)));
+                            SharedRuntimeFailure(cause),
+                        ));
                     }
                 };
                 self.dde_window_step(operation, retired)
@@ -420,11 +430,16 @@ impl Win16Windows {
                     "DDE callback reply has no recorded pending source",
                 )
             })?;
-        if !self.dde_sources.callbacks.iter().any(|source| {
-            source.step.frame == frame && source.runtime_published
-        }) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "DDE callback reply preceded publication of its exact source"));
+        if !self
+            .dde_sources
+            .callbacks
+            .iter()
+            .any(|source| source.step.frame == frame && source.runtime_published)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "DDE callback reply preceded publication of its exact source",
+            ));
         }
         if let Some(operation) = parent {
             self.require_source(
@@ -442,17 +457,25 @@ impl Win16Windows {
                         "parentless DDE callback returned a foreground operation result",
                     ));
                 };
-                if self.dde.as_ref().and_then(|dde|
-                    dde.normal_completion_result(operation)).as_ref() != Some(result)
+                if self
+                    .dde
+                    .as_ref()
+                    .and_then(|dde| dde.normal_completion_result(operation))
+                    .as_ref()
+                    != Some(result)
                 {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "DDE callback completion differs from its exact native result record"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "DDE callback completion differs from its exact native result record",
+                    ));
                 }
             }
             Win16HostDdeStep::SourceRetired { proof, result } => {
                 let Some(operation) = parent else {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "parentless DDE callback returned a foreground source-retirement proof"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "parentless DDE callback returned a foreground source-retirement proof",
+                    ));
                 };
                 completion::validate_source_retired_step(self, operation, proof, result)?;
             }
@@ -485,7 +508,11 @@ impl Win16Windows {
     }
     pub(super) fn abort_dde_inner(&mut self) -> Result<(), RuntimeError> {
         let receipt = self.dde_abort_receipt_inner();
-        if receipt.is_quiesced() { Ok(()) } else { Err(receipt.as_error()) }
+        if receipt.is_quiesced() {
+            Ok(())
+        } else {
+            Err(receipt.as_error())
+        }
     }
     pub(super) fn take_dde_diagnostics_inner(&mut self) -> Vec<Diagnostic> {
         match self.dde.as_mut() {
@@ -545,22 +572,22 @@ impl Win16Windows {
                 },
             )),
             (Ok(()), Err(error)) => Err(error),
-            (Err(dde), Err(user)) => Err(dde.with_cleanup(
-                "Win16 DDE and USER cleanup both failed", user,
-            )),
+            (Err(dde), Err(user)) => {
+                Err(dde.with_cleanup("Win16 DDE and USER cleanup both failed", user))
+            }
         }
     }
     /// Stop callback delivery and wait for native calls to unwind. Cleanup
     /// destruction is then queued on this same worker thread.
     pub(super) fn shutdown_inner(&mut self) -> Result<(), RuntimeError> {
-        if self.worker.is_none()
-            && self.terminal_shutdown_retirement_matches_source()
-        {
+        if self.worker.is_none() && self.terminal_shutdown_retirement_matches_source() {
             self.require_user_terminal_sources_acknowledged()?;
             return Ok(());
         }
         if self.terminal_abort.is_none() {
-            let canonical_abort = self.worker.as_ref()
+            let canonical_abort = self
+                .worker
+                .as_ref()
                 .map(super::WindowWorker::canonical_abort_before_shutdown)
                 .transpose()?
                 .flatten();
@@ -620,8 +647,11 @@ impl Win16Windows {
         }
         if self.worker.is_none()
             && (!self.pending.is_empty()
-                || self.dde_sources.pending.iter().any(|source|
-                    matches!(source, PendingSource::User { .. })))
+                || self
+                    .dde_sources
+                    .pending
+                    .iter()
+                    .any(|source| matches!(source, PendingSource::User { .. })))
         {
             return Err(RuntimeError::new(
                 Kind::HostFailure,
@@ -639,15 +669,22 @@ impl Win16Windows {
                     other_index != pending_index && other.id == pending.id
                 })
             {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 USER shutdown found a duplicate or zero pending operation identity"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 USER shutdown found a duplicate or zero pending operation identity",
+                ));
             }
-            let source_count = self.dde_sources.pending.iter().filter(|source| {
-                matches!(source, PendingSource::User { id } if *id == pending.id)
-            }).count();
+            let source_count = self
+                .dde_sources
+                .pending
+                .iter()
+                .filter(|source| matches!(source, PendingSource::User { id } if *id == pending.id))
+                .count();
             if source_count != 1 {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 USER shutdown found no unique exact source for a pending operation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 USER shutdown found no unique exact source for a pending operation",
+                ));
             }
             unacknowledged += 1;
         }
@@ -669,8 +706,10 @@ impl Win16Windows {
         }
 
         if unacknowledged != 0 {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                "Win16 USER shutdown requires exact terminal ACKs for all retained USER sources"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "Win16 USER shutdown requires exact terminal ACKs for all retained USER sources",
+            ));
         }
         Ok(())
     }
@@ -679,7 +718,9 @@ impl Win16Windows {
         &mut self,
         receipt: &Win16WindowAbortReceipt,
     ) -> Result<(), RuntimeError> {
-        let worker_generation = self.worker.as_ref()
+        let worker_generation = self
+            .worker
+            .as_ref()
             .map(super::WindowWorker::worker_generation)
             .ok_or_else(|| self.worker_start_failure())?;
         if receipt.worker_generation != worker_generation
@@ -690,8 +731,10 @@ impl Win16Windows {
             || !receipt.modal_scope_stack_empty
             || receipt.resource_retirement != runtime::Win16NativeResourceRetirement::Retired
         {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                "Win16 USER shutdown did not prove this worker generation joined and retired"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "Win16 USER shutdown did not prove this worker generation joined and retired",
+            ));
         }
 
         let source_request_id = if let Some(abort) = &self.terminal_abort {
@@ -699,8 +742,10 @@ impl Win16Windows {
                 || abort.request_id == 0
                 || abort.request_id == receipt.request_id
             {
-                return Err(RuntimeError::new(Kind::HostFailure,
-                    "Win16 USER shutdown retirement changed its retained abort identity"));
+                return Err(RuntimeError::new(
+                    Kind::HostFailure,
+                    "Win16 USER shutdown retirement changed its retained abort identity",
+                ));
             }
             // Shutdown has its own request ID and is only a join/resource
             // retirement proof. The first abort remains the exact source/ACK
@@ -719,18 +764,24 @@ impl Win16Windows {
             source_request_id,
             shutdown_request_id: receipt.request_id,
         };
-        if self.terminal_shutdown_retirement.is_some_and(|cached| cached != proof) {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                "Win16 USER shutdown retirement proof changed its worker or source identity"));
+        if self
+            .terminal_shutdown_retirement
+            .is_some_and(|cached| cached != proof)
+        {
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "Win16 USER shutdown retirement proof changed its worker or source identity",
+            ));
         }
         self.terminal_shutdown_retirement = Some(proof);
         Ok(())
     }
 
     fn terminal_shutdown_retirement_matches_source(&self) -> bool {
-        let (Some(proof), Some(abort)) =
-            (self.terminal_shutdown_retirement, self.terminal_abort.as_ref())
-        else {
+        let (Some(proof), Some(abort)) = (
+            self.terminal_shutdown_retirement,
+            self.terminal_abort.as_ref(),
+        ) else {
             return false;
         };
         proof.worker_generation == abort.worker_generation
@@ -751,9 +802,9 @@ impl Win16Windows {
                 },
             )),
             (Ok(()), Err(error)) => Err(error),
-            (Err(dde), Err(user)) => Err(dde.with_cleanup(
-                "Win16 DDE and USER abort both failed", user,
-            )),
+            (Err(dde), Err(user)) => {
+                Err(dde.with_cleanup("Win16 DDE and USER abort both failed", user))
+            }
         }
     }
     fn abort_user_worker(&mut self) -> Result<runtime::Win16WindowAbortReceipt, RuntimeError> {

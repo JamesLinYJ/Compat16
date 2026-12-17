@@ -341,9 +341,8 @@ impl Win16Files {
                 // SAFETY: `handle` is retained by this adapter. A zero move
                 // from the current position records the pointer so a result
                 // that does not fit in a successful LONG can be undone.
-                let saved = unsafe {
-                    SetFilePointerEx(handle, 0, &mut previous, FILE_CURRENT)
-                } != 0;
+                let saved =
+                    unsafe { SetFilePointerEx(handle, 0, &mut previous, FILE_CURRENT) } != 0;
                 let mut new_position = 0_i64;
                 // SAFETY: `handle` is retained by this adapter; the output is
                 // a local LARGE_INTEGER-compatible i64 and method is checked.
@@ -358,8 +357,7 @@ impl Win16Files {
                     let mut restored = 0_i64;
                     // SAFETY: `handle` is retained by this adapter. `previous`
                     // is the pointer recorded before this seek.
-                    if unsafe { SetFilePointerEx(handle, previous, &mut restored, FILE_BEGIN) }
-                        == 0
+                    if unsafe { SetFilePointerEx(handle, previous, &mut restored, FILE_BEGIN) } == 0
                         || restored != previous
                     {
                         return Err(RuntimeError::new(

@@ -37,7 +37,9 @@ pub(super) fn wait_for_callback_reply() -> Result<(), RuntimeError> {
     // Clone the hook before calling it. The USER pump can recursively enter
     // another COM call, so no TLS RefCell borrow may span the wait.
     let waiter = STA_CALLBACK_WAITER.with(|slot| {
-        slot.try_borrow().ok().and_then(|slot| slot.as_ref().cloned())
+        slot.try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned())
     });
     let waiter = waiter.ok_or_else(|| {
         RuntimeError::new(

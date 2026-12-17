@@ -45,7 +45,9 @@ pub(super) fn decode_open(
         None
     } else {
         Some(Win16MciOpenValue::Ansi(read_far_string(
-            element_raw, selectors, memory,
+            element_raw,
+            selectors,
+            memory,
         )?))
     };
     let alias = if flags & 0x0400 == 0 || alias_raw == 0 {

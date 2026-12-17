@@ -7,23 +7,25 @@ use std::collections::BTreeMap;
 
 use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::{
-    Access, Win16MixerCaps16, Win16MixerControl16, Win16MixerControlDetails16, Win16MixerLine16,
-    Win16MixerLineControls16, Win16MixerRequest, MIXERCAPS16_SIZE, MIXERCONTROL16_SIZE,
-    MIXERCONTROLDETAILS16_SIZE, MIXERLINE16_SIZE, MIXERLINECONTROLS16_SIZE,
+    Access, MIXERCAPS16_SIZE, MIXERCONTROL16_SIZE, MIXERCONTROLDETAILS16_SIZE, MIXERLINE16_SIZE,
+    MIXERLINECONTROLS16_SIZE, Win16MixerCaps16, Win16MixerControl16, Win16MixerControlDetails16,
+    Win16MixerLine16, Win16MixerLineControls16, Win16MixerRequest,
 };
 
-use super::{Win16State, guest_ranges::{GuestOutputRange, commit_guest_writes}};
+use super::{
+    Win16State,
+    guest_ranges::{GuestOutputRange, commit_guest_writes},
+};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMixerControl,
-    Win16HostMixerControlsQuery, Win16HostMixerHandle, Win16HostMixerLine,
-    Win16HostMixerLineQuery, Win16HostMixerObject, Win16HostMixerOperation, Win16HostMixerResult,
-    MMSYSERR_INVALFLAG, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM,
-    MMSYSERR_NOERROR, MMSYSERR_NOMEM, MMSYSERR_NOTSUPPORTED, MIXERR_INVALCONTROL,
-    MIXER_DETAILSF_LISTTEXT, MIXER_DETAILSF_VALUE, MIXER_GETLINECONTROLSF_ALL,
-    MIXER_GETLINECONTROLSF_ONEBYID, MIXER_GETLINECONTROLSF_ONEBYTYPE,
+    DiagnosticKind as Kind, MIXER_DETAILSF_LISTTEXT, MIXER_DETAILSF_VALUE,
+    MIXER_GETLINECONTROLSF_ALL, MIXER_GETLINECONTROLSF_ONEBYID, MIXER_GETLINECONTROLSF_ONEBYTYPE,
     MIXER_GETLINEINFOF_COMPONENTTYPE, MIXER_GETLINEINFOF_DESTINATION, MIXER_GETLINEINFOF_LINEID,
     MIXER_GETLINEINFOF_QUERYMASK, MIXER_GETLINEINFOF_SOURCE, MIXER_GETLINEINFOF_TARGETTYPE,
-    MIXER_OBJECTF_HANDLE, MIXER_OBJECTF_MASK, MIXER_SETDETAILSF_CUSTOM,
+    MIXER_OBJECTF_HANDLE, MIXER_OBJECTF_MASK, MIXER_SETDETAILSF_CUSTOM, MIXERR_INVALCONTROL,
+    MMSYSERR_INVALFLAG, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOERROR,
+    MMSYSERR_NOMEM, MMSYSERR_NOTSUPPORTED, RuntimeError, RuntimeHost, Win16HostMixerControl,
+    Win16HostMixerControlsQuery, Win16HostMixerHandle, Win16HostMixerLine, Win16HostMixerLineQuery,
+    Win16HostMixerObject, Win16HostMixerOperation, Win16HostMixerResult,
 };
 use compat_services::win16_multimedia::CALLBACK_TYPEMASK;
 
@@ -36,14 +38,18 @@ pub(super) struct Win16MixerState {
 }
 
 impl Win16MixerState {
-    pub(super) fn native_sources_quiescent(&self) -> bool { self.handles.is_empty() }
+    pub(super) fn native_sources_quiescent(&self) -> bool {
+        self.handles.is_empty()
+    }
 
     fn host_handle(&self, guest: u16) -> Option<Win16HostMixerHandle> {
         self.handles.get(&guest).copied()
     }
 
     fn insert(&mut self, host: Win16HostMixerHandle) -> Option<u16> {
-        if self.handles.len() >= usize::from(u16::MAX) { return None; }
+        if self.handles.len() >= usize::from(u16::MAX) {
+            return None;
+        }
         let mut candidate = self.next_guest.max(1);
         for _ in 0..u16::MAX {
             if candidate != 0 && !self.handles.contains_key(&candidate) {
@@ -60,18 +66,31 @@ impl Win16MixerState {
         let mut first = None;
         let guests: Vec<u16> = self.handles.keys().copied().collect();
         for guest in guests {
-            let Some(handle) = self.handles.get(&guest).copied() else { continue };
+            let Some(handle) = self.handles.get(&guest).copied() else {
+                continue;
+            };
             match host.win16_mixer(Win16HostMixerOperation::Close { handle }) {
-                Ok(Win16HostMixerResult::Scalar(0)) => { self.handles.remove(&guest); }
-                Ok(Win16HostMixerResult::Scalar(code)) => keep(&mut first, RuntimeError::new(
-                    Kind::HostFailure,
-                    format!("session mixer close failed during guest teardown (0x{code:08X})"),
-                )),
-                Ok(_) => keep(&mut first, invariant("mixer close returned the wrong result shape")),
+                Ok(Win16HostMixerResult::Scalar(0)) => {
+                    self.handles.remove(&guest);
+                }
+                Ok(Win16HostMixerResult::Scalar(code)) => keep(
+                    &mut first,
+                    RuntimeError::new(
+                        Kind::HostFailure,
+                        format!("session mixer close failed during guest teardown (0x{code:08X})"),
+                    ),
+                ),
+                Ok(_) => keep(
+                    &mut first,
+                    invariant("mixer close returned the wrong result shape"),
+                ),
                 Err(error) => keep(&mut first, error),
             }
         }
-        match first { Some(error) => Err(error), None => Ok(()) }
+        match first {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 
@@ -83,37 +102,56 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         match request {
-            Win16MixerRequest::GetNumDevs => match host.win16_mixer(
-                Win16HostMixerOperation::DeviceCount,
-            )? {
-                Win16HostMixerResult::Count(count) => Ok(u32::from(count)),
-                _ => Err(invariant("mixerGetNumDevs returned the wrong result shape")),
-            },
-            Win16MixerRequest::GetDevCaps { device, capabilities, size } => {
-                self.device_caps(device, capabilities, size, memory, host)
+            Win16MixerRequest::GetNumDevs => {
+                match host.win16_mixer(Win16HostMixerOperation::DeviceCount)? {
+                    Win16HostMixerResult::Count(count) => Ok(u32::from(count)),
+                    _ => Err(invariant("mixerGetNumDevs returned the wrong result shape")),
+                }
             }
-            Win16MixerRequest::Open { handle_out, device, callback, instance, flags } => {
-                self.mixer_open(handle_out, device, callback, instance, flags, memory, host)
-            }
+            Win16MixerRequest::GetDevCaps {
+                device,
+                capabilities,
+                size,
+            } => self.device_caps(device, capabilities, size, memory, host),
+            Win16MixerRequest::Open {
+                handle_out,
+                device,
+                callback,
+                instance,
+                flags,
+            } => self.mixer_open(handle_out, device, callback, instance, flags, memory, host),
             Win16MixerRequest::Close { handle } => self.close(handle, host),
-            Win16MixerRequest::Message { handle, message, param1, param2 } => {
-                self.message(handle, message, param1, param2, host)
-            }
-            Win16MixerRequest::GetLineInfo { object, line, flags } => {
-                self.line_info(object, line, flags, memory, host)
-            }
-            Win16MixerRequest::GetId { object, device_id, flags } => {
-                self.get_id(object, device_id, flags, memory, host)
-            }
-            Win16MixerRequest::GetLineControls { object, controls, flags } => {
-                self.line_controls(object, controls, flags, memory, host)
-            }
-            Win16MixerRequest::GetControlDetails { object, details, flags } => {
-                self.control_details(object, details, flags, false, memory, host)
-            }
-            Win16MixerRequest::SetControlDetails { object, details, flags } => {
-                self.control_details(object, details, flags, true, memory, host)
-            }
+            Win16MixerRequest::Message {
+                handle,
+                message,
+                param1,
+                param2,
+            } => self.message(handle, message, param1, param2, host),
+            Win16MixerRequest::GetLineInfo {
+                object,
+                line,
+                flags,
+            } => self.line_info(object, line, flags, memory, host),
+            Win16MixerRequest::GetId {
+                object,
+                device_id,
+                flags,
+            } => self.get_id(object, device_id, flags, memory, host),
+            Win16MixerRequest::GetLineControls {
+                object,
+                controls,
+                flags,
+            } => self.line_controls(object, controls, flags, memory, host),
+            Win16MixerRequest::GetControlDetails {
+                object,
+                details,
+                flags,
+            } => self.control_details(object, details, flags, false, memory, host),
+            Win16MixerRequest::SetControlDetails {
+                object,
+                details,
+                flags,
+            } => self.control_details(object, details, flags, true, memory, host),
         }
     }
 
@@ -126,18 +164,22 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         let length = usize::from(size).min(MIXERCAPS16_SIZE);
-        if length == 0 { return Ok(MMSYSERR_NOERROR); }
+        if length == 0 {
+            return Ok(MMSYSERR_NOERROR);
+        }
         let output = match capture_output(self, memory, capabilities, length) {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Caps { result, caps } = host.win16_mixer(
-            Win16HostMixerOperation::DeviceCaps { device_id: device },
-        )? else {
+        let Win16HostMixerResult::Caps { result, caps } =
+            host.win16_mixer(Win16HostMixerOperation::DeviceCaps { device_id: device })?
+        else {
             return Err(invariant("mixerGetDevCaps returned the wrong result shape"));
         };
         if result != MMSYSERR_NOERROR {
-            if caps.is_some() { return Err(invariant("failed mixer caps included a record")); }
+            if caps.is_some() {
+                return Err(invariant("failed mixer caps included a record"));
+            }
             return Ok(result);
         }
         let caps = caps.ok_or_else(|| invariant("mixer caps omitted the record"))?;
@@ -148,7 +190,9 @@ impl Win16State {
             product_name: caps.product_name,
             support: caps.support,
             destinations: caps.destinations,
-        }.encode().to_vec();
+        }
+        .encode()
+        .to_vec();
         bytes.truncate(length);
         commit_one(self, memory, output, bytes)?;
         Ok(result)
@@ -164,20 +208,33 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        if flags & CALLBACK_TYPEMASK != 0 { return Ok(MMSYSERR_NOTSUPPORTED); }
-        if flags != 0 { return Ok(MMSYSERR_INVALFLAG); }
-        if handle_out == 0 { return Ok(MMSYSERR_INVALPARAM); }
+        if flags & CALLBACK_TYPEMASK != 0 {
+            return Ok(MMSYSERR_NOTSUPPORTED);
+        }
+        if flags != 0 {
+            return Ok(MMSYSERR_INVALFLAG);
+        }
+        if handle_out == 0 {
+            return Ok(MMSYSERR_INVALPARAM);
+        }
         let output = match capture_output(self, memory, handle_out, 2) {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Opened { result, handle } = host.win16_mixer(
-            Win16HostMixerOperation::Open { device_id: device, callback, instance, flags },
-        )? else {
+        let Win16HostMixerResult::Opened { result, handle } =
+            host.win16_mixer(Win16HostMixerOperation::Open {
+                device_id: device,
+                callback,
+                instance,
+                flags,
+            })?
+        else {
             return Err(invariant("mixerOpen returned the wrong result shape"));
         };
         if result != MMSYSERR_NOERROR {
-            if handle.is_some() { return Err(invariant("failed mixerOpen returned a handle")); }
+            if handle.is_some() {
+                return Err(invariant("failed mixerOpen returned a handle"));
+            }
             return Ok(result);
         }
         let handle = handle.ok_or_else(|| invariant("mixerOpen omitted its handle"))?;
@@ -194,10 +251,14 @@ impl Win16State {
     }
 
     fn close(&mut self, guest: u16, host: &mut impl RuntimeHost) -> Result<u32, RuntimeError> {
-        let Some(handle) = self.mixer.host_handle(guest) else { return Ok(MMSYSERR_INVALHANDLE); };
+        let Some(handle) = self.mixer.host_handle(guest) else {
+            return Ok(MMSYSERR_INVALHANDLE);
+        };
         match host.win16_mixer(Win16HostMixerOperation::Close { handle })? {
             Win16HostMixerResult::Scalar(result) => {
-                if result == MMSYSERR_NOERROR { self.mixer.handles.remove(&guest); }
+                if result == MMSYSERR_NOERROR {
+                    self.mixer.handles.remove(&guest);
+                }
                 Ok(result)
             }
             _ => Err(invariant("mixerClose returned the wrong result shape")),
@@ -212,9 +273,14 @@ impl Win16State {
         param2: u32,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        let Some(handle) = self.mixer.host_handle(guest) else { return Ok(MMSYSERR_INVALHANDLE); };
+        let Some(handle) = self.mixer.host_handle(guest) else {
+            return Ok(MMSYSERR_INVALHANDLE);
+        };
         match host.win16_mixer(Win16HostMixerOperation::Message {
-            handle, message, param1, param2,
+            handle,
+            message,
+            param1,
+            param2,
         })? {
             Win16HostMixerResult::Scalar(result) => Ok(result),
             _ => Err(invariant("mixerMessage returned the wrong result shape")),
@@ -232,11 +298,14 @@ impl Win16State {
         if !flag_residue_clear(flags, MIXER_GETLINEINFOF_QUERYMASK) {
             return Ok(MMSYSERR_INVALFLAG);
         }
-        if !matches!(flags & MIXER_GETLINEINFOF_QUERYMASK,
-            MIXER_GETLINEINFOF_DESTINATION | MIXER_GETLINEINFOF_SOURCE
-                | MIXER_GETLINEINFOF_LINEID | MIXER_GETLINEINFOF_COMPONENTTYPE
-                | MIXER_GETLINEINFOF_TARGETTYPE)
-        {
+        if !matches!(
+            flags & MIXER_GETLINEINFOF_QUERYMASK,
+            MIXER_GETLINEINFOF_DESTINATION
+                | MIXER_GETLINEINFOF_SOURCE
+                | MIXER_GETLINEINFOF_LINEID
+                | MIXER_GETLINEINFOF_COMPONENTTYPE
+                | MIXER_GETLINEINFOF_TARGETTYPE
+        ) {
             return Ok(MMSYSERR_INVALFLAG);
         }
         let object = match self.mixer_object(object, flags) {
@@ -248,7 +317,9 @@ impl Win16State {
             Err(error) => return guest_param(error),
         };
         let struct_size = Win16MixerLine16::struct_size(&record);
-        if struct_size < MIXERLINE16_SIZE as u32 { return Ok(MMSYSERR_INVALPARAM); }
+        if struct_size < MIXERLINE16_SIZE as u32 {
+            return Ok(MMSYSERR_INVALPARAM);
+        }
         let decoded = Win16MixerLine16::decode(&record);
         let query = match flags & MIXER_GETLINEINFOF_QUERYMASK {
             MIXER_GETLINEINFOF_DESTINATION => {
@@ -262,25 +333,34 @@ impl Win16State {
             MIXER_GETLINEINFOF_COMPONENTTYPE => {
                 Win16HostMixerLineQuery::ComponentType(decoded.component_type)
             }
-            MIXER_GETLINEINFOF_TARGETTYPE => Win16HostMixerLineQuery::TargetType(decoded.target_type),
+            MIXER_GETLINEINFOF_TARGETTYPE => {
+                Win16HostMixerLineQuery::TargetType(decoded.target_type)
+            }
             _ => return Ok(MMSYSERR_INVALFLAG),
         };
         let output = match capture_output(self, memory, line, MIXERLINE16_SIZE) {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Line { result, line } = host.win16_mixer(
-            Win16HostMixerOperation::LineInfo { object, query },
-        )? else {
-            return Err(invariant("mixerGetLineInfo returned the wrong result shape"));
+        let Win16HostMixerResult::Line { result, line } =
+            host.win16_mixer(Win16HostMixerOperation::LineInfo { object, query })?
+        else {
+            return Err(invariant(
+                "mixerGetLineInfo returned the wrong result shape",
+            ));
         };
         if result != MMSYSERR_NOERROR {
-            if line.is_some() { return Err(invariant("failed mixer line included a record")); }
+            if line.is_some() {
+                return Err(invariant("failed mixer line included a record"));
+            }
             return Ok(result);
         }
-        commit_one(self, memory, output, encode_line(&line.ok_or_else(|| {
-            invariant("mixer line omitted the record")
-        })?).to_vec())?;
+        commit_one(
+            self,
+            memory,
+            output,
+            encode_line(&line.ok_or_else(|| invariant("mixer line omitted the record"))?).to_vec(),
+        )?;
         Ok(result)
     }
 
@@ -292,23 +372,29 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        if flags & !MIXER_OBJECTF_MASK != 0 { return Ok(MMSYSERR_INVALFLAG); }
+        if flags & !MIXER_OBJECTF_MASK != 0 {
+            return Ok(MMSYSERR_INVALFLAG);
+        }
         let object = match self.mixer_object(object, flags) {
             Ok(object) => object,
             Err(code) => return Ok(code),
         };
-        if device_id == 0 { return Ok(MMSYSERR_INVALPARAM); }
+        if device_id == 0 {
+            return Ok(MMSYSERR_INVALPARAM);
+        }
         let output = match capture_output(self, memory, device_id, 2) {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Id { result, device_id } = host.win16_mixer(
-            Win16HostMixerOperation::GetId { object },
-        )? else {
+        let Win16HostMixerResult::Id { result, device_id } =
+            host.win16_mixer(Win16HostMixerOperation::GetId { object })?
+        else {
             return Err(invariant("mixerGetID returned the wrong result shape"));
         };
         if result != MMSYSERR_NOERROR {
-            if device_id.is_some() { return Err(invariant("failed mixerGetID included an id")); }
+            if device_id.is_some() {
+                return Err(invariant("failed mixerGetID included an id"));
+            }
             return Ok(result);
         }
         let id = device_id.ok_or_else(|| invariant("mixerGetID omitted the id"))?;
@@ -362,10 +448,12 @@ impl Win16State {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Controls { result, controls } = host.win16_mixer(
-            Win16HostMixerOperation::LineControls { object, query },
-        )? else {
-            return Err(invariant("mixerGetLineControls returned the wrong result shape"));
+        let Win16HostMixerResult::Controls { result, controls } =
+            host.win16_mixer(Win16HostMixerOperation::LineControls { object, query })?
+        else {
+            return Err(invariant(
+                "mixerGetLineControls returned the wrong result shape",
+            ));
         };
         if result != MMSYSERR_NOERROR {
             if !controls.is_empty() {
@@ -373,10 +461,13 @@ impl Win16State {
             }
             return Ok(result);
         }
-        let control = controls.first().copied().ok_or_else(|| {
-            invariant("mixer controls omitted the record")
-        })?;
-        if controls.len() != 1 { return Err(invariant("mixer controls returned more than one")); }
+        let control = controls
+            .first()
+            .copied()
+            .ok_or_else(|| invariant("mixer controls omitted the record"))?;
+        if controls.len() != 1 {
+            return Err(invariant("mixer controls returned more than one"));
+        }
         commit_one(self, memory, output, encode_control(&control).to_vec())?;
         Ok(result)
     }
@@ -397,7 +488,9 @@ impl Win16State {
         if kind == MIXER_DETAILSF_LISTTEXT || (set && kind == MIXER_SETDETAILSF_CUSTOM) {
             return Ok(MIXERR_INVALCONTROL);
         }
-        if kind != MIXER_DETAILSF_VALUE { return Ok(MMSYSERR_INVALFLAG); }
+        if kind != MIXER_DETAILSF_VALUE {
+            return Ok(MMSYSERR_INVALFLAG);
+        }
         let object = match self.mixer_object(object, flags) {
             Ok(object) => object,
             Err(code) => return Ok(code),
@@ -427,24 +520,30 @@ impl Win16State {
                 value,
             })? {
                 Win16HostMixerResult::Scalar(result) => Ok(result),
-                _ => Err(invariant("mixerSetControlDetails returned the wrong result shape")),
+                _ => Err(invariant(
+                    "mixerSetControlDetails returned the wrong result shape",
+                )),
             };
         }
         let output = match capture_output(self, memory, header.details, DETAIL_VALUE_SIZE) {
             Ok(output) => output,
             Err(error) => return guest_param(error),
         };
-        let Win16HostMixerResult::Details { result, value } = host.win16_mixer(
-            Win16HostMixerOperation::GetDetails {
+        let Win16HostMixerResult::Details { result, value } =
+            host.win16_mixer(Win16HostMixerOperation::GetDetails {
                 object,
                 control_id: header.control_id,
                 channels: header.channels,
-            },
-        )? else {
-            return Err(invariant("mixerGetControlDetails returned the wrong result shape"));
+            })?
+        else {
+            return Err(invariant(
+                "mixerGetControlDetails returned the wrong result shape",
+            ));
         };
         if result != MMSYSERR_NOERROR {
-            if value.is_some() { return Err(invariant("failed mixer details included a value")); }
+            if value.is_some() {
+                return Err(invariant("failed mixer details included a value"));
+            }
             return Ok(result);
         }
         let value = value.ok_or_else(|| invariant("mixer details omitted the value"))?;
@@ -455,7 +554,9 @@ impl Win16State {
     fn mixer_object(&self, word: u16, flags: u32) -> Result<Win16HostMixerObject, u32> {
         match flags & MIXER_OBJECTF_MASK {
             0 => Ok(Win16HostMixerObject::Device(word)),
-            MIXER_OBJECTF_HANDLE => self.mixer.host_handle(word)
+            MIXER_OBJECTF_HANDLE => self
+                .mixer
+                .host_handle(word)
                 .map(Win16HostMixerObject::Handle)
                 .ok_or(MMSYSERR_INVALHANDLE),
             _ => Err(MMSYSERR_INVALFLAG),
@@ -486,7 +587,8 @@ fn encode_line(line: &Win16HostMixerLine) -> [u8; MIXERLINE16_SIZE] {
         target_product: line.target_product,
         target_version: line.target_version,
         target_name: line.target_name,
-    }.encode()
+    }
+    .encode()
 }
 
 fn encode_control(control: &Win16HostMixerControl) -> [u8; MIXERCONTROL16_SIZE] {
@@ -500,7 +602,8 @@ fn encode_control(control: &Win16HostMixerControl) -> [u8; MIXERCONTROL16_SIZE] 
         minimum: control.minimum,
         maximum: control.maximum,
         steps: control.steps,
-    }.encode()
+    }
+    .encode()
 }
 
 fn capture_output(
@@ -509,8 +612,14 @@ fn capture_output(
     far: u32,
     size: usize,
 ) -> Result<GuestOutputRange, RuntimeError> {
-    let pointer = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-    state.selectors.translate(pointer, Access::Write, size, memory).map_err(crate::runtime_error)?;
+    let pointer = state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .translate(pointer, Access::Write, size, memory)
+        .map_err(crate::runtime_error)?;
     GuestOutputRange::capture(state, memory, pointer, size)
 }
 
@@ -520,12 +629,21 @@ fn read_fixed<const N: usize>(
     far: u32,
     size: usize,
 ) -> Result<[u8; N], RuntimeError> {
-    let pointer = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-    let address = state.selectors.translate(pointer, Access::Read, size, memory)
+    let pointer = state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)?;
+    let address = state
+        .selectors
+        .translate(pointer, Access::Read, size, memory)
         .map_err(crate::runtime_error)?;
     let mut bytes = vec![0; size];
-    memory.read(address, &mut bytes).map_err(crate::runtime_error)?;
-    bytes.try_into().map_err(|_| invariant("mixer record length changed"))
+    memory
+        .read(address, &mut bytes)
+        .map_err(crate::runtime_error)?;
+    bytes
+        .try_into()
+        .map_err(|_| invariant("mixer record length changed"))
 }
 
 fn commit_one(
@@ -546,7 +664,9 @@ fn guest_param(error: RuntimeError) -> Result<u32, RuntimeError> {
 }
 
 fn keep(slot: &mut Option<RuntimeError>, error: RuntimeError) {
-    if slot.is_none() { *slot = Some(error); }
+    if slot.is_none() {
+        *slot = Some(error);
+    }
 }
 
 fn invariant(message: &str) -> RuntimeError {

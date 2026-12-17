@@ -73,9 +73,7 @@ impl Win16ArrangeChild {
     /// Windows 3.1 cascades and tiles visible, non-iconic children.
     /// `MDITILE_SKIPDISABLED` also omits a disabled child.
     pub fn participates(self, flags: u16) -> bool {
-        self.visible
-            && !self.iconic
-            && (self.enabled || flags & MDITILE_SKIPDISABLED == 0)
+        self.visible && !self.iconic && (self.enabled || flags & MDITILE_SKIPDISABLED == 0)
     }
 }
 
@@ -105,15 +103,32 @@ pub enum Win16CaretShape {
 #[derive(Clone, Debug)]
 pub enum Win16WindowCall {
     /// The copied arrays stay owned while WM_SYSCOLORCHANGE reenters Win16.
-    SetSysColors { indices: Vec<i32>, colors: Vec<u32> },
+    SetSysColors {
+        indices: Vec<i32>,
+        colors: Vec<u32>,
+    },
     /// The complete Begin/Defer/End sequence is one resumable worker call.
     /// No native HDWP exists while the guest is collecting positions.
-    EndDeferWindowPos { positions: Vec<Win16DeferredWindowPos> },
-    CreateCaret { window: Win16WindowTarget, shape: Win16CaretShape, width: i16, height: i16 },
+    EndDeferWindowPos {
+        positions: Vec<Win16DeferredWindowPos>,
+    },
+    CreateCaret {
+        window: Win16WindowTarget,
+        shape: Win16CaretShape,
+        width: i16,
+        height: i16,
+    },
     DestroyCaret,
-    SetCaretPos { x: i16, y: i16 },
-    HideCaret { window: Win16WindowTarget },
-    ShowCaret { window: Win16WindowTarget },
+    SetCaretPos {
+        x: i16,
+        y: i16,
+    },
+    HideCaret {
+        window: Win16WindowTarget,
+    },
+    ShowCaret {
+        window: Win16WindowTarget,
+    },
     GetCaretPos,
     WindowData(crate::Win16WindowDataCall),
     SetWindowProperty {
@@ -129,11 +144,22 @@ pub enum Win16WindowCall {
         window: Win16WindowTarget,
         name: crate::Win16HostPropertyName,
     },
-    EnumWindowProperties { window: Win16WindowTarget },
-    CloseWindow { window: Win16WindowTarget },
-    OpenIcon { window: Win16WindowTarget },
-    FlashWindow { window: Win16WindowTarget, invert: bool },
-    ArrangeIconicWindows { window: Win16WindowTarget },
+    EnumWindowProperties {
+        window: Win16WindowTarget,
+    },
+    CloseWindow {
+        window: Win16WindowTarget,
+    },
+    OpenIcon {
+        window: Win16WindowTarget,
+    },
+    FlashWindow {
+        window: Win16WindowTarget,
+        invert: bool,
+    },
+    ArrangeIconicWindows {
+        window: Win16WindowTarget,
+    },
     /// Arrange the supplied MDI children. The runtime already limited the
     /// list to `mdi_children` of one parent. Iconic, hidden, and optionally
     /// disabled windows are omitted before native placement.
@@ -143,54 +169,129 @@ pub enum Win16WindowCall {
         flags: u16,
         mode: Win16ChildArrangeMode,
     },
-    IsIconic { window: Win16WindowTarget },
-    GetWindowRect { window: Win16WindowTarget },
-    GetClientRect { window: Win16WindowTarget },
-    EnableWindow { window: Win16WindowTarget, enable: bool },
-    IsWindowEnabled { window: Win16WindowTarget },
+    IsIconic {
+        window: Win16WindowTarget,
+    },
+    GetWindowRect {
+        window: Win16WindowTarget,
+    },
+    GetClientRect {
+        window: Win16WindowTarget,
+    },
+    EnableWindow {
+        window: Win16WindowTarget,
+        enable: bool,
+    },
+    IsWindowEnabled {
+        window: Win16WindowTarget,
+    },
     /// WINNLSEnableIME returns the previous enabled state, including false.
-    EnableIme { window: Win16WindowTarget, enable: bool },
-    GetImeEnableStatus { window: Win16WindowTarget },
-    BringWindowToTop { window: Win16WindowTarget },
-    GetParent { window: Win16WindowTarget },
-    IsWindow { window: Win16WindowTarget },
-    IsWindowVisible { window: Win16WindowTarget },
+    EnableIme {
+        window: Win16WindowTarget,
+        enable: bool,
+    },
+    GetImeEnableStatus {
+        window: Win16WindowTarget,
+    },
+    BringWindowToTop {
+        window: Win16WindowTarget,
+    },
+    GetParent {
+        window: Win16WindowTarget,
+    },
+    IsWindow {
+        window: Win16WindowTarget,
+    },
+    IsWindowVisible {
+        window: Win16WindowTarget,
+    },
     FindWindow {
         class: Option<Win16WindowSearchClass>,
         title: Option<Vec<u8>>,
     },
-    DestroyWindow { window: Win16WindowTarget },
-    GetClassName { window: Win16WindowTarget, capacity: u16 },
-    SetActiveWindow { window: Win16WindowTarget },
+    DestroyWindow {
+        window: Win16WindowTarget,
+    },
+    GetClassName {
+        window: Win16WindowTarget,
+        capacity: u16,
+    },
+    SetActiveWindow {
+        window: Win16WindowTarget,
+    },
     GetActiveWindow,
-    GetWindow { window: Win16WindowTarget, command: u16 },
-    GetTopWindow { window: Win16WindowTarget },
-    ShowOwnedPopups { window: Win16WindowTarget, show: bool },
-    IsZoomed { window: Win16WindowTarget },
-    GetDlgCtrlId { window: Win16WindowTarget },
+    GetWindow {
+        window: Win16WindowTarget,
+        command: u16,
+    },
+    GetTopWindow {
+        window: Win16WindowTarget,
+    },
+    ShowOwnedPopups {
+        window: Win16WindowTarget,
+        show: bool,
+    },
+    IsZoomed {
+        window: Win16WindowTarget,
+    },
+    GetDlgCtrlId {
+        window: Win16WindowTarget,
+    },
     GetDesktopWindow,
-    WindowFromDc { dc: crate::Win16HostDc },
+    WindowFromDc {
+        dc: crate::Win16HostDc,
+    },
     GetCursorPos,
-    SetCursorPos { x: i16, y: i16 },
-    ClipCursor { rect: Option<Win16HostRect> },
+    SetCursorPos {
+        x: i16,
+        y: i16,
+    },
+    ClipCursor {
+        rect: Option<Win16HostRect>,
+    },
     GetClipCursor,
-    GetWindowPlacement { window: Win16WindowTarget },
-    SetWindowPlacement { window: Win16WindowTarget, placement: Win16WindowPlacement },
-    GetLastActivePopup { window: Win16WindowTarget },
-    ClientToScreen { window: Win16WindowTarget, point: Win16HostPoint },
-    ScreenToClient { window: Win16WindowTarget, point: Win16HostPoint },
+    GetWindowPlacement {
+        window: Win16WindowTarget,
+    },
+    SetWindowPlacement {
+        window: Win16WindowTarget,
+        placement: Win16WindowPlacement,
+    },
+    GetLastActivePopup {
+        window: Win16WindowTarget,
+    },
+    ClientToScreen {
+        window: Win16WindowTarget,
+        point: Win16HostPoint,
+    },
+    ScreenToClient {
+        window: Win16WindowTarget,
+        point: Win16HostPoint,
+    },
     MapWindowPoints {
         from: Win16WindowTarget,
         to: Win16WindowTarget,
         points: Vec<Win16HostPoint>,
     },
-    WindowFromPoint { point: Win16HostPoint },
+    WindowFromPoint {
+        point: Win16HostPoint,
+    },
     /// Hit test immediate children at signed parent-client coordinates.
     /// Native USER owns Z order, filtering, and the parent-as-hit fallback.
-    ChildWindowFromPoint { parent: Win16WindowTarget, point: Win16HostPoint },
-    ChildWindowFromPointEx { parent: Win16WindowTarget, point: Win16HostPoint, flags: u16 },
+    ChildWindowFromPoint {
+        parent: Win16WindowTarget,
+        point: Win16HostPoint,
+    },
+    ChildWindowFromPointEx {
+        parent: Win16WindowTarget,
+        point: Win16HostPoint,
+        flags: u16,
+    },
     /// Descendant query. Ownership is distinct from parentage.
-    IsChild { parent: Win16WindowTarget, child: Win16WindowTarget },
+    IsChild {
+        parent: Win16WindowTarget,
+        child: Win16WindowTarget,
+    },
     MoveWindow {
         window: Win16WindowTarget,
         x: i16,
@@ -261,9 +362,15 @@ pub(crate) enum Win16WindowCallOutput {
     /// signed Win16 int is not written. Both calls are void in the
     /// Windows 3.1 Programmer's Reference, Volume 2.
     ConvertedPoint(crate::win16_runtime::guest_ranges::GuestOutputRange),
-    Points { range: crate::win16_runtime::guest_ranges::GuestOutputRange, count: u16 },
+    Points {
+        range: crate::win16_runtime::guest_ranges::GuestOutputRange,
+        count: u16,
+    },
     Placement(crate::win16_runtime::guest_ranges::GuestOutputRange),
-    ClassName { range: crate::win16_runtime::guest_ranges::GuestOutputRange, capacity: u16 },
+    ClassName {
+        range: crate::win16_runtime::guest_ranges::GuestOutputRange,
+        capacity: u16,
+    },
 }
 
 /// Runtime-only completion policy for an asynchronous native window call.
@@ -294,7 +401,10 @@ pub enum Win16WindowEnumerationQuery {
 }
 #[derive(Clone, Debug)]
 pub enum Win16WindowEnumerationReply {
-    Snapshot { success: bool, windows: Vec<Win16HostWindow> },
+    Snapshot {
+        success: bool,
+        windows: Vec<Win16HostWindow>,
+    },
     IsCurrent(bool),
     TaskQueue(Option<crate::Win16HostTaskQueue>),
 }

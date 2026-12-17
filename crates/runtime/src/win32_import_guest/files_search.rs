@@ -2,22 +2,27 @@
 
 use guest_core::memory::Memory;
 
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win32HostFileCall as C, Win32HostImportCall as HC,
-    Win32HostImportValue as V, Win32HostSearchHandle, Win32HostServiceOperation as O};
 use crate::win32_import_catalog::Win32ImportService as A;
 use crate::win32_import_state::{Win32ImportState, Win32ServiceGate};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win32HostFileCall as C,
+    Win32HostImportCall as HC, Win32HostImportValue as V, Win32HostSearchHandle,
+    Win32HostServiceOperation as O,
+};
 
-use super::super::{Win32GuestReturn, invariant};
 use super::super::memory::{self, GuestOutput};
+use super::super::{Win32GuestReturn, invariant};
 
 const INVALID_HANDLE_VALUE: u32 = u32::MAX;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 pub(super) fn first(
-    state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &mut Memory,
-    host: &mut impl RuntimeHost, arguments: &[u32],
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    memory: &mut Memory,
+    host: &mut impl RuntimeHost,
+    arguments: &[u32],
 ) -> Result<Win32GuestReturn, RuntimeError> {
     let wide = matches!(gate.service, A::FindFirstFileW | A::FindFirstFileExW);
     let extended = matches!(gate.service, A::FindFirstFileExA | A::FindFirstFileExW);
@@ -33,8 +38,12 @@ pub(super) fn first(
     let mut output = GuestOutput::new(memory, output_address, output_capacity)?;
     let reservation = state.reserve_guest_search_handle()?;
     let call = if extended {
-        C::FindFirstEx { path, information_level: arguments[1],
-            search_operation: arguments[3], additional_flags: arguments[5] }
+        C::FindFirstEx {
+            path,
+            information_level: arguments[1],
+            search_operation: arguments[3],
+            additional_flags: arguments[5],
+        }
     } else {
         C::FindFirst { path }
     };
@@ -42,7 +51,10 @@ pub(super) fn first(
         Ok(value) => value,
         Err(primary) => {
             let cleanup = state.cancel_guest_search_handle(reservation).err();
-            return Err(match cleanup { Some(cleanup) => combine(primary, cleanup), None => primary });
+            return Err(match cleanup {
+                Some(cleanup) => combine(primary, cleanup),
+                None => primary,
+            });
         }
     };
     let (native, data) = match response {
@@ -50,7 +62,10 @@ pub(super) fn first(
         _ => {
             let primary = invariant("FindFirst service returned an incompatible host value");
             let cleanup = state.cancel_guest_search_handle(reservation).err();
-            return Err(match cleanup { Some(cleanup) => combine(primary, cleanup), None => primary });
+            return Err(match cleanup {
+                Some(cleanup) => combine(primary, cleanup),
+                None => primary,
+            });
         }
     };
     match (native, data) {
@@ -61,7 +76,10 @@ pub(super) fn first(
         (None, Some(_)) => {
             let primary = invariant("FindFirst returned data without a search handle");
             let cleanup = state.cancel_guest_search_handle(reservation).err();
-            Err(match cleanup { Some(cleanup) => combine(primary, cleanup), None => primary })
+            Err(match cleanup {
+                Some(cleanup) => combine(primary, cleanup),
+                None => primary,
+            })
         }
         (Some(native), maybe_data) => {
             let guest = match state.publish_guest_search_handle(&reservation, native) {
@@ -75,8 +93,12 @@ pub(super) fn first(
                 }
             };
             let Some(data) = maybe_data else {
-                return Err(close_published(state, guest, host,
-                    invariant("FindFirst returned a search handle without data")));
+                return Err(close_published(
+                    state,
+                    guest,
+                    host,
+                    invariant("FindFirst returned a search handle without data"),
+                ));
             };
             let staged = if wide {
                 super::super::find_data::encode_wide(&data).and_then(|bytes| output.set(&bytes))
@@ -95,8 +117,11 @@ pub(super) fn first(
 }
 
 pub(super) fn next(
-    state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &mut Memory,
-    host: &mut impl RuntimeHost, arguments: &[u32],
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    memory: &mut Memory,
+    host: &mut impl RuntimeHost,
+    arguments: &[u32],
 ) -> Result<Win32GuestReturn, RuntimeError> {
     let wide = gate.service == A::FindNextFileW;
     let mut output = GuestOutput::new(memory, arguments[1], if wide { 592 } else { 320 })?;
@@ -104,8 +129,11 @@ pub(super) fn next(
         state.set_last_error(ERROR_INVALID_HANDLE);
         return Ok(ret(0));
     };
-    let encoding = if wide { crate::Win32ImportTextEncoding::Wide }
-        else { crate::Win32ImportTextEncoding::Ansi };
+    let encoding = if wide {
+        crate::Win32ImportTextEncoding::Wide
+    } else {
+        crate::Win32ImportTextEncoding::Ansi
+    };
     match super::super::invoke(state, gate, host, O::File(C::FindNext { handle, encoding }))? {
         V::FindData(Some(data)) => {
             let staged = if wide {
@@ -118,13 +146,17 @@ pub(super) fn next(
             Ok(ret(1))
         }
         V::FindData(None) => Ok(ret(0)),
-        _ => Err(invariant("FindNext service returned an incompatible host value")),
+        _ => Err(invariant(
+            "FindNext service returned an incompatible host value",
+        )),
     }
 }
 
 pub(super) fn close(
-    state: &mut Win32ImportState, gate: Win32ServiceGate,
-    host: &mut impl RuntimeHost, value: u32,
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    host: &mut impl RuntimeHost,
+    value: u32,
 ) -> Result<Win32GuestReturn, RuntimeError> {
     let native = match state.begin_close_search_handle(value) {
         Ok(handle) => handle,
@@ -141,17 +173,24 @@ pub(super) fn close(
         }
         Ok(_) => {
             state.finish_close_search_handle(value, false)?;
-            Err(invariant("FindClose service returned a non-BOOL host value"))
+            Err(invariant(
+                "FindClose service returned a non-BOOL host value",
+            ))
         }
         Err(primary) => {
             let cleanup = state.finish_close_search_handle(value, false).err();
-            Err(match cleanup { Some(cleanup) => combine(primary, cleanup), None => primary })
+            Err(match cleanup {
+                Some(cleanup) => combine(primary, cleanup),
+                None => primary,
+            })
         }
     }
 }
 
 fn close_unpublished(
-    host: &mut impl RuntimeHost, native: Win32HostSearchHandle, primary: RuntimeError,
+    host: &mut impl RuntimeHost,
+    native: Win32HostSearchHandle,
+    primary: RuntimeError,
 ) -> RuntimeError {
     match host.win32_import(HC::CloseOwnedSearchHandle { handle: native }) {
         Ok(response) if matches!(&response.value, V::Bool(true)) => primary,
@@ -161,7 +200,9 @@ fn close_unpublished(
 }
 
 fn close_published(
-    state: &mut Win32ImportState, guest: u32, host: &mut impl RuntimeHost,
+    state: &mut Win32ImportState,
+    guest: u32,
+    host: &mut impl RuntimeHost,
     primary: RuntimeError,
 ) -> RuntimeError {
     let native = match state.begin_close_search_handle(guest) {
@@ -221,8 +262,11 @@ impl std::fmt::Display for NativeSearchCloseOutcome {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.value {
             V::Bool(false) => formatter.write_str("Windows returned FALSE")?,
-            V::Bool(true) => formatter.write_str("an unexpected successful BOOL reached failure handling")?,
-            _ => formatter.write_str("the host returned an unexpected result shape instead of BOOL")?,
+            V::Bool(true) => {
+                formatter.write_str("an unexpected successful BOOL reached failure handling")?
+            }
+            _ => formatter
+                .write_str("the host returned an unexpected result shape instead of BOOL")?,
         }
         match self.last_error {
             Some(code) => write!(formatter, " with Windows error {code}"),
@@ -240,7 +284,12 @@ fn search_close_response_shape(value: &V) -> &'static str {
     }
 }
 
-fn ret(eax: u32) -> Win32GuestReturn { Win32GuestReturn { eax: Some(eax), edx: None } }
+fn ret(eax: u32) -> Win32GuestReturn {
+    Win32GuestReturn {
+        eax: Some(eax),
+        edx: None,
+    }
+}
 
 fn combine(primary: RuntimeError, cleanup: RuntimeError) -> RuntimeError {
     primary.with_cleanup("PE32 search owner cleanup failed", cleanup)

@@ -78,7 +78,10 @@ fn get_collating_table_returns_guest_far_pointer_descriptor() {
     regs.ecx = 0xabcd_ffff;
     regs.eflags = 0x202;
 
-    assert_eq!(call_6506(&mut dos, &mut regs, &mut memory, &mut host).unwrap(), DosAction::Continue);
+    assert_eq!(
+        call_6506(&mut dos, &mut regs, &mut memory, &mut host).unwrap(),
+        DosAction::Continue
+    );
     assert_eq!(output_bytes(&memory), [0x06, 0x20, 0x00, 0x00, 0x10]);
     assert_eq!(regs.cx(), 5);
     assert_eq!(regs.ecx, 0xabcd_0005);
@@ -211,6 +214,11 @@ fn installed_guest_table_contains_the_exported_weights() {
     let mut memory = TestMemory::new();
     install_us_cp437_table(&mut dos, &mut memory);
     let mut installed = [0; 258];
-    memory.read(PhysAddr(real_address(TABLE_SEGMENT, TABLE_OFFSET).0), &mut installed).unwrap();
+    memory
+        .read(
+            PhysAddr(real_address(TABLE_SEGMENT, TABLE_OFFSET).0),
+            &mut installed,
+        )
+        .unwrap();
     assert_eq!(&installed, collating_table(CodePage::Cp437).unwrap());
 }

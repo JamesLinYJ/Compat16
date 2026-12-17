@@ -28,17 +28,30 @@ impl Win16State {
         if info_far == 0 {
             return Ok(None);
         }
-        let pointer = self.selectors.pointer_from_far(info_far).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(info_far)
+            .map_err(crate::runtime_error)?;
         let prefix = self.read_text_bytes(memory, pointer, 4)?;
         let Some(header_size_bytes) = prefix.get(..4) else {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 DIB header prefix copy returned an unexpected length"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 DIB header prefix copy returned an unexpected length",
+            ));
         };
-        let header_size = u32::from_le_bytes(header_size_bytes.try_into().map_err(|_|
-            RuntimeError::new(Kind::InternalInvariant,
-                "Win16 DIB header prefix has an unexpected width"))?);
-        let header_bytes = usize::try_from(header_size).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "Win16 DIB header exceeds host address space", error))?;
+        let header_size = u32::from_le_bytes(header_size_bytes.try_into().map_err(|_| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 DIB header prefix has an unexpected width",
+            )
+        })?);
+        let header_bytes = usize::try_from(header_size).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "Win16 DIB header exceeds host address space",
+                error,
+            )
+        })?;
         let bit_count_offset = match header_size {
             12 => 10,
             size if size >= 40 => 14,
@@ -48,11 +61,16 @@ impl Win16State {
             return Ok(None);
         }
         let bytes = self.read_text_bytes(memory, pointer, header_bytes)?;
-        let bit_count = bytes.get(bit_count_offset..bit_count_offset + 2)
+        let bit_count = bytes
+            .get(bit_count_offset..bit_count_offset + 2)
             .and_then(|bytes| bytes.try_into().ok())
             .map(u16::from_le_bytes)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "Win16 DIB header copy omitted its bit-count field"))?;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 DIB header copy omitted its bit-count field",
+                )
+            })?;
         Ok(Some((bytes, bit_count == 0)))
     }
 
@@ -78,8 +96,9 @@ impl Win16State {
         color_usage: u16,
         query_only: bool,
     ) -> Result<Option<Win16GuestDibInfo>, RuntimeError> {
-        self.copy_dib_info_with_layout(memory, info_far, color_usage,
-            |prefix, usage| get_dibits_output_layout(prefix, usage, query_only))
+        self.copy_dib_info_with_layout(memory, info_far, color_usage, |prefix, usage| {
+            get_dibits_output_layout(prefix, usage, query_only)
+        })
     }
 
     fn copy_dib_info_with_layout(
@@ -92,11 +111,17 @@ impl Win16State {
         if info_far == 0 {
             return Ok(None);
         }
-        let pointer = self.selectors.pointer_from_far(info_far).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(info_far)
+            .map_err(crate::runtime_error)?;
         let prefix = self.read_text_bytes(memory, pointer, 4)?;
-        let header_size_bytes: [u8; 4] = prefix.as_slice().try_into().map_err(|_|
-            RuntimeError::new(Kind::InternalInvariant,
-                "Win16 DIB prefix copy returned an unexpected length"))?;
+        let header_size_bytes: [u8; 4] = prefix.as_slice().try_into().map_err(|_| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 DIB prefix copy returned an unexpected length",
+            )
+        })?;
         let header_size = u32::from_le_bytes(header_size_bytes);
         let prefix_len = match header_size {
             12 => 12,
@@ -104,7 +129,9 @@ impl Win16State {
             _ => return Ok(None),
         };
         let prefix = self.read_text_bytes(memory, pointer, prefix_len)?;
-        let Ok(layout) = decode_layout(&prefix, color_usage) else { return Ok(None); };
+        let Ok(layout) = decode_layout(&prefix, color_usage) else {
+            return Ok(None);
+        };
         let bytes = self.read_text_bytes(memory, pointer, layout.info_bytes())?;
         if validate_info_bytes(&bytes, layout).is_err() {
             return Ok(None);
@@ -127,15 +154,20 @@ impl Win16State {
         }
         if length == 0 {
             let mut bytes = Vec::new();
-            bytes.try_reserve_exact(1).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve zero-length Win16 DIB pointer sentinel",
-                error,
-            ))?;
+            bytes.try_reserve_exact(1).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve zero-length Win16 DIB pointer sentinel",
+                    error,
+                )
+            })?;
             bytes.push(0);
             return Ok(Some(bytes));
         }
-        let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(far)
+            .map_err(crate::runtime_error)?;
         self.read_text_bytes(memory, pointer, length).map(Some)
     }
 }

@@ -1,24 +1,24 @@
 //! Win16State COM safe-point and guest-call continuation adapters.
 
+use super::Win16State;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ComHostCallbackRoute,
-    Win16ComHostOwnerIdentity, Win16ComHostShutdownOperation, Win16ComHostShutdownReceipt,
-    Win16ComHostShutdownStep,
-    Win16ComHostRequest, Win16ComHostResume, Win16ComHostStep,
+    Win16ComHostOwnerIdentity, Win16ComHostRequest, Win16ComHostResume,
+    Win16ComHostShutdownOperation, Win16ComHostShutdownReceipt, Win16ComHostShutdownStep,
+    Win16ComHostStep,
 };
 use win16_abi::Win16ReturnKind;
-use super::Win16State;
 
 #[path = "win16_com_operation_table.rs"]
 mod table;
 #[path = "win16_com_terminal_owner_validation.rs"]
 mod terminal_owner_validation;
-use terminal_owner_validation::validate_com_result_owner;
-use table::{PhaseSummary, StepRecord};
 pub(in crate::win16_runtime) use table::{
     GuestContinuation, Progress, SafePointResult, StepDisposition, Win16ComGuestOperationId,
     Win16ComOperationOrigin, Win16ComOperationTable,
 };
+use table::{PhaseSummary, StepRecord};
+use terminal_owner_validation::validate_com_result_owner;
 
 impl Win16State {
     /// Capture the exact guest call and selector roots before publishing the
@@ -291,7 +291,9 @@ impl Win16State {
         };
         let Some(id) = self.com_operations.guest_operation_for_host(*parent)? else {
             return if self.sealed_com_callback_has_guest_frame(&step) {
-                Err(invariant("sealed COM callback parent is absent while its exact guest frame is live"))
+                Err(invariant(
+                    "sealed COM callback parent is absent while its exact guest frame is live",
+                ))
             } else {
                 // An unentered native callback may outlive its already-retired
                 // parent operation. The complete returned receipt remains in
@@ -304,7 +306,10 @@ impl Win16State {
                 "sealed COM callback parent belongs to another owner incarnation",
             ));
         }
-        if matches!(self.com_operations.phase_summary(id)?, PhaseSummary::Terminal | PhaseSummary::GuestReturned) {
+        if matches!(
+            self.com_operations.phase_summary(id)?,
+            PhaseSummary::Terminal | PhaseSummary::GuestReturned
+        ) {
             return Ok(());
         }
         self.com_operations
@@ -357,7 +362,8 @@ impl Win16State {
         let owners = self.com_operations.owners_for_shutdown()?;
         for owner in owners {
             if let Some(receipt) = self.com_operations.owner_receipt(owner)? {
-                self.com_operations.retire_owner_entries_after_receipt(receipt)?;
+                self.com_operations
+                    .retire_owner_entries_after_receipt(receipt)?;
                 self.finish_com_owner_after_receipt(receipt)?;
                 continue;
             }
@@ -369,11 +375,10 @@ impl Win16State {
             self.drain_sealed_com_callback_cancellations(owner, host)?;
             self.reconcile_com_owner_terminals(owner, host)?;
 
-            let pending = self.ole1_client_owner_pending(owner).ok_or_else(|| {
-                invariant("sealed COM owner has no exact OLE1 client inventory")
-            })?;
-            if pending.pending_com_callback_resumes != 0
-                || pending.active_com_callback_frames != 0
+            let pending = self
+                .ole1_client_owner_pending(owner)
+                .ok_or_else(|| invariant("sealed COM owner has no exact OLE1 client inventory"))?;
+            if pending.pending_com_callback_resumes != 0 || pending.active_com_callback_frames != 0
             {
                 return Err(RuntimeError::new(
                     Kind::HostFailure,
@@ -384,8 +389,10 @@ impl Win16State {
                 .ole1_client_documents
                 .sealed_com_callback_receipts
                 .iter()
-                .any(|step| callback_step_owner(step) == Some(owner)
-                    && self.sealed_com_callback_has_guest_frame(step))
+                .any(|step| {
+                    callback_step_owner(step) == Some(owner)
+                        && self.sealed_com_callback_has_guest_frame(step)
+                })
             {
                 return Err(RuntimeError::new(
                     Kind::HostFailure,
@@ -395,7 +402,8 @@ impl Win16State {
 
             self.com_operations.prepare_owner_poll(owner)?;
             let mut step = host.win16_com_shutdown(owner, Win16ComHostShutdownOperation::Poll)?;
-            if matches!(step, Win16ComHostShutdownStep::Pending { owner: pending } if pending == owner) {
+            if matches!(step, Win16ComHostShutdownStep::Pending { owner: pending } if pending == owner)
+            {
                 // Releasing native owner objects may itself invoke a closed
                 // callback proxy. Drain those returned, parentless failures
                 // once before retrying the same Poll; persistent native or
@@ -418,7 +426,8 @@ impl Win16State {
                 }
             };
             self.com_operations.remember_owner_receipt(receipt)?;
-            self.com_operations.retire_owner_entries_after_receipt(receipt)?;
+            self.com_operations
+                .retire_owner_entries_after_receipt(receipt)?;
             self.finish_com_owner_after_receipt(receipt)?;
         }
         Ok(())
@@ -454,7 +463,13 @@ impl Win16State {
                     "sealed COM callback poll returned another owner incarnation",
                 ));
             }
-            let Win16ComHostStep::CallbackFailed { frame, parent, failure, .. } = &step else {
+            let Win16ComHostStep::CallbackFailed {
+                frame,
+                parent,
+                failure,
+                ..
+            } = &step
+            else {
                 self.ole1_client_documents
                     .sealed_com_callback_receipts
                     .push(step);
@@ -463,11 +478,12 @@ impl Win16State {
                 ));
             };
             match frame {
-                Some(_) if matches!(
-                    failure.kind,
-                    crate::Win16ComHostCallbackFailureKind::CheckedGuestCallback
-                        | crate::Win16ComHostCallbackFailureKind::CallbackTransport
-                ) => {}
+                Some(_)
+                    if matches!(
+                        failure.kind,
+                        crate::Win16ComHostCallbackFailureKind::CheckedGuestCallback
+                            | crate::Win16ComHostCallbackFailureKind::CallbackTransport
+                    ) => {}
                 None if parent.is_none() => {
                     // Closed-ingress callbacks that occur while owner resources
                     // are released have no guest frame; retain their exact
@@ -486,7 +502,13 @@ impl Win16State {
             self.ole1_client_documents
                 .sealed_com_callback_receipts
                 .push(step.clone());
-            if matches!(step, Win16ComHostStep::CallbackFailed { parent: Some(_), .. }) {
+            if matches!(
+                step,
+                Win16ComHostStep::CallbackFailed {
+                    parent: Some(_),
+                    ..
+                }
+            ) {
                 self.record_sealed_com_callback_failure(owner, step)?;
             }
         }
@@ -536,21 +558,22 @@ impl Win16State {
         if expected.parent.is_some() {
             self.record_sealed_com_callback_failure(expected.owner, step)?;
         }
-        let mut matching_resumes = self.ole1_com_callback_resumes.iter().filter(|resume| {
-            resume.owner == expected.owner && resume.frame == expected.frame
-        });
+        let mut matching_resumes = self
+            .ole1_com_callback_resumes
+            .iter()
+            .filter(|resume| resume.owner == expected.owner && resume.frame == expected.frame);
         let matching_resume = matching_resumes.next();
         if matching_resumes.next().is_some()
             || matching_resume.is_some_and(|resume| resume.parent != expected.parent)
         {
-            return Err(invariant("sealed COM callback differs from its exact retained guest reply"));
+            return Err(invariant(
+                "sealed COM callback differs from its exact retained guest reply",
+            ));
         }
-        self.ole1_com_callback_resumes.retain(|resume| {
-            resume.owner != expected.owner || resume.frame != expected.frame
-        });
-        self.ole1_com_callback_resume_failures.retain(|(owner, frame)| {
-            *owner != expected.owner || *frame != expected.frame
-        });
+        self.ole1_com_callback_resumes
+            .retain(|resume| resume.owner != expected.owner || resume.frame != expected.frame);
+        self.ole1_com_callback_resume_failures
+            .retain(|(owner, frame)| *owner != expected.owner || *frame != expected.frame);
         self.ole1_client_documents
             .sealed_com_callback_receipts
             .remove(matching_index);
@@ -559,7 +582,9 @@ impl Win16State {
 
     fn sealed_com_callback_has_guest_frame(&self, step: &Win16ComHostStep) -> bool {
         self.ole1_callbacks.iter().any(|frame| {
-            frame.com_identity().is_some_and(|callback| sealed_callback_receipt_matches(step, callback))
+            frame
+                .com_identity()
+                .is_some_and(|callback| sealed_callback_receipt_matches(step, callback))
         })
     }
 
@@ -593,7 +618,10 @@ impl Win16State {
                     ));
                 }
             }
-            if matches!(self.com_operations.phase_summary(id)?, PhaseSummary::Terminal) {
+            if matches!(
+                self.com_operations.phase_summary(id)?,
+                PhaseSummary::Terminal
+            ) {
                 if !self.com_operations.terminal_acknowledged(id)? {
                     self.validate_com_terminal_owner(id, owner)?;
                     self.acknowledge_com_guest_terminal(id, host)?;
@@ -614,7 +642,10 @@ impl Win16State {
                 "COM shutdown terminal belongs to another exact owner",
             ));
         }
-        if matches!(self.com_operations.phase_summary(id)?, PhaseSummary::StartFailed) {
+        if matches!(
+            self.com_operations.phase_summary(id)?,
+            PhaseSummary::StartFailed
+        ) {
             return self
                 .com_operations
                 .record_terminal_after_start_failure(id, owner, step);
@@ -635,16 +666,18 @@ impl Win16State {
         let progress = self.com_operations.progress(id)?;
         let step = match progress {
             Progress::Terminal { step } => step,
-            _ => return Err(invariant("COM terminal owner validation has no retained terminal")),
+            _ => {
+                return Err(invariant(
+                    "COM terminal owner validation has no retained terminal",
+                ));
+            }
         };
         match step {
             Win16ComHostStep::Complete(completion) if completion.operation == id.host => {
                 validate_com_result_owner(owner, &completion.result)
             }
             Win16ComHostStep::OperationFailed {
-                operation,
-                result,
-                ..
+                operation, result, ..
             } if *operation == id.host => {
                 if let Some(result) = result {
                     validate_com_result_owner(owner, result)?;
@@ -684,16 +717,22 @@ impl Win16State {
             return false;
         };
         let all_guest_state_detached = owners.iter().copied().all(|owner| {
-            self.com_operations.owner_receipt(owner).ok().flatten().is_some()
-                && self.ole1_client_owner_pending(owner).is_some_and(|pending| {
-                    pending.pending_com_operations == 0
-                        && pending.pending_com_callback_resumes == 0
-                        && pending.sealed_com_callback_receipts == 0
-                        && pending.pending_creation_sequences == 0
-                        && pending.pending_object_method_sequences == 0
-                        && pending.native_object_proxies == 0
-                        && pending.active_com_callback_frames == 0
-                })
+            self.com_operations
+                .owner_receipt(owner)
+                .ok()
+                .flatten()
+                .is_some()
+                && self
+                    .ole1_client_owner_pending(owner)
+                    .is_some_and(|pending| {
+                        pending.pending_com_operations == 0
+                            && pending.pending_com_callback_resumes == 0
+                            && pending.sealed_com_callback_receipts == 0
+                            && pending.pending_creation_sequences == 0
+                            && pending.pending_object_method_sequences == 0
+                            && pending.native_object_proxies == 0
+                            && pending.active_com_callback_frames == 0
+                    })
         });
         all_guest_state_detached
             && self

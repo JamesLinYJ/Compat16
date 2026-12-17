@@ -31,7 +31,10 @@ impl ResolutionPair16 {
     /// Decodes exactly one fixed eight-byte little-endian Win16 record.
     pub fn decode(bytes: &[u8; RESOLUTION_PAIR16_SIZE]) -> Self {
         let wire: ResolutionPair16Wire = zerocopy::transmute!(*bytes);
-        Self { x: wire.x.get(), y: wire.y.get() }
+        Self {
+            x: wire.x.get(),
+            y: wire.y.get(),
+        }
     }
 }
 

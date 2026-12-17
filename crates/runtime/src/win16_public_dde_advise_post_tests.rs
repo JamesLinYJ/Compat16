@@ -30,7 +30,10 @@ impl RuntimeHost for SenderHost {
         let kind = operation.native_operation_kind();
         let result = match operation {
             Win16WindowOperation::MessageCall(Win16MessageCall::PostDdeUnadvise {
-                window, sender, item, format,
+                window,
+                sender,
+                item,
+                format,
             }) => {
                 self.unadvise_calls.push((window, sender, item, format));
                 Win16MessageCallResult::DdeUnadvisePosted(self.reply)
@@ -53,7 +56,12 @@ impl RuntimeHost for SenderHost {
                 self.calls.push((window, sender, item, options));
                 Win16MessageCallResult::DdeAdvisePosted(self.reply)
             }
-            Win16WindowOperation::MessageCall(Win16MessageCall::PostDdePoke {window, sender, item, bytes}) => {
+            Win16WindowOperation::MessageCall(Win16MessageCall::PostDdePoke {
+                window,
+                sender,
+                item,
+                bytes,
+            }) => {
                 self.poke_calls.push((window, sender, item, bytes));
                 Win16MessageCallResult::DdePokePosted(self.reply)
             }
@@ -73,7 +81,11 @@ impl RuntimeHost for SenderHost {
             _ => panic!("unexpected USER operation"),
         };
         let operation_id = Win16HostWindowOperationId(
-            (self.calls.len() + self.poke_calls.len() + self.data_calls.len() + self.request_calls.len() + self.unadvise_calls.len()) as u64,
+            (self.calls.len()
+                + self.poke_calls.len()
+                + self.data_calls.len()
+                + self.request_calls.len()
+                + self.unadvise_calls.len()) as u64,
         );
         let proof = Arc::new(Win16WindowSourceRetiredProof {
             operation: Win16NativeWindowOperationProof { operation_id, kind },

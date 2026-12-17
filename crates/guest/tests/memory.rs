@@ -1,4 +1,4 @@
-use guest_core::memory::{Memory, DEFAULT_MEMORY_SIZE, ROM_END, ROM_START};
+use guest_core::memory::{DEFAULT_MEMORY_SIZE, Memory, ROM_END, ROM_START};
 use guest_core::{GuestMemory, MemoryError, PhysAddr};
 
 #[test]

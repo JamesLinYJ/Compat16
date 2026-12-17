@@ -6,8 +6,10 @@ use std::rc::Rc;
 use runtime::{Win16HostClass, Win16HostMessage};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 
-use super::{canceled_native_result, dispatch_guest_callback, fail_worker, untranslated,
-    NativeWindowIdentity, WorkerState};
+use super::{
+    NativeWindowIdentity, WorkerState, canceled_native_result, dispatch_guest_callback,
+    fail_worker, untranslated,
+};
 
 pub(super) fn dispatch(
     state: &Rc<RefCell<WorkerState>>,

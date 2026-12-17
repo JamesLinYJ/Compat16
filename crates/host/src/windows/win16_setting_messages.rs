@@ -4,8 +4,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use runtime::{
-    DiagnosticKind, RuntimeError, Win16HostMessage, Win16HostMessageResult,
-    Win16MessageCallResult, Win16SettingChange,
+    DiagnosticKind, RuntimeError, Win16HostMessage, Win16HostMessageResult, Win16MessageCallResult,
+    Win16SettingChange,
 };
 use windows_sys::Win32::Foundation::HWND;
 
@@ -32,12 +32,22 @@ pub(super) fn invoke(
     name: Option<&[u8]>,
 ) -> Result<Win16HostMessageResult, RuntimeError> {
     if kind == Win16SettingChange::DeviceMode && name.is_none() {
-        return Err(RuntimeError::new(DiagnosticKind::InvalidInput,
-            "WM_DEVMODECHANGE requires a device name"));
+        return Err(RuntimeError::new(
+            DiagnosticKind::InvalidInput,
+            "WM_DEVMODECHANGE requires a device name",
+        ));
     }
-    let wide = name.map(|bytes| wide_z_from_guest(state, bytes)).transpose()?;
+    let wide = name
+        .map(|bytes| wide_z_from_guest(state, bytes))
+        .transpose()?;
     let pointer = wide.as_ref().map_or(0, |text| text.as_ptr() as isize);
-    Ok(invoke_message(invocation, hwnd, u32::from(kind.message_id()), native_w, pointer))
+    Ok(invoke_message(
+        invocation,
+        hwnd,
+        u32::from(kind.message_id()),
+        native_w,
+        pointer,
+    ))
 }
 
 /// Capture the optional name while Windows still owns the callback parameters.

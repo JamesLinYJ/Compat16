@@ -107,7 +107,12 @@ impl Win16State {
                     return Ok(0);
                 }
                 self.set_resource_discardability(key, identity, 1)?;
-                if !self.heap.info(identity).map_err(crate::runtime_error)?.discarded {
+                if !self
+                    .heap
+                    .info(identity)
+                    .map_err(crate::runtime_error)?
+                    .discarded
+                {
                     self.discarded_handles.remove(&data);
                 }
                 self.resources.loaded.insert(

@@ -21,15 +21,13 @@ impl DosKernel {
             return Ok(DosAction::Continue);
         }
         let status = match self.handles.get(&regs.bx()).copied() {
-            Some(Handle::File(file)) if regs.al() == 1 => {
-                host.file_set_write_time(file, regs.cx(), regs.dx()).map(|()| None)
-            }
+            Some(Handle::File(file)) if regs.al() == 1 => host
+                .file_set_write_time(file, regs.cx(), regs.dx())
+                .map(|()| None),
             Some(Handle::File(file)) => host.file_status(file).map(Some),
             // Standard objects have no timestamp contract. Report the gap
             // explicitly rather than inventing dates or successful mutations.
-            Some(Handle::Standard(_)) => {
-                Err(DosHostError::new(DosErrorCode::InvalidFunction))
-            }
+            Some(Handle::Standard(_)) => Err(DosHostError::new(DosErrorCode::InvalidFunction)),
             None => Err(DosHostError::new(DosErrorCode::InvalidHandle)),
         };
         match status {

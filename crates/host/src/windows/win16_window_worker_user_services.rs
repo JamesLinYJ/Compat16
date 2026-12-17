@@ -233,8 +233,10 @@ fn execute_clipboard(
 ) -> Result<Win16WindowResult, RuntimeError> {
     let result = super::super::win16_user_services_clipboard::execute(state, operation.clone())?;
     let ClipboardResult::Sequenced { result: inner, .. } = &result else {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "native clipboard operation lost its sequence receipt"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "native clipboard operation lost its sequence receipt",
+        ));
     };
     match (&operation, inner.as_ref()) {
         (ClipboardOperation::Open { .. }, ClipboardResult::Bool(true)) => {

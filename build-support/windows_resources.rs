@@ -19,8 +19,9 @@ pub fn link_resources(binaries: &[&str]) {
 }
 
 fn compile_resource(file_type: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR")
-        .ok_or("Cargo did not set CARGO_MANIFEST_DIR")?);
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").ok_or("Cargo did not set CARGO_MANIFEST_DIR")?,
+    );
     let workspace_root = manifest_dir
         .parent()
         .and_then(|path| path.parent())
@@ -30,7 +31,10 @@ fn compile_resource(file_type: &str) -> Result<PathBuf, Box<dyn Error>> {
     let icon = assets.join("icon.ico");
     println!("cargo:rerun-if-changed={}", resource_script.display());
     println!("cargo:rerun-if-changed={}", icon.display());
-    println!("cargo:rerun-if-changed={}", assets.join("launcher.manifest").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        assets.join("launcher.manifest").display()
+    );
     if !resource_script.is_file() {
         return Err(format!("resource script is missing: {}", resource_script.display()).into());
     }
@@ -51,13 +55,7 @@ fn compile_resource(file_type: &str) -> Result<PathBuf, Box<dyn Error>> {
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "rc.exe exited with {}\n{}{}",
-            output.status,
-            stdout,
-            stderr
-        )
-        .into());
+        return Err(format!("rc.exe exited with {}\n{}{}", output.status, stdout, stderr).into());
     }
     Ok(resource)
 }

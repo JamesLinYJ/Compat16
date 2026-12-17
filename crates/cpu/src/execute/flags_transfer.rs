@@ -3,9 +3,8 @@
 use guest_core::Registers;
 
 use super::super::{
-    memory_access::CpuBus, x86_decode::NormalizedInstruction, CpuError, CpuExecutionMode,
-    CpuModel, AF, CF,
-    DF, IF, OF, PF, SF, TF, ZF,
+    AF, CF, CpuError, CpuExecutionMode, CpuModel, DF, IF, OF, PF, SF, TF, ZF,
+    memory_access::CpuBus, x86_decode::NormalizedInstruction,
 };
 use super::stack::{pop_stack, push_stack, stack_width};
 

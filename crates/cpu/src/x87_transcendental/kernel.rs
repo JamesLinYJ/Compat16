@@ -196,7 +196,11 @@ fn single_trig(magnitude: Ext80, value: Quad, negative: bool, cosine: bool) -> Q
     } else {
         quadrant & 2 != 0
     };
-    if negative ^ quadrant_negative { -result } else { result }
+    if negative ^ quadrant_negative {
+        -result
+    } else {
+        result
+    }
 }
 
 pub(crate) fn sin_cos_small(x: Quad) -> (Quad, Quad) {

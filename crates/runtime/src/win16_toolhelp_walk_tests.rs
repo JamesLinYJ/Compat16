@@ -7,7 +7,7 @@ use super::super::{
 use crate::Runtime;
 use guest_core::Selector;
 use win16_abi::toolhelp_abi::{
-    GlobalEntry16, ModuleEntry16, StackTraceEntry16, GLOBAL_ALL, GT_CODE, GT_DGROUP,
+    GLOBAL_ALL, GT_CODE, GT_DGROUP, GlobalEntry16, ModuleEntry16, StackTraceEntry16,
 };
 use win16_abi::{ExportLookupTarget, Win16Argument, lookup_export};
 
@@ -24,14 +24,26 @@ fn far_pointer(selector: u16, offset: u16) -> u32 {
 
 fn write_guest(runtime: &mut Runtime, selector: u16, offset: u16, bytes: &[u8]) {
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(selector), offset).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(selector), offset)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, bytes)
+        .unwrap();
 }
 
 fn read_guest(runtime: &Runtime, selector: u16, offset: u16, bytes: &mut [u8]) {
     let state = runtime.win16.as_ref().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(selector), offset).unwrap();
-    state.selectors.read(&runtime.memory, pointer, bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(selector), offset)
+        .unwrap();
+    state
+        .selectors
+        .read(&runtime.memory, pointer, bytes)
+        .unwrap();
 }
 
 fn prepare_output(runtime: &mut Runtime, selector: u16, size: u32) -> u32 {
@@ -49,7 +61,12 @@ fn read_global(runtime: &Runtime, selector: u16) -> GlobalEntry16 {
     GlobalEntry16::decode(&bytes)
 }
 
-fn entry_module(runtime: &mut Runtime, module: u16, segment: u16, caller_code: u16) -> GlobalEntry16 {
+fn entry_module(
+    runtime: &mut Runtime,
+    module: u16,
+    segment: u16,
+    caller_code: u16,
+) -> GlobalEntry16 {
     let selector = runtime.cpu.regs.ss;
     let output = prepare_output(runtime, selector, GlobalEntry16::SIZE as u32);
     let state = runtime.win16.as_mut().unwrap();
@@ -92,18 +109,24 @@ fn task_image_segments_report_the_system_lock_count() {
     let handle = running_code.block_handle;
     let output = prepare_output(&mut runtime, selector, GlobalEntry16::SIZE as u32);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_global_entry_handle(
-            output, handle, code, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_global_entry_handle(output, handle, code, &mut runtime.memory,)
+            .unwrap(),
         1,
     );
     assert_eq!(read_global(&runtime, selector).lock_count, 1);
 
     let output = prepare_output(&mut runtime, selector, GlobalEntry16::SIZE as u32);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_global_first(
-            output, GLOBAL_ALL, code, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_global_first(output, GLOBAL_ALL, code, &mut runtime.memory,)
+            .unwrap(),
         1,
     );
     let mut found = None;
@@ -113,10 +136,15 @@ fn task_image_segments_report_the_system_lock_count() {
             found = Some(entry.lock_count);
             break;
         }
-        let continued = runtime.win16.as_mut().unwrap().toolhelp_global_next(
-            output, GLOBAL_ALL, code, &mut runtime.memory,
-        ).unwrap();
-        if continued == 0 { break; }
+        let continued = runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_global_next(output, GLOBAL_ALL, code, &mut runtime.memory)
+            .unwrap();
+        if continued == 0 {
+            break;
+        }
     }
     assert_eq!(found, Some(1));
 }
@@ -149,9 +177,12 @@ fn stack_trace_next_stops_on_an_unmarked_frame_and_walks_a_far_frame() {
     write_words(&mut runtime, stack, 0x60, &[0x0000]);
     let output = prepare_output(&mut runtime, stack, StackTraceEntry16::SIZE as u32);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_stack_trace_csip_first(
-            output, stack, code, 0, 0x40, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_stack_trace_csip_first(output, stack, code, 0, 0x40, &mut runtime.memory,)
+            .unwrap(),
         1,
     );
     let seeded = stack_bytes(&runtime, stack);
@@ -164,9 +195,12 @@ fn stack_trace_next_stops_on_an_unmarked_frame_and_walks_a_far_frame() {
 
     write_words(&mut runtime, stack, 0x40, &[0x0061, 0x0020, code]);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_stack_trace_csip_first(
-            output, stack, code, 0, 0x40, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_stack_trace_csip_first(output, stack, code, 0, 0x40, &mut runtime.memory,)
+            .unwrap(),
         1,
     );
     assert_eq!(state_next(&mut runtime, output), 1);
@@ -188,23 +222,32 @@ fn stack_trace_accepts_a_larger_structure_and_rejects_a_short_one() {
     write_guest(&mut runtime, stack, OUTPUT_OFFSET, &buffer);
     let output = far_pointer(stack, OUTPUT_OFFSET);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_stack_trace_csip_first(
-            output, stack, code, 0, 0, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_stack_trace_csip_first(output, stack, code, 0, 0, &mut runtime.memory,)
+            .unwrap(),
         1,
     );
     let mut written = vec![0_u8; buffer.len()];
     read_guest(&runtime, stack, OUTPUT_OFFSET, &mut written);
-    assert_eq!(&written[..4], &((StackTraceEntry16::SIZE as u32) + 4).to_le_bytes());
+    assert_eq!(
+        &written[..4],
+        &((StackTraceEntry16::SIZE as u32) + 4).to_le_bytes()
+    );
     assert_eq!(&written[StackTraceEntry16::SIZE..], &[0xA5; 4]);
 
     let mut short = [0x5A_u8; StackTraceEntry16::SIZE];
     short[..4].copy_from_slice(&8_u32.to_le_bytes());
     write_guest(&mut runtime, stack, OUTPUT_OFFSET, &short);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_stack_trace_csip_first(
-            output, stack, code, 0, 0, &mut runtime.memory,
-        ).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_stack_trace_csip_first(output, stack, code, 0, 0, &mut runtime.memory,)
+            .unwrap(),
         0,
     );
     let mut unchanged = [0_u8; StackTraceEntry16::SIZE];
@@ -217,13 +260,21 @@ fn module_find_handle_resolves_an_instance_and_continues() {
     let mut runtime = load();
     let (module, instance, code) = {
         let state = runtime.win16.as_ref().unwrap();
-        (state.modules.main, state.instance_handle, runtime.cpu.regs.cs)
+        (
+            state.modules.main,
+            state.instance_handle,
+            runtime.cpu.regs.cs,
+        )
     };
     let data = runtime.cpu.regs.ss;
     let output = prepare_at(&mut runtime, data, 0, ModuleEntry16::SIZE as u32);
     assert_eq!(
-        runtime.win16.as_mut().unwrap()
-            .toolhelp_module_find_handle(output, instance, &mut runtime.memory).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_module_find_handle(output, instance, &mut runtime.memory)
+            .unwrap(),
         1,
     );
     let (_, found) = read_module(&runtime, data, 0);
@@ -231,7 +282,12 @@ fn module_find_handle_resolves_an_instance_and_continues() {
     assert_ne!(found.next, 0);
     assert_ne!(found.next, module);
     assert_eq!(
-        runtime.win16.as_mut().unwrap().toolhelp_module_next(output, &mut runtime.memory).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_module_next(output, &mut runtime.memory)
+            .unwrap(),
         1,
     );
     let (_, next) = read_module(&runtime, data, 0);
@@ -239,8 +295,12 @@ fn module_find_handle_resolves_an_instance_and_continues() {
 
     let output = prepare_at(&mut runtime, data, 0, ModuleEntry16::SIZE as u32);
     assert_eq!(
-        runtime.win16.as_mut().unwrap()
-            .toolhelp_module_find_handle(output, code, &mut runtime.memory).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_module_find_handle(output, code, &mut runtime.memory)
+            .unwrap(),
         1,
     );
     assert_eq!(read_module(&runtime, data, 0).1.module_handle, module);
@@ -249,8 +309,12 @@ fn module_find_handle_resolves_an_instance_and_continues() {
     original[..4].copy_from_slice(&(ModuleEntry16::SIZE as u32).to_le_bytes());
     write_guest(&mut runtime, data, 0, &original);
     assert_eq!(
-        runtime.win16.as_mut().unwrap()
-            .toolhelp_module_find_handle(output, 0xBEEF, &mut runtime.memory).unwrap(),
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .toolhelp_module_find_handle(output, 0xBEEF, &mut runtime.memory)
+            .unwrap(),
         0,
     );
     let mut unchanged = [0_u8; ModuleEntry16::SIZE];
@@ -279,7 +343,10 @@ fn stack_bytes(runtime: &Runtime, selector: u16) -> [u8; StackTraceEntry16::SIZE
 }
 
 fn state_next(runtime: &mut Runtime, output: u32) -> u16 {
-    runtime.win16.as_mut().unwrap()
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
         .toolhelp_stack_trace_next(output, &mut runtime.memory, &mut NoHost)
         .unwrap()
 }
@@ -311,19 +378,29 @@ fn invoke_toolhelp(runtime: &mut Runtime, stack_sp: u16, ordinal: u16, args: &[u
     bytes.extend_from_slice(&return_cs.to_le_bytes());
     bytes.extend_from_slice(args);
     let state = runtime.win16.as_mut().unwrap();
-    let stack = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), runtime.cpu.regs.sp())
+    let stack = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), runtime.cpu.regs.sp())
         .unwrap();
-    state.selectors.write(&mut runtime.memory, stack, &bytes).unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, stack, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
     runtime.cpu.regs.set_ip((slot * 2) as u16);
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu,
-        &mut runtime.memory,
-        &mut runtime.dos,
-        &mut NoHost,
-        0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut NoHost,
+            0,
+        )
+        .unwrap();
     runtime.cpu.regs.ax()
 }

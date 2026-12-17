@@ -152,7 +152,7 @@ pub use network::{
 #[path = "auxiliary.rs"]
 mod aux;
 pub use aux::{
-    AUXCAPS16_SIZE, AUXCAPS_AUXIN, AUXCAPS_CDAUDIO, AUXCAPS_LRVOLUME, AUXCAPS_VOLUME,
+    AUXCAPS_AUXIN, AUXCAPS_CDAUDIO, AUXCAPS_LRVOLUME, AUXCAPS_VOLUME, AUXCAPS16_SIZE,
     Win16AuxCapabilities16, Win16AuxRequest,
 };
 #[path = "media_time.rs"]
@@ -163,24 +163,24 @@ pub use media_time::{
 #[path = "joystick.rs"]
 mod joystick;
 pub use joystick::{
-    JOYCAPS16_SIZE, JOYERR_NOCANDO, JOYERR_PARMS, JOYERR_UNPLUGGED, JOYINFO16_SIZE,
-    JOYINFOEX16_BUTTONS_OFFSET, JOYINFOEX16_SIZE, JOYINFOEX16_X_OFFSET, JOYINFOEX16_Y_OFFSET,
-    JOYINFOEX16_Z_OFFSET, JOY_RETURN_SUPPORTED, JOY_RETURNBUTTONS, JOY_RETURNX, JOY_RETURNY,
-    JOY_RETURNZ, MMSYSERR_NODRIVER, Win16JoyCaps16, Win16JoyInfo16, Win16JoystickRequest,
+    JOY_RETURN_SUPPORTED, JOY_RETURNBUTTONS, JOY_RETURNX, JOY_RETURNY, JOY_RETURNZ, JOYCAPS16_SIZE,
+    JOYERR_NOCANDO, JOYERR_PARMS, JOYERR_UNPLUGGED, JOYINFO16_SIZE, JOYINFOEX16_BUTTONS_OFFSET,
+    JOYINFOEX16_SIZE, JOYINFOEX16_X_OFFSET, JOYINFOEX16_Y_OFFSET, JOYINFOEX16_Z_OFFSET,
+    MMSYSERR_NODRIVER, Win16JoyCaps16, Win16JoyInfo16, Win16JoystickRequest,
 };
 #[path = "mixer.rs"]
 mod mixer;
 pub use mixer::{
-    MAXPNAMELEN, MIXERCAPS16_SIZE, MIXERCONTROL16_SIZE, MIXERCONTROLDETAILS16_SIZE,
-    MIXERLINE16_SIZE, MIXERLINECONTROLS16_SIZE, MIXER_LONG_NAME_CHARS, MIXER_SHORT_NAME_CHARS,
+    MAXPNAMELEN, MIXER_LONG_NAME_CHARS, MIXER_SHORT_NAME_CHARS, MIXERCAPS16_SIZE,
+    MIXERCONTROL16_SIZE, MIXERCONTROLDETAILS16_SIZE, MIXERLINE16_SIZE, MIXERLINECONTROLS16_SIZE,
     Win16MixerCaps16, Win16MixerControl16, Win16MixerControlDetails16, Win16MixerLine16,
     Win16MixerLineControls16, Win16MixerRequest,
 };
 #[path = "media_io.rs"]
 mod media_io;
 pub use media_io::{
-    MMCKINFO16_SIZE, MMIOINFO16_ERROR_OFFSET, MMIOINFO16_SIZE, Win16MediaIoRequest, Win16MmckInfo16,
-    Win16MmioInfo16,
+    MMCKINFO16_SIZE, MMIOINFO16_ERROR_OFFSET, MMIOINFO16_SIZE, Win16MediaIoRequest,
+    Win16MmckInfo16, Win16MmioInfo16,
 };
 #[path = "midi.rs"]
 mod midi;
@@ -188,8 +188,8 @@ pub use midi::{Win16MidiDirection, Win16MidiRequest, Win16MidiStreamArgument};
 #[path = "midi_wire.rs"]
 mod midi_wire;
 pub use midi_wire::{
-    MIDIHDR16_SIZE, MIDIINCAPS16_SIZE, MIDIOUTCAPS16_SIZE, Win16MidiHeader16,
-    Win16MidiInCaps16, Win16MidiOutCaps16,
+    MIDIHDR16_SIZE, MIDIINCAPS16_SIZE, MIDIOUTCAPS16_SIZE, Win16MidiHeader16, Win16MidiInCaps16,
+    Win16MidiOutCaps16,
 };
 #[path = "multimedia.rs"]
 mod multimedia;
@@ -229,8 +229,8 @@ pub use kernel_string::Win16KernelStringRequest;
 pub(in crate::exports) use kernel_string::decode_kernel_string;
 #[path = "toolhelp.rs"]
 mod toolhelp;
-pub use toolhelp::{Win16ToolhelpRequest, NF_NORMAL, NF_TASKSWITCH, NF_RIP};
 pub(in crate::exports) use toolhelp::decode_toolhelp;
+pub use toolhelp::{NF_NORMAL, NF_RIP, NF_TASKSWITCH, Win16ToolhelpRequest};
 #[path = "toolhelp_stack.rs"]
 mod toolhelp_stack;
 pub use toolhelp_stack::Win16ToolhelpStackRequest;

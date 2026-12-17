@@ -8,16 +8,23 @@ pub(super) fn decode(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16ApiRequest>, Win16Error> {
-    if let Some(request) = super::gdi_internal_calls::decode(descriptor, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_internal_calls::decode(descriptor, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiInternal(request)));
     }
-    if let Some(request) = super::gdi_services_calls::decode(descriptor.id, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_services_calls::decode(descriptor.id, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiServices(request)));
     }
-    if let Some(request) = super::gdi_spool_calls::decode(descriptor.id, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_spool_calls::decode(descriptor.id, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiSpool(request)));
     }
-    if let Some(request) = super::super::call_print_queue::decode(descriptor.ordinal(), arguments)? {
+    if let Some(request) = super::super::call_print_queue::decode(descriptor.ordinal(), arguments)?
+    {
         return Ok(Some(Win16ApiRequest::PrintQueue(request)));
     }
     let request = match descriptor.id {

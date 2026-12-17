@@ -14,42 +14,58 @@ impl Win16State {
         pe32_region: ReservedRegion,
         win16_region: ReservedRegion,
     ) -> Result<(Self, Registers), RuntimeError> {
-        let (pe32_dispatch, win32_imports) = super::pe32_dispatch::Pe32ThunkDispatcher::new(
-            pe32_region, memory, program_path)?;
+        let (pe32_dispatch, win32_imports) =
+            super::pe32_dispatch::Pe32ThunkDispatcher::new(pe32_region, memory, program_path)?;
         let mut selectors = SelectorTable::new().map_err(crate::runtime_error)?;
-        let mut runtime_arena_backing = runtime_arena_backing::RuntimeArenaBackingRegistry::new(
-            win16_region, memory,
-        )?;
-        let gate = selectors.alloc_block(
-            PhysAddr(WIN16_ARENA_BASE), SERVICE_GATE_BYTES,
-            AccessRights::code(), memory,
-        ).map_err(crate::runtime_error)?;
+        let mut runtime_arena_backing =
+            runtime_arena_backing::RuntimeArenaBackingRegistry::new(win16_region, memory)?;
+        let gate = selectors
+            .alloc_block(
+                PhysAddr(WIN16_ARENA_BASE),
+                SERVICE_GATE_BYTES,
+                AccessRights::code(),
+                memory,
+            )
+            .map_err(crate::runtime_error)?;
         let gate_selector = gate.raw();
         runtime_arena_backing.register_chunk(
             runtime_arena_backing::RuntimeArenaChunkKind::ServiceGate,
-            gate, &selectors, memory,
+            gate,
+            &selectors,
+            memory,
         )?;
         // A dedicated executable selector is a return target for guest FAR
         // callbacks. It cannot alias an imported API slot in the service gate.
-        let callback_gate = selectors.alloc_block(
-            PhysAddr(WIN16_ARENA_BASE + SERVICE_GATE_BYTES), 16,
-            AccessRights::code(), memory,
-        ).map_err(crate::runtime_error)?;
+        let callback_gate = selectors
+            .alloc_block(
+                PhysAddr(WIN16_ARENA_BASE + SERVICE_GATE_BYTES),
+                16,
+                AccessRights::code(),
+                memory,
+            )
+            .map_err(crate::runtime_error)?;
         let callback_gate_selector = callback_gate.raw();
         runtime_arena_backing.register_chunk(
             runtime_arena_backing::RuntimeArenaChunkKind::CallbackReturnGate,
-            callback_gate, &selectors, memory,
+            callback_gate,
+            &selectors,
+            memory,
         )?;
         let data_base = WIN16_ARENA_BASE + SERVICE_GATE_BYTES + 16;
         let (builtin_data_exports, next_module_base, runtime_selector_aliases) =
             crate::win16_builtin_data_exports::bootstrap_builtin_data_exports(
-            &mut selectors, memory, data_base, WIN16_MEMORY_END,
-        )?;
+                &mut selectors,
+                memory,
+                data_base,
+                WIN16_MEMORY_END,
+            )?;
         for (&module_name, data) in &builtin_data_exports {
             if let Some(selector) = data.selector {
                 runtime_arena_backing.register_chunk(
                     runtime_arena_backing::RuntimeArenaChunkKind::BuiltinData(module_name),
-                    selector, &selectors, memory,
+                    selector,
+                    &selectors,
+                    memory,
                 )?;
             }
         }
@@ -57,88 +73,155 @@ impl Win16State {
         // The task filesystem and complete DLL graph are not available yet.
         // Bootstrap owns pristine segments; startup resolves typed function,
         // selector and constant imports before any guest code may execute.
-        let imports = |_: &[u8], _: &NeImportTarget| Err(FormatError::InvalidNeLoad(
-            "unlinked Win16 bootstrap cannot resolve imports"));
+        let imports = |_: &[u8], _: &NeImportTarget| {
+            Err(FormatError::InvalidNeLoad(
+                "unlinked Win16 bootstrap cannot resolve imports",
+            ))
+        };
         let mut resolver = Win16LoadResolver::new(
             selectors,
             PhysAddr(next_module_base),
             PhysAddr(WIN16_MEMORY_END),
             memory.len(),
             imports,
-        ).map_err(crate::runtime_error)?;
-        let loaded = formats::load_ne_segments_unlinked(image, module, &mut resolver, memory).map_err(crate::runtime_error)?;
-        let loaded_segment_handles = loaded.segments.iter().zip(&module.segments)
+        )
+        .map_err(crate::runtime_error)?;
+        let loaded = formats::load_ne_segments_unlinked(image, module, &mut resolver, memory)
+            .map_err(crate::runtime_error)?;
+        let loaded_segment_handles = loaded
+            .segments
+            .iter()
+            .zip(&module.segments)
             .map(|(loaded, segment)| {
                 let selector = loaded.selector.0;
                 let handle = if segment.flags & NE_SEGMENT_MOVEABLE != 0 {
                     selector.checked_sub(1).unwrap_or(0)
-                } else { selector };
+                } else {
+                    selector
+                };
                 (selector, handle)
-            }).collect();
+            })
+            .collect();
         let (mut selectors, next_free, automatic_data) = resolver.finish();
-        let task_base = next_free.0.checked_add(15).map(|value| value & !15)
-            .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted, "Win16 task base overflow"))?;
-        let task_end = task_base.checked_add(TASK_DATABASE_PREFIX_SIZE as u32)
+        let task_base = next_free
+            .0
+            .checked_add(15)
+            .map(|value| value & !15)
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::ResourceExhausted, "Win16 task base overflow")
+            })?;
+        let task_end = task_base
+            .checked_add(TASK_DATABASE_PREFIX_SIZE as u32)
             .filter(|end| *end <= WIN16_MEMORY_END)
-            .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted, "Win16 task database has no space"))?;
-        let task_selector = selectors.alloc_block(
-            PhysAddr(task_base), TASK_DATABASE_PREFIX_SIZE as u32,
-            AccessRights::read_write(), memory,
-        ).map_err(crate::runtime_error)?;
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::ResourceExhausted, "Win16 task database has no space")
+            })?;
+        let task_selector = selectors
+            .alloc_block(
+                PhysAddr(task_base),
+                TASK_DATABASE_PREFIX_SIZE as u32,
+                AccessRights::read_write(),
+                memory,
+            )
+            .map_err(crate::runtime_error)?;
         runtime_arena_backing.register_chunk(
             runtime_arena_backing::RuntimeArenaChunkKind::TaskDatabase,
-            task_selector, &selectors, memory,
+            task_selector,
+            &selectors,
+            memory,
         )?;
-        let heap_base = task_end.checked_add(15).map(|value| value & !15)
-            .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted, "Win16 heap base overflow"))?;
-        let heap_size = WIN16_MEMORY_END.checked_sub(heap_base)
+        let heap_base = task_end
+            .checked_add(15)
+            .map(|value| value & !15)
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::ResourceExhausted, "Win16 heap base overflow")
+            })?;
+        let heap_size = WIN16_MEMORY_END
+            .checked_sub(heap_base)
             .filter(|size| *size != 0)
             .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted, "Win16 heap has no space"))?;
         let heap = GlobalHeap::new(PhysAddr(heap_base), heap_size).map_err(crate::runtime_error)?;
         let mut tasks = TaskRegistry::new();
-        tasks.create(OwnerId(1), None).map_err(crate::runtime_error)?;
+        tasks
+            .create(OwnerId(1), None)
+            .map_err(crate::runtime_error)?;
         tasks.dispatch(OwnerId(1)).map_err(crate::runtime_error)?;
         // Windows starts a new Win16 task with one posted event. Its startup
         // WaitEvent(0) consumes that token before entering application code.
         tasks.post_current_event().map_err(crate::runtime_error)?;
-        let entry = loaded.code_entry.ok_or_else(|| RuntimeError::new(
-            Kind::InvalidInput, "Win16 executable has no initial code entry",
-        ))?;
-        let stack = loaded.stack.ok_or_else(|| RuntimeError::new(
-            Kind::CompatibilityGap, "Win16 executable has no initial stack",
-        ))?;
-        let data_selector = loaded.segment_selector(module.header.automatic_data_segment)
-            .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                "Win16 executable has no automatic data segment"))?;
-        let instance_selector = selectors.reference(data_selector).map_err(crate::runtime_error)?;
-        let data_index = module.header.automatic_data_segment.checked_sub(1)
-            .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                "Win16 automatic data segment number is zero"))?;
-        let data_segment = module.segments.get(usize::from(data_index))
-            .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                "Win16 automatic data segment has no NE segment record"))?;
+        let entry = loaded.code_entry.ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "Win16 executable has no initial code entry",
+            )
+        })?;
+        let stack = loaded.stack.ok_or_else(|| {
+            RuntimeError::new(
+                Kind::CompatibilityGap,
+                "Win16 executable has no initial stack",
+            )
+        })?;
+        let data_selector = loaded
+            .segment_selector(module.header.automatic_data_segment)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 executable has no automatic data segment",
+                )
+            })?;
+        let instance_selector = selectors
+            .reference(data_selector)
+            .map_err(crate::runtime_error)?;
+        let data_index = module
+            .header
+            .automatic_data_segment
+            .checked_sub(1)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 automatic data segment number is zero",
+                )
+            })?;
+        let data_segment = module
+            .segments
+            .get(usize::from(data_index))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 automatic data segment has no NE segment record",
+                )
+            })?;
         let instance_handle = if data_segment.flags & NE_SEGMENT_MOVEABLE != 0 {
-            data_selector.0.checked_sub(1).ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant, "Win16 movable instance selector has no handle value"))?
+            data_selector.0.checked_sub(1).ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 movable instance selector has no handle value",
+                )
+            })?
         } else {
             data_selector.0
         };
         let task_handle = task_selector.raw().0;
-        let (mut process_views, compat) = process_views::Win16ProcessViews::create(
-            dos, &mut selectors, process, memory,
-        )?;
+        let (mut process_views, compat) =
+            process_views::Win16ProcessViews::create(dos, &mut selectors, process, memory)?;
         let psp_selector = process_views.selector();
         let mut task_database = TaskDatabase::new();
         task_database.set_hself(task_handle);
         task_database.set_hpdb(psp_selector.raw().0);
         task_database.set_hinstance(instance_handle);
-        task_database.set_event_count(tasks.current_pending_events().map_err(crate::runtime_error)?);
+        task_database.set_event_count(
+            tasks
+                .current_pending_events()
+                .map_err(crate::runtime_error)?,
+        );
         task_database.set_show_command(1);
         task_database.set_dta((u32::from(psp_selector.raw().0) << 16) | 0x0080);
         task_database.set_magic(TASK_DATABASE_MAGIC);
         if let Err(error) = memory.write(PhysAddr(task_base), task_database.as_bytes()) {
-            return Err(process_views::rollback_error(crate::runtime_error(error),
-                process_views.release(dos, &mut selectors, memory)));
+            return Err(process_views::rollback_error(
+                crate::runtime_error(error),
+                process_views.release(dos, &mut selectors, memory),
+            ));
         }
         let mut task_handles = BTreeMap::new();
         task_handles.insert(OwnerId(1), task_handle);
@@ -171,7 +254,11 @@ impl Win16State {
             com_operations: super::com_operations::Win16ComOperationTable::default(),
             print_queues: super::print_queue::Win16PrintQueueState::default(),
             winmem32: super::winmem32::Win16Winmem32State::default(),
-            selectors, gate_selector, callback_gate_selector, bindings, builtin_data_exports,
+            selectors,
+            gate_selector,
+            callback_gate_selector,
+            bindings,
+            builtin_data_exports,
             runtime_selector_aliases,
             global_notify: super::global_notify::GlobalNotifyState::default(),
             runtime_arena_backing,
@@ -195,10 +282,13 @@ impl Win16State {
             dde_abort_receipt: None,
             dde_retired_callback_tokens: Vec::new(),
             dde_retired_guest_blocks: Vec::new(),
-            dde_callbacks: Vec::new(), dde_guest_contexts: Vec::new(),
+            dde_callbacks: Vec::new(),
+            dde_guest_contexts: Vec::new(),
             dde_context_restores: Vec::new(),
-            callback_kinds: Vec::new(), callback_frame_ids: Vec::new(),
-            callback_owners_quiesced: false, font_callbacks: Vec::new(),
+            callback_kinds: Vec::new(),
+            callback_frame_ids: Vec::new(),
+            callback_owners_quiesced: false,
+            font_callbacks: Vec::new(),
             object_callbacks: Vec::new(),
             next_callback_frame_id: 1,
             callback_scheduler: callback_scheduler::Win16CallbackScheduler::default(),
@@ -217,9 +307,14 @@ impl Win16State {
             ole_remainder_reported: BTreeSet::new(),
             library_remainder_reported: BTreeSet::new(),
             driver_gaps: super::driver::DriverGaps::default(),
-            window_callbacks: Vec::new(), retired_window_payloads: Vec::new(),
-            native_function_callbacks: Vec::new(), loaded, heap, tasks,
-            window_operations: Vec::new(), window_abort_receipt: None,
+            window_callbacks: Vec::new(),
+            retired_window_payloads: Vec::new(),
+            native_function_callbacks: Vec::new(),
+            loaded,
+            heap,
+            tasks,
+            window_operations: Vec::new(),
+            window_abort_receipt: None,
             window_dispatch_context: None,
             window_procedures: BTreeMap::new(),
             next_window_operation: 1,
@@ -227,17 +322,26 @@ impl Win16State {
             window_data: BTreeMap::new(),
             native_procedures: native_procedures::NativeProcedureGates::default(),
             untranslated_window_messages: BTreeSet::new(),
-            psp_selector, process_views, instance_selector, instance_handle, automatic_data,
-            task_handles, first_task_handle: task_handle,
+            psp_selector,
+            process_views,
+            instance_selector,
+            instance_handle,
+            automatic_data,
+            task_handles,
+            first_task_handle: task_handle,
             task_controls: super::kernel_task::TaskControls::default(),
-            module_path: program_path.to_vec(), user_queue: None, user_task_queue: None,
+            module_path: program_path.to_vec(),
+            user_queue: None,
+            user_task_queue: None,
             module_startup: module_calls::ModuleStartupState::Pending,
             program_load_reported: false,
             next_app_notification_sequence: 1,
             modules: module_registry::ModuleRegistry::default(),
-            external_selector_cleanup: Vec::new(), module_callbacks: Vec::new(),
+            external_selector_cleanup: Vec::new(),
+            module_callbacks: Vec::new(),
             resources: resources::ResourceState::new(),
-            resource_handlers: BTreeMap::new(), resource_callbacks: Vec::new(),
+            resource_handlers: BTreeMap::new(),
+            resource_callbacks: Vec::new(),
             far_returns: Vec::new(),
             next_far_call_id: 1,
             next_interrupt_id: 1,
@@ -263,10 +367,12 @@ impl Win16State {
             guest_accelerators: user_cursor_accelerator::GuestAcceleratorHandles::new(),
             win87em_install_count: 0,
             win87em_exception_handler: None,
-            files: BTreeMap::new(), next_file: FIRST_GUEST_HFILE,
+            files: BTreeMap::new(),
+            next_file: FIRST_GUEST_HFILE,
             network_print_jobs: BTreeMap::new(),
             printer_environments: BTreeMap::new(),
-            global_handles: BTreeMap::new(), global_selectors: BTreeMap::new(),
+            global_handles: BTreeMap::new(),
+            global_selectors: BTreeMap::new(),
             queued_drop_files: Vec::new(),
             finished_queued_drop_leases: Vec::new(),
             dos_global_blocks: BTreeMap::new(),
@@ -292,7 +398,9 @@ impl Win16State {
             received_scalar_dde: Default::default(),
             received_dde_data: Default::default(),
             registered_window_messages: BTreeSet::new(),
-            window_handles: BTreeMap::new(), next_window_handle: 1, next_window_creation: 1,
+            window_handles: BTreeMap::new(),
+            next_window_handle: 1,
+            next_window_creation: 1,
             window_parents: BTreeMap::new(),
             window_parent_observations: BTreeMap::new(),
             owned_window_handles: BTreeSet::new(),
@@ -314,8 +422,10 @@ impl Win16State {
         // mapping or a host-side DLL execution worker.
         state.set_native_thunks_available(true);
         if let Err(error) = state.initialize_modules(image, module, memory) {
-            return Err(process_views::rollback_error(error,
-                state.release_process_views(dos, memory)));
+            return Err(process_views::rollback_error(
+                error,
+                state.release_process_views(dos, memory),
+            ));
         }
         Ok((state, registers))
     }

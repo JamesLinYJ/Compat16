@@ -1,7 +1,7 @@
 use guest_core::{GuestMemory, OwnerId, Registers};
 
 use crate::allocator::DpmiMemory;
-use crate::types::{DpmiError, DpmiHandle, ServiceDisposition, DPMI_PAGE_SIZE};
+use crate::types::{DPMI_PAGE_SIZE, DpmiError, DpmiHandle, ServiceDisposition};
 
 impl DpmiMemory {
     /// Route the implemented INT 31h memory subset. Register pairs follow the

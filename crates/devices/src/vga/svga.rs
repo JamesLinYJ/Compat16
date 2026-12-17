@@ -185,6 +185,5 @@ fn display_bounds(mode: SvgaMode, stride: u16, x: u16, y: u16) -> Option<(u16, u
     let max_lines = maximum_lines(bytes)?;
     let right = u32::from(x).checked_add(u32::from(mode.width))?;
     let bottom = u32::from(y).checked_add(u32::from(mode.height))?;
-    (right <= u32::from(stride) && bottom <= u32::from(max_lines))
-        .then_some((bytes, max_lines))
+    (right <= u32::from(stride) && bottom <= u32::from(max_lines)).then_some((bytes, max_lines))
 }

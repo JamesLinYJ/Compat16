@@ -16,34 +16,57 @@ impl EnvironmentBlock {
         // string count word and the executable's full guest path.
         let mut length = 1 + usize::from(entries.is_empty()) + 2 + program_path.len() + 1;
         for entry in entries {
-            if entry.contains(&0) || !entry.iter().position(|&byte| byte == b'=')
-                .is_some_and(|separator| separator > 0)
+            if entry.contains(&0)
+                || !entry
+                    .iter()
+                    .position(|&byte| byte == b'=')
+                    .is_some_and(|separator| separator > 0)
             {
-                return Err(RuntimeError::new(DiagnosticKind::InvalidInput,
-                    "DOS environment entry must be NAME=VALUE without embedded NUL bytes"));
+                return Err(RuntimeError::new(
+                    DiagnosticKind::InvalidInput,
+                    "DOS environment entry must be NAME=VALUE without embedded NUL bytes",
+                ));
             }
-            length = length.checked_add(entry.len()).and_then(|n| n.checked_add(1))
-                .ok_or_else(|| RuntimeError::new(DiagnosticKind::InvalidInput,
-                    "DOS environment size overflows the address space"))?;
+            length = length
+                .checked_add(entry.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        DiagnosticKind::InvalidInput,
+                        "DOS environment size overflows the address space",
+                    )
+                })?;
         }
         // Environment traversal uses a 16-bit offset within a single segment.
         if length > usize::from(u16::MAX) {
-            return Err(RuntimeError::new(DiagnosticKind::InvalidInput,
-                "inherited environment exceeds the DOS 64 KiB segment limit"));
+            return Err(RuntimeError::new(
+                DiagnosticKind::InvalidInput,
+                "inherited environment exceeds the DOS 64 KiB segment limit",
+            ));
         }
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-            DiagnosticKind::ResourceExhausted, "allocate DOS process environment", error))?;
+        bytes.try_reserve_exact(length).map_err(|error| {
+            RuntimeError::with_source(
+                DiagnosticKind::ResourceExhausted,
+                "allocate DOS process environment",
+                error,
+            )
+        })?;
         for entry in entries {
             bytes.extend_from_slice(entry);
             bytes.push(0);
         }
-        if entries.is_empty() { bytes.push(0); }
+        if entries.is_empty() {
+            bytes.push(0);
+        }
         bytes.push(0);
         bytes.extend_from_slice(&1_u16.to_le_bytes());
         bytes.extend_from_slice(program_path);
         bytes.push(0);
-        Ok(Self { bytes, paragraphs: length.div_ceil(16) as u16 })
+        Ok(Self {
+            bytes,
+            paragraphs: length.div_ceil(16) as u16,
+        })
     }
 
     /// DOS EXEC gives each child a copy of the selected environment block.
@@ -60,9 +83,12 @@ impl EnvironmentBlock {
         let mut previous_nul = false;
         let mut complete = false;
         for offset in 0..=u16::MAX {
-            let byte = memory.read_u8(real_address(source_segment, offset))
+            let byte = memory
+                .read_u8(real_address(source_segment, offset))
                 .map_err(|_| DosErrorCode::InvalidEnvironment)?;
-            bytes.try_reserve(1).map_err(|_| DosErrorCode::InsufficientMemory)?;
+            bytes
+                .try_reserve(1)
+                .map_err(|_| DosErrorCode::InsufficientMemory)?;
             bytes.push(byte);
             if byte == 0 && previous_nul {
                 complete = true;
@@ -70,19 +96,27 @@ impl EnvironmentBlock {
             }
             previous_nul = byte == 0;
         }
-        if !complete { return Err(DosErrorCode::InvalidEnvironment); }
-        let length = bytes.len().checked_add(2)
+        if !complete {
+            return Err(DosErrorCode::InvalidEnvironment);
+        }
+        let length = bytes
+            .len()
+            .checked_add(2)
             .and_then(|size| size.checked_add(program_path.len()))
             .and_then(|size| size.checked_add(1))
             .ok_or(DosErrorCode::InvalidEnvironment)?;
         if length > usize::from(u16::MAX) {
             return Err(DosErrorCode::InvalidEnvironment);
         }
-        bytes.try_reserve(length - bytes.len())
+        bytes
+            .try_reserve(length - bytes.len())
             .map_err(|_| DosErrorCode::InsufficientMemory)?;
         bytes.extend_from_slice(&1_u16.to_le_bytes());
         bytes.extend_from_slice(program_path);
         bytes.push(0);
-        Ok(Self { bytes, paragraphs: length.div_ceil(16) as u16 })
+        Ok(Self {
+            bytes,
+            paragraphs: length.div_ceil(16) as u16,
+        })
     }
 }

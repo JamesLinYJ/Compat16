@@ -25,13 +25,15 @@ impl NativeDeviceRegistry {
         &self,
         output: &mut Vec<Win16HostMciDevice>,
     ) -> Result<(), RuntimeError> {
-        output.try_reserve_exact(self.retired_identities.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact retired MCI device identities for shutdown receipt",
-                error,
-            )
-        })?;
+        output
+            .try_reserve_exact(self.retired_identities.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact retired MCI device identities for shutdown receipt",
+                    error,
+                )
+            })?;
         output.extend(self.retired_identities.iter().copied());
         output.sort_unstable();
         Ok(())
@@ -48,13 +50,15 @@ impl NativeDeviceRegistry {
                 error,
             )
         })?;
-        self.retired_yield_registrations.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve native MCI yield registration tombstone before installation",
-                error,
-            )
-        })?;
+        self.retired_yield_registrations
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve native MCI yield registration tombstone before installation",
+                    error,
+                )
+            })?;
         if !self.by_identity.contains_key(&device) {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -99,12 +103,14 @@ impl NativeDeviceRegistry {
                     error,
                 )
             })?;
-        registrations.extend(self.yield_registrations.iter().map(|(device, registration)| {
-            Win16HostMciYieldRegistration {
-                device: *device,
-                registration: *registration,
-            }
-        }));
+        registrations.extend(
+            self.yield_registrations
+                .iter()
+                .map(|(device, registration)| Win16HostMciYieldRegistration {
+                    device: *device,
+                    registration: *registration,
+                }),
+        );
         registrations.sort_unstable();
         Ok(registrations)
     }
@@ -121,10 +127,11 @@ impl NativeDeviceRegistry {
             ));
         }
         self.yield_registrations.remove(&device);
-        self.retired_yield_registrations.insert(Win16HostMciYieldRegistration {
-            device,
-            registration,
-        });
+        self.retired_yield_registrations
+            .insert(Win16HostMciYieldRegistration {
+                device,
+                registration,
+            });
         Ok(())
     }
 
@@ -234,10 +241,7 @@ impl NativeDeviceRegistry {
         self.by_native.get(&native_id).map(|entry| entry.identity)
     }
 
-    pub(super) fn notification_source_id(
-        &self,
-        identity: Win16HostMciDevice,
-    ) -> Option<u64> {
+    pub(super) fn notification_source_id(&self, identity: Win16HostMciDevice) -> Option<u64> {
         let native_id = *self.by_identity.get(&identity)?;
         let entry = self.by_native.get(&native_id)?;
         (entry.identity == identity).then_some(entry.notification_source_id)

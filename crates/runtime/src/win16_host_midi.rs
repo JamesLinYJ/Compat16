@@ -4,8 +4,8 @@
 //! boundary. The host retains native headers and sample storage until the
 //! matching unprepare/close operation succeeds.
 
-use std::sync::Arc;
 use crate::RuntimeError;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Win16HostMidiDirection {
@@ -63,37 +63,97 @@ pub enum Win16HostMidiCaps {
 
 #[derive(Clone, Debug)]
 pub enum Win16HostMidiCall {
-    DeviceCount { direction: Win16HostMidiDirection },
-    GetCaps { direction: Win16HostMidiDirection, device_id: u16, size: u16 },
-    GetErrorText { direction: Win16HostMidiDirection, error: u16, capacity: u16 },
-    Open { direction: Win16HostMidiDirection, device_id: u16, instance: u32, flags: u32 },
-    Close { device: Win16HostMidiDevice },
+    DeviceCount {
+        direction: Win16HostMidiDirection,
+    },
+    GetCaps {
+        direction: Win16HostMidiDirection,
+        device_id: u16,
+        size: u16,
+    },
+    GetErrorText {
+        direction: Win16HostMidiDirection,
+        error: u16,
+        capacity: u16,
+    },
+    Open {
+        direction: Win16HostMidiDirection,
+        device_id: u16,
+        instance: u32,
+        flags: u32,
+    },
+    Close {
+        device: Win16HostMidiDevice,
+    },
     /// Roll back an open whose guest handle could not be published. The host
     /// keeps the exact owner until its callback stream is drained.
-    CloseUnpublished { device: Win16HostMidiDevice },
+    CloseUnpublished {
+        device: Win16HostMidiDevice,
+    },
     /// Release an actually unprepared native header after runtime callback
     /// sources and acknowledgments for its exact identity have quiesced.
-    ReleaseRetiredHeader { device: Win16HostMidiDevice, header: Win16HostMidiHeader },
+    ReleaseRetiredHeader {
+        device: Win16HostMidiDevice,
+        header: Win16HostMidiHeader,
+    },
     PrepareHeader {
         device: Win16HostMidiDevice,
         capacity: u32,
         user: u32,
         initial_data: Vec<u8>,
     },
-    UnprepareHeader { device: Win16HostMidiDevice, header: Win16HostMidiHeader },
-    OutputShort { device: Win16HostMidiDevice, message: u32 },
-    OutputLong { device: Win16HostMidiDevice, header: Win16HostMidiHeader, data: Vec<u8> },
-    OutputReset { device: Win16HostMidiDevice },
+    UnprepareHeader {
+        device: Win16HostMidiDevice,
+        header: Win16HostMidiHeader,
+    },
+    OutputShort {
+        device: Win16HostMidiDevice,
+        message: u32,
+    },
+    OutputLong {
+        device: Win16HostMidiDevice,
+        header: Win16HostMidiHeader,
+        data: Vec<u8>,
+    },
+    OutputReset {
+        device: Win16HostMidiDevice,
+    },
     /// Win16 MMSYSTEM declares volume operations by UINT device ID, not HMIDIOUT.
-    OutputGetVolumeById { device_id: u16 },
-    OutputSetVolumeById { device_id: u16, volume: u32 },
-    OutputCachePatches { device: Win16HostMidiDevice, bank: u16, patches: Vec<u16>, flags: u16 },
-    OutputCacheDrumPatches { device: Win16HostMidiDevice, patch: u16, keys: Vec<u16>, flags: u16 },
-    GetId { device: Win16HostMidiDevice },
-    InputAddBuffer { device: Win16HostMidiDevice, header: Win16HostMidiHeader },
-    InputStart { device: Win16HostMidiDevice },
-    InputStop { device: Win16HostMidiDevice },
-    InputReset { device: Win16HostMidiDevice },
+    OutputGetVolumeById {
+        device_id: u16,
+    },
+    OutputSetVolumeById {
+        device_id: u16,
+        volume: u32,
+    },
+    OutputCachePatches {
+        device: Win16HostMidiDevice,
+        bank: u16,
+        patches: Vec<u16>,
+        flags: u16,
+    },
+    OutputCacheDrumPatches {
+        device: Win16HostMidiDevice,
+        patch: u16,
+        keys: Vec<u16>,
+        flags: u16,
+    },
+    GetId {
+        device: Win16HostMidiDevice,
+    },
+    InputAddBuffer {
+        device: Win16HostMidiDevice,
+        header: Win16HostMidiHeader,
+    },
+    InputStart {
+        device: Win16HostMidiDevice,
+    },
+    InputStop {
+        device: Win16HostMidiDevice,
+    },
+    InputReset {
+        device: Win16HostMidiDevice,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,11 +181,26 @@ pub struct Win16HostMidiHeaderState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostMidiResult {
     Scalar(u32),
-    DeviceId { result: u32, device_id: Option<u32> },
-    Volume { result: u32, value: Option<u32> },
-    Caps { result: u32, caps: Option<Win16HostMidiCaps> },
-    ErrorText { result: u32, bytes: Vec<u8> },
-    Opened { result: u32, device: Option<Win16HostMidiDevice> },
+    DeviceId {
+        result: u32,
+        device_id: Option<u32>,
+    },
+    Volume {
+        result: u32,
+        value: Option<u32>,
+    },
+    Caps {
+        result: u32,
+        caps: Option<Win16HostMidiCaps>,
+    },
+    ErrorText {
+        result: u32,
+        bytes: Vec<u8>,
+    },
+    Opened {
+        result: u32,
+        device: Option<Win16HostMidiDevice>,
+    },
     /// Close stages are separate so an unprepare failure cannot masquerade as
     /// a close result. `retired_headers` contains the native state captured
     /// after each successful unprepare, including callback ownership needed
@@ -139,9 +214,18 @@ pub enum Win16HostMidiResult {
         unprepare_result: Option<u32>,
         close_result: Option<u32>,
     },
-    Header { result: u32, state: Option<Win16HostMidiHeaderState> },
-    RetiredHeaderReleased { header: Win16HostMidiHeader, released: bool },
-    PatchArray { result: u32, values: Vec<u16> },
+    Header {
+        result: u32,
+        state: Option<Win16HostMidiHeaderState>,
+    },
+    RetiredHeaderReleased {
+        header: Win16HostMidiHeader,
+        released: bool,
+    },
+    PatchArray {
+        result: u32,
+        values: Vec<u16>,
+    },
 }
 
 /// Exact identity for a non-destructively peeked native callback. A sequence
@@ -271,6 +355,8 @@ pub struct Win16HostMidiProducerQuiescence {
 }
 
 pub(crate) fn unavailable() -> crate::RuntimeError {
-    crate::RuntimeError::new(crate::DiagnosticKind::CompatibilityGap,
-        "host Win16 MIDI services are unavailable")
+    crate::RuntimeError::new(
+        crate::DiagnosticKind::CompatibilityGap,
+        "host Win16 MIDI services are unavailable",
+    )
 }

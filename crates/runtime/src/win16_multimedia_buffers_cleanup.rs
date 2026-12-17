@@ -1,7 +1,7 @@
 //! Ordered, retryable teardown for the WAVE child subsystem.
 
-use super::*;
 use super::super::window_post::{window_post_attempt_consumed, window_post_attempt_result};
+use super::*;
 use std::error::Error;
 use std::fmt;
 
@@ -46,9 +46,7 @@ impl Win16State {
                 .wave_audio
                 .devices
                 .iter()
-                .any(|record| {
-                    record.host == device.host && record.generation == device.generation
-                })
+                .any(|record| record.host == device.host && record.generation == device.generation)
             {
                 continue;
             }
@@ -79,10 +77,9 @@ impl Win16State {
                         if first != reset {
                             let primary = wave_cleanup_error("first reset", first);
                             let retry = wave_cleanup_error("reset retry", reset);
-                            return Err(primary.with_cleanup(
-                                "Win16 WAVE Reset retry also failed",
-                                retry,
-                            ));
+                            return Err(
+                                primary.with_cleanup("Win16 WAVE Reset retry also failed", retry)
+                            );
                         }
                     }
                 } else {
@@ -143,9 +140,12 @@ impl Win16State {
         super::native_shutdown::close_quiesced_wave_devices(self, memory, host)?;
         super::native_shutdown::validate_quiescent_wave_sources(self)?;
         drain_wave_notifications_for_shutdown(self, &receipt, host)?;
-        if self.wave_audio.pending_callbacks.iter().any(|pending| {
-            matches!(pending.route, WaveCallbackRoute::Function { .. })
-        }) {
+        if self
+            .wave_audio
+            .pending_callbacks
+            .iter()
+            .any(|pending| matches!(pending.route, WaveCallbackRoute::Function { .. }))
+        {
             return Err(wave_invariant(
                 "WAVE function sources remain after central callback retirement",
             ));
@@ -155,7 +155,9 @@ impl Win16State {
             || !self.wave_audio.headers.is_empty()
             || !self.wave_audio.pending_host_events.is_empty()
         {
-            return Err(wave_cleanup_pending("exact WAVE source and header retirement"));
+            return Err(wave_cleanup_pending(
+                "exact WAVE source and header retirement",
+            ));
         }
         host.win16_wave_cleanup()?;
         self.wave_audio.cleanup_complete = true;
@@ -183,10 +185,12 @@ impl Win16State {
         match reason {
             WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(proof)
                 if proof.callback_id.is_none()
-                    && matches!(pending.dispatch,
+                    && matches!(
+                        pending.dispatch,
                         WaveCallbackDispatchState::Available
                             | WaveCallbackDispatchState::CallbackUnavailable
-                            | WaveCallbackDispatchState::CallbackRetired(_))
+                            | WaveCallbackDispatchState::CallbackRetired(_)
+                    )
                     && self.wave_producer_quiescence_matches(pending, proof) => {}
             WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(_) => {
                 return Err(wave_invariant(
@@ -213,12 +217,13 @@ impl Win16State {
                 ));
             }
             WaveCallbackCancellationReason::UserPostRejected
-                if matches!(pending.route,
-                    WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. })
-                    && pending.post_attempt.as_ref().is_some_and(|attempt| {
-                        window_post_attempt_consumed(attempt)
-                            && window_post_attempt_result(attempt) == Some(false)
-                    }) => {}
+                if matches!(
+                    pending.route,
+                    WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. }
+                ) && pending.post_attempt.as_ref().is_some_and(|attempt| {
+                    window_post_attempt_consumed(attempt)
+                        && window_post_attempt_result(attempt) == Some(false)
+                }) => {}
             WaveCallbackCancellationReason::UserPostRejected => {
                 return Err(wave_invariant(
                     "WAVE USER rejection lacks its exact consumed normal POST result",
@@ -230,7 +235,8 @@ impl Win16State {
             } if proof.callback_id == Some(retirement.callback_id)
                 && retirement.source_bound
                 && retirement.callback_token == proof.callback.callback
-                && pending.dispatch == WaveCallbackDispatchState::CallbackRunning(retirement.callback_id)
+                && pending.dispatch
+                    == WaveCallbackDispatchState::CallbackRunning(retirement.callback_id)
                 && self.wave_producer_quiescence_matches(pending, proof) => {}
             WaveCallbackCancellationReason::CallbackAbortedAfterProducerQuiescence { .. } => {
                 return Err(wave_invariant(
@@ -256,10 +262,15 @@ impl Win16State {
             .pending_callbacks
             .remove(index)
             .ok_or_else(|| wave_invariant("WAVE source receipt disappeared during cancellation"))?;
-        if let Some(device) = self.wave_audio.devices.iter().find(|device| {
-            device.host.0 == pending.source.id
-                && device.generation == pending.source.generation
-        }).map(|device| device.host) {
+        if let Some(device) = self
+            .wave_audio
+            .devices
+            .iter()
+            .find(|device| {
+                device.host.0 == pending.source.id && device.generation == pending.source.generation
+            })
+            .map(|device| device.host)
+        {
             self.retire_unprepared_wave_header_if_idle(
                 device,
                 pending.source.generation,
@@ -303,9 +314,14 @@ impl Win16State {
         if header_far == 0 {
             return;
         }
-        let mut matching = self.wave_audio.headers.iter().enumerate().filter(|(_, record)| {
-            record.guest_handle == guest_handle && record.header_far == header_far
-        });
+        let mut matching = self
+            .wave_audio
+            .headers
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| {
+                record.guest_handle == guest_handle && record.header_far == header_far
+            });
         let Some((index, record)) = matching.next() else {
             return;
         };
@@ -329,8 +345,8 @@ impl Win16State {
             return;
         }
         self.wave_audio.headers.remove(index);
-        }
     }
+}
 
 /// FUNCTION source rows remain owned until the native reaper receipt proves
 /// this device generation quiescent. An entered guest callback is left for
@@ -351,7 +367,9 @@ fn drain_wave_notifications_for_shutdown(
             | WaveCallbackDispatchState::SourceReleasePending(id) => {
                 state.retry_wave_pre_entry_cleanup(id)?;
                 let Some(updated) = state.wave_audio.pending_callbacks.front().cloned() else {
-                    return Err(wave_invariant("WAVE rollback source disappeared during retry"));
+                    return Err(wave_invariant(
+                        "WAVE rollback source disappeared during retry",
+                    ));
                 };
                 pending = updated;
             }
@@ -359,9 +377,11 @@ fn drain_wave_notifications_for_shutdown(
                 rotate_pending_wave_notification(state, pending.notification_id)?;
                 continue;
             }
-            WaveCallbackDispatchState::Reserved => return Err(wave_invariant(
-                "WAVE callback reservation escaped its pre-entry transaction",
-            )),
+            WaveCallbackDispatchState::Reserved => {
+                return Err(wave_invariant(
+                    "WAVE callback reservation escaped its pre-entry transaction",
+                ));
+            }
             WaveCallbackDispatchState::Available
             | WaveCallbackDispatchState::CallbackUnavailable
             | WaveCallbackDispatchState::CallbackRetired(_) => {}
@@ -373,9 +393,13 @@ fn drain_wave_notifications_for_shutdown(
                 ));
             }
             let posted = {
-                let front = state.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-                    wave_invariant("WAVE normal POST source disappeared during shutdown")
-                })?;
+                let front = state
+                    .wave_audio
+                    .pending_callbacks
+                    .front_mut()
+                    .ok_or_else(|| {
+                        wave_invariant("WAVE normal POST source disappeared during shutdown")
+                    })?;
                 if front.notification_id != pending.notification_id
                     || front.source != pending.source
                 {
@@ -389,9 +413,13 @@ fn drain_wave_notifications_for_shutdown(
                 super::super::window_post::consume_window_post_attempt(host, attempt)?
             };
             if posted {
-                let retired = state.wave_audio.pending_callbacks.pop_front().ok_or_else(|| {
-                    wave_invariant("WAVE posted source disappeared after proof consumption")
-                })?;
+                let retired = state
+                    .wave_audio
+                    .pending_callbacks
+                    .pop_front()
+                    .ok_or_else(|| {
+                        wave_invariant("WAVE posted source disappeared after proof consumption")
+                    })?;
                 if retired.notification_id != pending.notification_id
                     || retired.source != pending.source
                 {
@@ -423,13 +451,14 @@ fn drain_wave_notifications_for_shutdown(
                         && device.producer_quiescence_sequence.is_some()
                 });
                 if quiescent {
-                    if let Some(proof) = state.wave_producer_quiescence_receipt(
-                        source_receipt,
-                        None,
-                    )? {
+                    if let Some(proof) =
+                        state.wave_producer_quiescence_receipt(source_receipt, None)?
+                    {
                         state.cancel_pending_wave_notification(
                             pending.notification_id,
-                            WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(proof),
+                            WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(
+                                proof,
+                            ),
                         )?;
                         continue;
                     }
@@ -490,14 +519,26 @@ pub(super) fn unprepare_unpublished_wave_buffer(
 ) -> Result<(), RuntimeError> {
     match host.win16_wave(Win16HostWaveOperation::Unprepare { device, buffer })? {
         Win16HostWaveResult::Header {
-            result: MMSYSERR_NOERROR, buffer: Some(returned), submission: None,
-            completion_pending: false, state: Some(state), input_bytes: None,
+            result: MMSYSERR_NOERROR,
+            buffer: Some(returned),
+            submission: None,
+            completion_pending: false,
+            state: Some(state),
+            input_bytes: None,
         } if returned == buffer && state.flags & (WHDR_PREPARED | WHDR_INQUEUE) == 0 => Ok(()),
         Win16HostWaveResult::Header {
-            result, buffer: Some(returned), submission: None, completion_pending: false,
-            input_bytes: None, ..
-        } if returned == buffer && result != MMSYSERR_NOERROR => Err(wave_cleanup_error("unprepare", result)),
-        _ => Err(wave_invariant("unpublished WAVE buffer rollback has no matching idle unprepare receipt")),
+            result,
+            buffer: Some(returned),
+            submission: None,
+            completion_pending: false,
+            input_bytes: None,
+            ..
+        } if returned == buffer && result != MMSYSERR_NOERROR => {
+            Err(wave_cleanup_error("unprepare", result))
+        }
+        _ => Err(wave_invariant(
+            "unpublished WAVE buffer rollback has no matching idle unprepare receipt",
+        )),
     }
 }
 
@@ -570,12 +611,9 @@ pub(super) fn unprepare_for_cleanup(
                 "WAVE cleanup unprepare returned invalid completed state",
             ));
         }
-        if let Some(current) = state
-            .wave_audio
-            .headers
-            .iter_mut()
-            .find(|current| current.host_device == record.host_device && current.host_buffer == record.host_buffer)
-        {
+        if let Some(current) = state.wave_audio.headers.iter_mut().find(|current| {
+            current.host_device == record.host_device && current.host_buffer == record.host_buffer
+        }) {
             current.native_prepared = false;
             current.guest_prepared = false;
             current.native_queued = false;
@@ -589,11 +627,17 @@ pub(super) fn unprepare_for_cleanup(
                 "idle WAVE cleanup unprepare returned completion state",
             ));
         }
-        let current = state.wave_audio.headers.iter_mut()
-            .find(|current| current.host_device == record.host_device && current.host_buffer == record.host_buffer)
-            .ok_or_else(|| wave_invariant(
-                "WAVE header disappeared after successful native unprepare",
-            ))?;
+        let current = state
+            .wave_audio
+            .headers
+            .iter_mut()
+            .find(|current| {
+                current.host_device == record.host_device
+                    && current.host_buffer == record.host_buffer
+            })
+            .ok_or_else(|| {
+                wave_invariant("WAVE header disappeared after successful native unprepare")
+            })?;
         current.native_prepared = false;
         current.guest_prepared = false;
         current.native_queued = false;

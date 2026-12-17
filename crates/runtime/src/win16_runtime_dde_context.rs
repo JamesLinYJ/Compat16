@@ -35,10 +35,8 @@ impl Win16State {
             )
         })?;
         let cpu_owner = self.capture_legacy_cpu_parked_frame(cpu, dos, memory)?;
-        self.dde_guest_contexts.push(DdeGuestExecutionContext {
-            frame,
-            cpu_owner,
-        });
+        self.dde_guest_contexts
+            .push(DdeGuestExecutionContext { frame, cpu_owner });
         Ok(())
     }
 
@@ -120,9 +118,15 @@ impl Win16State {
         let owner = saved.cpu_owner;
         self.restore_legacy_cpu_parked_frame(owner, cpu, dos, memory)?;
         self.release_legacy_cpu_frame(owner, dos, memory)?;
-        if self.dde_context_restores.last().is_none_or(|entry| entry.frame != frame) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "DDE CPU restore frame changed before exact owner pop"));
+        if self
+            .dde_context_restores
+            .last()
+            .is_none_or(|entry| entry.frame != frame)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "DDE CPU restore frame changed before exact owner pop",
+            ));
         }
         self.dde_context_restores.pop();
         Ok(true)
@@ -132,16 +136,22 @@ impl Win16State {
         &self,
         frame: crate::Win16HostDdeCallbackFrame,
     ) -> Result<u64, RuntimeError> {
-        let mut matches = self.dde_guest_contexts.iter()
+        let mut matches = self
+            .dde_guest_contexts
+            .iter()
             .chain(self.dde_context_restores.iter())
             .filter(|saved| saved.frame == frame);
-        let saved = matches.next().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "terminal DDE callback has no retained guest CPU owner",
-        ))?;
+        let saved = matches.next().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "terminal DDE callback has no retained guest CPU owner",
+            )
+        })?;
         if matches.next().is_some() {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "terminal DDE callback has multiple retained guest CPU owners"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "terminal DDE callback has multiple retained guest CPU owners",
+            ));
         }
         Ok(saved.cpu_owner)
     }
@@ -194,7 +204,8 @@ impl Win16State {
         let owner = self.retained_dde_guest_context_owner(frame)?;
         self.release_legacy_cpu_frame_after_task_execution_ended(ended, owner, dos, memory)?;
         self.dde_guest_contexts.retain(|saved| saved.frame != frame);
-        self.dde_context_restores.retain(|saved| saved.frame != frame);
+        self.dde_context_restores
+            .retain(|saved| saved.frame != frame);
         Ok(())
     }
 
@@ -214,5 +225,4 @@ impl Win16State {
         self.dde_runtime_quiesced = true;
         Ok(())
     }
-
 }

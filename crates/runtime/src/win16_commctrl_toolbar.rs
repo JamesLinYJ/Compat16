@@ -1,14 +1,15 @@
 //! Checked conversion of the packed Win16 toolbar request into owned host data.
 
-use guest_core::{memory::Memory, GuestMemory};
+use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::Access;
 use zerocopy::byteorder::little_endian::I16;
 use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
 use super::Win16State;
-use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostCommonControlsOperation as Operation, Win16HostToolbarBitmap,
-    Win16HostToolbarButton};
+use crate::{
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
+    Win16HostCommonControlsOperation as Operation, Win16HostToolbarBitmap, Win16HostToolbarButton,
+};
 
 const BUTTON16_SIZE: usize = 8;
 
@@ -46,8 +47,10 @@ impl Win16State {
             return Ok(None);
         }
         if dimensions.4 != BUTTON16_SIZE as u16 {
-            host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                "CreateToolbarEx requires the documented packed 8-byte Win16 TBBUTTON size"));
+            host.report_diagnostic(&Diagnostic::warning(
+                Kind::CompatibilityGap,
+                "CreateToolbarEx requires the documented packed 8-byte Win16 TBBUTTON size",
+            ));
             return Ok(None);
         }
         let Some(parent) = self.window_handles.get(&parent).copied() else {
@@ -65,16 +68,26 @@ impl Win16State {
             };
             Win16HostToolbarBitmap::GuestObject(object)
         } else {
-            let Some(dib) = self.read_toolbar_bitmap(bitmap_instance, bitmap_resource, host)? else {
+            let Some(dib) = self.read_toolbar_bitmap(bitmap_instance, bitmap_resource, host)?
+            else {
                 return Ok(None);
             };
             Win16HostToolbarBitmap::OwnedDib(dib)
         };
         let buttons = self.read_buttons(memory, buttons_far, button_count as usize)?;
-        let (button_width, button_height, bitmap_width, bitmap_height, guest_button_size) = dimensions;
+        let (button_width, button_height, bitmap_width, bitmap_height, guest_button_size) =
+            dimensions;
         Ok(Some(Operation::CreateToolbar {
-            style, parent, id, bitmap_count, bitmap, buttons,
-            button_width, button_height, bitmap_width, bitmap_height,
+            style,
+            parent,
+            id,
+            bitmap_count,
+            bitmap,
+            buttons,
+            button_width,
+            button_height,
+            bitmap_width,
+            bitmap_height,
             guest_button_size,
         }))
     }
@@ -85,35 +98,74 @@ impl Win16State {
         far: u32,
         count: usize,
     ) -> Result<Vec<Win16HostToolbarButton>, RuntimeError> {
-        if count == 0 { return Ok(Vec::new()); }
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         if far == 0 {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "CreateToolbar has a null button array with a nonzero count"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "CreateToolbar has a null button array with a nonzero count",
+            ));
         }
-        let length = count.checked_mul(BUTTON16_SIZE).ok_or_else(|| RuntimeError::new(
-            Kind::GuestFault, "CreateToolbar button-array extent overflow"))?;
-        let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-        let descriptor = self.selectors.describe(pointer.selector()).map_err(crate::runtime_error)?;
-        let end = usize::from(pointer.offset()).checked_add(length).ok_or_else(||
-            RuntimeError::new(Kind::GuestFault, "CreateToolbar button-array address overflow"))?;
+        let length = count.checked_mul(BUTTON16_SIZE).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::GuestFault,
+                "CreateToolbar button-array extent overflow",
+            )
+        })?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(far)
+            .map_err(crate::runtime_error)?;
+        let descriptor = self
+            .selectors
+            .describe(pointer.selector())
+            .map_err(crate::runtime_error)?;
+        let end = usize::from(pointer.offset())
+            .checked_add(length)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "CreateToolbar button-array address overflow",
+                )
+            })?;
         if end > descriptor.limit as usize + 1 {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "CreateToolbar ordinary FAR button array crosses its selector"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "CreateToolbar ordinary FAR button array crosses its selector",
+            ));
         }
-        let address = self.selectors.translate(pointer, Access::Read, length, memory)
+        let address = self
+            .selectors
+            .translate(pointer, Access::Read, length, memory)
             .map_err(crate::runtime_error)?;
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "capture CreateToolbar button array", error))?;
+        bytes.try_reserve_exact(length).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "capture CreateToolbar button array",
+                error,
+            )
+        })?;
         bytes.resize(length, 0);
-        memory.read(address, &mut bytes).map_err(crate::runtime_error)?;
+        memory
+            .read(address, &mut bytes)
+            .map_err(crate::runtime_error)?;
         let mut result = Vec::new();
-        result.try_reserve_exact(count).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "convert CreateToolbar button array", error))?;
+        result.try_reserve_exact(count).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "convert CreateToolbar button array",
+                error,
+            )
+        })?;
         for chunk in bytes.chunks_exact(BUTTON16_SIZE) {
-            let wire = ToolbarButton16Wire::read_from_bytes(chunk).map_err(|_|
-                RuntimeError::new(Kind::InternalInvariant,
-                    "captured CreateToolbar button has an invalid fixed wire layout"))?;
+            let wire = ToolbarButton16Wire::read_from_bytes(chunk).map_err(|_| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "captured CreateToolbar button has an invalid fixed wire layout",
+                )
+            })?;
             result.push(Win16HostToolbarButton {
                 image_index: wire.image_index.get(),
                 command_id: wire.command_id.get(),

@@ -39,7 +39,10 @@ impl DosKernel {
         }
         let pointer = memory.resolve_caller_pointer(regs.ds, regs.dx())?;
         let mut path = match memory.read_caller_terminated(
-            pointer, 0, PATH_BUFFER_LIMIT, DosSpanPolicy::Linear,
+            pointer,
+            0,
+            PATH_BUFFER_LIMIT,
+            DosSpanPolicy::Linear,
         ) {
             Ok(path) => path,
             Err(DosError::MalformedGuestInput(_)) => {
@@ -52,8 +55,8 @@ impl DosKernel {
             let Ok(character) = character else {
                 return Ok(self.temporary_file_failure(regs, DosErrorCode::PathNotFound));
             };
-            trailing_separator = character.is_standalone_ascii(b'\\')
-                || character.is_standalone_ascii(b'/');
+            trailing_separator =
+                character.is_standalone_ascii(b'\\') || character.is_standalone_ascii(b'/');
         }
         // A DBCS trail byte equal to '\\' is not a separator. An empty path
         // gains '\\', matching DOS 5's documented root-directory behavior.
@@ -63,7 +66,11 @@ impl DosKernel {
             return Ok(self.temporary_file_failure(regs, DosErrorCode::PathNotFound));
         }
         memory.validate_caller_range(
-            pointer, 0, capacity, DosPointerAccess::Write, DosSpanPolicy::Linear,
+            pointer,
+            0,
+            capacity,
+            DosPointerAccess::Write,
+            DosSpanPolicy::Linear,
         )?;
         path.try_reserve_exact(capacity - path.len())
             .map_err(|_| DosError::Memory(MemoryError::AllocationFailed))?;
@@ -88,14 +95,13 @@ impl DosKernel {
             let value = seed.wrapping_add(self.next_temporary_name);
             self.next_temporary_name = self.next_temporary_name.wrapping_add(1);
             for index in 0..8 {
-                path[prefix_len + index] = b"0123456789ABCDEF"
-                    [((value >> ((7 - index) * 4)) & 0xf) as usize];
+                path[prefix_len + index] =
+                    b"0123456789ABCDEF"[((value >> ((7 - index) * 4)) & 0xf) as usize];
             }
             // Like DOS, publish the attempted name before creation. A failed
             // guest write cannot leave a newly created file or an open token.
-            if let Err(error) = memory.write_caller_range(
-                pointer, 0, &path, DosSpanPolicy::Linear,
-            ) {
+            if let Err(error) = memory.write_caller_range(pointer, 0, &path, DosSpanPolicy::Linear)
+            {
                 self.file_table.remove_handle(handle);
                 return Err(error);
             }

@@ -5,8 +5,7 @@ use guest_core::{PhysAddr, memory::Memory};
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
 use super::{
-    Pe32LoadGroupId, Pe32ModuleIdentity, Pe32ModuleRegistry, Pe32ModuleStage,
-    Pe32RetirementInfo,
+    Pe32LoadGroupId, Pe32ModuleIdentity, Pe32ModuleRegistry, Pe32ModuleStage, Pe32RetirementInfo,
     image_arena::{Pe32ImageArena, Pe32ImageLease},
     load::{loader_directories_from_formats, module_spec_from_plan},
 };
@@ -171,7 +170,6 @@ impl Pe32LoadFailure {
     ) -> (RuntimeError, Option<RuntimeError>, Option<Pe32LoadRecovery>) {
         (self.primary, self.cleanup, self.recovery)
     }
-
 }
 
 impl std::fmt::Display for Pe32LoadFailure {

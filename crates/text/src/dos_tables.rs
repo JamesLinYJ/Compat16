@@ -13,14 +13,21 @@ pub struct DosCodePageTables {
 }
 
 impl DosCodePageTables {
-    pub const fn collation_record(&self) -> &'static [u8; 258] { self.collation }
-    pub const fn uppercase_record(&self) -> &'static [u8; 130] { self.uppercase }
+    pub const fn collation_record(&self) -> &'static [u8; 258] {
+        self.collation
+    }
+    pub const fn uppercase_record(&self) -> &'static [u8; 130] {
+        self.uppercase
+    }
 
     /// Case conversion for filenames. The legacy country callback applies
     /// this extended-byte table only to 80h..FFh and leaves ASCII unchanged.
     pub fn uppercase_byte(&self, byte: u8) -> u8 {
-        if byte < 0x80 { byte.to_ascii_uppercase() }
-        else { self.uppercase[usize::from(byte - 0x80) + 2] }
+        if byte < 0x80 {
+            byte.to_ascii_uppercase()
+        } else {
+            self.uppercase[usize::from(byte - 0x80) + 2]
+        }
     }
 }
 

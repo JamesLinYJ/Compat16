@@ -1,8 +1,8 @@
 //! Decoding for MMSYSTEM mixer ordinals 800–809.
 
+use super::Win16ExportDescriptor;
 use super::call::call_helpers::{dword_argument, word_argument};
 use super::request::Win16MixerRequest;
-use super::Win16ExportDescriptor;
 use crate::{Win16Argument, Win16Error};
 
 pub(super) fn decode(
@@ -26,7 +26,9 @@ pub(super) fn decode(
             instance: dword_argument(arguments, 3)?,
             flags: dword_argument(arguments, 4)?,
         }),
-        803 => Ok(Win16MixerRequest::Close { handle: word_argument(arguments, 0)? }),
+        803 => Ok(Win16MixerRequest::Close {
+            handle: word_argument(arguments, 0)?,
+        }),
         804 => Ok(Win16MixerRequest::Message {
             handle: word_argument(arguments, 0)?,
             message: word_argument(arguments, 1)?,

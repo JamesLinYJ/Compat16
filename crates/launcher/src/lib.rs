@@ -9,7 +9,10 @@ pub fn entry() -> std::process::ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--shell-open")) {
         return match shell_open::run() {
             Ok(code) => code,
-            Err(error) => { launcher_ui::show_error(&error); std::process::ExitCode::from(125) }
+            Err(error) => {
+                launcher_ui::show_error(&error);
+                std::process::ExitCode::from(125)
+            }
         };
     }
     if launcher_ui::is_home_invocation() {

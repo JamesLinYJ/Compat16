@@ -1,13 +1,13 @@
 //! Own terminal responses until their native worker has actually retired.
 
-use std::sync::mpsc::{self, Receiver};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 
 use runtime::{DiagnosticKind as Kind, RuntimeError};
 
-use super::{TerminalProofSnapshot, WorkerState};
 use super::shutdown::ShutdownResult;
+use super::{TerminalProofSnapshot, WorkerState};
 
 #[derive(Clone, Copy)]
 pub(super) struct TerminalQuiescence {
@@ -16,7 +16,9 @@ pub(super) struct TerminalQuiescence {
     modal_scope_stack_empty: bool,
 }
 
-pub(super) fn terminal_evidence(state: &WorkerState) -> (
+pub(super) fn terminal_evidence(
+    state: &WorkerState,
+) -> (
     u64,
     Option<TerminalProofSnapshot>,
     Option<Arc<RuntimeError>>,
@@ -37,8 +39,7 @@ pub(super) fn terminal_evidence(state: &WorkerState) -> (
             operation_stack_empty: state.active_operations.is_empty()
                 && state.com.native_stacks_quiet(),
             callback_stack_empty: state.live_callbacks.is_empty(),
-            modal_scope_stack_empty:
-                super::super::super::win16_modal::modal_stack_is_empty(),
+            modal_scope_stack_empty: super::super::super::win16_modal::modal_stack_is_empty(),
         },
     )
 }
@@ -118,8 +119,9 @@ fn terminal_result(
             resource_retirement: runtime::Win16NativeResourceRetirement::Deferred,
         });
     }
-    let kind = errors.iter().skip(1).fold(errors[0].kind(), |kind, error|
-        kind.with_cleanup(error.kind()));
+    let kind = errors.iter().skip(1).fold(errors[0].kind(), |kind, error| {
+        kind.with_cleanup(error.kind())
+    });
     Err(Arc::new(RuntimeError::with_source(
         kind,
         "Win16 USER terminal operation failed after preserving modal receipts",
@@ -156,7 +158,11 @@ impl std::fmt::Display for TerminalFailureReceipt {
             self.request_id,
             self.worker_generation,
             self.cancelled_modals.len(),
-            if self.proof.is_some() { "present" } else { "missing" },
+            if self.proof.is_some() {
+                "present"
+            } else {
+                "missing"
+            },
             self.operation_stack_empty,
             self.callback_stack_empty,
             self.modal_scope_stack_empty,
@@ -224,13 +230,18 @@ impl CanonicalAbortResponse {
         receiver: Receiver<ShutdownResult>,
     ) -> Result<(), (RuntimeError, Receiver<ShutdownResult>)> {
         if request_id == 0 || self.request_id.load(Ordering::Acquire) != 0 {
-            return Err((RuntimeError::new(Kind::InternalInvariant,
-                "canonical Win16 USER Abort response was published with a changed identity"),
-                receiver));
+            return Err((
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "canonical Win16 USER Abort response was published with a changed identity",
+                ),
+                receiver,
+            ));
         }
-        *self.receiver.lock().unwrap_or_else(
-            std::sync::PoisonError::into_inner,
-        ) = Some(receiver);
+        *self
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(receiver);
         self.request_id.store(request_id, Ordering::Release);
         Ok(())
     }
@@ -243,14 +254,17 @@ impl CanonicalAbortResponse {
     }
 
     pub(super) fn wait_for_response(&self) -> Result<ShutdownResult, RuntimeError> {
-        let request_id = self.request_id().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "canonical Win16 USER Abort response has no published request identity",
-        ))?;
+        let request_id = self.request_id().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "canonical Win16 USER Abort response has no published request identity",
+            )
+        })?;
         loop {
-            let mut state = self.state.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(response) = &state.response {
                 return Ok(response.clone());
             }
@@ -261,22 +275,27 @@ impl CanonicalAbortResponse {
                 ));
             }
             if state.retired {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "canonical Win16 USER Abort response retired without a real result"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "canonical Win16 USER Abort response retired without a real result",
+                ));
             }
             if state.receiving {
-                state = self.ready.wait(state).unwrap_or_else(
-                    std::sync::PoisonError::into_inner,
-                );
+                state = self
+                    .ready
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 drop(state);
                 continue;
             }
             state.receiving = true;
             drop(state);
 
-            let receiver = self.receiver.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            ).take();
+            let receiver = self
+                .receiver
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             let received = match receiver {
                 Some(receiver) => receiver.recv().map_err(|_| RuntimeError::new(
                     Kind::InternalInvariant,
@@ -285,9 +304,10 @@ impl CanonicalAbortResponse {
                 None => Err(RuntimeError::new(Kind::InternalInvariant,
                     "canonical Win16 USER Abort response lost its original receiver")),
             };
-            let mut state = self.state.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.receiving = false;
             match received {
                 Ok(response) => state.response = Some(response),
@@ -298,14 +318,17 @@ impl CanonicalAbortResponse {
     }
 
     pub(super) fn response_if_ready(&self) -> Result<Option<ShutdownResult>, RuntimeError> {
-        let request_id = self.request_id().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "canonical Win16 USER Abort response has no published request identity",
-        ))?;
+        let request_id = self.request_id().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "canonical Win16 USER Abort response has no published request identity",
+            )
+        })?;
         {
-            let mut state = self.state.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(response) = &state.response {
                 return Ok(Some(response.clone()));
             }
@@ -316,8 +339,10 @@ impl CanonicalAbortResponse {
                 ));
             }
             if state.retired {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "canonical Win16 USER Abort retired without a response or channel failure"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "canonical Win16 USER Abort retired without a response or channel failure",
+                ));
             }
             if state.receiving {
                 return Ok(None);
@@ -325,15 +350,20 @@ impl CanonicalAbortResponse {
             state.receiving = true;
         }
 
-        let receiver = self.receiver.lock().unwrap_or_else(
-            std::sync::PoisonError::into_inner,
-        ).take();
+        let receiver = self
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let Some(receiver) = receiver else {
-            let error = Arc::new(RuntimeError::new(Kind::InternalInvariant,
-                "canonical Win16 USER Abort response lost its original receiver"));
-            let mut state = self.state.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            let error = Arc::new(RuntimeError::new(
+                Kind::InternalInvariant,
+                "canonical Win16 USER Abort response lost its original receiver",
+            ));
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.receiving = false;
             state.receive_failure = Some(Arc::clone(&error));
             self.ready.notify_all();
@@ -345,21 +375,24 @@ impl CanonicalAbortResponse {
 
         match receiver.try_recv() {
             Ok(response) => {
-                let mut state = self.state.lock().unwrap_or_else(
-                    std::sync::PoisonError::into_inner,
-                );
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.response = Some(response.clone());
                 state.receiving = false;
                 self.ready.notify_all();
                 Ok(Some(response))
             }
             Err(mpsc::TryRecvError::Empty) => {
-                *self.receiver.lock().unwrap_or_else(
-                    std::sync::PoisonError::into_inner,
-                ) = Some(receiver);
-                let mut state = self.state.lock().unwrap_or_else(
-                    std::sync::PoisonError::into_inner,
-                );
+                *self
+                    .receiver
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(receiver);
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.receiving = false;
                 self.ready.notify_all();
                 Ok(None)
@@ -367,11 +400,14 @@ impl CanonicalAbortResponse {
             Err(mpsc::TryRecvError::Disconnected) => {
                 let error = Arc::new(RuntimeError::new(
                     Kind::InternalInvariant,
-                    format!("Win16 USER Abort response channel for request {request_id} disconnected before publishing its result"),
+                    format!(
+                        "Win16 USER Abort response channel for request {request_id} disconnected before publishing its result"
+                    ),
                 ));
-                let mut state = self.state.lock().unwrap_or_else(
-                    std::sync::PoisonError::into_inner,
-                );
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.receive_failure = Some(Arc::clone(&error));
                 state.receiving = false;
                 self.ready.notify_all();
@@ -389,38 +425,49 @@ impl CanonicalAbortResponse {
         join_failure: Option<Arc<RuntimeError>>,
         supervisor_failure: Option<Arc<RuntimeError>>,
     ) {
-        let mut state = self.state.lock().unwrap_or_else(
-            std::sync::PoisonError::into_inner,
-        );
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while state.receiving {
-            state = self.ready.wait(state).unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            state = self
+                .ready
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         if state.response.is_none() && state.receive_failure.is_none() {
             state.receiving = true;
             drop(state);
-            let receiver = self.receiver.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            ).take();
+            let receiver = self
+                .receiver
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             let received = match receiver {
                 Some(receiver) => match receiver.try_recv() {
                     Ok(response) => Ok(response),
                     Err(mpsc::TryRecvError::Disconnected) => Err(RuntimeError::new(
                         Kind::InternalInvariant,
-                        format!("Win16 USER Abort response channel for request {request_id} disconnected before publishing its result"),
+                        format!(
+                            "Win16 USER Abort response channel for request {request_id} disconnected before publishing its result"
+                        ),
                     )),
                     Err(mpsc::TryRecvError::Empty) => Err(RuntimeError::new(
                         Kind::InternalInvariant,
-                        format!("Win16 USER worker exited without resolving Abort request {request_id}"),
+                        format!(
+                            "Win16 USER worker exited without resolving Abort request {request_id}"
+                        ),
                     )),
                 },
-                None => Err(RuntimeError::new(Kind::InternalInvariant,
-                    "canonical Win16 USER Abort response lost its original receiver before join")),
+                None => Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "canonical Win16 USER Abort response lost its original receiver before join",
+                )),
             };
-            state = self.state.lock().unwrap_or_else(
-                std::sync::PoisonError::into_inner,
-            );
+            state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.receiving = false;
             match received {
                 Ok(response) => state.response = Some(response),
@@ -449,7 +496,9 @@ pub(super) fn retain_pending_terminal_response(
         Err(mpsc::TryRecvError::Empty) => (Some(receive), None, false),
         Err(mpsc::TryRecvError::Disconnected) => (None, None, true),
     };
-    let response_kind = response.as_ref().and_then(|response| response.as_ref().err())
+    let response_kind = response
+        .as_ref()
+        .and_then(|response| response.as_ref().err())
         .map(|error| error.kind());
     {
         let mut pending = state
@@ -472,10 +521,7 @@ pub(super) fn retain_pending_terminal_response(
     let error = RuntimeError::with_source(
         kind,
         "owner-thread wake failed; retaining its terminal response slot",
-        PendingTerminalResponseFailure {
-            cause,
-            request_id,
-        },
+        PendingTerminalResponseFailure { cause, request_id },
     );
     (
         error,
@@ -495,11 +541,14 @@ pub(super) fn retain_canonical_abort_pending_response(
     let request_id = owner.request_id().unwrap_or(0);
     let state = Arc::clone(&owner.state);
     let (response_kind, disconnected) = {
-        let state = state.lock().unwrap_or_else(
-            std::sync::PoisonError::into_inner,
-        );
+        let state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         (
-            state.response.as_ref().and_then(|response| response.as_ref().err())
+            state
+                .response
+                .as_ref()
+                .and_then(|response| response.as_ref().err())
                 .map(|error| error.kind()),
             state.receive_failure.is_some(),
         )
@@ -512,10 +561,7 @@ pub(super) fn retain_canonical_abort_pending_response(
     let error = RuntimeError::with_source(
         kind,
         "owner-thread wake failed; retaining its canonical Abort response",
-        PendingTerminalResponseFailure {
-            cause,
-            request_id,
-        },
+        PendingTerminalResponseFailure { cause, request_id },
     );
     (error, canonical_abort_slot(request_id, owner))
 }

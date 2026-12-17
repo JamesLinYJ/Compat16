@@ -1,8 +1,8 @@
 use guest_core::{GuestHandle, GuestMemory, MemoryError, OwnerId, PhysAddr};
 
 use crate::model::{
-    A20State, Block, FreeSpace, HandleInfo, XmsCapabilities, XmsConfig, XmsError, XmsVersion,
-    FIRST_XMS_ADDRESS, HANDLE_COUNT, HMA_END_EXCLUSIVE, KIB, XMS_CAPABILITIES, XMS_VERSION,
+    A20State, Block, FIRST_XMS_ADDRESS, FreeSpace, HANDLE_COUNT, HMA_END_EXCLUSIVE, HandleInfo,
+    KIB, XMS_CAPABILITIES, XMS_VERSION, XmsCapabilities, XmsConfig, XmsError, XmsVersion,
 };
 
 /// State for one XMS service instance. Construct one per emulated machine.

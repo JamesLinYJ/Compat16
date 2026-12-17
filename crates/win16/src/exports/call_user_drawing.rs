@@ -15,10 +15,13 @@ pub(super) fn decode(
     match export {
         Win16ExportId::UserGrayString => Ok(Win16ApiRequest::User(
             super::Win16UserRequest::Drawing(super::Win16UserDrawingRequest::GrayString {
-                dc: word_argument(arguments, 0)?, brush: word_argument(arguments, 1)?,
-                procedure: dword_argument(arguments, 2)?, data: dword_argument(arguments, 3)?,
+                dc: word_argument(arguments, 0)?,
+                brush: word_argument(arguments, 1)?,
+                procedure: dword_argument(arguments, 2)?,
+                data: dword_argument(arguments, 3)?,
                 count: word_argument(arguments, 4)? as i16,
-                x: word_argument(arguments, 5)? as i16, y: word_argument(arguments, 6)? as i16,
+                x: word_argument(arguments, 5)? as i16,
+                y: word_argument(arguments, 6)? as i16,
                 width: word_argument(arguments, 7)? as i16,
                 height: word_argument(arguments, 8)? as i16,
             }),
@@ -27,15 +30,22 @@ pub(super) fn decode(
             let count = word_argument(arguments, 4)? as i16;
             let tab_count = word_argument(arguments, 5)? as i16;
             let (text, tab_stops) = read_tabbed_text_input(
-                dword_argument(arguments, 3)?, count, tab_count,
-                dword_argument(arguments, 6)?, selectors, memory,
+                dword_argument(arguments, 3)?,
+                count,
+                tab_count,
+                dword_argument(arguments, 6)?,
+                selectors,
+                memory,
             )?;
             Ok(Win16ApiRequest::User(super::Win16UserRequest::Drawing(
                 super::Win16UserDrawingRequest::TabbedTextOut {
                     dc: word_argument(arguments, 0)?,
                     x: word_argument(arguments, 1)? as i16,
                     y: word_argument(arguments, 2)? as i16,
-                    text, count, tab_count, tab_stops,
+                    text,
+                    count,
+                    tab_count,
+                    tab_stops,
                     tab_origin: word_argument(arguments, 7)? as i16,
                 },
             )))
@@ -44,12 +54,20 @@ pub(super) fn decode(
             let count = word_argument(arguments, 2)? as i16;
             let tab_count = word_argument(arguments, 3)? as i16;
             let (text, tab_stops) = read_tabbed_text_input(
-                dword_argument(arguments, 1)?, count, tab_count,
-                dword_argument(arguments, 4)?, selectors, memory,
+                dword_argument(arguments, 1)?,
+                count,
+                tab_count,
+                dword_argument(arguments, 4)?,
+                selectors,
+                memory,
             )?;
             Ok(Win16ApiRequest::User(super::Win16UserRequest::Drawing(
                 super::Win16UserDrawingRequest::GetTabbedTextExtent {
-                    dc: word_argument(arguments, 0)?, text, count, tab_count, tab_stops,
+                    dc: word_argument(arguments, 0)?,
+                    text,
+                    count,
+                    tab_count,
+                    tab_stops,
                 },
             )))
         }
@@ -141,7 +159,8 @@ fn read_tabbed_text_input(
     let byte_count = tab_count.checked_mul(2).ok_or(Win16Error::InvalidRange)?;
     let bytes = gdi_calls::read_exact_bytes(tabs_far, byte_count, selectors, memory)?;
     let mut tabs = Vec::new();
-    tabs.try_reserve_exact(tab_count).map_err(|_| Win16Error::OutOfMemory)?;
+    tabs.try_reserve_exact(tab_count)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for pair in bytes.chunks_exact(2) {
         tabs.push(i16::from_le_bytes([pair[0], pair[1]]));
     }

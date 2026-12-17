@@ -22,32 +22,43 @@ pub(in crate::windows) struct GuestTextBuffer {
 
 impl GuestTextBuffer {
     pub(in crate::windows) fn acquire() -> Self {
-        let wide = WIDE_BUFFERS.try_with(|buffers| {
-            let Ok(mut buffers) = buffers.try_borrow_mut() else {
-                return Vec::new();
-            };
-            let index = usize::from(buffers[1].capacity() > buffers[0].capacity());
-            std::mem::take(&mut buffers[index])
-        }).unwrap_or_default();
-        Self { wide, _thread: PhantomData }
+        let wide = WIDE_BUFFERS
+            .try_with(|buffers| {
+                let Ok(mut buffers) = buffers.try_borrow_mut() else {
+                    return Vec::new();
+                };
+                let index = usize::from(buffers[1].capacity() > buffers[0].capacity());
+                std::mem::take(&mut buffers[index])
+            })
+            .unwrap_or_default();
+        Self {
+            wide,
+            _thread: PhantomData,
+        }
     }
 }
 
 impl Deref for GuestTextBuffer {
     type Target = Vec<u16>;
 
-    fn deref(&self) -> &Self::Target { &self.wide }
+    fn deref(&self) -> &Self::Target {
+        &self.wide
+    }
 }
 
 impl DerefMut for GuestTextBuffer {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.wide }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.wide
+    }
 }
 
 impl Drop for GuestTextBuffer {
     fn drop(&mut self) {
         self.wide.clear();
         let _ = WIDE_BUFFERS.try_with(|buffers| {
-            let Ok(mut buffers) = buffers.try_borrow_mut() else { return; };
+            let Ok(mut buffers) = buffers.try_borrow_mut() else {
+                return;
+            };
             let index = usize::from(buffers[1].capacity() < buffers[0].capacity());
             if self.wide.capacity() > buffers[index].capacity() {
                 std::mem::swap(&mut self.wide, &mut buffers[index]);

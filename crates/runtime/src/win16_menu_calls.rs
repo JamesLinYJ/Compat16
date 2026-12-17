@@ -8,8 +8,7 @@ use win16_abi::{MAX_WIN16_STRING_BYTES, Win16ReturnKind, Win16UserMenuRequest};
 use super::{Win16State, guest_ranges::GuestOutputRange, windows::WindowReturn};
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostRect, Win16MenuItem,
-    Win16MenuItemContent, Win16MenuItemIdentity, Win16MenuOperation,
-    Win16WindowOperation,
+    Win16MenuItemContent, Win16MenuItemIdentity, Win16MenuOperation, Win16WindowOperation,
 };
 
 #[path = "win16_menu_calls/completion.rs"]

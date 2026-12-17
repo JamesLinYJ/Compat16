@@ -1,4 +1,4 @@
-use rustc_apfloat::{ieee::Quad, Float, Round};
+use rustc_apfloat::{Float, Round, ieee::Quad};
 
 use crate::x87_math;
 
@@ -9,8 +9,12 @@ use super::status;
 use super::value::{self, Number};
 
 pub(super) fn f2xm1(state: &mut X87State) -> bool {
-    let Some(raw) = crate::x87::read_st(state, 0) else { return true; };
-    let Some(decoded) = status::input(state, raw) else { return true; };
+    let Some(raw) = crate::x87::read_st(state, 0) else {
+        return true;
+    };
+    let Some(decoded) = status::input(state, raw) else {
+        return true;
+    };
     if let Some(nan) = value::propagated_nan(&[decoded]) {
         finish_unary(state, nan, 0, false);
         return true;
@@ -24,14 +28,22 @@ pub(super) fn f2xm1(state: &mut X87State) -> bool {
         return true;
     }
     status::clear_c2(state);
-    let Number::Finite(x) = decoded.number else { return true; };
+    let Number::Finite(x) = decoded.number else {
+        return true;
+    };
     let result = if x.is_zero() {
         raw
     } else if magnitude_is_one(raw) {
         if raw.sign_exponent & 0x8000 != 0 {
-            Ext80 { significand: 1 << 63, sign_exponent: 0xbffe }
+            Ext80 {
+                significand: 1 << 63,
+                sign_exponent: 0xbffe,
+            }
         } else {
-            Ext80 { significand: 1 << 63, sign_exponent: 0x3fff }
+            Ext80 {
+                significand: 1 << 63,
+                sign_exponent: 0x3fff,
+            }
         }
     } else {
         let (approximation, exponent_adjust) = kernel::exp2m1(x);
@@ -60,13 +72,19 @@ pub(super) fn fptan(state: &mut X87State) -> bool {
 }
 
 #[derive(Clone, Copy)]
-enum TrigOp { Sin, Cos, SinCos, Tan }
+enum TrigOp {
+    Sin,
+    Cos,
+    SinCos,
+    Tan,
+}
 
 fn trig(state: &mut X87State, op: TrigOp) -> bool {
-    let Some(source) = crate::x87::read_st_with_outcome(state, 0) else { return true; };
+    let Some(source) = crate::x87::read_st_with_outcome(state, 0) else {
+        return true;
+    };
     let raw = source.value;
-    let masked_source_underflow =
-        source.kind == crate::x87::StackReadKind::MaskedUnderflow;
+    let masked_source_underflow = source.kind == crate::x87::StackReadKind::MaskedUnderflow;
     let decoded = value::decode(raw);
     let requires_push = matches!(op, TrigOp::SinCos | TrigOp::Tan)
         && match decoded.number {
@@ -159,7 +177,10 @@ fn trig(state: &mut X87State, op: TrigOp) -> bool {
         return true;
     }
     status::clear_c2(state);
-    let magnitude = Ext80 { sign_exponent: raw.sign_exponent & 0x7fff, ..raw };
+    let magnitude = Ext80 {
+        sign_exponent: raw.sign_exponent & 0x7fff,
+        ..raw
+    };
     let nonzero = !x.is_zero();
     match op {
         TrigOp::Sin => {
@@ -181,13 +202,7 @@ fn trig(state: &mut X87State, op: TrigOp) -> bool {
         TrigOp::Tan => {
             let (sine, cosine) = kernel::sin_cos(magnitude, x.abs(), value::sign(raw));
             if let Some((tangent, exponent_adjust)) = wide_quotient(sine, cosine) {
-                let result = round_tangent(
-                    state,
-                    tangent,
-                    exponent_adjust,
-                    x,
-                    nonzero,
-                );
+                let result = round_tangent(state, tangent, exponent_adjust, x, nonzero);
                 push_pair(
                     state,
                     result,
@@ -383,7 +398,10 @@ fn bias_underflow_result(value: Ext80) -> Option<Ext80> {
         return Some(value::raw_zero(sign != 0));
     }
     if biased_exponent > 16_383 {
-        return Some(Ext80 { significand: 1 << 63, sign_exponent: sign | 0x7fff });
+        return Some(Ext80 {
+            significand: 1 << 63,
+            sign_exponent: sign | 0x7fff,
+        });
     }
     Some(Ext80 {
         significand,
@@ -411,14 +429,20 @@ fn adjacent_magnitude(value: Ext80, away_from_zero: bool) -> Ext80 {
             return if away_from_zero {
                 value
             } else {
-                Ext80 { significand: u64::MAX, sign_exponent: sign | 0x7ffe }
+                Ext80 {
+                    significand: u64::MAX,
+                    sign_exponent: sign | 0x7ffe,
+                }
             };
         }
         return value;
     }
     if value.significand == 0 {
         return if away_from_zero {
-            Ext80 { significand: 1, sign_exponent: sign }
+            Ext80 {
+                significand: 1,
+                sign_exponent: sign,
+            }
         } else {
             value
         };
@@ -434,32 +458,61 @@ fn adjacent_magnitude(value: Ext80, away_from_zero: bool) -> Ext80 {
     if away_from_zero {
         if exponent == 0 {
             if significand >= (1 << 63) - 1 {
-                Ext80 { significand: 1 << 63, sign_exponent: sign | 1 }
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | 1,
+                }
             } else {
-                Ext80 { significand: significand + 1, sign_exponent: sign }
+                Ext80 {
+                    significand: significand + 1,
+                    sign_exponent: sign,
+                }
             }
         } else if significand == u64::MAX {
             if exponent == 0x7ffe {
-                Ext80 { significand: 1 << 63, sign_exponent: sign | 0x7fff }
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | 0x7fff,
+                }
             } else {
-                Ext80 { significand: 1 << 63, sign_exponent: sign | (exponent + 1) }
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | (exponent + 1),
+                }
             }
         } else {
-            Ext80 { significand: significand + 1, sign_exponent: sign | exponent }
+            Ext80 {
+                significand: significand + 1,
+                sign_exponent: sign | exponent,
+            }
         }
     } else if exponent == 0 {
-        Ext80 { significand: significand - 1, sign_exponent: sign }
+        Ext80 {
+            significand: significand - 1,
+            sign_exponent: sign,
+        }
     } else if significand > (1 << 63) {
-        Ext80 { significand: significand - 1, sign_exponent: sign | exponent }
+        Ext80 {
+            significand: significand - 1,
+            sign_exponent: sign | exponent,
+        }
     } else if exponent == 1 {
-        Ext80 { significand: (1 << 63) - 1, sign_exponent: sign }
+        Ext80 {
+            significand: (1 << 63) - 1,
+            sign_exponent: sign,
+        }
     } else {
-        Ext80 { significand: u64::MAX, sign_exponent: sign | (exponent - 1) }
+        Ext80 {
+            significand: u64::MAX,
+            sign_exponent: sign | (exponent - 1),
+        }
     }
 }
 
 fn finish_unary(state: &mut X87State, result: Ext80, flags: u16, c1: bool) {
-    if let Some((result, c1)) = status::commit_result(state, plain_result(result, flags).with_c1(c1)) {
+    if let Some((result, c1)) =
+        status::commit_result(state, plain_result(result, flags).with_c1(c1))
+    {
         status::set_result_conditions(state, c1);
         crate::x87::write_st(state, 0, result);
     }
@@ -517,7 +570,10 @@ impl WithC1 for crate::x87_math::MathResult {
 }
 
 fn one_ext80() -> Ext80 {
-    Ext80 { significand: 1 << 63, sign_exponent: 0x3fff }
+    Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3fff,
+    }
 }
 
 fn in_f2xm1_range(raw: Ext80) -> bool {

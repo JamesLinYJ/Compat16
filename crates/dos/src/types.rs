@@ -64,12 +64,22 @@ impl DosIoctlObjectInfo {
     pub fn device_information_word(self) -> Option<u16> {
         Some(match self {
             Self::File { drive, written } => {
-                if drive > 25 { return None; }
+                if drive > 25 {
+                    return None;
+                }
                 u16::from(drive) | (u16::from(!written) << 6)
             }
-            Self::CharacterDevice { input_eof, raw_mode, standard_input, standard_output } => {
-                (1 << 7) | (u16::from(!input_eof) << 6) | (u16::from(raw_mode) << 5)
-                    | u16::from(standard_input) | (u16::from(standard_output) << 1)
+            Self::CharacterDevice {
+                input_eof,
+                raw_mode,
+                standard_input,
+                standard_output,
+            } => {
+                (1 << 7)
+                    | (u16::from(!input_eof) << 6)
+                    | (u16::from(raw_mode) << 5)
+                    | u16::from(standard_input)
+                    | (u16::from(standard_output) << 1)
             }
         })
     }
@@ -175,7 +185,9 @@ pub trait DosHost {
     fn flush_stdin(&mut self) -> Result<(), DosHostError>;
     /// Whether standard input currently has a console keyboard buffer.
     /// Hosts that can inherit redirected standard input override this.
-    fn stdin_has_console_buffer(&self) -> bool { true }
+    fn stdin_has_console_buffer(&self) -> bool {
+        true
+    }
 
     fn file_create(&mut self, path: &[u8], attributes: u8) -> Result<DosHostFile, DosHostError>;
     /// Atomically create a new read/write file in compatibility sharing mode.
@@ -202,7 +214,11 @@ pub trait DosHost {
     ) -> Result<DosFileOpenResult, DosHostError> {
         Err(DosHostError::new(DosErrorCode::InvalidFunction))
     }
-    fn file_open(&mut self, path: &[u8], access: DosFileAccess) -> Result<DosHostFile, DosHostError>;
+    fn file_open(
+        &mut self,
+        path: &[u8],
+        access: DosFileAccess,
+    ) -> Result<DosHostFile, DosHostError>;
     /// Open with DOS's sharing mode. Hosts without a native sharing primitive
     /// must make an explicit policy choice. Windows enforces the requested
     /// read/write sharing contract through its native file-open flags.
@@ -228,7 +244,12 @@ pub trait DosHost {
     /// Seek using the DOS AH=42h CX:DX bit pattern carried in `offset`.
     /// For Start, reinterpret it as an unsigned u32 absolute position before
     /// widening; for Current and End, use a signed i32 displacement.
-    fn file_seek(&mut self, file: DosHostFile, offset: i32, origin: DosSeekOrigin) -> Result<u32, DosHostError>;
+    fn file_seek(
+        &mut self,
+        file: DosHostFile,
+        offset: i32,
+        origin: DosSeekOrigin,
+    ) -> Result<u32, DosHostError>;
     fn file_set_len(&mut self, file: DosHostFile, length: u32) -> Result<(), DosHostError>;
     fn file_status(&mut self, _file: DosHostFile) -> Result<DosFileStatus, DosHostError> {
         Err(DosHostError::new(DosErrorCode::InvalidFunction))
@@ -271,8 +292,10 @@ pub trait DosHost {
     fn file_delete(&mut self, path: &[u8]) -> Result<(), DosHostError>;
     /// FCB deletion can explicitly include a readonly file. `ignore_read_only`
     /// requests that native capability without temporarily clearing attributes.
-    fn file_delete_fcb(&mut self, path: &[u8], ignore_read_only: bool)->Result<(),DosHostError> {
-        if ignore_read_only {return Err(DosHostError::new(DosErrorCode::InvalidFunction));}
+    fn file_delete_fcb(&mut self, path: &[u8], ignore_read_only: bool) -> Result<(), DosHostError> {
+        if ignore_read_only {
+            return Err(DosHostError::new(DosErrorCode::InvalidFunction));
+        }
         self.file_delete(path)
     }
 
@@ -281,12 +304,20 @@ pub trait DosHost {
     fn directory_set_current(&mut self, path: &[u8]) -> Result<(), DosHostError>;
     /// `drive` is zero-based (0 is A:). Returns an unterminated path, excluding
     /// the drive and leading root separator; the caller owns the NUL byte.
-    fn directory_get_current(&mut self, drive: u8, output: &mut [u8]) -> Result<usize, DosHostError>;
+    fn directory_get_current(
+        &mut self,
+        drive: u8,
+        output: &mut [u8],
+    ) -> Result<usize, DosHostError>;
     /// Return the existing entry's spelling in the DOS short-name namespace.
     /// `parent` is an absolute DOS directory, `name` one literal component.
     /// Missing entries/parents return None: AH=60h also accepts nonexistent
     /// paths. Hosts without long-name aliases use the DOS lexical fallback.
-    fn file_short_name(&mut self, _parent: &[u8], _name: &[u8]) -> Result<Option<Vec<u8>>, DosHostError> {
+    fn file_short_name(
+        &mut self,
+        _parent: &[u8],
+        _name: &[u8],
+    ) -> Result<Option<Vec<u8>>, DosHostError> {
         Ok(None)
     }
     fn file_rename(&mut self, old_path: &[u8], new_path: &[u8]) -> Result<(), DosHostError>;
@@ -298,7 +329,10 @@ pub trait DosHost {
     /// Returned tokens must be unique while open and stay valid until close.
     fn directory_search_open(&mut self, directory: &[u8]) -> Result<DosHostSearch, DosHostError>;
     /// Return the next entry or `None` after the enumeration is exhausted.
-    fn directory_search_next(&mut self, search: DosHostSearch) -> Result<Option<DosDirectoryEntry>, DosHostError>;
+    fn directory_search_next(
+        &mut self,
+        search: DosHostSearch,
+    ) -> Result<Option<DosDirectoryEntry>, DosHostError>;
     fn directory_search_close(&mut self, search: DosHostSearch) -> Result<(), DosHostError>;
 
     /// Active guest OEM code page for DOS path and filename interpretation.

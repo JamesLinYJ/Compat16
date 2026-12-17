@@ -768,7 +768,9 @@ pub(super) fn intern_menu(
 }
 
 fn menu_state_position(menu: HMENU, item: u16, flags: u16) -> Option<(HMENU, u32)> {
-    checked_menu_state_position(menu, item, flags).ok().flatten()
+    checked_menu_state_position(menu, item, flags)
+        .ok()
+        .flatten()
 }
 
 /// Win3.10 USER's menu lookup searches siblings from last to first, descending into
@@ -859,7 +861,9 @@ fn query_submenu(
     };
     // SAFETY: GetMenuItemInfoW reads and writes a caller-owned MENUITEMINFO.
     let succeeded = unsafe { GetMenuItemInfoW(menu, item, 1, &mut info) };
-    if succeeded == 0 || expected_command.is_some_and(|id| !info.hSubMenu.is_null() || info.wID != u32::from(id)) {
+    if succeeded == 0
+        || expected_command.is_some_and(|id| !info.hSubMenu.is_null() || info.wID != u32::from(id))
+    {
         return Ok(None);
     }
     if info.hSubMenu.is_null() {

@@ -492,7 +492,8 @@ impl SegmentResolver for Pe32SegmentResolver<'_> {
             // reaching only its exact continuation after normal segment
             // checks; the dispatcher still checks nonce and SS:ESP before
             // finishing it. The gate remains excluded from instruction fetch.
-            self.translate(selector, offset, true, SegmentAccess::Execute).map(|_| ())
+            self.translate(selector, offset, true, SegmentAccess::Execute)
+                .map(|_| ())
         } else {
             self.resolve_execute(selector, offset, true).map(|_| ())
         }

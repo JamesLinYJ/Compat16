@@ -23,7 +23,9 @@ pub(super) fn dispatch_state(
 ) -> Result<(), DeviceError> {
     let (segment, offset) = (regs.es, regs.bx());
     dispatch_buffered(
-        vga, regs, memory,
+        vga,
+        regs,
+        memory,
         |memory, bytes| codec::read_far_buffer(memory, segment, offset, bytes),
         |memory, bytes| codec::write_far_buffer(memory, segment, offset, bytes),
     )
@@ -65,7 +67,8 @@ pub(crate) fn dispatch_buffered<M: GuestMemory, E: From<DeviceError>>(
             regs.set_ax(SUCCESS);
         }
         2 => {
-            let Some(snapshot) = read_and_decode_state(requested, |bytes| read(memory, bytes))? else {
+            let Some(snapshot) = read_and_decode_state(requested, |bytes| read(memory, bytes))?
+            else {
                 regs.set_ax(FAILURE);
                 return Ok(());
             };

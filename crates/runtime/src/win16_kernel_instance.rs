@@ -296,12 +296,18 @@ impl Win16State {
         // Library segments live in GlobalHeap. The task image keeps its
         // segments in the reserved arena, so there is no heap allocation to
         // size; the loaded segment's memory size is the allocated length.
-        let cb_alloc = match record.allocations.iter()
+        let cb_alloc = match record
+            .allocations
+            .iter()
             .find(|allocation| allocation.selector.raw().0 == selector)
         {
             Some(allocation) => size_word(self.heap.reserved_capacity(allocation.handle).ok()?)?,
             None => {
-                let resident = record.loaded.as_ref()?.segments.iter()
+                let resident = record
+                    .loaded
+                    .as_ref()?
+                    .segments
+                    .iter()
                     .find(|segment| segment.selector.0 == selector)?;
                 size_word(resident.memory_size)?
             }

@@ -8,17 +8,24 @@ use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 impl Win16State {
     pub(super) fn private_profile_path(
-        &self, filename: Option<&[u8]>, host: &impl RuntimeHost,
+        &self,
+        filename: Option<&[u8]>,
+        host: &impl RuntimeHost,
     ) -> Result<crate::Win16ProfilePath, RuntimeError> {
         use crate::Win16ProfilePath as Path;
-        let Some(bytes) = filename else { return Ok(Path::System); };
+        let Some(bytes) = filename else {
+            return Ok(Path::System);
+        };
         let text = match host.decode_win16_ansi(bytes) {
             Ok(text) => text,
-            Err(error) if matches!(error.kind(), Kind::InvalidInput | Kind::GuestFault) =>
-                return Ok(Path::Invalid),
+            Err(error) if matches!(error.kind(), Kind::InvalidInput | Kind::GuestFault) => {
+                return Ok(Path::Invalid);
+            }
             Err(error) => return Err(error),
         };
-        if text.is_empty() { return Ok(Path::Invalid); }
+        if text.is_empty() {
+            return Ok(Path::Invalid);
+        }
         // Programmer's Reference Volume 2: a name that is not a full path is
         // in the Windows directory, including a relative name such as
         // `dir\app.ini`. Drive, root, and UNC paths keep the DOS resolver.
@@ -46,11 +53,12 @@ impl Win16State {
         if section.is_none() {
             return self.absent_section_string(output, memory);
         }
-        let Some(output) = output else { return Ok(0); };
+        let Some(output) = output else {
+            return Ok(0);
+        };
         let filename = self.private_profile_path(filename, host)?;
-        let (bytes, copied) = host.win16_profile_string(
-            section, key, default_value, &filename, output.capacity,
-        )?;
+        let (bytes, copied) =
+            host.win16_profile_string(section, key, default_value, &filename, output.capacity)?;
         self.write_profile_result(section, key, output, &bytes, copied, memory)
     }
 
@@ -66,10 +74,11 @@ impl Win16State {
         if section.is_none() {
             return self.absent_section_string(output, memory);
         }
-        let Some(output) = output else { return Ok(0); };
-        let (bytes, copied) = host.win16_system_profile_string(
-            section, key, default_value, output.capacity,
-        )?;
+        let Some(output) = output else {
+            return Ok(0);
+        };
+        let (bytes, copied) =
+            host.win16_system_profile_string(section, key, default_value, output.capacity)?;
         self.write_profile_result(section, key, output, &bytes, copied, memory)
     }
 
@@ -119,17 +128,23 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
         if bytes.len() > usize::from(output.capacity) || usize::from(copied) > bytes.len() {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 profile host returned an oversized output buffer"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 profile host returned an oversized output buffer",
+            ));
         }
         // A successful enumeration count includes the last item's NUL, while
         // the truncation sentinel (capacity - 2) excludes both trailing NULs.
         // Copy the owned terminated span rather than infer it from that count.
         let written = if section.is_none() || key.is_none() {
-            bytes.windows(2).position(|pair| pair == [0, 0])
+            bytes
+                .windows(2)
+                .position(|pair| pair == [0, 0])
                 .map_or(bytes.len(), |end| end + 2)
         } else {
-            bytes.iter().position(|byte| *byte == 0)
+            bytes
+                .iter()
+                .position(|byte| *byte == 0)
                 .map_or(bytes.len(), |end| end + 1)
         };
         self.write_output(memory, output, &bytes[..written])?;

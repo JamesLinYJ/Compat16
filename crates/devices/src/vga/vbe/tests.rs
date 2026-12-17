@@ -1,6 +1,6 @@
 use super::*;
-use crate::vga::VgaDevice;
 use crate::DeviceError;
+use crate::vga::VgaDevice;
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
 struct Memory(Vec<u8>);
@@ -60,11 +60,7 @@ fn mode_info_regs(mode: u16) -> Registers {
     regs
 }
 
-fn invoke(
-    vga: &VgaDevice,
-    regs: &mut Registers,
-    memory: &mut Memory,
-) -> Result<bool, DeviceError> {
+fn invoke(vga: &VgaDevice, regs: &mut Registers, memory: &mut Memory) -> Result<bool, DeviceError> {
     dispatch(vga, regs, memory)
 }
 
@@ -118,7 +114,10 @@ fn runtime_controller_info_memory_fault_is_not_converted_to_vbe_failure() {
     let mut memory = Memory::new(0x201ff);
     let mut regs = controller_regs();
 
-    assert!(matches!(invoke(&vga, &mut regs, &mut memory), Err(DeviceError::Memory(_))));
+    assert!(matches!(
+        invoke(&vga, &mut regs, &mut memory),
+        Err(DeviceError::Memory(_))
+    ));
     assert_eq!(regs.ax(), 0x4f00);
 }
 
@@ -141,7 +140,10 @@ fn runtime_mode_info_reports_banked_8_bit_and_rgb565_layouts() {
     assert_eq!(indexed[12..16], [0; 4]);
     assert_eq!(word(indexed, 16), 640);
     assert_eq!((word(indexed, 18), word(indexed, 20)), (640, 480));
-    assert_eq!((indexed[24], indexed[25], indexed[26], indexed[27]), (1, 8, 1, 4));
+    assert_eq!(
+        (indexed[24], indexed[25], indexed[26], indexed[27]),
+        (1, 8, 1, 4)
+    );
     assert_eq!(indexed[29], 12);
     assert_eq!(indexed[30], 1);
     assert_eq!(indexed[31..40], [0; 9]);
@@ -154,7 +156,10 @@ fn runtime_mode_info_reports_banked_8_bit_and_rgb565_layouts() {
     assert_eq!(word(direct, 0), 0x001b);
     assert_eq!(word(direct, 16), 1280);
     assert_eq!((word(direct, 18), word(direct, 20)), (640, 480));
-    assert_eq!((direct[24], direct[25], direct[26], direct[27]), (1, 16, 1, 6));
+    assert_eq!(
+        (direct[24], direct[25], direct[26], direct[27]),
+        (1, 16, 1, 6)
+    );
     assert_eq!(direct[29], 5);
     assert_eq!(&direct[31..40], &[5, 11, 6, 5, 5, 0, 0, 0, 0]);
     assert_eq!(direct[40..].iter().filter(|byte| **byte != 0).count(), 0);
@@ -242,13 +247,19 @@ fn runtime_bank_window_and_scanline_services_validate_before_state_changes() {
     regs.set_bx(0);
     regs.set_cx(800);
     invoke(&vga, &mut regs, &mut memory).unwrap();
-    assert_eq!((regs.ax(), regs.bx(), regs.cx(), regs.dx()), (0x004f, 800, 800, 5242));
+    assert_eq!(
+        (regs.ax(), regs.bx(), regs.cx(), regs.dx()),
+        (0x004f, 800, 800, 5242)
+    );
     assert_eq!(vga.borrow().svga.as_ref().unwrap().stride, 800);
 
     regs.set_ax(0x4f06);
     regs.set_bx(0x0001);
     invoke(&vga, &mut regs, &mut memory).unwrap();
-    assert_eq!((regs.ax(), regs.bx(), regs.cx(), regs.dx()), (0x004f, 800, 800, 5242));
+    assert_eq!(
+        (regs.ax(), regs.bx(), regs.cx(), regs.dx()),
+        (0x004f, 800, 800, 5242)
+    );
 
     regs.set_ax(0x4f06);
     regs.set_bl(0);

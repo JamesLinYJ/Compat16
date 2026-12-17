@@ -286,7 +286,9 @@ pub enum Win16UserWindowRequest {
     },
 
     GetDesktopWindow,
-    WindowFromDC { dc: u16 },
+    WindowFromDC {
+        dc: u16,
+    },
 
     GetLastActivePopup {
         window: u16,
@@ -306,7 +308,11 @@ pub enum Win16UserWindowRequest {
         window: u16,
     },
 
-    GetDcEx { window: u16, region: u16, flags: u32 },
+    GetDcEx {
+        window: u16,
+        region: u16,
+        flags: u32,
+    },
 
     /// Release a device context previously acquired for a translated window.
     ReleaseDc {

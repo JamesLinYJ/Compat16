@@ -72,11 +72,19 @@ impl Win16SettingChange {
 /// creation data remains in the guest CREATESTRUCT for the guest WndProc.
 #[derive(Clone, Debug)]
 pub enum Win16HostMessage {
-    DdeTerminate { peer: crate::Win16HostWindow },
+    DdeTerminate {
+        peer: crate::Win16HostWindow,
+    },
     /// Synchronous standard-control request, decoded using its checked family.
     Control(crate::Win16HostControlCall),
-    DdeInitiate { client: Win16HostWindow, atoms: crate::Win16DdeAtomPair },
-    DdeInitiateAck { server: Win16HostWindow, atoms: crate::Win16DdeAtomPair },
+    DdeInitiate {
+        client: Win16HostWindow,
+        atoms: crate::Win16DdeAtomPair,
+    },
+    DdeInitiateAck {
+        server: Win16HostWindow,
+        atoms: crate::Win16DdeAtomPair,
+    },
     OwnerDraw(crate::Win16OwnerDrawMessage),
     FindReplaceNotification(crate::Win16HostFindReplaceNotification),
     /// A verified native MakeDragList continuation copied out of the live
@@ -154,7 +162,10 @@ pub enum Win16HostMessage {
     /// Synchronous Win16 WM_*MDI* default-procedure request.
     Mdi(crate::Win16HostMdiMessage),
     /// The profile section may be NULL. A present name excludes the terminating NUL.
-    SettingChange { kind: Win16SettingChange, name: Option<Vec<u8>> },
+    SettingChange {
+        kind: Win16SettingChange,
+        name: Option<Vec<u8>>,
+    },
     SetText(Option<Vec<u8>>),
     /// LPARAM nullness is observable to a Win16 window procedure even when
     /// the character capacity is zero; only the nullness crosses this boundary.

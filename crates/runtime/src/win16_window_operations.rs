@@ -8,8 +8,8 @@ use win16_abi::{
 use super::Win16State;
 use super::windows::WindowReturn;
 use crate::win16_host_window_ops::{
-    Win16WindowCall, Win16WindowCallContinuation, Win16WindowCallOutput,
-    Win16WindowInsertAfter, Win16WindowSearchClass, Win16WindowTarget,
+    Win16WindowCall, Win16WindowCallContinuation, Win16WindowCallOutput, Win16WindowInsertAfter,
+    Win16WindowSearchClass, Win16WindowTarget,
 };
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostPoint, Win16WindowOperation,
@@ -17,36 +17,47 @@ use crate::{
 
 #[path = "win16_window_operations/child_lookup.rs"]
 mod child_lookup;
-#[path = "win16_window_operations/geometry.rs"]
-mod geometry;
 #[path = "win16_window_operations/defer.rs"]
 mod defer;
+#[path = "win16_window_operations/geometry.rs"]
+mod geometry;
 pub(super) use defer::DeferredWindowBatches;
 #[path = "win16_window_operations/caret.rs"]
 mod caret;
 pub(in crate::win16_runtime) use caret::caret_point_for_guest;
-#[path = "win16_window_operations/window.rs"]
-mod window;
 #[path = "win16_window_operations/mdi.rs"]
 mod mdi;
+#[path = "win16_window_operations/window.rs"]
+mod window;
 
 const POINT16_SIZE: usize = 4;
 /// Windows 3.1 `COLOR_SCROLLBAR` through `COLOR_BTNHIGHLIGHT`.
 const WIN31_LAST_SYS_COLOR: i32 = 20;
 
 fn published_system_colors(
-    indices: Vec<i32>, colors: Vec<u32>,
+    indices: Vec<i32>,
+    colors: Vec<u32>,
 ) -> Result<(Vec<i32>, Vec<u32>), RuntimeError> {
     let mut published_indices = Vec::new();
     let mut published_colors = Vec::new();
-    published_indices.try_reserve_exact(indices.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "retain Win16 system-color indexes", error)
-    })?;
-    published_colors.try_reserve_exact(colors.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "retain Win16 system-color values", error)
-    })?;
+    published_indices
+        .try_reserve_exact(indices.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "retain Win16 system-color indexes",
+                error,
+            )
+        })?;
+    published_colors
+        .try_reserve_exact(colors.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "retain Win16 system-color values",
+                error,
+            )
+        })?;
     for (index, color) in indices.into_iter().zip(colors) {
         if (0..=WIN31_LAST_SYS_COLOR).contains(&index) {
             published_indices.push(index);
@@ -58,22 +69,36 @@ fn published_system_colors(
 
 impl Win16State {
     pub(super) fn begin_system_color_update(
-        &mut self, registers: &mut Registers, memory: &mut Memory,
-        host: &mut impl RuntimeHost, indices: Vec<i32>, colors: Vec<u32>,
-        return_to: (u16, u16, u32), return_kind: Win16ReturnKind,
+        &mut self,
+        registers: &mut Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
+        indices: Vec<i32>,
+        colors: Vec<u32>,
+        return_to: (u16, u16, u32),
+        return_kind: Win16ReturnKind,
     ) -> Result<Option<u8>, RuntimeError> {
         if indices.len() != colors.len() || indices.len() > i16::MAX as usize {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "SetSysColors request arrays differ from the Win16 count contract"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "SetSysColors request arrays differ from the Win16 count contract",
+            ));
         }
         // Windows 3.1 changes COLOR_SCROLLBAR through COLOR_BTNHIGHLIGHT only.
         // Other indexes stay out of this single host update.
         let (indices, colors) = published_system_colors(indices, colors)?;
         // Native BOOL is an internal result contract; the guest's VOID return
         // preserves its caller while notifications use the normal continuation.
-        self.submit_call(registers, memory, host,
+        self.submit_call(
+            registers,
+            memory,
+            host,
             Win16WindowCall::SetSysColors { indices, colors },
-            Win16WindowCallOutput::Boolean, return_to, return_kind, None)
+            Win16WindowCallOutput::Boolean,
+            return_to,
+            return_kind,
+            None,
+        )
     }
 
     /// Handle the batched Win16 USER window-operation exports from their
@@ -91,9 +116,8 @@ impl Win16State {
         use Win16ApiRequest as Request;
 
         match request {
-            Request::User(win16_abi::Win16UserRequest::ChildLookup(request)) => {
-                self.begin_user_child_lookup(request, registers, memory, host, return_to, return_kind)
-            }
+            Request::User(win16_abi::Win16UserRequest::ChildLookup(request)) => self
+                .begin_user_child_lookup(request, registers, memory, host, return_to, return_kind),
             Request::User(win16_abi::Win16UserRequest::Mdi(request)) => {
                 self.begin_user_mdi(request, registers, memory, host, return_to, return_kind)
             }
@@ -262,7 +286,6 @@ impl Win16State {
             y: i16::from_le_bytes([bytes[2], bytes[3]]),
         })
     }
-
 }
 
 fn is_rect_empty(rect: Rect16) -> bool {

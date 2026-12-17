@@ -998,7 +998,9 @@ impl RuntimeHost for WindowsHost {
         atom: u16,
         capacity: u16,
     ) -> Result<(Vec<u8>, u16), RuntimeError> {
-        Ok(self.win16_query_global_atom_name(atom, capacity)?.unwrap_or_default())
+        Ok(self
+            .win16_query_global_atom_name(atom, capacity)?
+            .unwrap_or_default())
     }
     fn win16_query_global_atom_name(
         &mut self,

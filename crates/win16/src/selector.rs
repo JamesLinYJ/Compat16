@@ -1,9 +1,9 @@
-use crate::{next_object_id, Win16Error};
+use crate::{Win16Error, next_object_id};
 use guest_core::{GuestMemory, PhysAddr, Selector};
 
 mod allocation;
-mod contraction;
 mod allocation_views;
+mod contraction;
 mod descriptor;
 mod exact_slot;
 mod guest_api;
@@ -16,7 +16,11 @@ const SELECTOR_SHIFT: usize = 3;
 const DEFAULT_SELECTOR_SLOTS: usize = 8192;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Access { Read, Write, Execute }
+pub enum Access {
+    Read,
+    Write,
+    Execute,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct AccessRights {
@@ -27,23 +31,49 @@ pub struct AccessRights {
 
 impl AccessRights {
     pub const fn read_only() -> Self {
-        Self { readable: true, writable: false, executable: false }
+        Self {
+            readable: true,
+            writable: false,
+            executable: false,
+        }
     }
     pub const fn read_write() -> Self {
-        Self { readable: true, writable: true, executable: false }
+        Self {
+            readable: true,
+            writable: true,
+            executable: false,
+        }
     }
     pub const fn read_write_execute() -> Self {
-        Self { readable: true, writable: true, executable: true }
+        Self {
+            readable: true,
+            writable: true,
+            executable: true,
+        }
     }
     pub const fn code() -> Self {
-        Self { readable: true, writable: false, executable: true }
+        Self {
+            readable: true,
+            writable: false,
+            executable: true,
+        }
     }
     pub const fn new(readable: bool, writable: bool, executable: bool) -> Self {
-        Self { readable, writable, executable }
+        Self {
+            readable,
+            writable,
+            executable,
+        }
     }
-    pub const fn readable(self) -> bool { self.readable }
-    pub const fn writable(self) -> bool { self.writable }
-    pub const fn executable(self) -> bool { self.executable }
+    pub const fn readable(self) -> bool {
+        self.readable
+    }
+    pub const fn writable(self) -> bool {
+        self.writable
+    }
+    pub const fn executable(self) -> bool {
+        self.executable
+    }
 
     fn permits(self, access: Access) -> bool {
         match access {
@@ -72,8 +102,12 @@ pub struct SelectorRef {
 }
 
 impl SelectorRef {
-    pub const fn raw(self) -> Selector { self.raw }
-    pub const fn generation(self) -> u64 { self.generation }
+    pub const fn raw(self) -> Selector {
+        self.raw
+    }
+    pub const fn generation(self) -> u64 {
+        self.generation
+    }
 }
 
 /// A checked Win16 far pointer. Its offset is a 16-bit guest value.
@@ -84,9 +118,15 @@ pub struct SegmentedPointer {
 }
 
 impl SegmentedPointer {
-    pub const fn new(selector: SelectorRef, offset: u16) -> Self { Self { selector, offset } }
-    pub const fn selector(self) -> SelectorRef { self.selector }
-    pub const fn offset(self) -> u16 { self.offset }
+    pub const fn new(selector: SelectorRef, offset: u16) -> Self {
+        Self { selector, offset }
+    }
+    pub const fn selector(self) -> SelectorRef {
+        self.selector
+    }
+    pub const fn offset(self) -> u16 {
+        self.offset
+    }
     pub const fn far_value(self) -> u32 {
         ((self.selector.raw.0 as u32) << 16) | self.offset as u32
     }
@@ -108,7 +148,9 @@ pub struct SelectorAllocationView {
 
 impl SelectorAllocationView {
     /// Stable head identity for this captured block.
-    pub const fn reference(&self) -> SelectorRef { self.reference }
+    pub const fn reference(&self) -> SelectorRef {
+        self.reference
+    }
 }
 
 /// Owns one descriptor table. Guest bytes remain in shared GuestMemory.
@@ -128,7 +170,9 @@ impl SelectorTable {
 
     /// Slot zero is reserved as the null selector; `slots` includes it.
     pub fn with_capacity(slots: usize) -> Result<Self, Win16Error> {
-        if !(2..=DEFAULT_SELECTOR_SLOTS).contains(&slots) { return Err(Win16Error::InvalidRange); }
+        if !(2..=DEFAULT_SELECTOR_SLOTS).contains(&slots) {
+            return Err(Win16Error::InvalidRange);
+        }
         Ok(Self {
             id: next_object_id()?,
             entries: vec![None; slots],
@@ -163,7 +207,11 @@ impl SelectorTable {
         memory: &impl GuestMemory,
     ) -> Result<SelectorRef, Win16Error> {
         let owner = block.guest_owner.ok_or(Win16Error::InvalidHandle)?;
-        let rights = if block.executable { AccessRights::code() } else { AccessRights::read_write() };
+        let rights = if block.executable {
+            AccessRights::code()
+        } else {
+            AccessRights::read_write()
+        };
         let reference = if block.discarded {
             if !block.movable || block.size != 0 || slot.is_some() {
                 return Err(Win16Error::InvalidSize);
@@ -179,7 +227,10 @@ impl SelectorTable {
             flags |= 0x0100;
         }
         let end = reference.block_index + reference.segment_count;
-        for descriptor in self.entries[reference.block_index..end].iter_mut().flatten() {
+        for descriptor in self.entries[reference.block_index..end]
+            .iter_mut()
+            .flatten()
+        {
             descriptor.rights = rights;
             descriptor.access_flags = flags;
             if block.discarded {
@@ -238,10 +289,21 @@ impl SelectorTable {
         if resize_policy == AllocationResizePolicy::PreserveDescriptorShape && count != 1 {
             return Err(Win16Error::InvalidSize);
         }
-        let block_index = self.find_contiguous(count).ok_or(Win16Error::SelectorTableFull)?;
+        let block_index = self
+            .find_contiguous(count)
+            .ok_or(Win16Error::SelectorTableFull)?;
         let generation = self.take_generation()?;
-        self.install_block(block_index, count, base, size, rights, resize_policy, generation);
-        self.reference_for(block_index, 0).ok_or(Win16Error::StaleSelector)
+        self.install_block(
+            block_index,
+            count,
+            base,
+            size,
+            rights,
+            resize_policy,
+            generation,
+        );
+        self.reference_for(block_index, 0)
+            .ok_or(Win16Error::StaleSelector)
     }
 
     /// Reserve a stable selector identity without mapping guest memory. It is
@@ -260,10 +322,13 @@ impl SelectorTable {
         &mut self,
         resize_policy: AllocationResizePolicy,
     ) -> Result<SelectorRef, Win16Error> {
-        let block_index = self.find_contiguous(1).ok_or(Win16Error::SelectorTableFull)?;
+        let block_index = self
+            .find_contiguous(1)
+            .ok_or(Win16Error::SelectorTableFull)?;
         let generation = self.take_generation()?;
         self.install_unbacked(block_index, 1, resize_policy, generation);
-        self.reference_for(block_index, 0).ok_or(Win16Error::StaleSelector)
+        self.reference_for(block_index, 0)
+            .ok_or(Win16Error::StaleSelector)
     }
 
     fn mark_unbacked(
@@ -272,7 +337,8 @@ impl SelectorTable {
         global_owner: Option<u16>,
     ) -> Result<SelectorRef, Win16Error> {
         let descriptor = self.validate(reference)?;
-        if descriptor.segment_index != 0 || selector_index(reference.raw) != descriptor.block_index {
+        if descriptor.segment_index != 0 || selector_index(reference.raw) != descriptor.block_index
+        {
             return Err(Win16Error::SelectorBlockInterior);
         }
         self.validate_all_segments(descriptor)?;
@@ -296,11 +362,14 @@ impl SelectorTable {
                 ..descriptor
             });
         }
-        self.reference_for(descriptor.block_index, 0).ok_or(Win16Error::StaleSelector)
+        self.reference_for(descriptor.block_index, 0)
+            .ok_or(Win16Error::StaleSelector)
     }
 
     /// Number of selector table slots, including the reserved null slot.
-    pub fn slot_capacity(&self) -> usize { self.entries.len() }
+    pub fn slot_capacity(&self) -> usize {
+        self.entries.len()
+    }
 
     /// Retire every descriptor, including guest-created aliases, before task
     /// backing is released. Keep the generation counter so reusing this table
@@ -318,18 +387,24 @@ impl SelectorTable {
         memory: &impl GuestMemory,
     ) -> Result<SelectorRef, Win16Error> {
         let descriptor = self.validate(source)?;
-        if !descriptor.present { return Err(Win16Error::InvalidSelector); }
-        let size = descriptor.limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
+        if !descriptor.present {
+            return Err(Win16Error::InvalidSelector);
+        }
+        let size = descriptor
+            .limit
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?;
         let rights = if descriptor.rights.executable() {
             AccessRights::new(true, descriptor.rights.readable(), false)
         } else {
             AccessRights::new(true, descriptor.rights.writable(), false)
         };
-        let alias = self.alloc_fixed_selector_descriptor(
-            descriptor.base, size, rights, memory,
-        )?;
+        let alias = self.alloc_fixed_selector_descriptor(descriptor.base, size, rights, memory)?;
         let index = selector_index(alias.raw);
-        let target = self.entries.get_mut(index).and_then(Option::as_mut)
+        let target = self
+            .entries
+            .get_mut(index)
+            .and_then(Option::as_mut)
             .ok_or(Win16Error::StaleSelector)?;
         target.access_flags = descriptor.access_flags ^ 0x0008;
         Ok(alias)
@@ -339,26 +414,31 @@ impl SelectorTable {
     /// The Win16 ABI reuses raw selector words; an old raw word therefore may
     /// resolve to a later allocation. Retained `SelectorRef`s do not revive.
     pub fn reference(&self, raw: Selector) -> Result<SelectorRef, Win16Error> {
-        let reference = self.reference_for(selector_index(raw), 0)
+        let reference = self
+            .reference_for(selector_index(raw), 0)
             .ok_or(Win16Error::InvalidSelector)?;
-        if !self.validate(reference)?.present { return Err(Win16Error::InvalidSelector); }
+        if !self.validate(reference)?.present {
+            return Err(Win16Error::InvalidSelector);
+        }
         Ok(reference)
     }
 
     /// Resolves an installed selector identity even when it is currently
     /// unbacked. KERNEL.175 needs this to copy valid uninitialized selector
     /// descriptors; memory accesses must continue to use `reference`.
-    pub fn reference_including_unbacked(
-        &self,
-        raw: Selector,
-    ) -> Result<SelectorRef, Win16Error> {
-        let reference = self.reference_for(selector_index(raw), 0)
+    pub fn reference_including_unbacked(&self, raw: Selector) -> Result<SelectorRef, Win16Error> {
+        let reference = self
+            .reference_for(selector_index(raw), 0)
             .ok_or(Win16Error::InvalidSelector)?;
         self.validate(reference)?;
         Ok(reference)
     }
 
-    pub fn pointer_from_raw(&self, raw: Selector, offset: u16) -> Result<SegmentedPointer, Win16Error> {
+    pub fn pointer_from_raw(
+        &self,
+        raw: Selector,
+        offset: u16,
+    ) -> Result<SegmentedPointer, Win16Error> {
         Ok(SegmentedPointer::new(self.reference(raw)?, offset))
     }
 
@@ -384,7 +464,8 @@ impl SelectorTable {
     ) -> Result<(SelectorRef, PhysAddr, u32), Win16Error> {
         let descriptor = self.validate(reference)?;
         self.validate_all_segments(descriptor)?;
-        let head = self.reference_for(descriptor.block_index, 0)
+        let head = self
+            .reference_for(descriptor.block_index, 0)
             .ok_or(Win16Error::StaleSelector)?;
         let head_descriptor = self.validate(head)?;
         if head_descriptor.segment_index != 0
@@ -413,7 +494,8 @@ impl SelectorTable {
 
     pub fn free_block(&mut self, reference: SelectorRef) -> Result<(), Win16Error> {
         let descriptor = self.validate(reference)?;
-        if descriptor.segment_index != 0 || selector_index(reference.raw) != descriptor.block_index {
+        if descriptor.segment_index != 0 || selector_index(reference.raw) != descriptor.block_index
+        {
             return Err(Win16Error::SelectorBlockInterior);
         }
         self.validate_all_segments(descriptor)?;
@@ -448,7 +530,8 @@ impl SelectorTable {
         memory: &impl GuestMemory,
     ) -> Result<SelectorRef, Win16Error> {
         let plan = self.plan_rebind(reference, base, size, rights, memory)?;
-        self.commit_rebind(plan).map(|(replacement, _undo)| replacement)
+        self.commit_rebind(plan)
+            .map(|(replacement, _undo)| replacement)
     }
 
     pub(crate) fn plan_rebind(
@@ -466,8 +549,13 @@ impl SelectorTable {
         self.validate_all_segments(old)?;
         self.check_range(base, size, rights, memory)?;
         let new_count = segment_count(size)?;
-        if !self.can_resize_in_place(old, new_count) { return Err(Win16Error::SelectorTableFull); }
-        let next_generation = self.next_generation.checked_add(1).ok_or(Win16Error::GenerationExhausted)?;
+        if !self.can_resize_in_place(old, new_count) {
+            return Err(Win16Error::SelectorTableFull);
+        }
+        let next_generation = self
+            .next_generation
+            .checked_add(1)
+            .ok_or(Win16Error::GenerationExhausted)?;
         Ok(SelectorRebindPlan {
             table_id: self.id,
             old_reference: reference,
@@ -541,11 +629,15 @@ impl SelectorTable {
     /// Used only by the synchronous heap transaction before its mutable table
     /// borrow is released. Restores the exact prior generation and raw value.
     pub(crate) fn rollback_rebind(&mut self, undo: SelectorRebindUndo) {
-        if undo.table_id != self.id { return; }
+        if undo.table_id != self.id {
+            return;
+        }
         let old = undo.old_descriptor;
         let run_len = old.segment_count.max(undo.new_count);
         for segment in 0..run_len {
-            if let Some(entry) = self.entries.get_mut(old.block_index + segment) { *entry = None; }
+            if let Some(entry) = self.entries.get_mut(old.block_index + segment) {
+                *entry = None;
+            }
         }
         self.restore_descriptor(old);
         self.next_generation = undo.previous_next_generation;
@@ -601,21 +693,33 @@ impl SelectorTable {
         memory_len: u32,
     ) -> Result<PhysAddr, Win16Error> {
         let descriptor = self.validate(pointer.selector)?;
-        if !descriptor.present { return Err(Win16Error::InvalidSelector); }
-        if !descriptor.rights.permits(access) { return Err(Win16Error::AccessDenied { access }); }
+        if !descriptor.present {
+            return Err(Win16Error::InvalidSelector);
+        }
+        if !descriptor.rights.permits(access) {
+            return Err(Win16Error::AccessDenied { access });
+        }
         let end = u64::from(pointer.offset)
             .checked_add(u64::try_from(length).map_err(|_| Win16Error::InvalidRange)?)
             .ok_or(Win16Error::InvalidRange)?;
         if end > u64::from(descriptor.limit) + 1 {
             return Err(Win16Error::LimitViolation {
-                offset: u32::from(pointer.offset), length, limit: descriptor.limit,
+                offset: u32::from(pointer.offset),
+                length,
+                limit: descriptor.limit,
             });
         }
-        let address = descriptor.base.0.checked_add(u32::from(pointer.offset)).ok_or(Win16Error::InvalidRange)?;
+        let address = descriptor
+            .base
+            .0
+            .checked_add(u32::from(pointer.offset))
+            .ok_or(Win16Error::InvalidRange)?;
         let memory_end = u64::from(address)
             .checked_add(u64::try_from(length).map_err(|_| Win16Error::InvalidRange)?)
             .ok_or(Win16Error::InvalidRange)?;
-        if memory_end > u64::from(memory_len) { return Err(Win16Error::InvalidRange); }
+        if memory_end > u64::from(memory_len) {
+            return Err(Win16Error::InvalidRange);
+        }
         Ok(PhysAddr(address))
     }
 
@@ -638,17 +742,28 @@ impl SelectorTable {
                 limit: descriptor.block_size.saturating_sub(1),
             });
         }
-        let segment_index = usize::try_from(local / SEGMENT_BYTES).map_err(|_| Win16Error::InvalidRange)?;
-        if segment_index >= descriptor.segment_count { return Err(Win16Error::InvalidRange); }
+        let segment_index =
+            usize::try_from(local / SEGMENT_BYTES).map_err(|_| Win16Error::InvalidRange)?;
+        if segment_index >= descriptor.segment_count {
+            return Err(Win16Error::InvalidRange);
+        }
         let offset = u16::try_from(local % SEGMENT_BYTES).map_err(|_| Win16Error::InvalidRange)?;
-        let selector = self.reference_for(descriptor.block_index, segment_index).ok_or(Win16Error::StaleSelector)?;
+        let selector = self
+            .reference_for(descriptor.block_index, segment_index)
+            .ok_or(Win16Error::StaleSelector)?;
         Ok(SegmentedPointer::new(selector, offset))
     }
 
     fn validate(&self, reference: SelectorRef) -> Result<Descriptor, Win16Error> {
-        if reference.table_id != self.id { return Err(Win16Error::ForeignSelector); }
+        if reference.table_id != self.id {
+            return Err(Win16Error::ForeignSelector);
+        }
         let index = selector_index(reference.raw);
-        let descriptor = self.entries.get(index).and_then(|entry| *entry).ok_or(Win16Error::StaleSelector)?;
+        let descriptor = self
+            .entries
+            .get(index)
+            .and_then(|entry| *entry)
+            .ok_or(Win16Error::StaleSelector)?;
         if descriptor.generation != reference.generation
             || descriptor.block_index != reference.block_index
             || descriptor.segment_index != reference.segment_index
@@ -662,9 +777,13 @@ impl SelectorTable {
 
     fn validate_all_segments(&self, descriptor: Descriptor) -> Result<(), Win16Error> {
         for segment in 0..descriptor.segment_count {
-            let entry = self.entries.get(descriptor.block_index + segment)
-                .and_then(|entry| *entry).ok_or(Win16Error::StaleSelector)?;
-            if entry.generation != descriptor.generation || entry.block_index != descriptor.block_index
+            let entry = self
+                .entries
+                .get(descriptor.block_index + segment)
+                .and_then(|entry| *entry)
+                .ok_or(Win16Error::StaleSelector)?;
+            if entry.generation != descriptor.generation
+                || entry.block_index != descriptor.block_index
                 || entry.present != descriptor.present
             {
                 return Err(Win16Error::StaleSelector);
@@ -680,27 +799,50 @@ impl SelectorTable {
         rights: AccessRights,
         memory: &impl GuestMemory,
     ) -> Result<(), Win16Error> {
-        if size == 0 { return Err(Win16Error::InvalidSize); }
+        if size == 0 {
+            return Err(Win16Error::InvalidSize);
+        }
         let end = u64::from(base.0) + u64::from(size);
-        if end > u64::from(memory.len()) { return Err(Win16Error::InvalidRange); }
+        if end > u64::from(memory.len()) {
+            return Err(Win16Error::InvalidRange);
+        }
         let length = usize::try_from(size).map_err(|_| Win16Error::InvalidRange)?;
-        if rights.readable() || rights.executable() { memory.validate_read(base, length)?; }
-        if rights.writable() { memory.validate_write(base, length)?; }
+        if rights.readable() || rights.executable() {
+            memory.validate_read(base, length)?;
+        }
+        if rights.writable() {
+            memory.validate_write(base, length)?;
+        }
         Ok(())
     }
 
     fn can_resize_in_place(&self, old: Descriptor, new_count: usize) -> bool {
-        if new_count <= old.segment_count { return true; }
-        let Some(old_end) = old.block_index.checked_add(old.segment_count) else { return false; };
-        let Some(new_end) = old_end.checked_add(new_count - old.segment_count) else { return false; };
-        new_end <= self.entries.len() && self.entries[old_end..new_end].iter().all(|entry| entry.is_none())
+        if new_count <= old.segment_count {
+            return true;
+        }
+        let Some(old_end) = old.block_index.checked_add(old.segment_count) else {
+            return false;
+        };
+        let Some(new_end) = old_end.checked_add(new_count - old.segment_count) else {
+            return false;
+        };
+        new_end <= self.entries.len()
+            && self.entries[old_end..new_end]
+                .iter()
+                .all(|entry| entry.is_none())
     }
 
     fn restore_descriptor(&mut self, old: Descriptor) {
         if old.present {
             self.install_block_with_access_flags(
-                old.block_index, old.segment_count, old.base, old.block_size,
-                old.rights, old.access_flags, old.resize_policy, old.generation,
+                old.block_index,
+                old.segment_count,
+                old.base,
+                old.block_size,
+                old.rights,
+                old.access_flags,
+                old.resize_policy,
+                old.generation,
             );
         } else {
             self.install_unbacked(
@@ -714,14 +856,20 @@ impl SelectorTable {
     }
 
     fn find_contiguous(&self, count: usize) -> Option<usize> {
-        if count == 0 || count >= self.entries.len() { return None; }
+        if count == 0 || count >= self.entries.len() {
+            return None;
+        }
         let mut run_start = 1;
         let mut run_len = 0;
         for index in 1..self.entries.len() {
             if self.entries[index].is_none() {
-                if run_len == 0 { run_start = index; }
+                if run_len == 0 {
+                    run_start = index;
+                }
                 run_len += 1;
-                if run_len == count { return Some(run_start); }
+                if run_len == count {
+                    return Some(run_start);
+                }
             } else {
                 run_len = 0;
             }
@@ -740,8 +888,14 @@ impl SelectorTable {
         generation: u64,
     ) {
         self.install_block_with_access_flags(
-            block_index, count, base, size, rights,
-            guest_api::canonical_access_flags(rights), resize_policy, generation,
+            block_index,
+            count,
+            base,
+            size,
+            rights,
+            guest_api::canonical_access_flags(rights),
+            resize_policy,
+            generation,
         );
     }
 
@@ -817,7 +971,10 @@ impl SelectorTable {
 
     fn take_generation(&mut self) -> Result<u64, Win16Error> {
         let generation = self.next_generation;
-        self.next_generation = self.next_generation.checked_add(1).ok_or(Win16Error::GenerationExhausted)?;
+        self.next_generation = self
+            .next_generation
+            .checked_add(1)
+            .ok_or(Win16Error::GenerationExhausted)?;
         Ok(generation)
     }
 }
@@ -842,10 +999,14 @@ pub(crate) struct SelectorRebindUndo {
     previous_next_generation: u64,
 }
 
-fn selector_index(raw: Selector) -> usize { usize::from(raw.0 >> SELECTOR_SHIFT) }
+fn selector_index(raw: Selector) -> usize {
+    usize::from(raw.0 >> SELECTOR_SHIFT)
+}
 
 fn segment_count(size: u32) -> Result<usize, Win16Error> {
-    if size == 0 { return Err(Win16Error::InvalidSize); }
+    if size == 0 {
+        return Err(Win16Error::InvalidSize);
+    }
     let count = (u64::from(size) + SEGMENT_BYTES - 1) / SEGMENT_BYTES;
     usize::try_from(count).map_err(|_| Win16Error::InvalidRange)
 }

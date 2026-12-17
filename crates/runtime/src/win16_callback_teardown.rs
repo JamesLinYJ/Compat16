@@ -96,7 +96,9 @@ impl Win16State {
 
         let _callback_id = self.require_callback_top(kind)?;
         match kind {
-            CallbackKind::GlobalNotify => self.cancel_global_notify_for_teardown(ended, cpu, dos, memory)?,
+            CallbackKind::GlobalNotify => {
+                self.cancel_global_notify_for_teardown(ended, cpu, dos, memory)?
+            }
             CallbackKind::ClassicDde => {
                 self.cancel_classic_dde_callback_for_teardown(ended, cpu, dos, memory, host)?
             }
@@ -148,8 +150,12 @@ impl Win16State {
             CallbackKind::Dde => {
                 self.cancel_dde_callback_after_abort(ended, cpu, dos, memory, host)?
             }
-            CallbackKind::Module => self.cancel_module_callback_for_teardown(ended, cpu, dos, memory)?,
-            CallbackKind::Resource => self.cancel_resource_callback_for_teardown(ended, cpu, dos, memory)?,
+            CallbackKind::Module => {
+                self.cancel_module_callback_for_teardown(ended, cpu, dos, memory)?
+            }
+            CallbackKind::Resource => {
+                self.cancel_resource_callback_for_teardown(ended, cpu, dos, memory)?
+            }
             CallbackKind::Asynchronous => {
                 if self.callback_scheduler.asynchronous_top_source_bound() {
                     let (callback_id, callback_token) = self
@@ -162,7 +168,8 @@ impl Win16State {
                         })?;
                     self.prepare_wave_callback_terminal_retirement(callback_id, callback_token)?;
                 }
-                let retirement = self.cancel_asynchronous_callback_for_teardown(ended, cpu, dos, memory)?;
+                let retirement =
+                    self.cancel_asynchronous_callback_for_teardown(ended, cpu, dos, memory)?;
                 if retirement.source_bound || retirement.midi_source.is_some() {
                     self.finish_pending_asynchronous_callback_retirement(host, retirement)?;
                 }
@@ -180,9 +187,7 @@ impl Win16State {
                 self.cancel_toolhelp_notify_callback_for_teardown(ended, cpu, dos, memory)?
             }
             CallbackKind::ToolhelpInterrupt => {
-                self.cancel_toolhelp_interrupt_callback_for_teardown(
-                    ended, cpu, dos, memory,
-                )?
+                self.cancel_toolhelp_interrupt_callback_for_teardown(ended, cpu, dos, memory)?
             }
         }
         Ok(true)
@@ -326,22 +331,34 @@ impl Win16State {
                         self.legacy_cpu_frame_owns_selector(selector)))
             },
         );
-        format!("Win16 callback retirement incomplete: central_kinds={},central_ids={},font={},gdi_object={},acm_live={},line_dda={},print_abort={},window_enum={},window={},window_property={},dde={},module={},resource={},toolhelp={},file_callback={},mci_stopped={},scheduler_active={},scheduler_cleanup={},scheduler_source_retirement={},operations={},operation_cpu_owners={}; top_window=[{}]",
-            self.callback_kinds.len(), self.callback_frame_ids.len(),
-            self.font_callbacks.len(), self.object_callbacks.len(), !self.acm.callback_frames_are_empty(),
-            self.line_dda_callbacks.len(), self.print_abort_callbacks.len(),
+        format!(
+            "Win16 callback retirement incomplete: central_kinds={},central_ids={},font={},gdi_object={},acm_live={},line_dda={},print_abort={},window_enum={},window={},window_property={},dde={},module={},resource={},toolhelp={},file_callback={},mci_stopped={},scheduler_active={},scheduler_cleanup={},scheduler_source_retirement={},operations={},operation_cpu_owners={}; top_window=[{}]",
+            self.callback_kinds.len(),
+            self.callback_frame_ids.len(),
+            self.font_callbacks.len(),
+            self.object_callbacks.len(),
+            !self.acm.callback_frames_are_empty(),
+            self.line_dda_callbacks.len(),
+            self.print_abort_callbacks.len(),
             self.window_enumerations.len(),
-            self.window_callbacks.len(), self.native_function_callbacks.len(),
-            self.dde_callbacks.len(), self.module_callbacks.len(),
-            self.resource_callbacks.len(), self.toolhelp_notify_frames.len(),
+            self.window_callbacks.len(),
+            self.native_function_callbacks.len(),
+            self.dde_callbacks.len(),
+            self.module_callbacks.len(),
+            self.resource_callbacks.len(),
+            self.toolhelp_notify_frames.len(),
             self.kernel_file_system.has_active_callback(),
             self.mci.callback_producers_stopped(),
             self.callback_scheduler.has_active_frames(),
             self.callback_scheduler.has_pending_cleanup(),
             self.callback_scheduler.has_pending_source_retirement(),
             self.window_operations.len(),
-            self.window_operations.iter().filter(|frame| frame.cpu_call_owner.is_some()).count(),
-            window)
+            self.window_operations
+                .iter()
+                .filter(|frame| frame.cpu_call_owner.is_some())
+                .count(),
+            window
+        )
     }
 }
 

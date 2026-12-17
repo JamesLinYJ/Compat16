@@ -6,7 +6,10 @@ pub(super) fn quiesce_producers_requested(
 ) -> Result<Win16HostMciProducerQuiescenceReceipt, RuntimeError> {
     let (devices, registrations) = {
         let registry = state.devices.lock().unwrap_or_else(PoisonError::into_inner);
-        (registry.snapshot()?, registry.yield_registration_snapshot()?)
+        (
+            registry.snapshot()?,
+            registry.yield_registration_snapshot()?,
+        )
     };
     let mut device_identities = Vec::new();
     device_identities
@@ -19,31 +22,37 @@ pub(super) fn quiesce_producers_requested(
             )
         })?;
     device_identities.extend(devices.iter().map(|(device, _)| *device));
-    let (active_operations, active_yields) = ACTIVE_YIELDS.with(|active| -> Result<_, RuntimeError> {
-        let active = active.borrow();
-        let mut operations = Vec::new();
-        operations.try_reserve_exact(active.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "snapshot active MCI operations before producer quiescence",
-                error,
-            )
+    let (active_operations, active_yields) =
+        ACTIVE_YIELDS.with(|active| -> Result<_, RuntimeError> {
+            let active = active.borrow();
+            let mut operations = Vec::new();
+            operations
+                .try_reserve_exact(active.len())
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "snapshot active MCI operations before producer quiescence",
+                        error,
+                    )
+                })?;
+            let yield_count = active
+                .iter()
+                .filter(|entry| entry.active_yield.is_some())
+                .count();
+            let mut yields = Vec::new();
+            yields.try_reserve_exact(yield_count).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "snapshot active MCI yield owners before producer quiescence",
+                    error,
+                )
+            })?;
+            for entry in active.iter() {
+                operations.push(entry.operation);
+                yields.extend(entry.active_yield);
+            }
+            Ok((operations, yields))
         })?;
-        let yield_count = active.iter().filter(|entry| entry.active_yield.is_some()).count();
-        let mut yields = Vec::new();
-        yields.try_reserve_exact(yield_count).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "snapshot active MCI yield owners before producer quiescence",
-                error,
-            )
-        })?;
-        for entry in active.iter() {
-            operations.push(entry.operation);
-            yields.extend(entry.active_yield);
-        }
-        Ok((operations, yields))
-    })?;
     // Keep the ledger locked through all fallible preflight allocations. Once
     // admission is sealed below, the snapshot and the closed gate describe
     // one atomic source-ownership boundary to native callback threads.
@@ -80,16 +89,24 @@ pub(super) fn quiesce_producers_requested(
         .saturating_add(active_yields.len())
         .saturating_add(2);
     let mut barrier_causes = Vec::new();
-    barrier_causes.try_reserve_exact(mismatch_capacity).map_err(|error| {
-        RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve exact MCI producer-barrier causes",
-            error,
-        )
-    })?;
+    barrier_causes
+        .try_reserve_exact(mismatch_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve exact MCI producer-barrier causes",
+                error,
+            )
+        })?;
     let mut resolved_causes = Vec::new();
     resolved_causes
-        .try_reserve_exact(request.owners.resolved_causes.len().saturating_add(registrations.len()))
+        .try_reserve_exact(
+            request
+                .owners
+                .resolved_causes
+                .len()
+                .saturating_add(registrations.len()),
+        )
         .map_err(|error| {
             RuntimeError::with_source(
                 Kind::ResourceExhausted,
@@ -182,12 +199,17 @@ pub(super) fn quiesce_producers_requested(
     drop(notification_ledger);
     for owner in &registrations {
         match native::disable_yield_registration(state, *owner) {
-            Ok(evidence @ Win16HostMciQuiescenceEvidence::YieldSourceDisabled {
-                set_result,
-                observed_installed,
-                ..
-            }) => {
-                if !source_disable_evidence.iter().any(|previous| previous == &evidence) {
+            Ok(
+                evidence @ Win16HostMciQuiescenceEvidence::YieldSourceDisabled {
+                    set_result,
+                    observed_installed,
+                    ..
+                },
+            ) => {
+                if !source_disable_evidence
+                    .iter()
+                    .any(|previous| previous == &evidence)
+                {
                     source_disable_evidence.push(evidence.clone());
                 }
                 if observed_installed {

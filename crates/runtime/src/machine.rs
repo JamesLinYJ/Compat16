@@ -49,26 +49,43 @@ pub struct RuntimeProgress {
 impl Runtime {
     pub fn set_execution_engine(&mut self, engine: crate::ExecutionEngine) {
         self.cpu.set_execution_engine(engine);
-        for frame in &mut self.process_frames { frame.cpu.set_execution_engine(engine); }
+        for frame in &mut self.process_frames {
+            frame.cpu.set_execution_engine(engine);
+        }
     }
 
     /// Statistics for the currently active guest CPU and its process-local cache.
-    pub fn jit_statistics(&self) -> crate::JitStatistics { self.cpu.jit_statistics() }
+    pub fn jit_statistics(&self) -> crate::JitStatistics {
+        self.cpu.jit_statistics()
+    }
 
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
-    pub fn set_jit_artifact_store(&mut self, store: Option<std::sync::Arc<dyn crate::JitArtifactStore>>) {
+    pub fn set_jit_artifact_store(
+        &mut self,
+        store: Option<std::sync::Arc<dyn crate::JitArtifactStore>>,
+    ) {
         self.cpu.set_jit_artifact_store(store.clone());
-        for frame in &mut self.process_frames { frame.cpu.set_jit_artifact_store(store.clone()); }
+        for frame in &mut self.process_frames {
+            frame.cpu.set_jit_artifact_store(store.clone());
+        }
     }
 
     /// Share one bounded executor across pure host-buffer work before execution.
-    pub fn set_work_executor(&mut self, work: parallel_work::SharedExecutor) -> Result<(), RuntimeError> {
+    pub fn set_work_executor(
+        &mut self,
+        work: parallel_work::SharedExecutor,
+    ) -> Result<(), RuntimeError> {
         if self.instructions != 0 {
-            return Err(RuntimeError::new(Kind::InvalidInput,
-                "buffer executor must be selected before guest execution"));
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "buffer executor must be selected before guest execution",
+            ));
         }
-        self.graphics_frame_decoder.set_executor(std::sync::Arc::clone(&work));
-        if let Some(state) = self.win16.as_mut() { state.set_work_executor(work); }
+        self.graphics_frame_decoder
+            .set_executor(std::sync::Arc::clone(&work));
+        if let Some(state) = self.win16.as_mut() {
+            state.set_work_executor(work);
+        }
         Ok(())
     }
 
@@ -130,12 +147,31 @@ impl Runtime {
 
     /// Resolve a Win16 range once at watch installation. This observes the
     /// backing allocation; subsequent selector remapping does not retarget it.
-    pub fn watch_win16_memory(&mut self, selector: u16, offset: u16, length: u32) -> Result<(), RuntimeError> {
-        let state = self.win16.as_ref().ok_or_else(|| RuntimeError::new(
-            Kind::InvalidInput, "selector memory watches require a Win16 program"))?;
-        let reference = state.selectors.reference(guest_core::Selector(selector)).map_err(runtime_error)?;
+    pub fn watch_win16_memory(
+        &mut self,
+        selector: u16,
+        offset: u16,
+        length: u32,
+    ) -> Result<(), RuntimeError> {
+        let state = self.win16.as_ref().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "selector memory watches require a Win16 program",
+            )
+        })?;
+        let reference = state
+            .selectors
+            .reference(guest_core::Selector(selector))
+            .map_err(runtime_error)?;
         let pointer = win16_abi::SegmentedPointer::new(reference, offset);
-        let address = state.selectors.translate(pointer, win16_abi::Access::Read, length as usize, &self.memory)
+        let address = state
+            .selectors
+            .translate(
+                pointer,
+                win16_abi::Access::Read,
+                length as usize,
+                &self.memory,
+            )
             .map_err(runtime_error)?;
         self.watch_guest_memory(address.0, length)
     }
@@ -313,8 +349,7 @@ impl Runtime {
         loop {
             self.check_memory_storage()?;
             if !child_execution {
-                self.input
-                    .restore_returned_cpu_callback(&mut self.cpu)?;
+                self.input.restore_returned_cpu_callback(&mut self.cpu)?;
             }
             self.port_clock.advance(&mut self.ports);
             if self.cpu.take_pending_x87_irq13() {
@@ -417,17 +452,24 @@ impl Runtime {
             // private RAM accesses. Rejoin after at most 256 instructions;
             // never cross the existing host-pump or absolute budget boundary.
             // Firmware and DOS service segments keep instruction dispatch.
-            let quantum = instruction_limit.saturating_sub(self.instructions)
-                .min(4096 - self.instructions % 4096).min(256) as u32;
-            if self.instruction_trace.is_none() && self.memory_write_watch.is_none()
+            let quantum = instruction_limit
+                .saturating_sub(self.instructions)
+                .min(4096 - self.instructions % 4096)
+                .min(256) as u32;
+            if self.instruction_trace.is_none()
+                && self.memory_write_watch.is_none()
                 && self.cpu.regs.cs != dos_kernel::SYSTEM_SEGMENT
                 && (u32::from(self.cpu.regs.cs) << 4) + 0xffff < 0xa0000
             {
-                if let Some(retired) = self.cpu.try_run_jit_loop(&mut self.memory.bus(), &x86_cpu::RealModeSegments, quantum)
+                if let Some(retired) = self
+                    .cpu
+                    .try_run_jit_loop(&mut self.memory.bus(), &x86_cpu::RealModeSegments, quantum)
                     .map_err(runtime_error)?
                 {
                     self.instructions += u64::from(retired);
-                    if self.instructions % 4096 == 0 { self.pump_host_events(host)?; }
+                    if self.instructions % 4096 == 0 {
+                        self.pump_host_events(host)?;
+                    }
                     continue;
                 }
             }
@@ -516,15 +558,12 @@ impl Runtime {
             let vga = self.devices.video.vga();
             let version = vga.generation();
             if self.rendered_graphics_version != Some(version) {
-                let frame = self
-                    .graphics_frame_decoder
-                    .decode(&vga)
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "graphics mode has no framebuffer decoder",
-                        )
-                    })?;
+                let frame = self.graphics_frame_decoder.decode(&vga).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "graphics mode has no framebuffer decoder",
+                    )
+                })?;
                 let generation = frame.generation;
                 let render_result = host.render_graphics(&frame);
                 self.graphics_frame_decoder.recycle(frame);

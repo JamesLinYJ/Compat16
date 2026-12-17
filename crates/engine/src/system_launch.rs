@@ -2,10 +2,10 @@
 
 //! The registry launch protocol carries a mapped image and an unparsed tail.
 
+use runtime::{DiagnosticKind as Kind, RuntimeError};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use runtime::{DiagnosticKind as Kind, RuntimeError};
 
 pub(crate) struct SystemLaunch {
     pub(crate) program: PathBuf,
@@ -39,9 +39,9 @@ pub(crate) fn parse(raw: &[u16]) -> Result<Option<SystemLaunch>, RuntimeError> {
     // NtVdm64 selects MappedExeName independently of the command line. Its
     // first token remains the caller's original module, not our executable.
     let head = skip_space(&raw[first_token_end(raw)..]);
-    if strip_ascii(head, "--system-module").is_some_and(|rest| {
-        rest.first().is_none_or(|&unit| is_space(unit))
-    }) {
+    if strip_ascii(head, "--system-module")
+        .is_some_and(|rest| rest.first().is_none_or(|&unit| is_space(unit)))
+    {
         return parse_head(head, false).map(Some);
     }
     Ok(None)
@@ -50,7 +50,9 @@ pub(crate) fn parse(raw: &[u16]) -> Result<Option<SystemLaunch>, RuntimeError> {
 fn parse_head(head: &[u16], displaced_quote: bool) -> Result<SystemLaunch, RuntimeError> {
     let module = strip_ascii(head, "--system-module \"")
         .ok_or_else(|| invalid("system launch requires a quoted mapped module"))?;
-    let end = module.iter().position(|&unit| unit == u16::from(b'"'))
+    let end = module
+        .iter()
+        .position(|&unit| unit == u16::from(b'"'))
         .ok_or_else(|| invalid("system launch has an unterminated mapped module"))?;
     if end == 0 {
         return Err(invalid("system launch has an empty mapped module"));
@@ -58,7 +60,8 @@ fn parse_head(head: &[u16], displaced_quote: bool) -> Result<SystemLaunch, Runti
     let mut command = strip_ascii(&module[end + 1..], " --system-command ")
         .ok_or_else(|| invalid("system launch has an incomplete command boundary"))?;
     if displaced_quote {
-        command = command.strip_prefix(&[u16::from(b'"')])
+        command = command
+            .strip_prefix(&[u16::from(b'"')])
             .ok_or_else(|| invalid("system launch has an unsupported displaced quote boundary"))?;
     }
     // %c excludes the original executable. Consume only the template's one
@@ -83,7 +86,10 @@ fn first_token_end(raw: &[u16]) -> usize {
 }
 
 fn skip_space(raw: &[u16]) -> &[u16] {
-    let end = raw.iter().position(|&unit| !is_space(unit)).unwrap_or(raw.len());
+    let end = raw
+        .iter()
+        .position(|&unit| !is_space(unit))
+        .unwrap_or(raw.len());
     &raw[end..]
 }
 
@@ -93,8 +99,11 @@ fn is_space(unit: u16) -> bool {
 
 fn strip_ascii<'a>(raw: &'a [u16], prefix: &str) -> Option<&'a [u16]> {
     (raw.len() >= prefix.len()
-        && raw.iter().zip(prefix.bytes()).all(|(&unit, byte)| unit == u16::from(byte)))
-        .then(|| &raw[prefix.len()..])
+        && raw
+            .iter()
+            .zip(prefix.bytes())
+            .all(|(&unit, byte)| unit == u16::from(byte)))
+    .then(|| &raw[prefix.len()..])
 }
 
 fn invalid(message: &str) -> RuntimeError {

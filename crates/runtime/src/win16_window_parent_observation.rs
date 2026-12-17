@@ -2,9 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Win16State, windows::{WindowOperationLifecycle, WindowReturn}};
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostWindowParentObservation, Win16NativeWindowOperationState};
+use super::{
+    Win16State,
+    windows::{WindowOperationLifecycle, WindowReturn},
+};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostWindowParentObservation,
+    Win16NativeWindowOperationState,
+};
 
 impl Win16State {
     pub(super) fn has_pending_window_parent_mutation(&self) -> bool {
@@ -24,19 +29,23 @@ impl Win16State {
         &mut self,
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
-        let targets: BTreeMap<_, _> = self.window_operations.iter().filter_map(|frame| {
-            if frame.lifecycle != WindowOperationLifecycle::Started
-                || frame.native_state != Some(Win16NativeWindowOperationState::Active)
-            {
-                return None;
-            }
-            let Some(WindowReturn::WindowData(data)) = frame.result.as_ref() else {
-                return None;
-            };
-            (data.parent_mutation
-                && self.window_handles.get(&data.window) == Some(&data.native_window))
+        let targets: BTreeMap<_, _> = self
+            .window_operations
+            .iter()
+            .filter_map(|frame| {
+                if frame.lifecycle != WindowOperationLifecycle::Started
+                    || frame.native_state != Some(Win16NativeWindowOperationState::Active)
+                {
+                    return None;
+                }
+                let Some(WindowReturn::WindowData(data)) = frame.result.as_ref() else {
+                    return None;
+                };
+                (data.parent_mutation
+                    && self.window_handles.get(&data.window) == Some(&data.native_window))
                 .then_some((data.native_window, data.window))
-        }).collect();
+            })
+            .collect();
         let mut observed = BTreeMap::new();
         for (native, child) in targets {
             match host.win16_host_window_parent(native)? {
@@ -50,7 +59,8 @@ impl Win16State {
         }
         let mut edges = BTreeMap::new();
         for (&child, &(_, native_parent)) in &observed {
-            let parent = native_parent.map(|native| self.map_window_handle(native, false))
+            let parent = native_parent
+                .map(|native| self.map_window_handle(native, false))
                 .transpose()?;
             edges.insert(child, parent);
         }
@@ -62,18 +72,25 @@ impl Win16State {
             let mut visited = BTreeSet::new();
             while let Some(window) = current {
                 if !visited.insert(window) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "native Win16 parent observations would create a guest HWND cycle"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "native Win16 parent observations would create a guest HWND cycle",
+                    ));
                 }
-                current = edges.get(&window).copied()
+                current = edges
+                    .get(&window)
+                    .copied()
                     .unwrap_or_else(|| self.window_parents.get(&window).copied());
             }
         }
-        if observed.iter().any(|(child, (native, _))|
-            self.window_handles.get(child) != Some(native))
+        if observed
+            .iter()
+            .any(|(child, (native, _))| self.window_handles.get(child) != Some(native))
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 parent observation changed its exact guest HWND incarnation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 parent observation changed its exact guest HWND incarnation",
+            ));
         }
         for (child, parent) in edges {
             let (native, native_parent) = observed[&child];
@@ -82,7 +99,8 @@ impl Win16State {
             } else {
                 self.window_parents.remove(&child);
             }
-            self.window_parent_observations.insert(native, native_parent);
+            self.window_parent_observations
+                .insert(native, native_parent);
             self.note_pending_create_parent_update(child);
         }
         Ok(())

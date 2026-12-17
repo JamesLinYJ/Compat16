@@ -14,11 +14,10 @@ use runtime::{
 };
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
-    ChangeClipboardChain, CloseClipboard, EmptyClipboard,
-    EnumClipboardFormats, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
-    GetUpdatedClipboardFormats,
-    GetClipboardViewer, GetOpenClipboardWindow, IsClipboardFormatAvailable, OpenClipboard,
-    SetClipboardData, SetClipboardViewer,
+    ChangeClipboardChain, CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardOwner, GetClipboardSequenceNumber, GetClipboardViewer, GetOpenClipboardWindow,
+    GetUpdatedClipboardFormats, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
+    SetClipboardViewer,
 };
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Ole::{CF_LOCALE, CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT};
@@ -36,8 +35,9 @@ pub(super) fn execute(
     operation: Operation,
 ) -> Result<ResultValue, RuntimeError> {
     let before = match &operation {
-        Operation::GetData { format } if is_guest_legacy_text_format(*format) =>
-            current_guest_text_placement().filter(|placed| placed.format == *format),
+        Operation::GetData { format } if is_guest_legacy_text_format(*format) => {
+            current_guest_text_placement().filter(|placed| placed.format == *format)
+        }
         _ => None,
     };
     // Keep stale-window failures on the same receipt path as native failures.
@@ -56,20 +56,27 @@ fn sequence_result(
 ) -> ResultValue {
     let result = match (result, before) {
         (ResultValue::Data(Some(Data::GlobalMemory(bytes))), Some(placed))
-            if after == before && placed.sequence == sequence && placed.owner != 0
-                && sequence != 0 && is_guest_legacy_text_format(placed.format) =>
+            if after == before
+                && placed.sequence == sequence
+                && placed.owner != 0
+                && sequence != 0
+                && is_guest_legacy_text_format(placed.format) =>
+        {
             ResultValue::PlacedText {
-                format: placed.format, placement_sequence: placed.original, bytes,
-            },
+                format: placed.format,
+                placement_sequence: placed.original,
+                bytes,
+            }
+        }
         (other, _) => other,
     };
-    ResultValue::Sequenced { sequence, result: Box::new(result) }
+    ResultValue::Sequenced {
+        sequence,
+        result: Box::new(result),
+    }
 }
 
-fn execute_inner(
-    state: &SharedWorker,
-    operation: Operation,
-) -> Result<ResultValue, RuntimeError> {
+fn execute_inner(state: &SharedWorker, operation: Operation) -> Result<ResultValue, RuntimeError> {
     use Data as ClipboardData;
     use Operation as Call;
     use ResultValue as Result;
@@ -424,9 +431,8 @@ impl Drop for ReleaseDroppedNativeBlocks {
 }
 
 fn remember_retained_native_block(format: u16, handle: usize) {
-    let previous = RETAINED_NATIVE_BLOCKS.with(|slot| {
-        slot.borrow_mut().handles.insert(format, handle)
-    });
+    let previous =
+        RETAINED_NATIVE_BLOCKS.with(|slot| slot.borrow_mut().handles.insert(format, handle));
     if let Some(previous) = previous.filter(|previous| *previous != handle) {
         release_native_block(previous);
     }
@@ -483,8 +489,14 @@ fn note_guest_text_format(format: u16) {
     // SAFETY: GetClipboardOwner returns a native identity, never a guest pointer.
     let owner = unsafe { GetClipboardOwner() } as usize;
     GUEST_TEXT_PLACEMENT.with(|slot| {
-        slot.set(std::num::NonZeroU32::new(sequence).map(|original|
-            GuestTextPlacement { format, original, sequence, owner }));
+        slot.set(
+            std::num::NonZeroU32::new(sequence).map(|original| GuestTextPlacement {
+                format,
+                original,
+                sequence,
+                owner,
+            }),
+        );
     });
 }
 
@@ -494,16 +506,26 @@ fn note_clipboard_contents_changed(previous: Option<GuestTextPlacement>) {
     // SAFETY: Read-only clipboard ownership query.
     let owner = unsafe { GetClipboardOwner() } as usize;
     GUEST_TEXT_PLACEMENT.with(|slot| {
-        slot.set(refreshed_text_placement(slot.get(), previous, owner, sequence));
+        slot.set(refreshed_text_placement(
+            slot.get(),
+            previous,
+            owner,
+            sequence,
+        ));
     });
 }
 
 fn refreshed_text_placement(
-    current: Option<GuestTextPlacement>, previous: Option<GuestTextPlacement>,
-    owner: usize, sequence: u32,
+    current: Option<GuestTextPlacement>,
+    previous: Option<GuestTextPlacement>,
+    owner: usize,
+    sequence: u32,
 ) -> Option<GuestTextPlacement> {
     if let Some(mut placed) = previous
-        && current == previous && owner != 0 && placed.owner == owner && sequence != 0
+        && current == previous
+        && owner != 0
+        && placed.owner == owner
+        && sequence != 0
     {
         placed.sequence = sequence;
         return Some(placed);
@@ -521,8 +543,11 @@ fn current_guest_text_placement() -> Option<GuestTextPlacement> {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     // SAFETY: Read-only clipboard ownership query.
     let owner = unsafe { GetClipboardOwner() } as usize;
-    (sequence != 0 && sequence == placed.sequence && owner == placed.owner
-        && is_guest_legacy_text_format(placed.format)).then_some(placed)
+    (sequence != 0
+        && sequence == placed.sequence
+        && owner == placed.owner
+        && is_guest_legacy_text_format(placed.format))
+    .then_some(placed)
 }
 
 fn placed_guest_text_format() -> Option<u16> {
@@ -534,7 +559,12 @@ mod placement_tests {
     use super::*;
 
     fn text(format: u16, sequence: u32) -> GuestTextPlacement {
-        GuestTextPlacement { format, sequence, original: sequence.try_into().unwrap(), owner: 7 }
+        GuestTextPlacement {
+            format,
+            sequence,
+            original: sequence.try_into().unwrap(),
+            owner: 7,
+        }
     }
 
     #[test]
@@ -544,13 +574,22 @@ mod placement_tests {
         assert_eq!(refreshed.format, CF_OEMTEXT);
         assert_eq!(refreshed.sequence, 12);
         let bytes = vec![65, 0];
-        assert_eq!(sequence_result(ResultValue::Data(Some(Data::GlobalMemory(bytes.clone()))),
-            12, Some(refreshed), Some(refreshed)), ResultValue::Sequenced {
+        assert_eq!(
+            sequence_result(
+                ResultValue::Data(Some(Data::GlobalMemory(bytes.clone()))),
+                12,
+                Some(refreshed),
+                Some(refreshed)
+            ),
+            ResultValue::Sequenced {
                 sequence: 12,
                 result: Box::new(ResultValue::PlacedText {
-                    format: CF_OEMTEXT, placement_sequence: 10.try_into().unwrap(), bytes,
+                    format: CF_OEMTEXT,
+                    placement_sequence: 10.try_into().unwrap(),
+                    bytes,
                 }),
-            });
+            }
+        );
     }
 
     #[test]
@@ -558,7 +597,10 @@ mod placement_tests {
         let placed = Some(text(CF_OEMTEXT, 10));
         let replacement = Some(text(CF_TEXT, 13));
         assert_eq!(refreshed_text_placement(placed, placed, 8, 12), placed);
-        assert_eq!(refreshed_text_placement(replacement, placed, 7, 14), replacement);
+        assert_eq!(
+            refreshed_text_placement(replacement, placed, 7, 14),
+            replacement
+        );
         assert_eq!(refreshed_text_placement(placed, None, 7, 12), placed);
         assert_eq!(refreshed_text_placement(placed, placed, 7, 0), placed);
     }
@@ -576,16 +618,26 @@ mod placement_tests {
             (no_owner, no_owner, 10),
         ] {
             let data = ResultValue::Data(Some(Data::GlobalMemory(vec![65, 0])));
-            assert_eq!(sequence_result(data.clone(), observed, before, after),
-                ResultValue::Sequenced { sequence: observed, result: Box::new(data) });
+            assert_eq!(
+                sequence_result(data.clone(), observed, before, after),
+                ResultValue::Sequenced {
+                    sequence: observed,
+                    result: Box::new(data)
+                }
+            );
         }
     }
 
     #[test]
     fn clipboard_close_stale_window_failures_also_have_sequence_receipts() {
         for value in [ResultValue::Bool(false), ResultValue::Window(None)] {
-            assert_eq!(sequence_result(value.clone(), 0, None, None),
-                ResultValue::Sequenced { sequence: 0, result: Box::new(value) });
+            assert_eq!(
+                sequence_result(value.clone(), 0, None, None),
+                ResultValue::Sequenced {
+                    sequence: 0,
+                    result: Box::new(value)
+                }
+            );
         }
     }
 
@@ -593,8 +645,14 @@ mod placement_tests {
     fn clipboard_close_priority_for_an_empty_list_follows_clipboard_contents() {
         let text_present = |format: u16| format == CF_TEXT;
         assert_eq!(select_priority_clipboard_format(&[], text_present, true), 0);
-        assert_eq!(select_priority_clipboard_format(&[], text_present, false), -1);
-        assert_eq!(select_priority_clipboard_format(&[CF_OEMTEXT], text_present, false), -1);
+        assert_eq!(
+            select_priority_clipboard_format(&[], text_present, false),
+            -1
+        );
+        assert_eq!(
+            select_priority_clipboard_format(&[CF_OEMTEXT], text_present, false),
+            -1
+        );
         assert_eq!(
             select_priority_clipboard_format(&[CF_OEMTEXT, CF_TEXT], text_present, false),
             CF_TEXT as i16,
@@ -644,9 +702,7 @@ fn guest_format_count() -> u16 {
     for _ in 0..SNAPSHOT_ATTEMPTS {
         let mut required = 0u32;
         // SAFETY: A null buffer and zero capacity request only the format count.
-        let ok = unsafe {
-            GetUpdatedClipboardFormats(std::ptr::null_mut(), 0, &mut required)
-        } != 0;
+        let ok = unsafe { GetUpdatedClipboardFormats(std::ptr::null_mut(), 0, &mut required) } != 0;
         let error = crate::windows::win32_safe::last_error();
         if !ok && error != ERROR_INSUFFICIENT_BUFFER {
             return 0;
@@ -666,9 +722,9 @@ fn guest_format_count() -> u16 {
         let mut returned = 0u32;
         // SAFETY: The vector owns required initialized UINT slots; returned is
         // a writable local. Neither pointer escapes the synchronous call.
-        let ok = unsafe {
-            GetUpdatedClipboardFormats(formats.as_mut_ptr(), required, &mut returned)
-        } != 0;
+        let ok =
+            unsafe { GetUpdatedClipboardFormats(formats.as_mut_ptr(), required, &mut returned) }
+                != 0;
         if !ok {
             if crate::windows::win32_safe::last_error() == ERROR_INSUFFICIENT_BUFFER {
                 continue;
@@ -681,7 +737,9 @@ fn guest_format_count() -> u16 {
         let mut count = 0u32;
         let mut saw_text = false;
         for &raw in &formats[..returned as usize] {
-            let Ok(format) = u16::try_from(raw) else { continue; };
+            let Ok(format) = u16::try_from(raw) else {
+                continue;
+            };
             if format == CF_LOCALE {
                 continue;
             }
@@ -725,18 +783,30 @@ fn win31_clipboard_formats() -> Result<Vec<u16>, RuntimeError> {
             break;
         }
         if seen.len() >= MAX_SNAPSHOT_FORMATS {
-            return Err(RuntimeError::new(Kind::ResourceExhausted,
-                "native clipboard format list exceeds the snapshot limit"));
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "native clipboard format list exceeds the snapshot limit",
+            ));
         }
-        seen.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "track native clipboard format identifiers", error))?;
+        seen.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "track native clipboard format identifiers",
+                error,
+            )
+        })?;
         seen.insert(next);
         let Ok(id) = u16::try_from(next) else {
             previous = next;
             continue;
         };
-        native.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "enumerate native clipboard formats", error))?;
+        native.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "enumerate native clipboard formats",
+                error,
+            )
+        })?;
         native.push(id);
         previous = next;
     }
@@ -750,9 +820,15 @@ fn project_win31_formats(
     placed_text: Option<u16>,
 ) -> Result<Vec<u16>, RuntimeError> {
     let mut guest = Vec::new();
-    guest.try_reserve(native.len().saturating_add(2)).map_err(|error|
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "project Win16 clipboard formats", error))?;
+    guest
+        .try_reserve(native.len().saturating_add(2))
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "project Win16 clipboard formats",
+                error,
+            )
+        })?;
     let placed_text = placed_text.filter(|format| is_guest_legacy_text_format(*format));
     let mut emitted_text = false;
     let mut emitted_oem = false;

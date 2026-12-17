@@ -10,8 +10,8 @@ mod memory;
 use guest_core::{io::NoPorts, memory::Memory};
 use x86_cpu::{Cpu, StepOutcome};
 
-use crate::{DiagnosticKind as Kind, RuntimeError};
 use crate::pe32_call::{Pe32CallNonce, Pe32ExecutingCall, Pe32ReturnObservation};
+use crate::{DiagnosticKind as Kind, RuntimeError};
 
 use self::memory::{Pe32RamMemory, disallowed_device_access};
 
@@ -33,8 +33,10 @@ pub(crate) fn step_pe32_call(
     before_instruction: impl FnOnce() -> Result<(), RuntimeError>,
 ) -> Result<Pe32CallBoundary, RuntimeError> {
     if frame.nonce() != active_nonce {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "PE32 frame nonce differs from its active dispatcher lease"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "PE32 frame nonce differs from its active dispatcher lease",
+        ));
     }
     if let Some(error) = memory.storage_failure() {
         return Err(crate::runtime_error(error).with_context("PE32 guest memory backing"));

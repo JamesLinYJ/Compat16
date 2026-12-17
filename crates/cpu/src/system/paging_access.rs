@@ -180,13 +180,7 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
             cache,
             address_space,
         )?;
-        Ok(self.prepared_logical(
-            parts,
-            kind,
-            alignment,
-            origin,
-            Some(address_space.cpl),
-        ))
+        Ok(self.prepared_logical(parts, kind, alignment, origin, Some(address_space.cpl)))
     }
 
     pub(super) fn plan_group_for_stack_in_address_space(
@@ -214,7 +208,8 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
                 kind,
                 alignment,
                 origin,
-            } = *request else {
+            } = *request
+            else {
                 return Err(self.error_site());
             };
             if span.register != SegmentRegister::Ss
@@ -263,7 +258,8 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         ) {
             return Err(self.unsupported_mode());
         }
-        let parts = self.prepare_system_linear_with_cr3(address, len, kind, Some(address_space.cr3))?;
+        let parts =
+            self.prepare_system_linear_with_cr3(address, len, kind, Some(address_space.cr3))?;
         Ok(PreparedAccess {
             owner: Arc::clone(&self.owner),
             epoch: self.epoch,

@@ -263,13 +263,7 @@ fn read_profile_key_text(
 fn profile_integer_bytes(units: &[u16]) -> Vec<u8> {
     units
         .iter()
-        .map(|unit| {
-            if *unit <= 0x7f {
-                *unit as u8
-            } else {
-                0xff
-            }
-        })
+        .map(|unit| if *unit <= 0x7f { *unit as u8 } else { 0xff })
         .collect()
 }
 

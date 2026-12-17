@@ -2,10 +2,10 @@
 //! and retirement. This comparison is not an independent x86 semantics oracle.
 
 use super::*;
-mod protected_memory;
-mod linked;
-mod floating;
 mod float_blocks;
+mod floating;
+mod linked;
+mod protected_memory;
 use crate::ExecutionEngine;
 use crate::SegmentResolver;
 use crate::execution_boundary::{ExecutionBoundaryReport, ExecutionProgress};

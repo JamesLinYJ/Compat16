@@ -6,8 +6,8 @@ use std::ptr;
 
 use compat_services::com::{ComObjectId, Guid, ReferenceDisposition};
 use runtime::{
-    DiagnosticKind, RuntimeError, Win16ComHostInterface,
-    Win16OleHostReply as Win16OleNativeReply, Win16OleHostValue as Win16OleNativeValue,
+    DiagnosticKind, RuntimeError, Win16ComHostInterface, Win16OleHostReply as Win16OleNativeReply,
+    Win16OleHostValue as Win16OleNativeValue,
 };
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::core::{GUID as NativeGuid, HRESULT, PWSTR};
@@ -21,7 +21,12 @@ pub(super) fn with_optional_unknown<R>(
     object: Option<ComObjectId>,
     operation: impl FnOnce(*mut c_void) -> R,
 ) -> Result<Option<R>, RuntimeError> {
-    with_optional_interface(objects, object, compat_services::com::IID_IUNKNOWN, operation)
+    with_optional_interface(
+        objects,
+        object,
+        compat_services::com::IID_IUNKNOWN,
+        operation,
+    )
 }
 
 pub(super) fn with_optional_interface<R>(

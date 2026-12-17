@@ -55,9 +55,9 @@ impl Win16State {
         let frame = callbacks
             .last_mut()
             .filter(|frame| frame.callback_id == callback_id)
-            .ok_or_else(|| invariant(
-                "DDE callback readback has no exact top callback-frame owner",
-            ))?;
+            .ok_or_else(|| {
+                invariant("DDE callback readback has no exact top callback-frame owner")
+            })?;
         super::readback::finish_callback_owned_readback(frame, dde, result, host)
     }
 }
@@ -68,9 +68,10 @@ fn finish_callback_owned_readback_inner(
     result: crate::Win16HostDdeResult,
     host: &mut impl RuntimeHost,
 ) -> Result<CallbackOwnedReadbackProgress, RuntimeError> {
-    let follow_up = frame.pending_follow_up.as_mut().ok_or_else(|| {
-        invariant("DDE callback source proof has no exact readback owner")
-    })?;
+    let follow_up = frame
+        .pending_follow_up
+        .as_mut()
+        .ok_or_else(|| invariant("DDE callback source proof has no exact readback owner"))?;
     let super::runtime_dde::Win16DdeFollowUpOwner::Callback {
         callback_id,
         host_frame,
@@ -95,19 +96,19 @@ fn finish_callback_owned_readback_inner(
             "DDE callback readback no longer matches its exact retained callback owner",
         ));
     }
-    let continuation = follow_up.continuation.as_deref_mut().ok_or_else(|| {
-        invariant("DDE callback readback lost its nested continuation")
-    })?;
-    let operation = continuation.host_operation().ok_or_else(|| {
-        invariant("DDE callback readback has no exact submitted operation")
-    })?;
+    let continuation = follow_up
+        .continuation
+        .as_deref_mut()
+        .ok_or_else(|| invariant("DDE callback readback lost its nested continuation"))?;
+    let operation = continuation
+        .host_operation()
+        .ok_or_else(|| invariant("DDE callback readback has no exact submitted operation"))?;
     if continuation.host_owner_identity() != Some((owner, worker_generation)) {
         return Err(invariant(
             "DDE callback readback changed its native owner generation",
         ));
     }
-    let Win16DdeCompletionPurpose::WildConnectReadback(readback) = continuation.purpose()
-    else {
+    let Win16DdeCompletionPurpose::WildConnectReadback(readback) = continuation.purpose() else {
         return Err(invariant(
             "non-callback DDE continuation entered callback-owned readback",
         ));
@@ -213,9 +214,8 @@ fn finish_callback_owned_readback_inner(
                     };
                     follow_up.call = next_call;
                     follow_up.continuation = Some(Box::new(next));
-                    follow_up.phase = super::runtime_dde::Win16DdeFollowUpPhase::Prepared(
-                        follow_up.owner,
-                    );
+                    follow_up.phase =
+                        super::runtime_dde::Win16DdeFollowUpPhase::Prepared(follow_up.owner);
                     follow_up.completed_step = None;
                     follow_up.callback_reply = None;
                     follow_up.callback_reply_step = None;
@@ -263,9 +263,10 @@ fn finish_callback_owned_readback_inner(
     // owner. Retire its native source tombstones before sending the callback
     // reply; partial ACKs remain in the continuation and can be retried.
     super::runtime_dde::consume_source_retirements(continuation, host)?;
-    let reply = follow_up.callback_reply.as_ref().ok_or_else(|| {
-        invariant("DDE callback readback lost its cached native reply")
-    })?;
+    let reply = follow_up
+        .callback_reply
+        .as_ref()
+        .ok_or_else(|| invariant("DDE callback readback lost its cached native reply"))?;
     let step = match follow_up.callback_reply_step.as_ref() {
         Some(step) => step.clone(),
         None => {
@@ -330,12 +331,16 @@ fn project_wildconnect_pairs(
     })?;
     let mut terminated = false;
     for record in bytes.chunks_exact(8) {
-        let service = u32::from_le_bytes(record[0..4].try_into().map_err(|_| {
-            invariant("Win16 WILDCONNECT service HSZ field was truncated")
-        })?);
-        let topic = u32::from_le_bytes(record[4..8].try_into().map_err(|_| {
-            invariant("Win16 WILDCONNECT topic HSZ field was truncated")
-        })?);
+        let service = u32::from_le_bytes(
+            record[0..4]
+                .try_into()
+                .map_err(|_| invariant("Win16 WILDCONNECT service HSZ field was truncated"))?,
+        );
+        let topic = u32::from_le_bytes(
+            record[4..8]
+                .try_into()
+                .map_err(|_| invariant("Win16 WILDCONNECT topic HSZ field was truncated"))?,
+        );
         if service == 0 && topic == 0 {
             terminated = true;
             break;
@@ -454,10 +459,8 @@ impl DdeCompletionAccess<'_> {
                 expected_size: Some(copied),
                 ..readback
             };
-            let mut next_continuation = Win16DdeContinuation::wildconnect_readback(
-                continuation.instance(),
-                next,
-            )?;
+            let mut next_continuation =
+                Win16DdeContinuation::wildconnect_readback(continuation.instance(), next)?;
             next_continuation.inherit_source_retirements_from(continuation)?;
             let follow_up_owner = super::runtime_dde::Win16DdeFollowUpOwner::Callback {
                 callback_id: frame.callback_id,
@@ -520,7 +523,9 @@ impl DdeCompletionAccess<'_> {
         }
         self.mark_dde_callback_guest_reply(readback.frame)?;
         self.finish_dde_callback_frame_with_continuation(
-            Some(readback.source_data), host, Some(continuation),
+            Some(readback.source_data),
+            host,
+            Some(continuation),
         )?;
         if matches!(step, crate::Win16HostDdeStep::Complete(_)) {
             let Win16DdeCallbackOrigin::Foreground(operation) = readback.origin else {
@@ -652,9 +657,10 @@ impl DdeCompletionAccess<'_> {
         &mut self,
         host_frame: crate::Win16HostDdeCallbackFrame,
     ) -> Result<(), RuntimeError> {
-        let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE callback frame disappeared after guest reply")
-        })?;
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .ok_or_else(|| invariant("DDE callback frame disappeared after guest reply"))?;
         if frame.host_frame != host_frame {
             return Err(invariant("DDE guest reply changed its exact native frame"));
         }

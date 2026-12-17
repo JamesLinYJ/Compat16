@@ -720,7 +720,10 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
         .get(&(removed_hwnd as usize))
         .is_some_and(|identity| identity.window == token)
         && previous == Some(removed_hwnd);
-    if exact_native_owner && let Err(error) = super::super::win16_public_dde_advise_retirement::retire(state, token, removed_hwnd) {
+    if exact_native_owner
+        && let Err(error) =
+            super::super::win16_public_dde_advise_retirement::retire(state, token, removed_hwnd)
+    {
         super::super::win16_menu_attachment::latch_retirement_failure(state, error);
     }
     let drop_file_ledger_retired = if exact_native_owner {
@@ -767,7 +770,9 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     state.deferred_native_messages.retire_window(token);
     state.windows.remove(&token);
     state.public_dde_advise_acks.retire_window(token);
-    state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
+    state
+        .public_dde_terminations
+        .retire_window(token, removed_hwnd as usize);
     state.public_dde_advise.retire_window(token);
     state.public_dde_data.retire_window(token);
     state.public_dde_poke.retire_window(token);

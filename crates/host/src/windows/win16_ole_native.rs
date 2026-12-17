@@ -11,12 +11,10 @@ use compat_services::com::{
     IID_IPERSIST_STREAM, IID_IRUNNING_OBJECT_TABLE, IID_ISTORAGE, IID_ISTREAM, IID_IUNKNOWN,
 };
 use runtime::{
-    DiagnosticKind, RuntimeError,
-    Win16OleHostOperation as Win16OleNativeOperation, Win16OleHostReply as Win16OleNativeReply,
-    Win16OleHostValue as Win16OleNativeValue,
+    DiagnosticKind, RuntimeError, Win16OleHostOperation as Win16OleNativeOperation,
+    Win16OleHostReply as Win16OleNativeReply, Win16OleHostValue as Win16OleNativeValue,
 };
 use windows_sys::Win32::Foundation::FILETIME;
-use windows_sys::core::HRESULT;
 use windows_sys::Win32::System::Com::StructuredStorage::{
     GetConvertStg, ReadClassStg, ReadClassStm, ReadFmtUserTypeStg, SetConvertStg, WriteClassStg,
     WriteClassStm, WriteFmtUserTypeStg,
@@ -25,26 +23,25 @@ use windows_sys::Win32::System::Com::{
     CLSIDFromProgID, CLSIDFromString, CoBuildVersion, CoCreateGuid, CoCreateInstance,
     CoDisconnectObject, CoDosDateTimeToFileTime, CoFileTimeNow, CoFileTimeToDosDateTime,
     CoFreeUnusedLibraries, CoGetClassObject, CoGetCurrentProcess, CoGetMalloc, CoGetTreatAsClass,
-    CoIsOle1Class, CoLockObjectExternal, CoTaskMemFree, CoTreatAsClass,
-    CreateBindCtx, GetRunningObjectTable, ProgIDFromCLSID, StringFromCLSID, StringFromGUID2,
-    StringFromIID,
+    CoIsOle1Class, CoLockObjectExternal, CoTaskMemFree, CoTreatAsClass, CreateBindCtx,
+    GetRunningObjectTable, ProgIDFromCLSID, StringFromCLSID, StringFromGUID2, StringFromIID,
 };
 use windows_sys::Win32::System::Ole::{
-    OleDoAutoConvert, OleFlushClipboard, OleGetAutoConvert, OleGetClipboard,
-    OleIsCurrentClipboard, OleIsRunning, OleLoad, OleLoadFromStream, OleLockRunning,
-    OleNoteObjectVisible, OleQueryCreateFromData, OleQueryLinkFromData, OleRun, OleSave,
-    OleSaveToStream, OleSetAutoConvert, OleSetClipboard, OleSetContainedObject,
+    OleDoAutoConvert, OleFlushClipboard, OleGetAutoConvert, OleGetClipboard, OleIsCurrentClipboard,
+    OleIsRunning, OleLoad, OleLoadFromStream, OleLockRunning, OleNoteObjectVisible,
+    OleQueryCreateFromData, OleQueryLinkFromData, OleRun, OleSave, OleSaveToStream,
+    OleSetAutoConvert, OleSetClipboard, OleSetContainedObject,
 };
+use windows_sys::core::HRESULT;
 use windows_sys::core::{GUID as NativeGuid, PWSTR};
 
+use self::support::{
+    adopt_interface, ascii_wide_z, com_error, copy_native_wide, decode_guest_text, file_time_bytes,
+    file_time_from_bytes, logical_guid, native_guid, status, wide_z, with_optional_interface,
+    with_optional_unknown, with_required_interface, with_two_required_interfaces,
+};
 use super::win16_com_objects::Win16ComObjects;
 use super::win16_com_request_executor::Win16ComApartmentRefs;
-use self::support::{
-    adopt_interface, ascii_wide_z, com_error, copy_native_wide, decode_guest_text,
-    file_time_bytes, file_time_from_bytes, logical_guid, native_guid, status, wide_z,
-    with_optional_interface, with_optional_unknown, with_required_interface,
-    with_two_required_interfaces,
-};
 
 #[path = "win16_ole_native_monikers.rs"]
 mod monikers;
@@ -69,11 +66,17 @@ pub(super) fn execute(
         }
         Win16OleNativeOperation::Initialize { ole, reserved } => {
             let reply = apartment.initialize(ole, reserved);
-            Win16OleNativeReply { status: reply.status, value: reply.value }
+            Win16OleNativeReply {
+                status: reply.status,
+                value: reply.value,
+            }
         }
         Win16OleNativeOperation::Uninitialize { ole } => {
             let reply = apartment.uninitialize(ole);
-            Win16OleNativeReply { status: reply.status, value: reply.value }
+            Win16OleNativeReply {
+                status: reply.status,
+                value: reply.value,
+            }
         }
         Win16OleNativeOperation::BuildVersion => {
             // SAFETY: scalar query with no pointer preconditions.

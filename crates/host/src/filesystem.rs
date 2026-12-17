@@ -5,8 +5,8 @@
 
 mod aliases;
 mod canonical_name;
-mod directory;
 mod delete;
+mod directory;
 mod environment;
 mod extended_open;
 mod files;
@@ -400,8 +400,12 @@ impl Filesystem {
         let mut parent = PathBuf::new();
         let mut aliases = Vec::with_capacity(components.len());
         for component in &components {
-            let alias = self.aliases_for(parent.as_path()).ok()?
-                .by_real_name.get(component).cloned()?;
+            let alias = self
+                .aliases_for(parent.as_path())
+                .ok()?
+                .by_real_name
+                .get(component)
+                .cloned()?;
             aliases.push(alias);
             parent.push(component);
         }

@@ -237,10 +237,7 @@ impl Win16State {
         }
         let mut owned_blocks = Vec::new();
         owned_blocks
-            .try_reserve_exact(
-                self.allocated_selector_aliases.len()
-                    .saturating_add(1),
-            )
+            .try_reserve_exact(self.allocated_selector_aliases.len().saturating_add(1))
             .map_err(|error| {
                 RuntimeError::with_source(
                     Kind::ResourceExhausted,
@@ -335,7 +332,8 @@ impl Win16State {
             self.wing_bitmaps.records[index].phase = Phase::Provisioning;
             return Ok(());
         };
-        let Some(SelectorRetirement::Suspended { views, .. }) = record.selector_retirement.as_deref()
+        let Some(SelectorRetirement::Suspended { views, .. }) =
+            record.selector_retirement.as_deref()
         else {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -409,7 +407,9 @@ impl Win16State {
         self.apply_selector_updates(&updates);
         self.wing_bitmaps.records[index].selector = None;
         self.wing_bitmaps.records[index].selector_retirement =
-            Some(std::rc::Rc::new(SelectorRetirement::Retired { reservations }));
+            Some(std::rc::Rc::new(SelectorRetirement::Retired {
+                reservations,
+            }));
         Ok(())
     }
 }

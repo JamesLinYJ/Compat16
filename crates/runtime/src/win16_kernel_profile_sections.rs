@@ -14,19 +14,23 @@ pub(super) fn dispatch(
     host: &mut impl RuntimeHost,
 ) -> Result<u32, RuntimeError> {
     match request {
-        Win16KernelProfileSectionRequest::WriteProfileSection { section, entries } => {
-            Ok(u32::from(host.win16_system_profile_section_write(
-                section.as_deref(), entries.as_deref(),
-            )?))
-        }
+        Win16KernelProfileSectionRequest::WriteProfileSection { section, entries } => Ok(
+            u32::from(
+                host.win16_system_profile_section_write(section.as_deref(), entries.as_deref())?,
+            ),
+        ),
         Win16KernelProfileSectionRequest::WritePrivateProfileSection {
-            section, entries, filename,
+            section,
+            entries,
+            filename,
         } => Ok(u32::from(host.win16_profile_section_write(
-            section.as_deref(), entries.as_deref(),
+            section.as_deref(),
+            entries.as_deref(),
             &state.private_profile_path(filename.as_deref(), host)?,
         )?)),
         Win16KernelProfileSectionRequest::GetProfileSection {
-            section, output_buffer,
+            section,
+            output_buffer,
         } => {
             if section.is_none() {
                 return Ok(0);
@@ -34,13 +38,14 @@ pub(super) fn dispatch(
             let Some(output) = *output_buffer else {
                 return Ok(0);
             };
-            let (bytes, copied) = host.win16_system_profile_section(
-                section.as_deref(), output.capacity,
-            )?;
+            let (bytes, copied) =
+                host.win16_system_profile_section(section.as_deref(), output.capacity)?;
             write_section_result(state, Some(output), bytes, copied, memory)
         }
         Win16KernelProfileSectionRequest::GetPrivateProfileSection {
-            section, output_buffer, filename,
+            section,
+            output_buffer,
+            filename,
         } => {
             if section.is_none() {
                 return Ok(0);
@@ -67,8 +72,10 @@ fn write_section_result(
 ) -> Result<u32, RuntimeError> {
     let Some(output) = output else {
         if !bytes.is_empty() || copied != 0 {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "zero-capacity Win16 profile-section host result was not empty"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "zero-capacity Win16 profile-section host result was not empty",
+            ));
         }
         return Ok(0);
     };
@@ -79,8 +86,10 @@ fn write_section_result(
         return Ok(0);
     }
     if bytes.len() > capacity || copied >= capacity {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 profile-section host returned an oversized output"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 profile-section host returned an oversized output",
+        ));
     }
 
     // The truncation count is a capacity sentinel, not the encoded prefix
@@ -89,9 +98,16 @@ fn write_section_result(
     let written = if capacity == 1 && copied == 0 && bytes.first() == Some(&0) {
         1
     } else {
-        bytes.windows(2).position(|pair| pair == [0, 0]).map(|end| end + 2)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "Win16 profile-section host returned an unterminated MULTI_SZ"))?
+        bytes
+            .windows(2)
+            .position(|pair| pair == [0, 0])
+            .map(|end| end + 2)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 profile-section host returned an unterminated MULTI_SZ",
+                )
+            })?
     };
     let count_matches = if copied == 0 {
         bytes.first() == Some(&0) && written == capacity.min(2)
@@ -99,8 +115,10 @@ fn write_section_result(
         copied == capacity.saturating_sub(2) || written == copied + 1
     };
     if !count_matches {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 profile-section count does not describe its MULTI_SZ result"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 profile-section count does not describe its MULTI_SZ result",
+        ));
     }
     state.write_output(memory, output, &bytes[..written])?;
     Ok(copied as u32)

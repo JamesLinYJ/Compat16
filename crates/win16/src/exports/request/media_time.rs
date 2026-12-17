@@ -38,10 +38,20 @@ impl Win16TimeCaps16 {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MediaTimeRequest {
-    GetSystemTime { time: u32, size: u16 },
-    GetDevCaps { caps: u32, size: u16 },
-    BeginPeriod { period: u16 },
-    EndPeriod { period: u16 },
+    GetSystemTime {
+        time: u32,
+        size: u16,
+    },
+    GetDevCaps {
+        caps: u32,
+        size: u16,
+    },
+    BeginPeriod {
+        period: u16,
+    },
+    EndPeriod {
+        period: u16,
+    },
     GetTime,
     /// `procedure` is a guest FAR address. It is not a host function pointer.
     SetEvent {
@@ -51,7 +61,9 @@ pub enum Win16MediaTimeRequest {
         user: u32,
         flags: u16,
     },
-    KillEvent { timer: u16 },
+    KillEvent {
+        timer: u16,
+    },
 }
 
 #[repr(C)]

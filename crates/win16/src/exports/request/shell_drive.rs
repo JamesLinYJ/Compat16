@@ -12,9 +12,7 @@ pub fn decode_shell_drive_type(
     arguments: &[Win16Argument],
 ) -> Result<Win16ShellDriveRequest, Win16Error> {
     match arguments.first() {
-        Some(Win16Argument::Dword(value)) => Ok(Win16ShellDriveRequest {
-            drive: *value,
-        }),
+        Some(Win16Argument::Dword(value)) => Ok(Win16ShellDriveRequest { drive: *value }),
         _ => Err(Win16Error::InvalidRange),
     }
 }

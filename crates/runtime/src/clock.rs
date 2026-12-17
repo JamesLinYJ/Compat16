@@ -5,8 +5,8 @@
 //! a cycle-accurate model of the guest CPU. PIC requests remain latched until
 //! the CPU permits delivery at an instruction boundary, including SS/STI shadows.
 
-use std::time::{Duration, Instant};
 use devices::ports::MachinePorts;
+use std::time::{Duration, Instant};
 
 const PIT_HZ: u128 = 1_193_182;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
@@ -18,7 +18,10 @@ pub(crate) struct DeviceClock {
 
 impl DeviceClock {
     pub(crate) fn new() -> Self {
-        Self { sampled_at: Instant::now(), fractional_tick: 0 }
+        Self {
+            sampled_at: Instant::now(),
+            fractional_tick: 0,
+        }
     }
 
     pub(crate) fn advance(&mut self, ports: &mut MachinePorts) {

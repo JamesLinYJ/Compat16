@@ -59,7 +59,8 @@ pub(crate) enum Win16NetworkPrintRequestPlan {
 }
 
 pub(crate) fn is_print_request(request: &Win16UserNetworkRequest) -> bool {
-    matches!(request,
+    matches!(
+        request,
         Win16UserNetworkRequest::OpenJob { .. }
             | Win16UserNetworkRequest::CloseJob { .. }
             | Win16UserNetworkRequest::AbortJob { .. }
@@ -71,7 +72,8 @@ pub(crate) fn is_print_request(request: &Win16UserNetworkRequest) -> bool {
             | Win16UserNetworkRequest::UnwatchQueue { .. }
             | Win16UserNetworkRequest::LockQueueData { .. }
             | Win16UserNetworkRequest::UnlockQueueData { .. }
-            | Win16UserNetworkRequest::WriteJob { .. })
+            | Win16UserNetworkRequest::WriteJob { .. }
+    )
 }
 
 /// Prepare a host-owned operation using the current task's opaque job/watch

@@ -334,12 +334,10 @@ impl DosKernel {
             return Ok(DosAction::Continue);
         }
         let requested = regs.bx();
-        if !self.block_leases.allows_resize(
-            regs.es,
-            block.owner(),
-            block.size(),
-            requested,
-        )? {
+        if !self
+            .block_leases
+            .allows_resize(regs.es, block.owner(), block.size(), requested)?
+        {
             regs.set_bx(block.size());
             self.failure(regs, DosHostError::new(DosErrorCode::InsufficientMemory));
             return Ok(DosAction::Continue);

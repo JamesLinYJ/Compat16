@@ -6,9 +6,7 @@ use crate::{
     CpuError, CpuExecutionMode, CpuModel,
     memory_access::{AccessKind, CpuBus, PagingAddressSpace},
     memory_values::write_prepared_width,
-    system::{
-        CR0_PG, CR0_TS, DescriptorRecord, DescriptorType, SegmentCache, SystemSegmentCache,
-    },
+    system::{CR0_PG, CR0_TS, DescriptorRecord, DescriptorType, SegmentCache, SystemSegmentCache},
     x86_decode::NormalizedInstruction,
 };
 
@@ -299,11 +297,7 @@ fn switch_task(
             registers.eflags
         }
     });
-    current_image.save_registers(
-        registers,
-        saved_eip,
-        current_eflags,
-    );
+    current_image.save_registers(registers, saved_eip, current_eflags);
 
     if target_selector & 4 != 0 || target_selector & 0xfffc == 0 {
         return Err(target_descriptor_fault(
@@ -362,15 +356,14 @@ fn switch_task(
             fault_ip,
         ));
     }
-    let target_width = width_for_type(target_type)
-        .ok_or_else(|| {
-            target_descriptor_fault(
-                target_selector,
-                reason.expects_busy_target(),
-                external,
-                fault_ip,
-            )
-        })?;
+    let target_width = width_for_type(target_type).ok_or_else(|| {
+        target_descriptor_fault(
+            target_selector,
+            reason.expects_busy_target(),
+            external,
+            fault_ip,
+        )
+    })?;
     if target_record.descriptor.limit < target_width.minimum_tss_limit() {
         return Err(invalid_tss(target_selector, fault_ip, external));
     }

@@ -73,7 +73,11 @@ impl DosKernel {
     }
 }
 
-fn invalid_exec_input(dos: &mut DosKernel, regs: &mut Registers, error: DosError) -> Result<DosAction, DosError> {
+fn invalid_exec_input(
+    dos: &mut DosKernel,
+    regs: &mut Registers,
+    error: DosError,
+) -> Result<DosAction, DosError> {
     match error {
         DosError::MalformedGuestInput(_) | DosError::Memory(_) => {
             dos.complete_exec_failure(regs, DosErrorCode::InvalidData);

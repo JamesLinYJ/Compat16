@@ -3,7 +3,7 @@ use rustc_apfloat::{Float, Round};
 use crate::x87_state::Ext80;
 
 use super::rounding::X87_ZE;
-use super::{decode, from_apfloat, ExtractResult, X87_IE};
+use super::{ExtractResult, X87_IE, decode, from_apfloat};
 use rustc_apfloat::ieee::X87DoubleExtended as ApX87;
 
 pub(crate) fn extract(value: Ext80) -> ExtractResult {
@@ -20,9 +20,7 @@ pub(crate) fn extract(value: Ext80) -> ExtractResult {
     if input.is_zero() {
         return ExtractResult {
             significand: from_apfloat(input),
-            exponent: from_apfloat(
-                ApX87::INFINITY.copy_sign(ApX87::from_bits(1_u128 << 79)),
-            ),
+            exponent: from_apfloat(ApX87::INFINITY.copy_sign(ApX87::from_bits(1_u128 << 79))),
             exceptions: flags | X87_ZE,
         };
     }

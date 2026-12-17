@@ -10,17 +10,15 @@ mod load_store;
 #[cfg(test)]
 mod tests;
 
-use x86_decoder::Mnemonic;
 use guest_core::Registers;
+use x86_decoder::Mnemonic;
 
-use crate::memory_access::{AccessKind, CpuBus, DataAlignment, LogicalSpan};
-use crate::x86_decode::{memory_offset, MemoryOperand, NormalizedInstruction};
-use crate::registers::read_segment;
-use crate::x87_math::{X87_IE, X87_OE, X87_PE};
-use crate::x87_state::{
-    Ext80, X87State, X87Tag, X87_C0, X87_C1, X87_C2, X87_C3,
-};
 use crate::CpuError;
+use crate::memory_access::{AccessKind, CpuBus, DataAlignment, LogicalSpan};
+use crate::registers::read_segment;
+use crate::x86_decode::{MemoryOperand, NormalizedInstruction, memory_offset};
+use crate::x87_math::{X87_IE, X87_OE, X87_PE};
+use crate::x87_state::{Ext80, X87_C0, X87_C1, X87_C2, X87_C3, X87State, X87Tag};
 
 /// Execute an x87 instruction, returning `false` for an instruction owned by
 /// the integer or SIMD decoder.
@@ -39,61 +37,160 @@ pub(crate) fn execute(
     // wait for pending exceptions before executing as no-ops.
     let non_waiting = matches!(
         mnemonic,
-        Mnemonic::Fnclex | Mnemonic::Fninit | Mnemonic::Fnstcw | Mnemonic::Fnstenv |
-            Mnemonic::Fnsave | Mnemonic::Fnstsw | Mnemonic::Fndisi |
-            Mnemonic::Fneni | Mnemonic::Fnsetpm
+        Mnemonic::Fnclex
+            | Mnemonic::Fninit
+            | Mnemonic::Fnstcw
+            | Mnemonic::Fnstenv
+            | Mnemonic::Fnsave
+            | Mnemonic::Fnstsw
+            | Mnemonic::Fndisi
+            | Mnemonic::Fneni
+            | Mnemonic::Fnsetpm
     );
     if !non_waiting && state.pending_unmasked_exceptions() != 0 {
         return Err(CpuError::FloatException);
     }
     if crate::x87_transcendental::execute(state, mnemonic) {
-        if should_note_pointer(mnemonic) { note_instruction(regs, state, instruction); }
+        if should_note_pointer(mnemonic) {
+            note_instruction(regs, state, instruction);
+        }
         return Ok(true);
     }
 
     let handled = match mnemonic {
-        Mnemonic::Fadd | Mnemonic::Faddp | Mnemonic::Fiadd |
-        Mnemonic::Fsub | Mnemonic::Fsubp | Mnemonic::Fsubr | Mnemonic::Fsubrp | Mnemonic::Fisub | Mnemonic::Fisubr |
-        Mnemonic::Fmul | Mnemonic::Fmulp | Mnemonic::Fimul |
-        Mnemonic::Fdiv | Mnemonic::Fdivp | Mnemonic::Fdivr | Mnemonic::Fdivrp | Mnemonic::Fidiv | Mnemonic::Fidivr |
-        Mnemonic::Fprem | Mnemonic::Fprem1 |
-        Mnemonic::Fcom | Mnemonic::Fcomp | Mnemonic::Fcompp | Mnemonic::Fucom | Mnemonic::Fucomp | Mnemonic::Fucompp |
-        Mnemonic::Fcomi | Mnemonic::Fcomip | Mnemonic::Fucomi | Mnemonic::Fucomip | Mnemonic::Ficom | Mnemonic::Ficomp |
-        Mnemonic::Fcmovb | Mnemonic::Fcmovbe | Mnemonic::Fcmove | Mnemonic::Fcmovnb | Mnemonic::Fcmovnbe | Mnemonic::Fcmovne | Mnemonic::Fcmovnu | Mnemonic::Fcmovu |
-        Mnemonic::Fsqrt | Mnemonic::Frndint | Mnemonic::Fscale | Mnemonic::Fxtract |
-        Mnemonic::Fabs | Mnemonic::Fchs | Mnemonic::Ftst | Mnemonic::Fxam => {
-            arithmetic::execute(regs, bus, state, instruction, jit)?
-        }
-        Mnemonic::Fld | Mnemonic::Fst | Mnemonic::Fstp | Mnemonic::Fild | Mnemonic::Fist | Mnemonic::Fistp | Mnemonic::Fisttp |
-        Mnemonic::Fbld | Mnemonic::Fbstp | Mnemonic::Fld1 | Mnemonic::Fldl2t | Mnemonic::Fldl2e | Mnemonic::Fldpi |
-        Mnemonic::Fldlg2 | Mnemonic::Fldln2 | Mnemonic::Fldz | Mnemonic::Fxch | Mnemonic::Ffree | Mnemonic::Ffreep |
-        Mnemonic::Fdecstp | Mnemonic::Fincstp => {
-            load_store::execute(regs, bus, state, instruction)?
-        }
-        Mnemonic::Fldcw | Mnemonic::Fnstcw | Mnemonic::Fstcw | Mnemonic::Fldenv | Mnemonic::Fnstenv | Mnemonic::Fstenv |
-        Mnemonic::Frstor | Mnemonic::Fnsave | Mnemonic::Fsave | Mnemonic::Fnstsw | Mnemonic::Fstsw |
-        Mnemonic::Fnclex | Mnemonic::Fclex | Mnemonic::Fninit | Mnemonic::Finit |
-        Mnemonic::Fnop | Mnemonic::Fndisi | Mnemonic::Fneni | Mnemonic::Fnsetpm |
-        Mnemonic::Fdisi | Mnemonic::Feni | Mnemonic::Fsetpm | Mnemonic::Wait => {
-            control::execute(regs, bus, state, instruction)?
-        }
+        Mnemonic::Fadd
+        | Mnemonic::Faddp
+        | Mnemonic::Fiadd
+        | Mnemonic::Fsub
+        | Mnemonic::Fsubp
+        | Mnemonic::Fsubr
+        | Mnemonic::Fsubrp
+        | Mnemonic::Fisub
+        | Mnemonic::Fisubr
+        | Mnemonic::Fmul
+        | Mnemonic::Fmulp
+        | Mnemonic::Fimul
+        | Mnemonic::Fdiv
+        | Mnemonic::Fdivp
+        | Mnemonic::Fdivr
+        | Mnemonic::Fdivrp
+        | Mnemonic::Fidiv
+        | Mnemonic::Fidivr
+        | Mnemonic::Fprem
+        | Mnemonic::Fprem1
+        | Mnemonic::Fcom
+        | Mnemonic::Fcomp
+        | Mnemonic::Fcompp
+        | Mnemonic::Fucom
+        | Mnemonic::Fucomp
+        | Mnemonic::Fucompp
+        | Mnemonic::Fcomi
+        | Mnemonic::Fcomip
+        | Mnemonic::Fucomi
+        | Mnemonic::Fucomip
+        | Mnemonic::Ficom
+        | Mnemonic::Ficomp
+        | Mnemonic::Fcmovb
+        | Mnemonic::Fcmovbe
+        | Mnemonic::Fcmove
+        | Mnemonic::Fcmovnb
+        | Mnemonic::Fcmovnbe
+        | Mnemonic::Fcmovne
+        | Mnemonic::Fcmovnu
+        | Mnemonic::Fcmovu
+        | Mnemonic::Fsqrt
+        | Mnemonic::Frndint
+        | Mnemonic::Fscale
+        | Mnemonic::Fxtract
+        | Mnemonic::Fabs
+        | Mnemonic::Fchs
+        | Mnemonic::Ftst
+        | Mnemonic::Fxam => arithmetic::execute(regs, bus, state, instruction, jit)?,
+        Mnemonic::Fld
+        | Mnemonic::Fst
+        | Mnemonic::Fstp
+        | Mnemonic::Fild
+        | Mnemonic::Fist
+        | Mnemonic::Fistp
+        | Mnemonic::Fisttp
+        | Mnemonic::Fbld
+        | Mnemonic::Fbstp
+        | Mnemonic::Fld1
+        | Mnemonic::Fldl2t
+        | Mnemonic::Fldl2e
+        | Mnemonic::Fldpi
+        | Mnemonic::Fldlg2
+        | Mnemonic::Fldln2
+        | Mnemonic::Fldz
+        | Mnemonic::Fxch
+        | Mnemonic::Ffree
+        | Mnemonic::Ffreep
+        | Mnemonic::Fdecstp
+        | Mnemonic::Fincstp => load_store::execute(regs, bus, state, instruction)?,
+        Mnemonic::Fldcw
+        | Mnemonic::Fnstcw
+        | Mnemonic::Fstcw
+        | Mnemonic::Fldenv
+        | Mnemonic::Fnstenv
+        | Mnemonic::Fstenv
+        | Mnemonic::Frstor
+        | Mnemonic::Fnsave
+        | Mnemonic::Fsave
+        | Mnemonic::Fnstsw
+        | Mnemonic::Fstsw
+        | Mnemonic::Fnclex
+        | Mnemonic::Fclex
+        | Mnemonic::Fninit
+        | Mnemonic::Finit
+        | Mnemonic::Fnop
+        | Mnemonic::Fndisi
+        | Mnemonic::Fneni
+        | Mnemonic::Fnsetpm
+        | Mnemonic::Fdisi
+        | Mnemonic::Feni
+        | Mnemonic::Fsetpm
+        | Mnemonic::Wait => control::execute(regs, bus, state, instruction)?,
         _ => false,
     };
 
     if handled && should_note_pointer(mnemonic) {
         note_instruction(regs, state, instruction);
     }
-    if handled { Ok(true) } else { Err(CpuError::UnsupportedOpcode { opcode: instruction.decoded.opcode, ip: instruction.decoded.start_ip }) }
+    if handled {
+        Ok(true)
+    } else {
+        Err(CpuError::UnsupportedOpcode {
+            opcode: instruction.decoded.opcode,
+            ip: instruction.decoded.start_ip,
+        })
+    }
 }
 
 fn should_note_pointer(mnemonic: Mnemonic) -> bool {
-    !matches!(mnemonic,
-        Mnemonic::Fninit | Mnemonic::Finit | Mnemonic::Fnsave | Mnemonic::Fsave |
-        Mnemonic::Fnstenv | Mnemonic::Fstenv | Mnemonic::Fldenv | Mnemonic::Frstor |
-        Mnemonic::Fnclex | Mnemonic::Fclex | Mnemonic::Wait |
-        Mnemonic::Fndisi | Mnemonic::Fneni | Mnemonic::Fnsetpm |
-        Mnemonic::Fdisi | Mnemonic::Feni | Mnemonic::Fsetpm |
-        Mnemonic::Fldcw | Mnemonic::Fnstcw | Mnemonic::Fstcw | Mnemonic::Fnstsw | Mnemonic::Fstsw
+    !matches!(
+        mnemonic,
+        Mnemonic::Fninit
+            | Mnemonic::Finit
+            | Mnemonic::Fnsave
+            | Mnemonic::Fsave
+            | Mnemonic::Fnstenv
+            | Mnemonic::Fstenv
+            | Mnemonic::Fldenv
+            | Mnemonic::Frstor
+            | Mnemonic::Fnclex
+            | Mnemonic::Fclex
+            | Mnemonic::Wait
+            | Mnemonic::Fndisi
+            | Mnemonic::Fneni
+            | Mnemonic::Fnsetpm
+            | Mnemonic::Fdisi
+            | Mnemonic::Feni
+            | Mnemonic::Fsetpm
+            | Mnemonic::Fldcw
+            | Mnemonic::Fnstcw
+            | Mnemonic::Fstcw
+            | Mnemonic::Fnstsw
+            | Mnemonic::Fstsw
     )
 }
 
@@ -164,8 +261,7 @@ pub(crate) fn commit_register_math_results(
                 crate::x87_math::RegisterRangeKind::Overflow => X87_OE,
                 crate::x87_math::RegisterRangeKind::Underflow => UNDERFLOW_EXCEPTION,
             };
-            let metadata_flags = range_exception
-                | if range.precision_lost { X87_PE } else { 0 };
+            let metadata_flags = range_exception | if range.precision_lost { X87_PE } else { 0 };
             debug_assert_eq!(
                 result.exceptions & (X87_OE | UNDERFLOW_EXCEPTION | X87_PE),
                 metadata_flags,
@@ -186,9 +282,7 @@ pub(crate) fn commit_register_math_results(
     true
 }
 
-pub(crate) fn register_math_result_value(
-    result: crate::x87_math::MathResult,
-) -> (Ext80, bool) {
+pub(crate) fn register_math_result_value(result: crate::x87_math::MathResult) -> (Ext80, bool) {
     result.range.map_or((result.value, result.c1), |range| {
         (range.biased_value, range.biased_c1)
     })
@@ -227,10 +321,7 @@ pub(crate) enum PushPreflight {
 /// instruction commits its lower-priority input or result flags. When the
 /// source already selected masked underflow, retain that class without checking
 /// or reporting a second fault for the wrap slot.
-pub(crate) fn preflight_push(
-    state: &mut X87State,
-    source: StackReadKind,
-) -> PushPreflight {
+pub(crate) fn preflight_push(state: &mut X87State, source: StackReadKind) -> PushPreflight {
     if source == StackReadKind::MaskedUnderflow {
         return PushPreflight::MaskedSourceUnderflow;
     }
@@ -308,10 +399,7 @@ pub(crate) fn read_st(state: &mut X87State, index: u8) -> Option<Ext80> {
 /// Read an ST operand while preserving whether this call itself selected a
 /// masked stack underflow. Sticky IE/SF bits may predate the current instruction
 /// and therefore cannot identify this response class.
-pub(crate) fn read_st_with_outcome(
-    state: &mut X87State,
-    index: u8,
-) -> Option<StackReadOutcome> {
+pub(crate) fn read_st_with_outcome(state: &mut X87State, index: u8) -> Option<StackReadOutcome> {
     if let Some(value) = state.read_st(index) {
         return Some(StackReadOutcome {
             value,
@@ -329,7 +417,10 @@ pub(crate) fn read_st_with_outcome(
 }
 
 pub(crate) fn indefinite() -> Ext80 {
-    Ext80 { significand: 0xc000_0000_0000_0000, sign_exponent: 0xffff }
+    Ext80 {
+        significand: 0xc000_0000_0000_0000,
+        sign_exponent: 0xffff,
+    }
 }
 
 pub(crate) fn write_st(state: &mut X87State, index: u8, value: Ext80) {

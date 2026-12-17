@@ -13,9 +13,9 @@ use super::methods::{
 };
 use super::{
     OLE1_ERROR_ADDRESS, OLE1_ERROR_HANDLE, OLE1_ERROR_OBJECT, OLE1_ERROR_PROTOCOL,
-    Win16Ole1CallbackFrame, Win16Ole1CallbackStage,
-    Win16Ole1AsyncCommand, Win16Ole1ClientDocHandle, Win16Ole1ObjectEffect,
-    Win16Ole1ReleaseMethodExpectation, Win16Ole1SourceProbePolicy,
+    Win16Ole1AsyncCommand, Win16Ole1CallbackFrame, Win16Ole1CallbackStage,
+    Win16Ole1ClientDocHandle, Win16Ole1ObjectEffect, Win16Ole1ReleaseMethodExpectation,
+    Win16Ole1SourceProbePolicy,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
@@ -557,23 +557,22 @@ impl Win16State {
                     "OLE1 client parameter changed before proxy substitution",
                 ));
             }
-            let (proxy_far, proxy_id) = match self
-                .ole1_client_proxy_for_call(*client_far, Some(*operation_id), memory)
-            {
-                Ok(proxy) => proxy,
-                Err(error) => {
-                    self.ole1_client_documents.finish_operation(*operation_id);
-                    let status = error.status_or_runtime()?;
-                    return self.complete_return(
-                        &mut cpu.regs,
-                        return_to.0,
-                        return_to.1,
-                        return_to.2,
-                        u32::from(status),
-                        return_kind,
-                    );
-                }
-            };
+            let (proxy_far, proxy_id) =
+                match self.ole1_client_proxy_for_call(*client_far, Some(*operation_id), memory) {
+                    Ok(proxy) => proxy,
+                    Err(error) => {
+                        self.ole1_client_documents.finish_operation(*operation_id);
+                        let status = error.status_or_runtime()?;
+                        return self.complete_return(
+                            &mut cpu.regs,
+                            return_to.0,
+                            return_to.1,
+                            return_to.2,
+                            u32::from(status),
+                            return_kind,
+                        );
+                    }
+                };
             if let Err(status) = self
                 .ole1_client_documents
                 .set_pending_creation_proxy(*operation_id, proxy_id)

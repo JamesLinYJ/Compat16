@@ -53,7 +53,11 @@ pub(in crate::windows::win16_windows) fn copy_native_input(
     // synchronous message. Only copied fields and opaque host tokens escape.
     let native = unsafe { &*(l_param as *const WINDOWPOS) };
     let (data, _, native_high_flags) = copy_from_native(state, native)?;
-    Ok(Some(NativeWindowPositionInput { w_param, data, native_high_flags }))
+    Ok(Some(NativeWindowPositionInput {
+        w_param,
+        data,
+        native_high_flags,
+    }))
 }
 
 pub(in crate::windows::win16_windows) fn copy_from_native(
@@ -74,9 +78,10 @@ pub(in crate::windows::win16_windows) fn copy_from_native(
     } else if native.hwndInsertAfter == HWND_NOTOPMOST {
         Win16WindowInsertAfter::NotTopmost
     } else {
-        Win16WindowInsertAfter::Window(
-            worker_window::token_for_native(state, native.hwndInsertAfter)?,
-        )
+        Win16WindowInsertAfter::Window(worker_window::token_for_native(
+            state,
+            native.hwndInsertAfter,
+        )?)
     };
     let typed = Win16HostWindowPos {
         window,
@@ -190,7 +195,9 @@ pub(in crate::windows::win16_windows) fn write_output(
     native.flags = merge_callback_flags(native.flags, original_native_high_flags);
     // SAFETY: USER owns this synchronous writable WINDOWPOS. All tokens and
     // the complete output shape were checked before the first native write.
-    unsafe { (l_param as *mut WINDOWPOS).write(native); }
+    unsafe {
+        (l_param as *mut WINDOWPOS).write(native);
+    }
     true
 }
 
@@ -217,8 +224,7 @@ pub(in crate::windows::win16_windows) fn merge_callback_flags(
     output_flags: u32,
     original_native_high_flags: u32,
 ) -> u32 {
-    (output_flags & u16::MAX as u32)
-        | (original_native_high_flags & !(u16::MAX as u32))
+    (output_flags & u16::MAX as u32) | (original_native_high_flags & !(u16::MAX as u32))
 }
 
 pub(in crate::windows::win16_windows) fn receiver_is_current(
@@ -237,7 +243,9 @@ pub(in crate::windows::win16_windows) fn report_diagnostic(
     let active = state.borrow().active_operations.last().cloned();
     if let Some(active) = active {
         let diagnostic = runtime::Diagnostic::warning(kind, message);
-        let _ = active.response.send(Ok(Win16WindowStep::Diagnostic(diagnostic)));
+        let _ = active
+            .response
+            .send(Ok(Win16WindowStep::Diagnostic(diagnostic)));
     }
 }
 
@@ -250,11 +258,7 @@ fn native_from_owned(
     Ok(native_position(position, hwnd, hwnd_insert_after))
 }
 
-fn native_position(
-    position: Win16HostWindowPos,
-    hwnd: HWND,
-    hwnd_insert_after: HWND,
-) -> WINDOWPOS {
+fn native_position(position: Win16HostWindowPos, hwnd: HWND, hwnd_insert_after: HWND) -> WINDOWPOS {
     WINDOWPOS {
         hwnd,
         hwndInsertAfter: hwnd_insert_after,
@@ -294,8 +298,10 @@ fn resolve_token(
     token: Win16HostWindow,
 ) -> Result<HWND, RuntimeError> {
     super::win16_window_identity::resolve_user_window(state, token).ok_or_else(|| {
-        RuntimeError::new(Kind::InvalidInput,
-            "Win16 WINDOWPOS contains an unmapped or stale non-NULL HWND token")
+        RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 WINDOWPOS contains an unmapped or stale non-NULL HWND token",
+        )
     })
 }
 
@@ -324,7 +330,9 @@ fn project_window_pos(
         match original.typed.insert_after {
             Win16WindowInsertAfter::Window(token)
                 if resolve_token(state, token).ok() == Some(original.hwnd_insert_after) =>
-                    Win16WindowInsertAfter::Window(token),
+            {
+                Win16WindowInsertAfter::Window(token)
+            }
             Win16WindowInsertAfter::Window(_) => return Ok(None),
             pseudo => pseudo,
         }

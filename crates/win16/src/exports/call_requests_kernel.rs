@@ -9,11 +9,13 @@ pub(super) fn decode(
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16ApiRequest>, Win16Error> {
     let request = match descriptor.id {
-        Win16ExportId::KernelCatch => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::Catch { buffer: dword_argument(arguments, 0)? }),
-        Win16ExportId::KernelThrow => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::Throw { buffer: dword_argument(arguments, 0)?,
-                value: word_argument(arguments, 1)? }),
+        Win16ExportId::KernelCatch => Win16ApiRequest::Kernel(super::Win16KernelRequest::Catch {
+            buffer: dword_argument(arguments, 0)?,
+        }),
+        Win16ExportId::KernelThrow => Win16ApiRequest::Kernel(super::Win16KernelRequest::Throw {
+            buffer: dword_argument(arguments, 0)?,
+            value: word_argument(arguments, 1)?,
+        }),
         Win16ExportId::KernelInitAtomTable
         | Win16ExportId::KernelFindAtom
         | Win16ExportId::KernelAddAtom
@@ -32,8 +34,12 @@ pub(super) fn decode(
         | Win16ExportId::KernelFatalExit
         | Win16ExportId::KernelDebugBreak => {
             let request = super::super::call_kernel_diagnostics::decode(
-                descriptor.id, arguments, selectors, memory,
-            )?.ok_or(Win16Error::InvalidRange)?;
+                descriptor.id,
+                arguments,
+                selectors,
+                memory,
+            )?
+            .ok_or(Win16Error::InvalidRange)?;
             Win16ApiRequest::KernelDiagnostics(request)
         }
         Win16ExportId::KernelGetWindowsDirectory
@@ -74,12 +80,12 @@ pub(super) fn decode(
         Win16ExportId::KernelIsDbcsLeadByte => {
             kernel_locale::decode(descriptor.id, arguments)?.ok_or(Win16Error::InvalidRange)?
         }
-        Win16ExportId::KernelWinExec => Win16ApiRequest::ShellExecution(
-            super::Win16ShellExecutionRequest::WinExec {
+        Win16ExportId::KernelWinExec => {
+            Win16ApiRequest::ShellExecution(super::Win16ShellExecutionRequest::WinExec {
                 command_line: read_far_string(dword_argument(arguments, 0)?, selectors, memory)?,
                 show: word_argument(arguments, 1)?,
-            },
-        ),
+            })
+        }
         Win16ExportId::KernelWritePrivateProfileSection
         | Win16ExportId::KernelWriteProfileSection
         | Win16ExportId::KernelGetPrivateProfileSection
@@ -104,10 +110,16 @@ pub(super) fn decode(
         }
         Win16ExportId::KernelLstrlen => {
             let far = dword_argument(arguments, 0)?;
-            let byte_count = if far == 0 { 0 } else {
+            let byte_count = if far == 0 {
+                0
+            } else {
                 u16::try_from(crate::strings::count_ansi_z(
-                    selectors, memory, far, super::super::MAX_WIN16_STRING_BYTES,
-                )?).map_err(|_| Win16Error::InvalidRange)?
+                    selectors,
+                    memory,
+                    far,
+                    super::super::MAX_WIN16_STRING_BYTES,
+                )?)
+                .map_err(|_| Win16Error::InvalidRange)?
             };
             Win16ApiRequest::Kernel(super::Win16KernelRequest::Strings(
                 super::Win16KernelStringsRequest::StringLength { byte_count },
@@ -166,21 +178,20 @@ pub(super) fn decode(
         | Win16ExportId::KernelIsSharedSelector
         | Win16ExportId::KernelMapSL
         | Win16ExportId::KernelMapLS
-        | Win16ExportId::KernelUnMapLS => {
-            kernel_selector_calls::decode(descriptor.id, &arguments)?
-        }
+        | Win16ExportId::KernelUnMapLS => kernel_selector_calls::decode(descriptor.id, &arguments)?,
         Win16ExportId::KernelGetWinFlags => Win16ApiRequest::Kernel(
             super::Win16KernelRequest::Runtime(super::Win16KernelRuntimeRequest::GetWinFlags),
         ),
-        Win16ExportId::KernelInitTask | Win16ExportId::KernelSwitchStackBack =>
-            return Err(Win16Error::UnsupportedRegisterContextExport),
-        Win16ExportId::KernelSwitchStackTo => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::SwitchStackTo {
+        Win16ExportId::KernelInitTask | Win16ExportId::KernelSwitchStackBack => {
+            return Err(Win16Error::UnsupportedRegisterContextExport);
+        }
+        Win16ExportId::KernelSwitchStackTo => {
+            Win16ApiRequest::Kernel(super::Win16KernelRequest::SwitchStackTo {
                 stack_selector: word_argument(arguments, 0)?,
                 stack_pointer: word_argument(arguments, 1)?,
                 stack_top: word_argument(arguments, 2)?,
-            },
-        ),
+            })
+        }
         Win16ExportId::KernelGlobalAlloc
         | Win16ExportId::KernelGlobalFree
         | Win16ExportId::KernelGlobalLock

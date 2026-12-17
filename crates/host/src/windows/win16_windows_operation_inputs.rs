@@ -7,9 +7,7 @@ use runtime::{
 
 use super::{Win16Objects, Win16RegionLease};
 
-pub(super) fn update_region_output(
-    operation: &Win16WindowOperation,
-) -> Option<Win16HostGdiObject> {
+pub(super) fn update_region_output(operation: &Win16WindowOperation) -> Option<Win16HostGdiObject> {
     use runtime::Win16HostUpdateOperation as Update;
     match operation {
         Win16WindowOperation::UpdateRegion(Update::GetUpdateRgn { region, .. }) => Some(*region),
@@ -67,7 +65,11 @@ pub(super) fn update_region_tokens(
 ) -> std::collections::BTreeSet<Win16HostGdiObject> {
     use runtime::Win16HostUpdateOperation as Update;
     if let Win16WindowOperation::AcquireWindowDcEx { region, flags, .. } = operation {
-        return region.iter().copied().filter(|_| flags & 0xc0 != 0).collect();
+        return region
+            .iter()
+            .copied()
+            .filter(|_| flags & 0xc0 != 0)
+            .collect();
     }
     let Win16WindowOperation::UpdateRegion(update) = operation else {
         return Default::default();
@@ -77,17 +79,20 @@ pub(super) fn update_region_tokens(
         | Update::ValidateRgn { region, .. }
         | Update::RedrawWindow { region, .. } => region.iter().copied().collect(),
         Update::GetUpdateRgn { region, .. } => [*region].into_iter().collect(),
-        Update::ScrollWindowEx { update_region, .. }
-        | Update::ScrollDC { update_region, .. } => update_region.iter().copied().collect(),
+        Update::ScrollWindowEx { update_region, .. } | Update::ScrollDC { update_region, .. } => {
+            update_region.iter().copied().collect()
+        }
         _ => Default::default(),
     }
 }
 
-pub(super) fn transferred_dc_region(operation: &Win16WindowOperation)
-    -> Option<Win16HostGdiObject> {
+pub(super) fn transferred_dc_region(
+    operation: &Win16WindowOperation,
+) -> Option<Win16HostGdiObject> {
     match operation {
-        Win16WindowOperation::AcquireWindowDcEx { region, flags, .. }
-            if flags & 0xc0 != 0 => *region,
+        Win16WindowOperation::AcquireWindowDcEx { region, flags, .. } if flags & 0xc0 != 0 => {
+            *region
+        }
         _ => None,
     }
 }
@@ -103,8 +108,12 @@ pub(super) fn commit_dc_region(
                 objects.consume_region(region)?;
             }
             runtime::Win16WindowStep::Complete(runtime::Win16WindowResult::WindowDc(None)) => {}
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "GetDCEx region transfer has an unexpected native completion")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "GetDCEx region transfer has an unexpected native completion",
+                ));
+            }
         }
     }
     Ok(())

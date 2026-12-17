@@ -1,7 +1,7 @@
 //! Structured executable-format failures and user-readable descriptions.
 
-use guest_core::{MemoryError, PhysAddr};
 use crate::NeImportTarget;
+use guest_core::{MemoryError, PhysAddr};
 
 /// Why a required NE data import could not be connected to owned runtime state.
 /// The export identity stays alongside this reason in [`FormatError`], so a
@@ -30,13 +30,23 @@ pub struct GuestMemoryRollbackFailure {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FormatError {
-    Truncated { context: &'static str, offset: usize, needed: usize },
-    InvalidSignature { expected: &'static str },
+    Truncated {
+        context: &'static str,
+        offset: usize,
+        needed: usize,
+    },
+    InvalidSignature {
+        expected: &'static str,
+    },
     InvalidCom(&'static str),
     InvalidMzHeader(&'static str),
     InvalidNe(&'static str),
     ArithmeticOverflow,
-    AddressOutOfRange { address: u32, length: usize, memory_len: u32 },
+    AddressOutOfRange {
+        address: u32,
+        length: usize,
+        memory_len: u32,
+    },
     UnsupportedExecutable(&'static str),
     UnsupportedNeLoading,
     UnsupportedNeFeature(&'static str),
@@ -52,7 +62,10 @@ pub enum FormatError {
     },
     InvalidNeLoad(&'static str),
     UnsupportedNeFixup(&'static str),
-    UnresolvedNeImport { module: Vec<u8>, target: NeImportTarget },
+    UnresolvedNeImport {
+        module: Vec<u8>,
+        target: NeImportTarget,
+    },
     AllocationFailed,
     GuestMemory(MemoryError),
     /// The primary guest-memory write failed and one or more rollback writes
@@ -69,9 +82,16 @@ impl std::fmt::Display for FormatError {
         use FormatError as E;
 
         match self {
-            E::Truncated { context, offset, needed } => {
+            E::Truncated {
+                context,
+                offset,
+                needed,
+            } => {
                 let end = (*offset as u128) + (*needed as u128);
-                write!(f, "truncated {context}: file range 0x{offset:X}..0x{end:X} requires {needed} bytes")
+                write!(
+                    f,
+                    "truncated {context}: file range 0x{offset:X}..0x{end:X} requires {needed} bytes"
+                )
             }
             E::InvalidSignature { expected } => {
                 write!(f, "invalid executable signature; expected {expected}")
@@ -79,34 +99,58 @@ impl std::fmt::Display for FormatError {
             E::InvalidCom(detail) => write!(f, "invalid COM image: {detail}"),
             E::InvalidMzHeader(detail) => write!(f, "invalid MZ header: {detail}"),
             E::InvalidNe(detail) => write!(f, "invalid NE image: {detail}"),
-            E::ArithmeticOverflow => write!(f, "executable image size or address calculation overflowed"),
-            E::AddressOutOfRange { address, length, memory_len } => {
+            E::ArithmeticOverflow => {
+                write!(f, "executable image size or address calculation overflowed")
+            }
+            E::AddressOutOfRange {
+                address,
+                length,
+                memory_len,
+            } => {
                 let end = u128::from(*address) + (*length as u128);
                 write!(
                     f,
                     "guest memory range 0x{address:08X}..0x{end:X} ({length} bytes) exceeds available memory size 0x{memory_len:08X}"
                 )
             }
-            E::UnsupportedExecutable(format) => write!(f, "unsupported executable format: {format}"),
+            E::UnsupportedExecutable(format) => {
+                write!(f, "unsupported executable format: {format}")
+            }
             E::UnsupportedNeLoading => {
-                write!(f, "NE executable is recognized, but this DOS image loader does not execute it")
+                write!(
+                    f,
+                    "NE executable is recognized, but this DOS image loader does not execute it"
+                )
             }
             E::UnsupportedNeFeature(feature) => write!(f, "unsupported NE feature: {feature}"),
-            E::NeDataImportFailure { module, declared_name, ordinal, target, issue } => {
-                write!(f, "Win16 data import {}!{} (ordinal #{ordinal}, requested ",
-                    String::from_utf8_lossy(module), declared_name)?;
+            E::NeDataImportFailure {
+                module,
+                declared_name,
+                ordinal,
+                target,
+                issue,
+            } => {
+                write!(
+                    f,
+                    "Win16 data import {}!{} (ordinal #{ordinal}, requested ",
+                    String::from_utf8_lossy(module),
+                    declared_name
+                )?;
                 match target {
                     NeImportTarget::Ordinal(requested) => write!(f, "#{requested}"),
                     NeImportTarget::Name(name) => write!(f, "{}", String::from_utf8_lossy(name)),
                 }?;
                 f.write_str("): ")?;
                 match issue {
-                    NeDataImportIssue::SelectorAliasUnavailable { equate, detail } =>
-                        write!(f, "selector equate {equate} is unavailable: {detail}"),
-                    NeDataImportIssue::RuntimeVariableStateUnspecified =>
-                        f.write_str("runtime variable initialization and updates are unspecified"),
-                    NeDataImportIssue::UnsupportedDeclarationKind =>
-                        f.write_str("the declaration has no supported data binding"),
+                    NeDataImportIssue::SelectorAliasUnavailable { equate, detail } => {
+                        write!(f, "selector equate {equate} is unavailable: {detail}")
+                    }
+                    NeDataImportIssue::RuntimeVariableStateUnspecified => {
+                        f.write_str("runtime variable initialization and updates are unspecified")
+                    }
+                    NeDataImportIssue::UnsupportedDeclarationKind => {
+                        f.write_str("the declaration has no supported data binding")
+                    }
                 }
             }
             E::InvalidNeLoad(detail) => write!(f, "invalid NE load request: {detail}"),
@@ -123,12 +167,28 @@ impl std::fmt::Display for FormatError {
                 f.write_str("guest-memory access failed: ")?;
                 write!(f, "{error}")
             }
-            E::GuestMemoryRollback { failed_address, primary_error, rollback_failures } => {
-                write!(f, "guest-memory write at physical address 0x{:08X} failed: ", failed_address.0)?;
+            E::GuestMemoryRollback {
+                failed_address,
+                primary_error,
+                rollback_failures,
+            } => {
+                write!(
+                    f,
+                    "guest-memory write at physical address 0x{:08X} failed: ",
+                    failed_address.0
+                )?;
                 write!(f, "{primary_error}")?;
-                write!(f, "; {} rollback write(s) also failed", rollback_failures.len())?;
+                write!(
+                    f,
+                    "; {} rollback write(s) also failed",
+                    rollback_failures.len()
+                )?;
                 for failure in rollback_failures {
-                    write!(f, "; rollback at physical address 0x{:08X} failed: ", failure.address.0)?;
+                    write!(
+                        f,
+                        "; rollback at physical address 0x{:08X} failed: ",
+                        failure.address.0
+                    )?;
                     write!(f, "{}", failure.error)?;
                 }
                 Ok(())
@@ -148,7 +208,9 @@ impl std::error::Error for FormatError {
 }
 
 impl From<MemoryError> for FormatError {
-    fn from(value: MemoryError) -> Self { Self::GuestMemory(value) }
+    fn from(value: MemoryError) -> Self {
+        Self::GuestMemory(value)
+    }
 }
 
 #[cfg(test)]

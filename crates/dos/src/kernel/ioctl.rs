@@ -1,6 +1,4 @@
-use crate::{
-    DosAction, DosError, DosErrorCode, DosHost, DosHostError, DosIoctlStream,
-};
+use crate::{DosAction, DosError, DosErrorCode, DosHost, DosHostError, DosIoctlStream};
 use guest_core::Registers;
 
 use super::state::{DosKernel, Handle, StandardHandle};
@@ -50,9 +48,11 @@ impl DosKernel {
             }
         };
 
-        let word = info.device_information_word().ok_or(DosError::HostContractViolation(
-            "host returned a drive number outside the DOS drive-letter range",
-        ))?;
+        let word = info
+            .device_information_word()
+            .ok_or(DosError::HostContractViolation(
+                "host returned a drive number outside the DOS drive-letter range",
+            ))?;
 
         regs.set_dx(word);
         Self::success(regs);

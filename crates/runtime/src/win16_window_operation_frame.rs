@@ -394,7 +394,8 @@ pub(in crate::win16_runtime) struct WindowPropertyProjection {
 pub(in crate::win16_runtime) struct WindowDataProjection {
     pub(in crate::win16_runtime) phase: WindowDataProjectionPhase,
     pub(in crate::win16_runtime) value: Option<u32>,
-    pub(in crate::win16_runtime) parent_observation: Option<crate::Win16HostWindowParentObservation>,
+    pub(in crate::win16_runtime) parent_observation:
+        Option<crate::Win16HostWindowParentObservation>,
 }
 
 pub(in crate::win16_runtime) struct CursorAcceleratorProjection {
@@ -664,7 +665,7 @@ impl WindowApiProjectionJournal {
             Return::DispatchMessage { .. } => {
                 Self::DispatchMessage(SimpleReturnProjectionPhase::Ready)
             }
-            Return::DdeDispatch {kind, receipt} => Self::DdeDispatch(*kind, *receipt),
+            Return::DdeDispatch { kind, receipt } => Self::DdeDispatch(*kind, *receipt),
             Return::GuestDispatch => Self::GuestDispatch(SimpleReturnProjectionPhase::Ready),
             Return::GuestNotificationPost => {
                 Self::GuestNotificationPost(SimpleReturnProjectionPhase::Ready)
@@ -873,7 +874,10 @@ impl WindowApiProjectionJournal {
                 | (Journal::WindowData(_), Return::WindowData(_))
                 | (Journal::WindowProperties(_), Return::WindowProperties(_))
                 | (Journal::QueryProcedure(_), Return::QueryProcedure { .. })
-                | (Journal::QueryProcedure(_), Return::PrepareNativeSubclass { .. })
+                | (
+                    Journal::QueryProcedure(_),
+                    Return::PrepareNativeSubclass { .. }
+                )
                 | (Journal::QueryProcedure(_), Return::NativeSubclass(_))
                 | (Journal::UserMessageBox(_), Return::UserMessageBox)
                 | (Journal::EnumMetafile(_), Return::EnumMetafile { .. })

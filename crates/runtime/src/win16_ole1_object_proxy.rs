@@ -19,8 +19,8 @@ use x86_cpu::Cpu;
 
 use super::{
     OLE1_ERROR_ADDRESS, OLE1_ERROR_HANDLE, OLE1_ERROR_MEMORY, OLE1_ERROR_OBJECT,
-    Win16Ole1ClientDocHandle, Win16Ole1ClientProxyId, Win16Ole1OperationId, Win16Ole1Status,
-    Win16State, Win16Ole1ClientDocuments,
+    Win16Ole1ClientDocHandle, Win16Ole1ClientDocuments, Win16Ole1ClientProxyId,
+    Win16Ole1OperationId, Win16Ole1Status, Win16State,
 };
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 

@@ -49,7 +49,10 @@ fn parses_four_and_eight_bit_palette_indices() {
     rgbquad(&mut eight_bit, 0, 0, 0);
     rgbquad(&mut eight_bit, 0, 0, 255);
     eight_bit.extend_from_slice(&[1, 0, 0, 0]);
-    assert_eq!(Surface::from_dib(&eight_bit).unwrap().pixel(0, 0), Some(Color::rgb(0, 0, 255)));
+    assert_eq!(
+        Surface::from_dib(&eight_bit).unwrap().pixel(0, 0),
+        Some(Color::rgb(0, 0, 255))
+    );
 }
 
 #[test]
@@ -62,7 +65,10 @@ fn parses_top_down_24_bit_bgr_and_ignores_32_bit_reserved_alpha() {
 
     let mut bgra = dib_header(1, 1, 32, 4, 0);
     bgra.extend_from_slice(&[30, 20, 10, 0]);
-    assert_eq!(Surface::from_dib(&bgra).unwrap().pixel(0, 0), Some(Color::rgb(10, 20, 30)));
+    assert_eq!(
+        Surface::from_dib(&bgra).unwrap().pixel(0, 0),
+        Some(Color::rgb(10, 20, 30))
+    );
 }
 
 #[test]
@@ -73,12 +79,18 @@ fn rejects_truncated_rows_unsupported_compression_and_short_palette() {
     let mut compressed = dib_header(1, 1, 24, 4, 0);
     compressed[16..20].copy_from_slice(&1u32.to_le_bytes());
     compressed.extend_from_slice(&[0; 4]);
-    assert_eq!(Surface::from_dib(&compressed), Err(DibError::UnsupportedCompression(1)));
+    assert_eq!(
+        Surface::from_dib(&compressed),
+        Err(DibError::UnsupportedCompression(1))
+    );
 
     let mut short_palette = dib_header(1, 1, 8, 4, 1);
     rgbquad(&mut short_palette, 0, 0, 0);
     short_palette.extend_from_slice(&[1, 0, 0, 0]);
-    assert_eq!(Surface::from_dib(&short_palette), Err(DibError::InvalidPaletteIndex(1)));
+    assert_eq!(
+        Surface::from_dib(&short_palette),
+        Err(DibError::InvalidPaletteIndex(1))
+    );
 }
 
 #[test]
@@ -89,14 +101,26 @@ fn blit_clips_both_sources_and_destinations_and_rejects_other_rops_atomically() 
     source.set_pixel(0, 1, Color::rgb(3, 0, 0));
     source.set_pixel(1, 1, Color::rgb(4, 0, 0));
     let mut dest = Surface::new(2, 2, Color::WHITE).unwrap();
-    let copied = dest.bit_blt(-1, 0, &source, 0, 0, 2, 2, None, RasterOp::SrcCopy).unwrap();
+    let copied = dest
+        .bit_blt(-1, 0, &source, 0, 0, 2, 2, None, RasterOp::SrcCopy)
+        .unwrap();
     assert_eq!(copied, Rect::new(0, 0, 1, 2));
     assert_eq!(dest.pixel(0, 0), Some(Color::rgb(2, 0, 0)));
     assert_eq!(dest.pixel(0, 1), Some(Color::rgb(4, 0, 0)));
 
     let before = dest.clone();
     assert_eq!(
-        dest.bit_blt(0, 0, &source, 0, 0, 2, 2, None, RasterOp::Unsupported(0x00cc_0020)),
+        dest.bit_blt(
+            0,
+            0,
+            &source,
+            0,
+            0,
+            2,
+            2,
+            None,
+            RasterOp::Unsupported(0x00cc_0020)
+        ),
         Err(GraphicsError::UnsupportedRasterOperation(0x00cc_0020)),
     );
     assert_eq!(dest, before);
@@ -108,17 +132,29 @@ fn overlapping_self_blit_uses_memmove_order() {
     for y in 0..4 {
         surface.set_pixel(0, y, Color::rgb(y as u8 + 1, 0, 0));
     }
-    surface.bit_blt_within(0, 1, 0, 0, 1, 3, None, RasterOp::SrcCopy).unwrap();
+    surface
+        .bit_blt_within(0, 1, 0, 0, 1, 3, None, RasterOp::SrcCopy)
+        .unwrap();
     assert_eq!(
-        surface.pixels().iter().map(|color| color.red).collect::<Vec<_>>(),
+        surface
+            .pixels()
+            .iter()
+            .map(|color| color.red)
+            .collect::<Vec<_>>(),
         vec![1, 1, 2, 3],
     );
 }
 
 #[test]
 fn dimension_limits_are_checked_before_allocation() {
-    assert_eq!(Surface::new(0, 1, Color::BLACK), Err(GraphicsError::InvalidDimensions));
-    assert_eq!(Surface::new(u32::MAX, u32::MAX, Color::BLACK), Err(GraphicsError::SurfaceTooLarge));
+    assert_eq!(
+        Surface::new(0, 1, Color::BLACK),
+        Err(GraphicsError::InvalidDimensions)
+    );
+    assert_eq!(
+        Surface::new(u32::MAX, u32::MAX, Color::BLACK),
+        Err(GraphicsError::SurfaceTooLarge)
+    );
 }
 
 #[test]

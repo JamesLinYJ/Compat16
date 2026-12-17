@@ -1,7 +1,7 @@
 use super::{execute_bit, execute_bit_scan, execute_double_shift};
-use crate::x86_decode::{NormalizedInstruction, decode};
 use crate::memory_access::{AccessSite, CpuMemoryAccess};
 use crate::system::CpuSystem;
+use crate::x86_decode::{NormalizedInstruction, decode};
 use crate::{CF, CpuError, OF, PF, RealModeSegments, ZF};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
@@ -78,24 +78,40 @@ fn with_bus<T>(
         memory,
         &resolver,
         &mut system,
-        AccessSite { opcode: 0, ip, eflags },
+        AccessSite {
+            opcode: 0,
+            ip,
+            eflags,
+        },
     );
     operation(&mut bus)
 }
 
-fn run_bit(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_bit(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     with_bus(ram, regs.eflags, instruction.decoded.start_ip, |bus| {
         execute_bit(regs, bus, instruction)
     })
 }
 
-fn run_bit_scan(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_bit_scan(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     with_bus(ram, regs.eflags, instruction.decoded.start_ip, |bus| {
         execute_bit_scan(regs, bus, instruction)
     })
 }
 
-fn run_double_shift(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_double_shift(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     with_bus(ram, regs.eflags, instruction.decoded.start_ip, |bus| {
         execute_double_shift(regs, bus, instruction)
     })

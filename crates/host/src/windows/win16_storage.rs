@@ -3,8 +3,8 @@
 use runtime::Win16HostDriveKind;
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::WindowsProgramming::{
-    DRIVE_CDROM, DRIVE_FIXED, DRIVE_NO_ROOT_DIR, DRIVE_RAMDISK, DRIVE_REMOTE,
-    DRIVE_REMOVABLE, DRIVE_UNKNOWN,
+    DRIVE_CDROM, DRIVE_FIXED, DRIVE_NO_ROOT_DIR, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
+    DRIVE_UNKNOWN,
 };
 
 /// Query the host's actual drive type. Win16 drive numbers are zero-based;
@@ -14,7 +14,12 @@ pub(super) fn drive_kind(drive: u16) -> Win16HostDriveKind {
         return Win16HostDriveKind::MissingRoot;
     }
 
-    let root = [u16::from(b'A') + drive, u16::from(b':'), u16::from(b'\\'), 0];
+    let root = [
+        u16::from(b'A') + drive,
+        u16::from(b':'),
+        u16::from(b'\\'),
+        0,
+    ];
     // SAFETY: `root` is an owned, NUL-terminated UTF-16 drive-root string.
     // The API reads this string and returns a scalar classification.
     let drive_type = unsafe { GetDriveTypeW(root.as_ptr()) };

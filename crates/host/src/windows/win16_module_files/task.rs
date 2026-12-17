@@ -430,9 +430,15 @@ mod tests {
 
     #[test]
     fn access_denied_font_candidate_is_a_load_miss() {
-        assert!(font_path_unavailable(dos_kernel::DosErrorCode::AccessDenied));
-        assert!(font_path_unavailable(dos_kernel::DosErrorCode::FileNotFound));
-        assert!(!font_path_unavailable(dos_kernel::DosErrorCode::GeneralFailure));
+        assert!(font_path_unavailable(
+            dos_kernel::DosErrorCode::AccessDenied
+        ));
+        assert!(font_path_unavailable(
+            dos_kernel::DosErrorCode::FileNotFound
+        ));
+        assert!(!font_path_unavailable(
+            dos_kernel::DosErrorCode::GeneralFailure
+        ));
         let denied = std::io::Error::from_raw_os_error(5);
         assert!(font_metadata_unavailable(&denied));
         assert!(font_metadata_unavailable(&std::io::Error::new(

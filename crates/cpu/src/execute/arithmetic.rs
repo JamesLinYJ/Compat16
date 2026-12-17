@@ -1,17 +1,17 @@
 //! Arithmetic, logical, shifts, and condition-result semantics.
 
-use x86_decoder::Mnemonic;
 use guest_core::Registers;
+use x86_decoder::Mnemonic;
 
-use super::super::{
-    alu_compute, apply_flags, condition, execute_multiply, read_register, write_register,
-    signed_value, update_szp, width_mask, AluOp, CpuError, CF, OF,
-};
 use super::super::memory_access::{AccessKind, CpuBus};
 use super::super::x86_decode::NormalizedInstruction;
+use super::super::{
+    AluOp, CF, CpuError, OF, alu_compute, apply_flags, condition, execute_multiply, read_register,
+    signed_value, update_szp, width_mask, write_register,
+};
 use super::operand::{
-    error_at, operand_width, prepare_operand, read_immediate, read_operand,
-    read_prepared_operand, write_operand, write_prepared_operand,
+    error_at, operand_width, prepare_operand, read_immediate, read_operand, read_prepared_operand,
+    write_operand, write_prepared_operand,
 };
 
 pub(super) fn execute_alu(
@@ -23,26 +23,19 @@ pub(super) fn execute_alu(
     let width = operand_width(instruction, 0);
     let destination = instruction.operand(0);
     let writes_destination = !matches!(op, AluOp::Cmp | AluOp::Test);
-    if writes_destination
-        && instruction.decoded.instruction.has_lock_prefix()
-    {
+    if writes_destination && instruction.decoded.instruction.has_lock_prefix() {
         let reference = match destination {
             super::super::x86_decode::Operand::Memory(reference) => reference,
             _ => return Err(error_at(instruction)),
         };
         let right = read_operand(regs, bus, instruction.operand(1), width)?;
-        let (_, mask, flags) = super::atomic::update_atomically(
-            regs,
-            bus,
-            reference,
-            usize::from(width),
-            |bytes| {
+        let (_, mask, flags) =
+            super::atomic::update_atomically(regs, bus, reference, usize::from(width), |bytes| {
                 let left = super::atomic::read_unsigned_le(bytes) as u32;
                 let (result, mask, flags) = alu_compute(regs, op, left, right, width);
                 super::atomic::write_unsigned_le(bytes, u64::from(result));
                 (result, mask, flags)
-            },
-        )?;
+            })?;
         apply_flags(regs, mask, flags);
         return Ok(());
     }
@@ -51,7 +44,11 @@ pub(super) fn execute_alu(
         bus,
         destination,
         width,
-        if writes_destination { AccessKind::DataReadWrite } else { AccessKind::DataRead },
+        if writes_destination {
+            AccessKind::DataReadWrite
+        } else {
+            AccessKind::DataRead
+        },
     )?;
     let left = read_prepared_operand(regs, bus, &prepared)?;
     let right = read_operand(regs, bus, instruction.operand(1), width)?;
@@ -90,25 +87,28 @@ pub(super) fn execute_inc_dec(
             super::super::x86_decode::Operand::Memory(reference) => reference,
             _ => return Err(error_at(instruction)),
         };
-        let op = if instruction.mnemonic == Mnemonic::Inc { AluOp::Add } else { AluOp::Sub };
-        let (_, mask, flags) = super::atomic::update_atomically(
-            regs,
-            bus,
-            reference,
-            usize::from(width),
-            |bytes| {
+        let op = if instruction.mnemonic == Mnemonic::Inc {
+            AluOp::Add
+        } else {
+            AluOp::Sub
+        };
+        let (_, mask, flags) =
+            super::atomic::update_atomically(regs, bus, reference, usize::from(width), |bytes| {
                 let value = super::atomic::read_unsigned_le(bytes) as u32;
                 let (result, mask, flags) = alu_compute(regs, op, value, 1, width);
                 super::atomic::write_unsigned_le(bytes, u64::from(result));
                 (result, mask, flags)
-            },
-        )?;
+            })?;
         apply_flags(regs, mask & !CF, flags);
         return Ok(());
     }
     let prepared = prepare_operand(regs, bus, destination, width, AccessKind::DataReadWrite)?;
     let value = read_prepared_operand(regs, bus, &prepared)?;
-    let op = if instruction.mnemonic == Mnemonic::Inc { AluOp::Add } else { AluOp::Sub };
+    let op = if instruction.mnemonic == Mnemonic::Inc {
+        AluOp::Add
+    } else {
+        AluOp::Sub
+    };
     let (result, mask, flags) = alu_compute(regs, op, value, 1, width);
     write_prepared_operand(regs, bus, prepared, result)?;
     apply_flags(regs, mask & !CF, flags);
@@ -128,16 +128,10 @@ pub(super) fn execute_not_neg(
             _ => return Err(error_at(instruction)),
         };
         if instruction.mnemonic == Mnemonic::Not {
-            super::atomic::update_atomically(
-                regs,
-                bus,
-                reference,
-                usize::from(width),
-                |bytes| {
-                    let value = super::atomic::read_unsigned_le(bytes);
-                    super::atomic::write_unsigned_le(bytes, !value);
-                },
-            )?;
+            super::atomic::update_atomically(regs, bus, reference, usize::from(width), |bytes| {
+                let value = super::atomic::read_unsigned_le(bytes);
+                super::atomic::write_unsigned_le(bytes, !value);
+            })?;
         } else {
             let (_, mask, flags) = super::atomic::update_atomically(
                 regs,
@@ -181,7 +175,10 @@ pub(super) fn execute_mul_div(
 
     if mnemonic == Mnemonic::Imul && instruction.operand_count > 1 {
         let destination = instruction.operand(0);
-        let lhs = signed_value(read_operand(regs, bus, instruction.operand(1), width)?, width);
+        let lhs = signed_value(
+            read_operand(regs, bus, instruction.operand(1), width)?,
+            width,
+        );
         let rhs_operand = if instruction.operand_count > 2 {
             instruction.operand(2)
         } else {
@@ -191,8 +188,22 @@ pub(super) fn execute_mul_div(
         let product = lhs * rhs;
         let min = -(1_i64 << (u32::from(width) * 8 - 1));
         let max = -min - 1;
-        write_operand(regs, bus, destination, width, product as u32 & width_mask(width))?;
-        apply_flags(regs, CF | OF, if product < min || product > max { CF | OF } else { 0 });
+        write_operand(
+            regs,
+            bus,
+            destination,
+            width,
+            product as u32 & width_mask(width),
+        )?;
+        apply_flags(
+            regs,
+            CF | OF,
+            if product < min || product > max {
+                CF | OF
+            } else {
+                0
+            },
+        );
         return Ok(());
     }
 
@@ -221,12 +232,8 @@ pub(super) fn execute_cmpxchg(
         };
         let source = read_operand(regs, bus, instruction.operand(1), width)?;
         let accumulator = read_register(regs, 0, width);
-        let (current, equal, mask, flags) = super::atomic::update_atomically(
-            regs,
-            bus,
-            reference,
-            usize::from(width),
-            |bytes| {
+        let (current, equal, mask, flags) =
+            super::atomic::update_atomically(regs, bus, reference, usize::from(width), |bytes| {
                 let current = super::atomic::read_unsigned_le(bytes) as u32;
                 let (_, mask, flags) = alu_compute(regs, AluOp::Cmp, accumulator, current, width);
                 let equal = accumulator == current;
@@ -235,8 +242,7 @@ pub(super) fn execute_cmpxchg(
                     u64::from(if equal { source } else { current }),
                 );
                 (current, equal, mask, flags)
-            },
-        )?;
+            })?;
         if !equal {
             write_register(regs, 0, width, current);
         }
@@ -252,7 +258,11 @@ pub(super) fn execute_cmpxchg(
         regs,
         bus,
         prepared,
-        if accumulator == current { source } else { current },
+        if accumulator == current {
+            source
+        } else {
+            current
+        },
     )?;
     if accumulator != current {
         write_register(regs, 0, width, current);
@@ -268,13 +278,7 @@ pub(super) fn execute_setcc(
 ) -> Result<(), CpuError> {
     let code = condition_code(instruction.mnemonic).ok_or_else(|| error_at(instruction))?;
     let value = u32::from(condition(regs, code));
-    write_operand(
-        regs,
-        bus,
-        instruction.operand(0),
-        1,
-        value,
-    )
+    write_operand(regs, bus, instruction.operand(0), 1, value)
 }
 
 pub(super) fn execute_shift(

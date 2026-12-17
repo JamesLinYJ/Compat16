@@ -62,15 +62,11 @@ impl Win16State {
             {
                 continuation.active_call = Some(active_call);
                 continuation.finish_phase = Win16MciFinishPhase::GuestCallback;
-                let cause = errors::retain_finish_failure(
-                    &mut continuation.finish_failure,
-                    cause,
-                );
+                let cause = errors::retain_finish_failure(&mut continuation.finish_failure, cause);
                 return Err(finish_failure(continuation, cause));
             }
-            return Err(cause.with_context(
-                "entered MCI callback frame has no continuation owner to retain",
-            ));
+            return Err(cause
+                .with_context("entered MCI callback frame has no continuation owner to retain"));
         }
 
         let continuation = self
@@ -93,10 +89,13 @@ fn retain_unpublished(
     continuation.active_call = None;
     continuation.finish_phase = Win16MciFinishPhase::PreEntryAborted;
     let cause = errors::retain_finish_failure(&mut continuation.finish_failure, cause);
-    state.mci.pending_cleanup.push(super::Win16MciPendingCleanup {
-        continuation,
-        unexpected_step: None,
-    });
+    state
+        .mci
+        .pending_cleanup
+        .push(super::Win16MciPendingCleanup {
+            continuation,
+            unexpected_step: None,
+        });
     let retained = state
         .mci
         .pending_cleanup
@@ -116,9 +115,8 @@ fn retain_published_preentry(
         .iter_mut()
         .find(|continuation| continuation.callback_id == callback_id)
     else {
-        return cause.with_context(
-            "MCI FAR entry failed after its exact continuation owner disappeared",
-        );
+        return cause
+            .with_context("MCI FAR entry failed after its exact continuation owner disappeared");
     };
     continuation.active_call = None;
     continuation.finish_phase = Win16MciFinishPhase::PreEntryAborted;

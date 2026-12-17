@@ -39,18 +39,22 @@ impl Win16State {
         self.retry_pending_ole1_proxy_retirements()?;
 
         let mut dos_handles = Vec::new();
-        dos_handles.try_reserve_exact(self.dos_global_blocks.len()).map_err(|error| {
-            RuntimeError::with_source(
-                crate::DiagnosticKind::ResourceExhausted,
-                "reserve Win16 process DOS-block teardown snapshot",
-                error,
-            )
-        })?;
+        dos_handles
+            .try_reserve_exact(self.dos_global_blocks.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    crate::DiagnosticKind::ResourceExhausted,
+                    "reserve Win16 process DOS-block teardown snapshot",
+                    error,
+                )
+            })?;
         dos_handles.extend(self.dos_global_blocks.keys().copied());
         for handle in dos_handles {
             if self.kernel_global_dos_free(handle, dos, memory)? != 0 {
-                return Err(RuntimeError::new(crate::DiagnosticKind::ResourceExhausted,
-                    "Win16 process teardown is deferred while a GlobalDOSAlloc view remains busy"));
+                return Err(RuntimeError::new(
+                    crate::DiagnosticKind::ResourceExhausted,
+                    "Win16 process teardown is deferred while a GlobalDOSAlloc view remains busy",
+                ));
             }
         }
         // Failed GlobalDOSAlloc rollback leases belong to real MCB extents.
@@ -58,20 +62,23 @@ impl Win16State {
         // keep it in the owner vector until the release is confirmed.
         let orphan_index = 0;
         while orphan_index < self.orphaned_dos_leases.len() {
-            let release = dos.release_block_lease(
-                memory, &self.orphaned_dos_leases[orphan_index], false,
-            );
+            let release =
+                dos.release_block_lease(memory, &self.orphaned_dos_leases[orphan_index], false);
             match release {
-                Ok(()) => { self.orphaned_dos_leases.remove(orphan_index); }
-                Err(error) => return Err(crate::runtime_error(error)
-                    .with_context("releasing a retained DOS rollback lease before process MCB teardown")),
+                Ok(()) => {
+                    self.orphaned_dos_leases.remove(orphan_index);
+                }
+                Err(error) => {
+                    return Err(crate::runtime_error(error).with_context(
+                        "releasing a retained DOS rollback lease before process MCB teardown",
+                    ));
+                }
             }
         }
         // Retire exact registered chunks only after alias, DOS, and frame
         // owners are clear; the physical reservation remains in Runtime.
-        self.runtime_arena_backing.retire_before_selector_teardown(
-            &self.selectors, memory,
-        )?;
+        self.runtime_arena_backing
+            .retire_before_selector_teardown(&self.selectors, memory)?;
         let result = self.process_views.release(dos, &mut self.selectors, memory);
         // ProcessViews::release invalidates the complete selector table before
         // releasing any DOS backing. These runtime-owned identities share that

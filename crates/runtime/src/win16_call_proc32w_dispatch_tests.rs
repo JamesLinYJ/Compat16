@@ -1,6 +1,9 @@
 //! Guest-visible `CallProc32W` dispatch for a count above 32.
 
-use super::{ImportBinding, test_support::{NoHost, tiny_ne_executable}};
+use super::{
+    ImportBinding,
+    test_support::{NoHost, tiny_ne_executable},
+};
 use crate::Runtime;
 use guest_core::Selector;
 use win16_abi::{ExportLookupTarget, lookup_export};

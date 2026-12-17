@@ -118,10 +118,7 @@ impl Iterator for EncodedCharacters<'_> {
 
 impl FusedIterator for EncodedCharacters<'_> {}
 
-pub(crate) fn decode_one_gbk_character(
-    bytes: &[u8],
-    byte_index: usize,
-) -> Result<char, TextError> {
+pub(crate) fn decode_one_gbk_character(bytes: &[u8], byte_index: usize) -> Result<char, TextError> {
     let decoded = GBK
         .decode_without_bom_handling_and_without_replacement(bytes)
         .ok_or(TextError::MalformedInput {

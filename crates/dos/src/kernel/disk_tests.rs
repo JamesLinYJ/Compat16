@@ -9,7 +9,10 @@ fn call_disk_space(drive: u8, host: &mut TestHost) -> Registers {
     let mut regs = Registers::default();
     regs.set_ax(0x3600);
     regs.set_dx(u16::from(drive));
-    assert_eq!(dos.interrupt(0x21, &mut regs, &mut memory, host).unwrap(), DosAction::Continue);
+    assert_eq!(
+        dos.interrupt(0x21, &mut regs, &mut memory, host).unwrap(),
+        DosAction::Continue
+    );
     regs
 }
 
@@ -33,7 +36,10 @@ fn ah36_reports_dos_allocation_geometry_for_mapped_c_drive() {
 fn ah36_resolves_drive_zero_through_the_host_current_drive() {
     let mut host = TestHost::default();
     host.set_current_drive(2);
-    host.set_disk_space(DosDiskSpace { total_bytes: 64 * 1024, available_bytes: 32 * 1024 });
+    host.set_disk_space(DosDiskSpace {
+        total_bytes: 64 * 1024,
+        available_bytes: 32 * 1024,
+    });
 
     let regs = call_disk_space(0, &mut host);
     assert_eq!(regs.cx(), 512);
@@ -52,7 +58,10 @@ fn ah36_returns_ffff_for_unmapped_invalid_or_empty_drives() {
     assert_eq!(invalid_drive.ax(), u16::MAX);
     assert!(!invalid_drive.carry());
 
-    host.set_disk_space(DosDiskSpace { total_bytes: 0, available_bytes: 0 });
+    host.set_disk_space(DosDiskSpace {
+        total_bytes: 0,
+        available_bytes: 0,
+    });
     let empty = call_disk_space(3, &mut host);
     assert_eq!(empty.ax(), u16::MAX);
     assert!(!empty.carry());

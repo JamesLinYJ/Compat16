@@ -26,22 +26,17 @@ impl Win16State {
                     point: unpack_point(point),
                 }
             }
-            Request::ChildWindowFromPointEx { parent, point, flags } => {
-                Win16WindowCall::ChildWindowFromPointEx {
-                    parent: self.native_window(parent),
-                    point: unpack_point(point),
-                    flags,
-                }
-            }
+            Request::ChildWindowFromPointEx {
+                parent,
+                point,
+                flags,
+            } => Win16WindowCall::ChildWindowFromPointEx {
+                parent: self.native_window(parent),
+                point: unpack_point(point),
+                flags,
+            },
         };
-        self.submit_value_call(
-            registers,
-            memory,
-            host,
-            call,
-            return_to,
-            return_kind,
-        )
+        self.submit_value_call(registers, memory, host, call, return_to, return_kind)
     }
 }
 

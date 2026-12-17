@@ -1,7 +1,7 @@
 //! Bounded guest ANSI-string reads shared by API and message marshalling.
 
-use guest_core::GuestMemory;
 use crate::{SelectorTable, Win16Error};
+use guest_core::GuestMemory;
 
 /// Count bytes before NUL without allocating or copying the string.
 /// As with `read_ansi_z`, every byte (including NUL) must be readable within
@@ -18,7 +18,9 @@ pub fn count_ansi_z(
         let pointer = selectors.add_bytes(start, offset)?;
         let mut byte = [0];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(length); }
+        if byte[0] == 0 {
+            return Ok(length);
+        }
     }
     Err(Win16Error::InvalidRange)
 }
@@ -33,13 +35,17 @@ pub fn read_ansi_z(
 ) -> Result<Vec<u8>, Win16Error> {
     let start = selectors.pointer_from_far(far)?;
     let mut result = Vec::new();
-    result.try_reserve(max_bytes.min(128)).map_err(|_| Win16Error::OutOfMemory)?;
+    result
+        .try_reserve(max_bytes.min(128))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..max_bytes {
         let offset = u32::try_from(offset).map_err(|_| Win16Error::InvalidRange)?;
         let pointer = selectors.add_bytes(start, offset)?;
         let mut byte = [0];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(result); }
+        if byte[0] == 0 {
+            return Ok(result);
+        }
         result.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
         result.push(byte[0]);
     }
@@ -55,14 +61,20 @@ pub fn read_ansi_prefix(
     count: u16,
 ) -> Result<Vec<u8>, Win16Error> {
     let mut bytes = Vec::new();
-    if count == 0 { return Ok(bytes); }
+    if count == 0 {
+        return Ok(bytes);
+    }
     let start = selectors.pointer_from_far(far)?;
-    bytes.try_reserve_exact(usize::from(count)).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve_exact(usize::from(count))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..count {
         let pointer = selectors.add_bytes(start, u32::from(offset))?;
         let mut byte = [0; 1];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { break; }
+        if byte[0] == 0 {
+            break;
+        }
         bytes.push(byte[0]);
     }
     Ok(bytes)

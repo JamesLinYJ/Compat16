@@ -3,8 +3,8 @@
 //! Historical declaration hints remain available to metadata consumers; runtime
 //! descriptors use canonical semantic signatures. Host bridges stay handwritten.
 
-use abi_schema::strip_module_suffix;
 pub use abi_schema::ExportAttributes;
+use abi_schema::strip_module_suffix;
 
 use super::ExportLookupTarget;
 
@@ -170,32 +170,43 @@ pub fn lookup_export_metadata(
     module: &[u8],
     target: ExportLookupTarget<'_>,
 ) -> Option<&'static ExportMetadata> {
-    let canonical_module = WIN16_EXPORTS.iter().flat_map(|chunk| chunk.iter())
-        .find(|entry| metadata_module_matches(module, entry))?.module;
+    let canonical_module = WIN16_EXPORTS
+        .iter()
+        .flat_map(|chunk| chunk.iter())
+        .find(|entry| metadata_module_matches(module, entry))?
+        .module;
     // Explicit choices make legacy name collisions independent of the physical
     // grouping or traversal order of TOML files.
     let target = match target {
-        ExportLookupTarget::Name(name) => NAME_RESOLUTIONS.iter()
-            .find(|&&(module, alias, _)| module == canonical_module
-                && name.eq_ignore_ascii_case(alias.as_bytes()))
-            .map_or(target, |&(_, _, ordinal)| ExportLookupTarget::Ordinal(ordinal)),
+        ExportLookupTarget::Name(name) => NAME_RESOLUTIONS
+            .iter()
+            .find(|&&(module, alias, _)| {
+                module == canonical_module && name.eq_ignore_ascii_case(alias.as_bytes())
+            })
+            .map_or(target, |&(_, _, ordinal)| {
+                ExportLookupTarget::Ordinal(ordinal)
+            }),
         target => target,
     };
-    WIN16_EXPORTS.iter().flat_map(|chunk| chunk.iter()).find(|entry| {
-        matches!(entry.architecture, ExportArchitecture::Win16)
-            && entry.module == canonical_module
-            && match target {
-                ExportLookupTarget::Ordinal(ordinal) => entry.ordinal == ordinal,
-                ExportLookupTarget::Name(name) => {
-                    entry.name.is_some_and(|export_name| {
-                        name.eq_ignore_ascii_case(export_name.as_bytes())
-                    }) || EXPORT_ALIASES.iter().any(|&(module, ordinal, alias)| {
-                        entry.module == module && entry.ordinal == ordinal
-                            && name.eq_ignore_ascii_case(alias.as_bytes())
-                    })
+    WIN16_EXPORTS
+        .iter()
+        .flat_map(|chunk| chunk.iter())
+        .find(|entry| {
+            matches!(entry.architecture, ExportArchitecture::Win16)
+                && entry.module == canonical_module
+                && match target {
+                    ExportLookupTarget::Ordinal(ordinal) => entry.ordinal == ordinal,
+                    ExportLookupTarget::Name(name) => {
+                        entry.name.is_some_and(|export_name| {
+                            name.eq_ignore_ascii_case(export_name.as_bytes())
+                        }) || EXPORT_ALIASES.iter().any(|&(module, ordinal, alias)| {
+                            entry.module == module
+                                && entry.ordinal == ordinal
+                                && name.eq_ignore_ascii_case(alias.as_bytes())
+                        })
+                    }
                 }
-            }
-    })
+        })
 }
 
 fn metadata_module_matches(import_name: &[u8], entry: &ExportMetadata) -> bool {
@@ -216,11 +227,22 @@ mod tests {
     fn suffixed_canonical_module_names_follow_import_normalization() {
         // Use an artificial copy so the real catalog remains unchanged. A
         // canonical module ID may itself contain a conventional suffix.
-        let mut entry = *WIN16_EXPORTS.iter().flat_map(|group| group.iter())
-            .next().expect("catalog contains declarations");
+        let mut entry = *WIN16_EXPORTS
+            .iter()
+            .flat_map(|group| group.iter())
+            .next()
+            .expect("catalog contains declarations");
         entry.module = "CANON.DLL";
         entry.source_module = "physical.exe";
-        for name in [b"CANON".as_slice(), b"canon.dll", b"CaNoN.ExE", b"CANON.DRV", b"canon.mod", b"physical", b"PHYSICAL.EXE"] {
+        for name in [
+            b"CANON".as_slice(),
+            b"canon.dll",
+            b"CaNoN.ExE",
+            b"CANON.DRV",
+            b"canon.mod",
+            b"physical",
+            b"PHYSICAL.EXE",
+        ] {
             assert!(metadata_module_matches(name, &entry), "{name:?}");
         }
         assert!(!metadata_module_matches(b"CANON.DLL.DLL", &entry));

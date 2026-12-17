@@ -24,8 +24,15 @@ impl Win16State {
                 u32::from(self.dispatch_network_redirector(request, memory, host)?)
             }
             request @ (Win16ApiRequest::User(win16_abi::Win16UserRequest::Mdi(_))
-                | Win16ApiRequest::User(win16_abi::Win16UserRequest::ChildLookup(_))) => {
-                return self.begin_window_api(registers, memory, host, request, return_to, descriptor.return_kind);
+            | Win16ApiRequest::User(win16_abi::Win16UserRequest::ChildLookup(_))) => {
+                return self.begin_window_api(
+                    registers,
+                    memory,
+                    host,
+                    request,
+                    return_to,
+                    descriptor.return_kind,
+                );
             }
             Win16ApiRequest::WindowData(request) => {
                 return self.begin_window_data(
@@ -254,11 +261,11 @@ impl Win16State {
             )) => u32::from(self.load_cursor(instance, name, host)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Resources(
                 request @ (win16_abi::Win16UserResourcesRequest::CreateIcon { .. }
-                    | win16_abi::Win16UserResourcesRequest::CreateCursor { .. }),
+                | win16_abi::Win16UserResourcesRequest::CreateCursor { .. }),
             )) => u32::from(self.create_image_masks(request, memory, host)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Resources(
                 request @ (win16_abi::Win16UserResourcesRequest::CopyIcon { .. }
-                    | win16_abi::Win16UserResourcesRequest::CopyCursor { .. }),
+                | win16_abi::Win16UserResourcesRequest::CopyCursor { .. }),
             )) => u32::from(self.copy_user_image(request, host)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::SetMessageQueue { message_count },
@@ -422,8 +429,15 @@ impl Win16State {
             ))) => self.user_service_drawing(request, memory, host)?,
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Drawing(
                 request @ win16_abi::Win16UserDrawingRequest::GrayString { .. },
-            )) => return self.begin_gray_string(registers, memory, host, request,
-                (return_selector, return_offset, return_sp)),
+            )) => {
+                return self.begin_gray_string(
+                    registers,
+                    memory,
+                    host,
+                    request,
+                    (return_selector, return_offset, return_sp),
+                );
+            }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::GetDc { window },
             )) => {
@@ -449,10 +463,19 @@ impl Win16State {
                 );
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
-                win16_abi::Win16UserWindowRequest::GetDcEx { window, region, flags },
+                win16_abi::Win16UserWindowRequest::GetDcEx {
+                    window,
+                    region,
+                    flags,
+                },
             )) => {
                 return self.begin_user_get_dc_ex(
-                    registers, memory, host, window, region, flags,
+                    registers,
+                    memory,
+                    host,
+                    window,
+                    region,
+                    flags,
                     (return_selector, return_offset, return_sp),
                 );
             }
@@ -493,7 +516,10 @@ impl Win16State {
                 );
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Ansi(
-                win16_abi::Win16UserAnsiRequest::ClassifyCharacter { value, classification },
+                win16_abi::Win16UserAnsiRequest::ClassifyCharacter {
+                    value,
+                    classification,
+                },
             )) => u32::from(host.win16_classify_character(value, classification)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Ansi(
                 win16_abi::Win16UserAnsiRequest::AnsiLower { target },
@@ -531,7 +557,10 @@ impl Win16State {
                 u32::from(self.register_class(window_class, class_name, menu_name, memory, host)?)
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
-                win16_abi::Win16UserWindowRequest::UnregisterClass { class_name, instance },
+                win16_abi::Win16UserWindowRequest::UnregisterClass {
+                    class_name,
+                    instance,
+                },
             )) => u32::from(self.unregister_class(instance, class_name, host)?),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::CreateWindow {
@@ -665,10 +694,17 @@ impl Win16State {
                 win16_abi::Win16UserRuntimeRequest::GetSystemMetrics { index },
             )) => system_metrics(host, index)?,
             Win16ApiRequest::UserSystem(win16_abi::Win16UserSystemRequest::SetSysColors {
-                indices, colors,
+                indices,
+                colors,
             }) => {
                 return self.begin_system_color_update(
-                    registers, memory, host, indices, colors, return_to, descriptor.return_kind,
+                    registers,
+                    memory,
+                    host,
+                    indices,
+                    colors,
+                    return_to,
+                    descriptor.return_kind,
                 );
             }
             Win16ApiRequest::UserSystem(request) => {

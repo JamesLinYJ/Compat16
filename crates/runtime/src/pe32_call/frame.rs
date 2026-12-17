@@ -152,20 +152,17 @@ impl Pe32ExecutingCall {
             let error = invariant("PE32 call lost its saved CPU context");
             return Err(match outcome {
                 Ok(_) => error,
-                Err(operation) => operation.with_cleanup(
-                    "restore the PE32 call's saved CPU context",
-                    error,
-                ),
+                Err(operation) => {
+                    operation.with_cleanup("restore the PE32 call's saved CPU context", error)
+                }
             });
         };
         if let Err(restore_error) = cpu.restore_context(context) {
             let restore_error = RuntimeError::from(restore_error);
             return Err(match outcome {
                 Ok(_) => restore_error,
-                Err(operation) => operation.with_cleanup(
-                    "restore the PE32 call's saved CPU context",
-                    restore_error,
-                ),
+                Err(operation) => operation
+                    .with_cleanup("restore the PE32 call's saved CPU context", restore_error),
             });
         }
         let result = registry.finish_guest_call(&self.lease, outcome);

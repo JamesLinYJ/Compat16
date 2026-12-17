@@ -3,15 +3,14 @@
 //! This adapter owns one private window namespace. Its handle never enters the
 //! guest USER model and does not identify an arbitrary guest HWND.
 
-use std::error::Error;
-use std::fmt;
-use dos_kernel::DosHostError;
 use devices::keyboard::KeyStroke;
 use devices::vga::VgaFrame;
+use dos_kernel::DosHostError;
 use graphics::{
-    Color, GraphicsError, HostAction, HostEvent, Rect, Surface, WindowHandle,
-    MAX_SURFACE_PIXELS,
+    Color, GraphicsError, HostAction, HostEvent, MAX_SURFACE_PIXELS, Rect, Surface, WindowHandle,
 };
+use std::error::Error;
+use std::fmt;
 
 use crate::windowing::{Windowing, WindowingError};
 
@@ -334,7 +333,7 @@ fn bios_special_key(virtual_key: u16) -> Option<KeyStroke> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bios_special_key, character_strokes, surface_from_frame, VgaWindowError};
+    use super::{VgaWindowError, bios_special_key, character_strokes, surface_from_frame};
     use devices::vga::VgaFrame;
     use graphics::Color;
 
@@ -372,7 +371,10 @@ mod tests {
         };
         assert!(matches!(
             surface_from_frame(&short),
-            Err(VgaWindowError::PixelCount { expected: 2, actual: 1 })
+            Err(VgaWindowError::PixelCount {
+                expected: 2,
+                actual: 1
+            })
         ));
     }
 
@@ -380,7 +382,10 @@ mod tests {
     fn encodes_character_events_with_the_configured_oem_page() {
         let strokes = character_strokes(0x4e2d, 0x32, 2, 936).unwrap();
         assert_eq!(
-            strokes.iter().map(|stroke| (stroke.ascii, stroke.scan)).collect::<Vec<_>>(),
+            strokes
+                .iter()
+                .map(|stroke| (stroke.ascii, stroke.scan))
+                .collect::<Vec<_>>(),
             [(0xd6, 0x32), (0xd0, 0x32), (0xd6, 0x32), (0xd0, 0x32)],
         );
     }

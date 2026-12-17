@@ -455,7 +455,12 @@ impl Win16State {
             );
         }
         let mut completion = None;
-        if let (Some((operation_id, initiating_callback_id)), Some(status), Some(error), Some(method)) = (
+        if let (
+            Some((operation_id, initiating_callback_id)),
+            Some(status),
+            Some(error),
+            Some(method),
+        ) = (
             call.pending_operation,
             call.release_status,
             call.release_error,

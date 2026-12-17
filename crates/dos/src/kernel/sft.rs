@@ -4,18 +4,21 @@
 //! entry. Guest PSP handles index the JFT, whose bytes contain SFT indices;
 //! `0xff` denotes a closed JFT slot. Host file tokens remain in `DosKernel`.
 
-use std::collections::BTreeMap;
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::{
-    DosError, DosErrorCode, DosFileStatus, DosHost, DosHostError, DosIoctlObjectInfo, DosIoctlStream,
+    DosError, DosErrorCode, DosFileStatus, DosHost, DosHostError, DosIoctlObjectInfo,
+    DosIoctlStream,
 };
 use guest_core::{GuestMemory, real_address};
 
 use super::state::{DosKernel, Handle, StandardHandle};
-use super::system::{CON_HEADER_OFFSET, SFT_OFFSET, SFT_ENTRY_COUNT,
-    SFT_ENTRY_BYTES as SFT_ENTRY_LEN, SFT_HEADER_BYTES as SFT_HEADER_LEN};
+use super::system::{
+    CON_HEADER_OFFSET, SFT_ENTRY_BYTES as SFT_ENTRY_LEN, SFT_ENTRY_COUNT,
+    SFT_HEADER_BYTES as SFT_HEADER_LEN, SFT_OFFSET,
+};
 
 // Small tables, including three standard handles plus one file, avoid the
 // fixed index setup cost measured in full-refresh benchmarks.
@@ -96,8 +99,7 @@ impl SftEntry {
         bytes[SF_REF_COUNT..SF_REF_COUNT + 2].copy_from_slice(&self.references.to_le_bytes());
         bytes[SF_MODE..SF_MODE + 2].copy_from_slice(&self.mode.to_le_bytes());
         bytes[SF_ATTRIBUTES] = self.attributes;
-        bytes[SF_DEVICE_INFO..SF_DEVICE_INFO + 2]
-            .copy_from_slice(&self.device_info.to_le_bytes());
+        bytes[SF_DEVICE_INFO..SF_DEVICE_INFO + 2].copy_from_slice(&self.device_info.to_le_bytes());
         if let Some((offset, segment)) = self.device_header {
             bytes[SF_DEVICE_HEADER..SF_DEVICE_HEADER + 2].copy_from_slice(&offset.to_le_bytes());
             bytes[SF_DEVICE_HEADER + 2..SF_DEVICE_HEADER + 4]
@@ -154,7 +156,9 @@ impl FileTable {
     }
 
     pub(super) fn is_handle_inheritable(&self, guest_handle: u16) -> bool {
-        let Some(&index) = self.handles.get(&guest_handle) else { return false; };
+        let Some(&index) = self.handles.get(&guest_handle) else {
+            return false;
+        };
         self.pool_read().entries[index as usize]
             .is_some_and(|entry| entry.mode & SFT_MODE_NO_INHERIT == 0)
     }
@@ -168,9 +172,15 @@ impl FileTable {
     }
 
     pub(super) fn can_duplicate_handle(&self, source: u16, target: u16) -> bool {
-        if target >= MAX_JFT_LEN { return false; }
-        let Some(&index) = self.handles.get(&source) else { return false; };
-        if self.handles.get(&target) == Some(&index) { return true; }
+        if target >= MAX_JFT_LEN {
+            return false;
+        }
+        let Some(&index) = self.handles.get(&source) else {
+            return false;
+        };
+        if self.handles.get(&target) == Some(&index) {
+            return true;
+        }
         self.pool().entries[index as usize].is_some_and(|entry| entry.references < u16::MAX)
     }
 
@@ -180,7 +190,11 @@ impl FileTable {
         }
         let shared_pool = Rc::clone(&self.pool);
         let mut pool = shared_pool.borrow_mut();
-        let (index, slot) = pool.entries.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
+        let (index, slot) = pool
+            .entries
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.is_none())?;
         *slot = Some(SftEntry::file(mode));
         let index = u8::try_from(index).ok()?;
         drop(pool);
@@ -190,7 +204,8 @@ impl FileTable {
 
     #[cfg(test)]
     pub(super) fn duplicate_handle(&mut self, source: u16, target: u16) -> bool {
-        self.duplicate_handle_after(source, target, || Ok(())).is_ok()
+        self.duplicate_handle_after(source, target, || Ok(()))
+            .is_ok()
     }
 
     /// Reserve a source reference before closing the target. On close failure
@@ -202,12 +217,18 @@ impl FileTable {
         close_target: impl FnOnce() -> Result<(), DosHostError>,
     ) -> Result<(), DosHostError> {
         let full = || DosHostError::new(DosErrorCode::TooManyOpenFiles);
-        if target >= MAX_JFT_LEN { return Err(full()); }
+        if target >= MAX_JFT_LEN {
+            return Err(full());
+        }
         let source_index = self.handles.get(&source).copied().ok_or_else(full)?;
-        if self.handles.get(&target) == Some(&source_index) { return close_target(); }
+        if self.handles.get(&target) == Some(&source_index) {
+            return close_target();
+        }
         {
             let mut pool = self.pool();
-            let entry = pool.entries[source_index as usize].as_mut().ok_or_else(full)?;
+            let entry = pool.entries[source_index as usize]
+                .as_mut()
+                .ok_or_else(full)?;
             entry.references = entry.references.checked_add(1).ok_or_else(full)?;
         }
         if let Err(error) = close_target() {
@@ -245,7 +266,9 @@ impl FileTable {
             let pool = parent_pool.borrow();
             let mut inherited = BTreeMap::new();
             for (&handle, &index) in &parent.handles {
-                let Some(entry) = pool.entries[index as usize] else { return false; };
+                let Some(entry) = pool.entries[index as usize] else {
+                    return false;
+                };
                 if handle < DEFAULT_JFT_LEN && entry.mode & SFT_MODE_NO_INHERIT == 0 {
                     inherited.insert(handle, index);
                 }
@@ -259,7 +282,9 @@ impl FileTable {
         {
             let pool = parent_pool.borrow();
             for (&index, &copies) in &occurrences {
-                let Some(entry) = pool.entries[index as usize] else { return false; };
+                let Some(entry) = pool.entries[index as usize] else {
+                    return false;
+                };
                 if u32::from(entry.references) + copies > u32::from(u16::MAX) {
                     return false;
                 }
@@ -269,7 +294,9 @@ impl FileTable {
         {
             let mut pool = parent_pool.borrow_mut();
             for (index, copies) in &occurrences {
-                let entry = pool.entries[*index as usize].as_mut().expect("preflighted SFT slot");
+                let entry = pool.entries[*index as usize]
+                    .as_mut()
+                    .expect("preflighted SFT slot");
                 entry.references += *copies as u16;
             }
         }
@@ -285,15 +312,20 @@ impl FileTable {
 
     fn update_entry(&self, index: u8, entry: SftEntry) -> bool {
         let mut pool = self.pool();
-        let Some(slot) = pool.entries[index as usize].as_mut() else { return false; };
+        let Some(slot) = pool.entries[index as usize].as_mut() else {
+            return false;
+        };
         *slot = entry;
         true
     }
 
     fn entries_snapshot(&self) -> Vec<(u8, SftEntry)> {
-        self.pool_read().entries.iter().enumerate().filter_map(|(index, entry)| {
-            entry.map(|entry| (index as u8, entry))
-        }).collect()
+        self.pool_read()
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| entry.map(|entry| (index as u8, entry)))
+            .collect()
     }
 
     fn index_for_handle(&self, guest_handle: u16) -> Option<u8> {
@@ -325,15 +357,23 @@ impl FileTable {
             needed[usize::from(index)] = true;
         }
         let mut remaining = records.len();
-        if remaining == 0 { return representatives; }
+        if remaining == 0 {
+            return representatives;
+        }
         for (guest, handle) in handles {
-            let Some(index) = self.index_for_handle(guest) else { continue; };
-            let Some(required) = needed.get_mut(usize::from(index)) else { continue; };
+            let Some(index) = self.index_for_handle(guest) else {
+                continue;
+            };
+            let Some(required) = needed.get_mut(usize::from(index)) else {
+                continue;
+            };
             if *required {
                 representatives[usize::from(index)] = Some(handle);
                 *required = false;
                 remaining -= 1;
-                if remaining == 0 { break; }
+                if remaining == 0 {
+                    break;
+                }
             }
         }
         representatives
@@ -345,11 +385,15 @@ impl FileTable {
 }
 
 impl Drop for FileTable {
-    fn drop(&mut self) { self.clear(); }
+    fn drop(&mut self) {
+        self.clear();
+    }
 }
 
 fn release_entry(pool: &mut SftPool, index: u8) {
-    let Some(entry) = pool.entries[index as usize].as_mut() else { return; };
+    let Some(entry) = pool.entries[index as usize].as_mut() else {
+        return;
+    };
     if entry.references <= 1 {
         pool.entries[index as usize] = None;
     } else {
@@ -361,10 +405,15 @@ impl DosKernel {
     /// Preflight the PSP's current JFT and the guest SFT storage before any DOS
     /// operation can have host-visible side effects.
     pub(super) fn validate_jft(&self, memory: &impl GuestMemory) -> Result<(), DosError> {
-        let Some(system) = self.system_tables.as_ref() else { return Ok(()); };
+        let Some(system) = self.system_tables.as_ref() else {
+            return Ok(());
+        };
         self.validate_jft_metadata(memory)?;
         let sft_address = real_address(system.segment, SFT_OFFSET);
-        memory.validate_write(sft_address, SFT_HEADER_LEN + SFT_ENTRY_COUNT * SFT_ENTRY_LEN)?;
+        memory.validate_write(
+            sft_address,
+            SFT_HEADER_LEN + SFT_ENTRY_COUNT * SFT_ENTRY_LEN,
+        )?;
         Ok(())
     }
 
@@ -374,29 +423,41 @@ impl DosKernel {
         memory.validate_read(header, 6)?;
         let count = memory.read_u16(header)?;
         if !(DEFAULT_JFT_LEN..=MAX_JFT_LEN).contains(&count) || count != self.jft_capacity {
-            return Err(DosError::MalformedGuestInput("PSP JFT size differs from the owned capacity"));
+            return Err(DosError::MalformedGuestInput(
+                "PSP JFT size differs from the owned capacity",
+            ));
         }
         let pointer = real_address(self.jft_owner_psp, PSP_JFT_POINTER_OFFSET);
         let offset = memory.read_u16(pointer)?;
-        let segment = memory.read_u16(real_address(self.jft_owner_psp, PSP_JFT_POINTER_OFFSET + 2))?;
+        let segment =
+            memory.read_u16(real_address(self.jft_owner_psp, PSP_JFT_POINTER_OFFSET + 2))?;
         if u32::from(offset) + u32::from(count) > 0x1_0000 {
-            return Err(DosError::MalformedGuestInput("PSP JFT crosses a segment boundary"));
+            return Err(DosError::MalformedGuestInput(
+                "PSP JFT crosses a segment boundary",
+            ));
         }
         if let Some(lease) = self.jft_storage.as_ref() {
-            if offset != 0 || segment != lease.extent().data_segment()
+            if offset != 0
+                || segment != lease.extent().data_segment()
                 || lease.extent().owner_psp_segment() != self.jft_owner_psp
             {
-                return Err(DosError::MalformedGuestInput("PSP JFT pointer differs from its owned storage"));
+                return Err(DosError::MalformedGuestInput(
+                    "PSP JFT pointer differs from its owned storage",
+                ));
             }
         } else if count != DEFAULT_JFT_LEN {
-            return Err(DosError::HostContractViolation("expanded JFT has no owned storage"));
+            return Err(DosError::HostContractViolation(
+                "expanded JFT has no owned storage",
+            ));
         }
         let address = real_address(segment, offset);
         memory.validate_read(address, usize::from(count))?;
         memory.validate_write(address, usize::from(count))?;
         for (handle, _) in self.file_table.live_handles() {
             if handle >= count {
-                return Err(DosError::MalformedGuestInput("open handle is outside the PSP JFT"));
+                return Err(DosError::MalformedGuestInput(
+                    "open handle is outside the PSP JFT",
+                ));
             }
         }
         Ok(())
@@ -413,7 +474,8 @@ impl DosKernel {
             if records.len() <= DIRECT_SFT_RECORD_LIMIT {
                 for (index, entry) in records.iter_mut() {
                     let current = dos.file_table.representative(
-                        *index, dos.handles.iter().map(|(&guest, &handle)| (guest, handle)),
+                        *index,
+                        dos.handles.iter().map(|(&guest, &handle)| (guest, handle)),
                     );
                     refresh_entry(entry, current, host, system_segment)?;
                 }
@@ -423,7 +485,12 @@ impl DosKernel {
                     dos.handles.iter().map(|(&guest, &handle)| (guest, handle)),
                 );
                 for (index, entry) in records.iter_mut() {
-                    refresh_entry(entry, representatives[usize::from(*index)], host, system_segment)?;
+                    refresh_entry(
+                        entry,
+                        representatives[usize::from(*index)],
+                        host,
+                        system_segment,
+                    )?;
                 }
             }
             Ok(())
@@ -439,7 +506,9 @@ impl DosKernel {
         host: &mut H,
         refresh_records: impl FnOnce(&Self, &mut [(u8, SftEntry)], &mut H, u16) -> Result<(), DosError>,
     ) -> Result<(), DosError> {
-        let Some(system) = self.system_tables.as_ref() else { return Ok(()); };
+        let Some(system) = self.system_tables.as_ref() else {
+            return Ok(());
+        };
         self.validate_jft(memory)?;
 
         let (jft_count, jft_offset, jft_segment) = read_jft_pointer(self.jft_owner_psp, memory)?;
@@ -457,22 +526,30 @@ impl DosKernel {
             let start = SFT_HEADER_LEN + usize::from(index) * SFT_ENTRY_LEN;
             sft_bytes[start..start + SFT_ENTRY_LEN].copy_from_slice(&entry.encode());
             if !self.file_table.update_entry(index, entry) {
-                return Err(DosError::HostContractViolation("SFT slot disappeared during refresh"));
+                return Err(DosError::HostContractViolation(
+                    "SFT slot disappeared during refresh",
+                ));
             }
         }
         let mut jft_bytes = vec![0xff; usize::from(jft_count)];
         for (handle, index) in self.file_table.live_handles() {
             let Some(Handle::File(_) | Handle::Standard(_)) = self.handles.get(&handle) else {
-                return Err(DosError::HostContractViolation("JFT mapping has no live DOS handle"));
+                return Err(DosError::HostContractViolation(
+                    "JFT mapping has no live DOS handle",
+                ));
             };
             let Some(slot) = jft_bytes.get_mut(usize::from(handle)) else {
-                return Err(DosError::MalformedGuestInput("open handle is outside the PSP JFT"));
+                return Err(DosError::MalformedGuestInput(
+                    "open handle is outside the PSP JFT",
+                ));
             };
             *slot = index;
         }
         for &handle in self.handles.keys() {
             if self.file_table.index_for_handle(handle).is_none() {
-                return Err(DosError::HostContractViolation("DOS handle has no SFT mapping"));
+                return Err(DosError::HostContractViolation(
+                    "DOS handle has no SFT mapping",
+                ));
             }
         }
 
@@ -498,13 +575,17 @@ fn refresh_entry(
     host: &mut impl DosHost,
     system_segment: u16,
 ) -> Result<(), DosError> {
-    let Some(current) = current else { return Ok(()); };
+    let Some(current) = current else {
+        return Ok(());
+    };
     match (entry.kind, current) {
         (SftKind::File, Handle::File(file)) => refresh_file_entry(entry, file, host),
         (SftKind::Standard(kind), Handle::Standard(current_kind)) if kind == current_kind => {
             refresh_standard_entry(entry, kind, host, system_segment)
         }
-        _ => Err(DosError::HostContractViolation("JFT handle kind disagrees with its SFT entry")),
+        _ => Err(DosError::HostContractViolation(
+            "JFT handle kind disagrees with its SFT entry",
+        )),
     }
 }
 
@@ -513,16 +594,24 @@ fn refresh_file_entry(
     file: crate::DosHostFile,
     host: &mut impl DosHost,
 ) -> Result<(), DosError> {
-    let info = host.file_ioctl_info(file).map_err(DosError::HostOperation)?;
+    let info = host
+        .file_ioctl_info(file)
+        .map_err(DosError::HostOperation)?;
     let DosIoctlObjectInfo::File { drive, written } = info else {
-        return Err(DosError::HostContractViolation("DOS file token was reported as a character device"));
+        return Err(DosError::HostContractViolation(
+            "DOS file token was reported as a character device",
+        ));
     };
     if drive > 25 {
-        return Err(DosError::HostContractViolation("host returned a drive outside A: through Z:"));
+        return Err(DosError::HostContractViolation(
+            "host returned a drive outside A: through Z:",
+        ));
     }
     let status = host.file_status(file).map_err(DosError::HostOperation)?;
     if status.attributes & !0x3f != 0 {
-        return Err(DosError::HostContractViolation("host returned unsupported DOS file attribute bits"));
+        return Err(DosError::HostContractViolation(
+            "host returned unsupported DOS file attribute bits",
+        ));
     }
     entry.attributes = status.attributes;
     entry.device_info = u16::from(drive) | if written { 0 } else { SFT_FILE_CLEAN };
@@ -553,7 +642,11 @@ fn refresh_standard_entry(
                 | if input_eof { 0 } else { SFT_DEVICE_EOF }
                 | if raw_mode { SFT_DEVICE_RAW } else { 0 }
                 | if standard_input { SFT_DEVICE_CON_IN } else { 0 }
-                | if standard_output { SFT_DEVICE_CON_OUT } else { 0 };
+                | if standard_output {
+                    SFT_DEVICE_CON_OUT
+                } else {
+                    0
+                };
             entry.device_header = if standard_input || standard_output {
                 Some((CON_HEADER_OFFSET, system_segment))
             } else {
@@ -564,15 +657,21 @@ fn refresh_standard_entry(
         }
         Ok(DosIoctlObjectInfo::File { drive, written }) => {
             if drive > 25 {
-                return Err(DosError::HostContractViolation("host returned a drive outside A: through Z:"));
+                return Err(DosError::HostContractViolation(
+                    "host returned a drive outside A: through Z:",
+                ));
             }
             entry.device_info = u16::from(drive) | if written { 0 } else { SFT_FILE_CLEAN };
             entry.device_header = None;
             entry.attributes = 0;
             entry.status = None;
         }
-        Err(error) if matches!(error.code,
-            DosErrorCode::InvalidFunction | DosErrorCode::InvalidHandle) => {
+        Err(error)
+            if matches!(
+                error.code,
+                DosErrorCode::InvalidFunction | DosErrorCode::InvalidHandle
+            ) =>
+        {
             // A GUI process may have no native standard handles. Its tracked
             // DOS standard slots still exist, but their backing object cannot
             // be classified, just like an unknown redirected stream. Refresh

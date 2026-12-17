@@ -58,7 +58,9 @@ impl Win16State {
                 // global atom's identity even when a guest class has the same name.
                 return match host.win16_global_find_atom(host_name(&name)) {
                     Ok(0) => Ok(class_atom),
-                    Err(error) if error.kind() == DiagnosticKind::CompatibilityGap => Ok(class_atom),
+                    Err(error) if error.kind() == DiagnosticKind::CompatibilityGap => {
+                        Ok(class_atom)
+                    }
                     result => result,
                 };
             }
@@ -73,8 +75,12 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let Some(output_buffer) = output_buffer else { return Ok(0); };
-        if output_buffer.capacity == 0 { return Ok(0); }
+        let Some(output_buffer) = output_buffer else {
+            return Ok(0);
+        };
+        if output_buffer.capacity == 0 {
+            return Ok(0);
+        }
         let class_name = self.registered_class_name(atom);
         match host.win16_query_global_atom_name(atom, output_buffer.capacity) {
             Ok(Some((bytes, copied))) => {
@@ -82,10 +88,13 @@ impl Win16State {
                 return Ok(copied);
             }
             Ok(None) => {}
-            Err(error) if error.kind() == DiagnosticKind::CompatibilityGap && class_name.is_some() => {}
+            Err(error)
+                if error.kind() == DiagnosticKind::CompatibilityGap && class_name.is_some() => {}
             Err(error) => return Err(error),
         }
-        let Some(name) = class_name else { return Ok(0); };
+        let Some(name) = class_name else {
+            return Ok(0);
+        };
         let (copied, bytes) = super::text::bounded_class_name(name, output_buffer.capacity, host)?;
         self.write_output(memory, output_buffer, &bytes)?;
         Ok(copied)

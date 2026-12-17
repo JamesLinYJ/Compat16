@@ -1,14 +1,14 @@
 //! Checked Win16 interrupt entry, firmware chaining and resume ownership.
 
 use devices::vga::bios::PaletteBuffer;
-use video_buffers::VideoService;
 use dos_kernel::{DosAction, DosKernel};
-use guest_core::{GuestMemory, PhysAddr, Registers, Selector};
 use guest_core::memory::Memory;
+use guest_core::{GuestMemory, PhysAddr, Registers, Selector};
+use video_buffers::VideoService;
 use win16_abi::{Access, SegmentedPointer, SelectorRef, SelectorTable, Win16Error};
 use x86_cpu::Cpu;
 
-use super::{dos_interrupts, Win16State};
+use super::{Win16State, dos_interrupts};
 use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
 use crate::win16_loader::Win16Segments;
 use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
@@ -49,24 +49,45 @@ impl Win16State {
                     unsupported_protected_dos(&mut cpu.regs);
                     return Ok(());
                 }
-                return Err(RuntimeError::new(Kind::CompatibilityGap,
-                    format!("Win16 interrupt {vector:02X}h has no configured guest handler")));
+                return Err(RuntimeError::new(
+                    Kind::CompatibilityGap,
+                    format!("Win16 interrupt {vector:02X}h has no configured guest handler"),
+                ));
             }
             dos_interrupts::ProtectedInterruptTarget::Guest(pointer)
-                | dos_interrupts::ProtectedInterruptTarget::FirmwareService { entry: pointer, .. } => pointer,
+            | dos_interrupts::ProtectedInterruptTarget::FirmwareService {
+                entry: pointer, ..
+            } => pointer,
         };
         if self.interrupt_returns.len() == MAX_ACTIVE_INTERRUPT_FRAMES {
-            return Err(RuntimeError::new(Kind::ResourceExhausted,
-                "Win16 active interrupt frame limit reached"));
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 active interrupt frame limit reached",
+            ));
         }
-        let reference = |raw| self.selectors.reference(Selector(raw)).map_err(|error|
-            RuntimeError::with_source(Kind::GuestFault,
-                "Win16 interrupt resume selector is not allocated", error));
+        let reference = |raw| {
+            self.selectors.reference(Selector(raw)).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::GuestFault,
+                    "Win16 interrupt resume selector is not allocated",
+                    error,
+                )
+            })
+        };
         let id = self.next_interrupt_id;
-        let next = id.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 interrupt identities exhausted"))?;
-        self.interrupt_returns.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 interrupt observation", error))?;
+        let next = id.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 interrupt identities exhausted",
+            )
+        })?;
+        self.interrupt_returns.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 interrupt observation",
+                error,
+            )
+        })?;
         let resume = InterruptResume {
             id,
             code: reference(cpu.regs.cs)?,
@@ -74,7 +95,10 @@ impl Win16State {
             offset: cpu.regs.ip(),
             stack_pointer: cpu.regs.sp(),
         };
-        let context = Win16Segments { selectors: &self.selectors, memory_len: memory.len() };
+        let context = Win16Segments {
+            selectors: &self.selectors,
+            memory_len: memory.len(),
+        };
         // The CPU validates the complete six-byte destination before writing
         // FLAGS, CS and IP. Only successful entry creates an ownership record.
         cpu.enter_interrupt16(target.selector().raw().0, target.offset(), memory, &context)
@@ -96,9 +120,12 @@ impl Win16State {
         let mut returned = cpu.regs.clone();
         unsupported_protected_dos(&mut returned);
         let stack_pointer = returned.sp().wrapping_sub(2);
-        let pointer = self.selectors.pointer_from_raw(Selector(returned.ss), stack_pointer)
+        let pointer = self
+            .selectors
+            .pointer_from_raw(Selector(returned.ss), stack_pointer)
             .map_err(runtime_error)?;
-        self.selectors.write(memory, pointer, &(returned.eflags as u16).to_le_bytes())
+        self.selectors
+            .write(memory, pointer, &(returned.eflags as u16).to_le_bytes())
             .map_err(runtime_error)?;
         returned.set_sp(stack_pointer);
         cpu.regs = returned;
@@ -106,15 +133,26 @@ impl Win16State {
     }
 
     pub(super) fn retire_interrupt_return(&mut self, regs: &Registers) -> Result<(), RuntimeError> {
-        if let Some(index) = self.interrupt_returns.iter().rposition(|entry|
-            entry.code.raw().0 == regs.cs && entry.offset == regs.ip()
-                && entry.stack.raw().0 == regs.ss && entry.stack_pointer == regs.sp()) {
+        if let Some(index) = self.interrupt_returns.iter().rposition(|entry| {
+            entry.code.raw().0 == regs.cs
+                && entry.offset == regs.ip()
+                && entry.stack.raw().0 == regs.ss
+                && entry.stack_pointer == regs.sp()
+        }) {
             let entry = self.interrupt_returns[index];
-            let code = self.selectors.reference(Selector(regs.cs)).map_err(runtime_error)?;
-            let stack = self.selectors.reference(Selector(regs.ss)).map_err(runtime_error)?;
+            let code = self
+                .selectors
+                .reference(Selector(regs.cs))
+                .map_err(runtime_error)?;
+            let stack = self
+                .selectors
+                .reference(Selector(regs.ss))
+                .map_err(runtime_error)?;
             if code != entry.code || stack != entry.stack {
-                return Err(RuntimeError::new(Kind::GuestFault,
-                    "Win16 IRET resume descriptor was freed or replaced"));
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 IRET resume descriptor was freed or replaced",
+                ));
             }
             self.interrupt_returns.truncate(index);
         }
@@ -152,8 +190,10 @@ fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
         0x10 => match regs.ah() {
             0x00..=0x03 | 0x05..=0x0a | 0x0c..=0x0f => true,
             // Single palette/DAC registers and grayscale use no ES:DX table.
-            0x10 => matches!(regs.al(), 0x00 | 0x01 | 0x03 | 0x07 | 0x08 | 0x10
-                | 0x15 | 0x18 | 0x19 | 0x1b),
+            0x10 => matches!(
+                regs.al(),
+                0x00 | 0x01 | 0x03 | 0x07 | 0x08 | 0x10 | 0x15 | 0x18 | 0x19 | 0x1b
+            ),
             0x12 => regs.bl() == 0x10,
             0x1a => matches!(regs.al(), 0x00 | 0x01),
             0x4f => matches!(regs.al(), 0x02 | 0x03 | 0x05..=0x08),
@@ -161,7 +201,10 @@ fn is_register_bios_service(vector: u8, regs: &Registers) -> bool {
         },
         0x11 | 0x12 => true,
         0x15 => regs.ah() == 0x88,
-        0x16 => matches!(regs.ah(), 0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12),
+        0x16 => matches!(
+            regs.ah(),
+            0x00 | 0x01 | 0x02 | 0x05 | 0x09 | 0x10 | 0x11 | 0x12
+        ),
         _ => false,
     }
 }
@@ -179,19 +222,29 @@ impl Runtime {
             RuntimeError::new(Kind::InternalInvariant, "Win16 execution state disappeared")
         })?;
         let Some(vector) = dos_interrupts::firmware_service_at(
-            state, self.cpu.regs.cs, self.cpu.regs.ip(), &self.memory,
-        )? else {
+            state,
+            self.cpu.regs.cs,
+            self.cpu.regs.ip(),
+            &self.memory,
+        )?
+        else {
             return Ok(None);
         };
         let before = self.cpu.regs.clone();
-        let action = if vector == 0x10 && let Some(service) = VideoService::decode(&before) {
+        let action = if vector == 0x10
+            && let Some(service) = VideoService::decode(&before)
+        {
             ProtectedServiceFrame::prepare(state, &before, &self.memory).and_then(|_| {
                 // Selector addresses use physical memory without A20 masking.
                 let mut memory = GuestMemoryWriteObserver::new(
-                    &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
-                    &before, GuestWriteBoundary::BiosDeviceService,
+                    &mut self.memory,
+                    self.memory_write_watch.as_mut(),
+                    self.instructions,
+                    &before,
+                    GuestWriteBoundary::BiosDeviceService,
                 );
-                let screen = service.dispatch(state, &mut self.devices, &mut self.cpu.regs, &mut memory)?;
+                let screen =
+                    service.dispatch(state, &mut self.devices, &mut self.cpu.regs, &mut memory)?;
                 if let Some(screen) = screen {
                     host.render_text(&screen)?;
                     self.rendered_video_version = screen.version;
@@ -204,16 +257,25 @@ impl Runtime {
                 self.dispatch_bios_device(vector, request, host)?;
                 // A guest hook may change live FLAGS after PUSHF. None of
                 // these video functions returns status bits in FLAGS.
-                if vector != 0x10 { frame.store_status(&self.cpu.regs, &mut self.memory)?; }
+                if vector != 0x10 {
+                    frame.store_status(&self.cpu.regs, &mut self.memory)?;
+                }
                 Ok(DosAction::Continue)
             })
         } else {
             call_firmware_service(
-                state, &mut self.dos, &mut self.devices, vector,
-                &mut self.cpu.regs, &mut self.memory, host,
+                state,
+                &mut self.dos,
+                &mut self.devices,
+                vector,
+                &mut self.cpu.regs,
+                &mut self.memory,
+                host,
             )
         }
-        .map_err(|error| error.with_context(format!("Win16 INT {vector:02X}h AX={:04X}", before.ax())))?;
+        .map_err(|error| {
+            error.with_context(format!("Win16 INT {vector:02X}h AX={:04X}", before.ax()))
+        })?;
         if vector == 0x21 {
             host.observe_dos_service(self.instructions, &before, &self.cpu.regs);
         }
@@ -251,7 +313,8 @@ pub(super) fn call_firmware_service(
         0x1a if matches!(regs.ah(), 0x00 | 0x02 | 0x04) => {
             // These RTC reads return scalars. The BDA and midnight receipt
             // belong to the same emulated clock used by real-mode callers.
-            devices.dispatch_interrupt(vector, regs, memory, host.epoch_seconds())
+            devices
+                .dispatch_interrupt(vector, regs, memory, host.epoch_seconds())
                 .map_err(runtime_error)?;
             DosAction::Continue
         }
@@ -263,20 +326,32 @@ pub(super) fn call_firmware_service(
             // AX=4310 returns a real-mode XMS entry point. It cannot be
             // exposed as a protected selector without a real-mode call bridge.
             if regs.ax() == 0x4310 {
-                return Err(RuntimeError::new(Kind::CompatibilityGap,
-                    "Win16 XMS entry query requires a real-mode call bridge"));
+                return Err(RuntimeError::new(
+                    Kind::CompatibilityGap,
+                    "Win16 XMS entry query requires a real-mode call bridge",
+                ));
             }
             match crate::multiplex::dispatch(regs) {
                 crate::multiplex::MultiplexOutcome::Handled => DosAction::Continue,
                 crate::multiplex::MultiplexOutcome::Unclaimed => return Ok(DosAction::Continue),
-                crate::multiplex::MultiplexOutcome::MissingDosService => return Err(RuntimeError::new(
-                    Kind::CompatibilityGap, "DOS internal multiplex service is not implemented")),
+                crate::multiplex::MultiplexOutcome::MissingDosService => {
+                    return Err(RuntimeError::new(
+                        Kind::CompatibilityGap,
+                        "DOS internal multiplex service is not implemented",
+                    ));
+                }
             }
         }
-        _ => return Err(RuntimeError::new(Kind::CompatibilityGap,
-            format!("Win16 interrupt {vector:02X}h requires a protected-mode service bridge"))),
+        _ => {
+            return Err(RuntimeError::new(
+                Kind::CompatibilityGap,
+                format!("Win16 interrupt {vector:02X}h requires a protected-mode service bridge"),
+            ));
+        }
     };
-    if !matches!(action, DosAction::Exit(_)) { frame.store_status(regs, memory)?; }
+    if !matches!(action, DosAction::Exit(_)) {
+        frame.store_status(regs, memory)?;
+    }
     Ok(action)
 }
 
@@ -296,32 +371,53 @@ struct ProtectedServiceFrame {
 }
 
 impl ProtectedServiceFrame {
-    fn prepare(state: &Win16State, regs: &Registers, memory: &Memory) -> Result<Self, RuntimeError> {
-        let stack = state.selectors.reference(Selector(regs.ss)).map_err(runtime_error)?;
+    fn prepare(
+        state: &Win16State,
+        regs: &Registers,
+        memory: &Memory,
+    ) -> Result<Self, RuntimeError> {
+        let stack = state
+            .selectors
+            .reference(Selector(regs.ss))
+            .map_err(runtime_error)?;
         let mut addresses = [PhysAddr(0); INTERRUPT_FRAME_BYTES];
         for (index, address) in addresses.iter_mut().enumerate() {
             // Each WORD begins at a 16-bit SP offset; its high byte must not
             // wrap across the segment boundary (Intel INT/IRET #SS rule).
             let word_offset = regs.sp().wrapping_add((index & !1) as u16);
             let offset = u32::from(word_offset) + (index & 1) as u32;
-            let narrow = u16::try_from(offset).map_err(|_| RuntimeError::new(
-                Kind::GuestFault, "Win16 interrupt frame crosses the stack segment limit"))?;
+            let narrow = u16::try_from(offset).map_err(|_| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 interrupt frame crosses the stack segment limit",
+                )
+            })?;
             let pointer = SegmentedPointer::new(stack, narrow);
-            *address = state.selectors.translate(pointer, Access::Read, 1, memory)
+            *address = state
+                .selectors
+                .translate(pointer, Access::Read, 1, memory)
                 .map_err(runtime_error)?;
             if index >= FLAGS_BYTE_OFFSET {
-                state.selectors.translate(pointer, Access::Write, 1, memory)
+                state
+                    .selectors
+                    .translate(pointer, Access::Write, 1, memory)
                     .map_err(runtime_error)?;
             }
         }
         // These are scalar FLAGS bytes, resolved separately to preserve the
         // 16-bit stack addressing rules; no host-layout structure is cast.
-        let flag_addresses = [addresses[FLAGS_BYTE_OFFSET], addresses[FLAGS_BYTE_OFFSET + 1]];
+        let flag_addresses = [
+            addresses[FLAGS_BYTE_OFFSET],
+            addresses[FLAGS_BYTE_OFFSET + 1],
+        ];
         let saved_flags = u16::from_le_bytes([
             memory.read_u8(flag_addresses[0]).map_err(runtime_error)?,
             memory.read_u8(flag_addresses[1]).map_err(runtime_error)?,
         ]);
-        Ok(Self { flag_addresses, saved_flags })
+        Ok(Self {
+            flag_addresses,
+            saved_flags,
+        })
     }
 
     fn store_status(self, regs: &Registers, memory: &mut Memory) -> Result<(), RuntimeError> {

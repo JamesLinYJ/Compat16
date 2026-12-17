@@ -74,9 +74,18 @@ impl DosKernel {
             (request.disposition, opened.outcome),
             (DosFileDisposition::OpenExisting, DosFileOpenOutcome::Opened)
                 | (DosFileDisposition::CreateNew, DosFileOpenOutcome::Created)
-                | (DosFileDisposition::OpenOrCreate, DosFileOpenOutcome::Opened | DosFileOpenOutcome::Created)
-                | (DosFileDisposition::ReplaceExisting, DosFileOpenOutcome::Replaced)
-                | (DosFileDisposition::ReplaceOrCreate, DosFileOpenOutcome::Replaced | DosFileOpenOutcome::Created)
+                | (
+                    DosFileDisposition::OpenOrCreate,
+                    DosFileOpenOutcome::Opened | DosFileOpenOutcome::Created
+                )
+                | (
+                    DosFileDisposition::ReplaceExisting,
+                    DosFileOpenOutcome::Replaced
+                )
+                | (
+                    DosFileDisposition::ReplaceOrCreate,
+                    DosFileOpenOutcome::Replaced | DosFileOpenOutcome::Created
+                )
         );
         if !outcome_matches {
             self.file_table.remove_handle(handle);
@@ -152,5 +161,10 @@ fn extended_open_request(regs: &Registers) -> Result<DosFileOpenRequest, DosErro
         }
         regs.cx() as u8
     };
-    Ok(DosFileOpenRequest { access, sharing, disposition, attributes })
+    Ok(DosFileOpenRequest {
+        access,
+        sharing,
+        disposition,
+        attributes,
+    })
 }

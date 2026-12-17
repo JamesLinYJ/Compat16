@@ -2,11 +2,10 @@ use rustc_apfloat::{Float, Round};
 
 use crate::x87_state::Ext80;
 
-use super::rounding::{round_from_control_word, X87_OE, X87_PE, X87_UE};
+use super::rounding::{X87_OE, X87_PE, X87_UE, round_from_control_word};
 use super::{
-    decode, from_apfloat, indefinite_result, map_status, magnitude_grew,
-    range_exception_flags, MathResult, RegisterRangeKind, RegisterRangeResult, X87_IE,
-    X87_EXCEPTION_MASK,
+    MathResult, RegisterRangeKind, RegisterRangeResult, X87_EXCEPTION_MASK, X87_IE, decode,
+    from_apfloat, indefinite_result, magnitude_grew, map_status, range_exception_flags,
 };
 
 pub(crate) fn scale(value: Ext80, exponent: Ext80, control_word: u16) -> MathResult {
@@ -48,7 +47,12 @@ pub(crate) fn scale(value: Ext80, exponent: Ext80, control_word: u16) -> MathRes
     if scale.is_infinite() {
         if input.is_zero() {
             if scale.is_negative() {
-                return MathResult { value: from_apfloat(input), exceptions, c1: false, range: None };
+                return MathResult {
+                    value: from_apfloat(input),
+                    exceptions,
+                    c1: false,
+                    range: None,
+                };
             }
             // 0 * 2^(+infinity) has the architectural invalid result.
             return indefinite_result(exceptions | X87_IE);
@@ -59,7 +63,12 @@ pub(crate) fn scale(value: Ext80, exponent: Ext80, control_word: u16) -> MathRes
                 // the zero multiplier in this limiting combination.
                 return indefinite_result(exceptions | X87_IE);
             }
-            return MathResult { value: from_apfloat(input), exceptions, c1: false, range: None };
+            return MathResult {
+                value: from_apfloat(input),
+                exceptions,
+                c1: false,
+                range: None,
+            };
         }
         // Intel's FSCALE class table defines finite × 2^(±infinity) directly
         // as signed infinity or signed zero. These are exact class outcomes,
@@ -87,23 +96,34 @@ pub(crate) fn scale(value: Ext80, exponent: Ext80, control_word: u16) -> MathRes
     // Finite exponents leave zero and infinity unchanged. Handling these
     // directly avoids asking scalbn to interpret its special operands.
     if input.is_zero() || input.is_infinite() {
-        return MathResult { value: from_apfloat(input), exceptions, c1: false, range: None };
+        return MathResult {
+            value: from_apfloat(input),
+            exceptions,
+            c1: false,
+            range: None,
+        };
     }
 
     let scale_amount = if scale.ilogb() > 30 {
-        if scale.is_negative() { i32::MIN } else { i32::MAX }
+        if scale.is_negative() {
+            i32::MIN
+        } else {
+            i32::MAX
+        }
     } else {
         let integer = scale.to_i128_r(32, Round::TowardZero, &mut true);
-        integer.value.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
+        integer
+            .value
+            .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
     };
     let rounded = input.scalbn_r(scale_amount, mode);
     let truncated = input.scalbn_r(scale_amount, Round::TowardZero);
     let back = rounded.scalbn_r(scale_amount.saturating_neg(), Round::TowardZero);
     let inexact = input.is_finite_non_zero() && !back.bitwise_eq(input);
-    let exact_overflow = input.is_finite_non_zero()
-        && input.ilogb().saturating_add(scale_amount) > 16_383;
-    let exact_underflow = input.is_finite_non_zero()
-        && input.ilogb().saturating_add(scale_amount) < -16_382;
+    let exact_overflow =
+        input.is_finite_non_zero() && input.ilogb().saturating_add(scale_amount) > 16_383;
+    let exact_underflow =
+        input.is_finite_non_zero() && input.ilogb().saturating_add(scale_amount) < -16_382;
     if exact_overflow || (rounded.is_infinite() && input.is_finite_non_zero()) {
         exceptions |= X87_OE | X87_PE;
     } else if (rounded.is_zero() || rounded.is_denormal()) && inexact {
@@ -138,8 +158,9 @@ pub(crate) fn scale(value: Ext80, exponent: Ext80, control_word: u16) -> MathRes
     };
     MathResult {
         value: from_apfloat(rounded),
-        exceptions: range.map_or(exceptions, |range| range_exception_flags(input_flags, range))
-            & X87_EXCEPTION_MASK,
+        exceptions: range.map_or(exceptions, |range| {
+            range_exception_flags(input_flags, range)
+        }) & X87_EXCEPTION_MASK,
         c1,
         range,
     }

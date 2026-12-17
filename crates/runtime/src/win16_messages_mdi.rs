@@ -423,7 +423,6 @@ impl MdiCreateOutputPlan {
         let bytes: [u8; MDICREATESTRUCT16_COPYBACK_SIZE] = zerocopy::transmute!(wire);
         commit_guest_output_with_selectors(selectors, memory, &self.range, &bytes)
     }
-
 }
 
 pub(super) struct PreparedMdiMessage {

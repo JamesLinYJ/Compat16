@@ -324,7 +324,8 @@ impl WindowWorker {
             super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention::new(),
         ));
         let worker_toolbar_bitmap_retention = Arc::clone(&toolbar_bitmap_retention);
-        let registered_messages = Arc::new(crate::windows::win16_registered_names::RegisteredMessages::default());
+        let registered_messages =
+            Arc::new(crate::windows::win16_registered_names::RegisteredMessages::default());
         let worker_registered_messages = Arc::clone(&registered_messages);
         // Win16Windows retains the receipt reader after worker shutdown. Move
         // this publisher handle into WorkerState with the native HDROP owners.

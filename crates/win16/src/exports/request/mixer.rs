@@ -112,7 +112,10 @@ impl Win16MixerLine16 {
     }
 
     pub fn struct_size(bytes: &[u8; MIXERLINE16_SIZE]) -> u32 {
-        MixerLine16Wire::read_from_bytes(bytes).expect("MIXERLINE16 size matches").cb_struct.get()
+        MixerLine16Wire::read_from_bytes(bytes)
+            .expect("MIXERLINE16 size matches")
+            .cb_struct
+            .get()
     }
 }
 
@@ -204,15 +207,52 @@ impl Win16MixerControlDetails16 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16MixerRequest {
     GetNumDevs,
-    GetDevCaps { device: u16, capabilities: u32, size: u16 },
-    Open { handle_out: u32, device: u16, callback: u32, instance: u32, flags: u32 },
-    Close { handle: u16 },
-    Message { handle: u16, message: u16, param1: u32, param2: u32 },
-    GetLineInfo { object: u16, line: u32, flags: u32 },
-    GetId { object: u16, device_id: u32, flags: u32 },
-    GetLineControls { object: u16, controls: u32, flags: u32 },
-    GetControlDetails { object: u16, details: u32, flags: u32 },
-    SetControlDetails { object: u16, details: u32, flags: u32 },
+    GetDevCaps {
+        device: u16,
+        capabilities: u32,
+        size: u16,
+    },
+    Open {
+        handle_out: u32,
+        device: u16,
+        callback: u32,
+        instance: u32,
+        flags: u32,
+    },
+    Close {
+        handle: u16,
+    },
+    Message {
+        handle: u16,
+        message: u16,
+        param1: u32,
+        param2: u32,
+    },
+    GetLineInfo {
+        object: u16,
+        line: u32,
+        flags: u32,
+    },
+    GetId {
+        object: u16,
+        device_id: u32,
+        flags: u32,
+    },
+    GetLineControls {
+        object: u16,
+        controls: u32,
+        flags: u32,
+    },
+    GetControlDetails {
+        object: u16,
+        details: u32,
+        flags: u32,
+    },
+    SetControlDetails {
+        object: u16,
+        details: u32,
+        flags: u32,
+    },
 }
 
 #[repr(C)]

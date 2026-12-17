@@ -282,8 +282,9 @@ impl std::error::Error for DosError {
             }
             Self::HostOperation(error) => Some(error),
             Self::CallerAddressSpace { source, .. } => Some(source.as_ref()),
-            Self::RollbackFailure { cause, .. }
-            | Self::HostHandleRollbackFailure { cause, .. } => Some(cause.as_ref()),
+            Self::RollbackFailure { cause, .. } | Self::HostHandleRollbackFailure { cause, .. } => {
+                Some(cause.as_ref())
+            }
             _ => None,
         }
     }

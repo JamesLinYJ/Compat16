@@ -54,7 +54,10 @@ pub enum Win16GdiBitmapOperation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16GdiBitmapResult {
     Count(i32),
-    GetBitmapBits { count: i32, bytes: Vec<u8> },
+    GetBitmapBits {
+        count: i32,
+        bytes: Vec<u8>,
+    },
     GetDibits {
         count: i32,
         info: Option<Vec<u8>>,

@@ -19,23 +19,34 @@ impl VideoDevice {
                 return Ok(VideoBdaUpdate::None);
             }
             if self.is_text() {
-                if requested & 0x8000 == 0 { self.sync_to_guest(memory)?; }
-                else { self.refresh_from_guest(memory)?; }
+                if requested & 0x8000 == 0 {
+                    self.sync_to_guest(memory)?;
+                } else {
+                    self.refresh_from_guest(memory)?;
+                }
             }
             regs.set_ax(0x004f);
-            return Ok(VideoBdaUpdate::Mode { preserve: requested & 0x8000 != 0 });
+            return Ok(VideoBdaUpdate::Mode {
+                preserve: requested & 0x8000 != 0,
+            });
         }
 
         crate::vga::vbe::dispatch(&self.vga, regs, memory)?;
-        if regs.ax() != 0x004f { return Ok(VideoBdaUpdate::None); }
+        if regs.ax() != 0x004f {
+            return Ok(VideoBdaUpdate::None);
+        }
         if function == 2 {
             self.active_page = 0;
             self.cursors = [TextCursor::default(); MAX_TEXT_PAGES];
             self.rebuild_cache();
             self.bump_version();
-            return Ok(VideoBdaUpdate::Mode { preserve: requested & 0x8000 != 0 });
+            return Ok(VideoBdaUpdate::Mode {
+                preserve: requested & 0x8000 != 0,
+            });
         }
-        if function == 4 { self.finish_vbe_state(regs, memory)?; }
+        if function == 4 {
+            self.finish_vbe_state(regs, memory)?;
+        }
         // The state codec restores the requested BIOS fields itself. A
         // hardware-only restore must leave the current BDA bytes intact.
         Ok(VideoBdaUpdate::None)
@@ -46,10 +57,16 @@ impl VideoDevice {
         regs: &Registers,
         memory: &impl GuestMemory,
     ) -> Result<(), DeviceError> {
-        if regs.ax() != 0x004f || regs.dl() != 2 || regs.cx() == 0 { return Ok(()); }
+        if regs.ax() != 0x004f || regs.dl() != 2 || regs.cx() == 0 {
+            return Ok(());
+        }
         if regs.cx() & 2 != 0 {
             let page = memory.read_u8(PhysAddr(BDA_BASE + 0x62))?;
-            self.active_page = if usize::from(page) < MAX_TEXT_PAGES { page } else { 0 };
+            self.active_page = if usize::from(page) < MAX_TEXT_PAGES {
+                page
+            } else {
+                0
+            };
             for (page, cursor) in self.cursors.iter_mut().enumerate() {
                 let address = BDA_BASE + 0x50 + page as u32 * 2;
                 cursor.column = memory.read_u8(PhysAddr(address))?;
@@ -82,10 +99,17 @@ impl VideoDevice {
                 };
             }
         }
-        mode_info(state.bios_mode).or_else(|| mode_info(3)).unwrap_or(ModeInfo {
-            mode: 3, width: 720, height: 400,
-            columns: TEXT_COLS as u16, rows: TEXT_ROWS as u16,
-            char_height: 16, kind: ModeKind::Text, page_bytes: 0x1000,
-        })
+        mode_info(state.bios_mode)
+            .or_else(|| mode_info(3))
+            .unwrap_or(ModeInfo {
+                mode: 3,
+                width: 720,
+                height: 400,
+                columns: TEXT_COLS as u16,
+                rows: TEXT_ROWS as u16,
+                char_height: 16,
+                kind: ModeKind::Text,
+                page_bytes: 0x1000,
+            })
     }
 }

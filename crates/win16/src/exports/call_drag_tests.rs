@@ -2,9 +2,9 @@
 use crate::exports::{ExportImplementationState, resolve_export};
 use crate::{
     AccessRights, ArgumentKind, ExportCallingConvention, ExportLookupTarget, ReturnAddressWidth,
-    SegmentedPointer, SelectorTable, StackCleanup, Win16ApiRequest, Win16CallFrame,
-    Win16ExportId, Win16ExportStackCleanup, Win16ParameterType, Win16ReturnKind,
-    Win16UserSystemRequest, decode_export_call, lookup_export,
+    SegmentedPointer, SelectorTable, StackCleanup, Win16ApiRequest, Win16CallFrame, Win16ExportId,
+    Win16ExportStackCleanup, Win16ParameterType, Win16ReturnKind, Win16UserSystemRequest,
+    decode_export_call, lookup_export,
 };
 use guest_core::{GuestMemory, PhysAddr, memory::Memory};
 
@@ -25,7 +25,10 @@ fn icon_size_is_a_dword_with_no_arguments() {
     assert_eq!(descriptor.id, Win16ExportId::UserIconSize);
     assert_eq!(descriptor.ordinal(), 86);
     assert_eq!(descriptor.return_kind, Win16ReturnKind::Dword);
-    assert_eq!(descriptor.calling_convention, ExportCallingConvention::Pascal);
+    assert_eq!(
+        descriptor.calling_convention,
+        ExportCallingConvention::Pascal
+    );
     assert!(descriptor.parameters.is_empty());
     assert_eq!(descriptor.stack_cleanup, fixed(0));
     assert_eq!(
@@ -48,8 +51,17 @@ fn icon_size_is_a_dword_with_no_arguments() {
         &memory,
     )
     .unwrap();
-    assert_eq!(decoded.stack_cleanup, StackCleanup { callee_pop_bytes: 0, caller_pop_bytes: 0 });
-    assert_eq!(decoded.request, Win16ApiRequest::UserSystem(Win16UserSystemRequest::IconSize));
+    assert_eq!(
+        decoded.stack_cleanup,
+        StackCleanup {
+            callee_pop_bytes: 0,
+            caller_pop_bytes: 0
+        }
+    );
+    assert_eq!(
+        decoded.request,
+        Win16ApiRequest::UserSystem(Win16UserSystemRequest::IconSize)
+    );
     let mut actual = [0; 4];
     memory.read(PhysAddr(0x1000), &mut actual).unwrap();
     assert_eq!(actual, bytes);
@@ -63,7 +75,10 @@ fn drag_object_decodes_twelve_byte_pascal_frame_as_scalars() {
     assert_eq!(descriptor.return_kind, Win16ReturnKind::Dword);
     assert_eq!(descriptor.parameters.len(), 5);
     assert_eq!(descriptor.parameters[3].kind, ArgumentKind::Dword);
-    assert_eq!(descriptor.parameters[3].parameter_type, Win16ParameterType::Scalar);
+    assert_eq!(
+        descriptor.parameters[3].parameter_type,
+        Win16ParameterType::Scalar
+    );
     assert_eq!(descriptor.stack_cleanup, fixed(12));
     let mut memory = Memory::with_size(0x10_0000).unwrap();
     let mut selectors = SelectorTable::new().unwrap();

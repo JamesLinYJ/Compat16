@@ -99,7 +99,11 @@ fn read_mode_one_matches_per_pixel_reference_for_every_plane_color_and_mask() {
             let mut latches = [0x55, 0xaa, 0x33, 0xcc];
             for (plane, latch) in latches.iter_mut().enumerate() {
                 *latch = (*latch & !bit_mask)
-                    | if color & (1 << plane) != 0 { bit_mask } else { 0 };
+                    | if color & (1 << plane) != 0 {
+                        bit_mask
+                    } else {
+                        0
+                    };
             }
             state.vram[..4].copy_from_slice(&latches);
             for compare in 0_u8..16 {
@@ -107,8 +111,11 @@ fn read_mode_one_matches_per_pixel_reference_for_every_plane_color_and_mask() {
                 for care in 0_u8..16 {
                     state.graphics[7] = care;
                     let expected = read_mode_one_reference(latches, compare, care);
-                    assert_eq!(state.aperture_read(0), expected,
-                        "bit={bit}, color={color}, compare={compare}, care={care}");
+                    assert_eq!(
+                        state.aperture_read(0),
+                        expected,
+                        "bit={bit}, color={color}, compare={compare}, care={care}"
+                    );
                     assert_eq!(state.latches, latches);
                 }
             }

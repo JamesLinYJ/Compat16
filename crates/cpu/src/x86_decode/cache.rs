@@ -49,7 +49,9 @@ impl DecodeCache {
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(crate) fn integer_ir(&self, cs: u16, ip: u32) -> Option<Option<compat16_jit::Instruction>> {
         #[cfg(test)]
-        if self.bypass { return None; }
+        if self.bypass {
+            return None;
+        }
         let slot = Self::slot(cs, ip);
         self.entries[slot]
             .filter(|entry| entry.cs == cs && entry.ip == ip)
@@ -57,12 +59,20 @@ impl DecodeCache {
     }
 
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
-    pub(crate) fn set_integer_ir(&mut self, cs: u16, ip: u32, ir: Option<compat16_jit::Instruction>) {
+    pub(crate) fn set_integer_ir(
+        &mut self,
+        cs: u16,
+        ip: u32,
+        ir: Option<compat16_jit::Instruction>,
+    ) {
         #[cfg(test)]
-        if self.bypass { return; }
+        if self.bypass {
+            return;
+        }
         let slot = Self::slot(cs, ip);
         if let Some(entry) = self.entries[slot].as_ref()
-            && entry.cs == cs && entry.ip == ip
+            && entry.cs == cs
+            && entry.ip == ip
         {
             self.integer_ir[slot] = Some(ir);
         }
@@ -74,8 +84,7 @@ impl DecodeCache {
     }
 
     fn slot(cs: u16, ip: u32) -> usize {
-        (ip ^ ip.rotate_right(6) ^ u32::from(cs).rotate_left(3)) as usize
-            & (CACHE_SLOTS - 1)
+        (ip ^ ip.rotate_right(6) ^ u32::from(cs).rotate_left(3)) as usize & (CACHE_SLOTS - 1)
     }
 
     pub(super) fn lookup(
@@ -86,7 +95,9 @@ impl DecodeCache {
         protected_eip32: bool,
     ) -> Option<Entry> {
         self.entries[Self::slot(cs, ip)].filter(|entry| {
-            entry.cs == cs && entry.ip == ip && entry.bits == bits
+            entry.cs == cs
+                && entry.ip == ip
+                && entry.bits == bits
                 && entry.protected_eip32 == protected_eip32
         })
     }
@@ -101,9 +112,16 @@ impl DecodeCache {
     ) {
         let slot = Self::slot(cs, decoded.start_ip);
         self.entries[slot] = Some(Entry {
-            cs, ip: decoded.start_ip, bits, protected_eip32, bytes, decoded,
+            cs,
+            ip: decoded.start_ip,
+            bits,
+            protected_eip32,
+            bytes,
+            decoded,
         });
         #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
-        { self.integer_ir[slot] = None; }
+        {
+            self.integer_ir[slot] = None;
+        }
     }
 }

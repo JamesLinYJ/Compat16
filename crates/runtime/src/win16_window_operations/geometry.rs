@@ -19,63 +19,113 @@ impl Win16State {
         match request {
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 request @ (win16_abi::Win16UserGeometryRequest::BeginDeferWindowPos { .. }
-                    | win16_abi::Win16UserGeometryRequest::DeferWindowPos { .. }
-                    | win16_abi::Win16UserGeometryRequest::EndDeferWindowPos { .. }),
+                | win16_abi::Win16UserGeometryRequest::DeferWindowPos { .. }
+                | win16_abi::Win16UserGeometryRequest::EndDeferWindowPos { .. }),
             )) => self.begin_defer_window_pos_api(
-                registers, memory, host, request, return_to, return_kind,
+                registers,
+                memory,
+                host,
+                request,
+                return_to,
+                return_kind,
             ),
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 request @ (win16_abi::Win16UserGeometryRequest::GetWindowPlacement { .. }
-                    | win16_abi::Win16UserGeometryRequest::SetWindowPlacement { .. }),
+                | win16_abi::Win16UserGeometryRequest::SetWindowPlacement { .. }),
             )) => {
                 use win16_abi::user_abi::WindowPlacement16;
                 let (window, far, get) = match request {
-                    win16_abi::Win16UserGeometryRequest::GetWindowPlacement { window, placement } =>
-                        (window, placement, true),
-                    win16_abi::Win16UserGeometryRequest::SetWindowPlacement { window, placement } =>
-                        (window, placement, false),
+                    win16_abi::Win16UserGeometryRequest::GetWindowPlacement {
+                        window,
+                        placement,
+                    } => (window, placement, true),
+                    win16_abi::Win16UserGeometryRequest::SetWindowPlacement {
+                        window,
+                        placement,
+                    } => (window, placement, false),
                     _ => unreachable!(),
                 };
-                let pointer = self.checked_guest_range(far, WindowPlacement16::SIZE, Access::Read, memory)?;
+                let pointer =
+                    self.checked_guest_range(far, WindowPlacement16::SIZE, Access::Read, memory)?;
                 let mut bytes = [0; WindowPlacement16::SIZE];
-                self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+                self.selectors
+                    .read(memory, pointer, &mut bytes)
+                    .map_err(crate::runtime_error)?;
                 let placement = WindowPlacement16::decode(&bytes);
                 // Both SDK 3.1 APIs require length = sizeof(WINDOWPLACEMENT).
                 // Reject a guest version mismatch as ordinary API failure.
                 if usize::from(placement.length) != WindowPlacement16::SIZE {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, return_kind);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        return_kind,
+                    );
                 }
                 let (call, output) = if get {
-                    self.selectors.translate(pointer, Access::Write, WindowPlacement16::SIZE, memory)
+                    self.selectors
+                        .translate(pointer, Access::Write, WindowPlacement16::SIZE, memory)
                         .map_err(crate::runtime_error)?;
                     let output = super::super::guest_ranges::GuestOutputRange::capture(
-                        self, memory, pointer, WindowPlacement16::SIZE,
+                        self,
+                        memory,
+                        pointer,
+                        WindowPlacement16::SIZE,
                     )?;
-                    (Win16WindowCall::GetWindowPlacement { window: self.native_window(window) },
-                        Win16WindowCallOutput::Placement(output))
+                    (
+                        Win16WindowCall::GetWindowPlacement {
+                            window: self.native_window(window),
+                        },
+                        Win16WindowCallOutput::Placement(output),
+                    )
                 } else {
-                    let point = |p: Point16| Win16HostPoint { x: i32::from(p.x), y: i32::from(p.y) };
-                    (Win16WindowCall::SetWindowPlacement {
-                        window: self.native_window(window),
-                        placement: crate::Win16WindowPlacement {
-                            flags: u32::from(placement.flags),
-                            show_command: u32::from(placement.show_command),
-                            minimum: point(placement.minimum), maximum: point(placement.maximum),
-                            normal: crate::Win16HostRect {
-                                left: i32::from(placement.normal.left), top: i32::from(placement.normal.top),
-                                right: i32::from(placement.normal.right), bottom: i32::from(placement.normal.bottom),
+                    let point = |p: Point16| Win16HostPoint {
+                        x: i32::from(p.x),
+                        y: i32::from(p.y),
+                    };
+                    (
+                        Win16WindowCall::SetWindowPlacement {
+                            window: self.native_window(window),
+                            placement: crate::Win16WindowPlacement {
+                                flags: u32::from(placement.flags),
+                                show_command: u32::from(placement.show_command),
+                                minimum: point(placement.minimum),
+                                maximum: point(placement.maximum),
+                                normal: crate::Win16HostRect {
+                                    left: i32::from(placement.normal.left),
+                                    top: i32::from(placement.normal.top),
+                                    right: i32::from(placement.normal.right),
+                                    bottom: i32::from(placement.normal.bottom),
+                                },
                             },
                         },
-                    }, Win16WindowCallOutput::None)
+                        Win16WindowCallOutput::None,
+                    )
                 };
-                self.submit_call(registers, memory, host, call, output, return_to, return_kind, None)
+                self.submit_call(
+                    registers,
+                    memory,
+                    host,
+                    call,
+                    output,
+                    return_to,
+                    return_kind,
+                    None,
+                )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::SetCursorPos { x, y },
             )) => self.submit_call(
-                registers, memory, host, Win16WindowCall::SetCursorPos { x, y },
-                Win16WindowCallOutput::Boolean, return_to, return_kind, None,
+                registers,
+                memory,
+                host,
+                Win16WindowCall::SetCursorPos { x, y },
+                Win16WindowCallOutput::Boolean,
+                return_to,
+                return_kind,
+                None,
             ),
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::ClipCursor { rect },
@@ -83,16 +133,25 @@ impl Win16State {
                 let rect = if rect == 0 {
                     None
                 } else {
-                    let pointer = self.checked_guest_range(rect, Rect16::SIZE, Access::Read, memory)?;
+                    let pointer =
+                        self.checked_guest_range(rect, Rect16::SIZE, Access::Read, memory)?;
                     let rect = self.read_rect(memory, pointer)?;
                     Some(crate::Win16HostRect {
-                        left: i32::from(rect.left), top: i32::from(rect.top),
-                        right: i32::from(rect.right), bottom: i32::from(rect.bottom),
+                        left: i32::from(rect.left),
+                        top: i32::from(rect.top),
+                        right: i32::from(rect.right),
+                        bottom: i32::from(rect.bottom),
                     })
                 };
                 self.submit_call(
-                    registers, memory, host, Win16WindowCall::ClipCursor { rect },
-                    Win16WindowCallOutput::Boolean, return_to, return_kind, None,
+                    registers,
+                    memory,
+                    host,
+                    Win16WindowCall::ClipCursor { rect },
+                    Win16WindowCallOutput::Boolean,
+                    return_to,
+                    return_kind,
+                    None,
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
@@ -101,13 +160,23 @@ impl Win16State {
                 // SDK 3.1 declares void GetClipCursor(RECT FAR*), not BOOL.
                 // Historical failure-buffer behavior is not established; a
                 // failed native read conservatively leaves guest bytes intact.
-                let pointer = self.checked_guest_range(rect, Rect16::SIZE, Access::Write, memory)?;
+                let pointer =
+                    self.checked_guest_range(rect, Rect16::SIZE, Access::Write, memory)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, Rect16::SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    Rect16::SIZE,
                 )?;
                 self.submit_call(
-                    registers, memory, host, Win16WindowCall::GetClipCursor,
-                    Win16WindowCallOutput::Rect(output), return_to, return_kind, None,
+                    registers,
+                    memory,
+                    host,
+                    Win16WindowCall::GetClipCursor,
+                    Win16WindowCallOutput::Rect(output),
+                    return_to,
+                    return_kind,
+                    None,
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
@@ -116,13 +185,23 @@ impl Win16State {
                 // SDK 3.1 WINDOWS.H declares void GetCursorPos(POINT FAR*).
                 // Host POINT uses 32-bit coordinates; the shared POINT16 codec
                 // and continuation writeback own guest narrowing and lifetime.
-                let pointer = self.checked_guest_range(point, POINT16_SIZE, Access::Write, memory)?;
+                let pointer =
+                    self.checked_guest_range(point, POINT16_SIZE, Access::Write, memory)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, POINT16_SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    POINT16_SIZE,
                 )?;
                 self.submit_call(
-                    registers, memory, host, Win16WindowCall::GetCursorPos,
-                    Win16WindowCallOutput::Point(output), return_to, return_kind, None,
+                    registers,
+                    memory,
+                    host,
+                    Win16WindowCall::GetCursorPos,
+                    Win16WindowCallOutput::Point(output),
+                    return_to,
+                    return_kind,
+                    None,
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
@@ -200,43 +279,77 @@ impl Win16State {
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::EqualRect { source1, source2 },
             )) => {
-                let source1 = self.checked_guest_range(source1, Rect16::SIZE, Access::Read, memory)?;
-                let source2 = self.checked_guest_range(source2, Rect16::SIZE, Access::Read, memory)?;
+                let source1 =
+                    self.checked_guest_range(source1, Rect16::SIZE, Access::Read, memory)?;
+                let source2 =
+                    self.checked_guest_range(source2, Rect16::SIZE, Access::Read, memory)?;
                 let equal = self.read_rect(memory, source1)? == self.read_rect(memory, source2)?;
-                self.complete_return(registers, return_to.0, return_to.1, return_to.2,
-                    u32::from(equal), return_kind)
+                self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    u32::from(equal),
+                    return_kind,
+                )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::SubtractRect {
-                    destination, source1, source2,
+                    destination,
+                    source1,
+                    source2,
                 },
             )) => {
-                let destination = self.checked_guest_range(destination, Rect16::SIZE, Access::Write, memory)?;
-                let source1 = self.checked_guest_range(source1, Rect16::SIZE, Access::Read, memory)?;
-                let source2 = self.checked_guest_range(source2, Rect16::SIZE, Access::Read, memory)?;
+                let destination =
+                    self.checked_guest_range(destination, Rect16::SIZE, Access::Write, memory)?;
+                let source1 =
+                    self.checked_guest_range(source1, Rect16::SIZE, Access::Read, memory)?;
+                let source2 =
+                    self.checked_guest_range(source2, Rect16::SIZE, Access::Read, memory)?;
                 let first = self.read_rect(memory, source1)?;
                 let second = self.read_rect(memory, source2)?;
                 let mut result = first;
-                if is_rect_empty(first) ||
-                    (second.left <= first.left && second.top <= first.top &&
-                     second.right >= first.right && second.bottom >= first.bottom) {
+                if is_rect_empty(first)
+                    || (second.left <= first.left
+                        && second.top <= first.top
+                        && second.right >= first.right
+                        && second.bottom >= first.bottom)
+                {
                     result = Rect16::default();
                 } else if second.top <= first.top && second.bottom >= first.bottom {
-                    if second.left <= first.left && second.right > first.left && second.right < first.right {
+                    if second.left <= first.left
+                        && second.right > first.left
+                        && second.right < first.right
+                    {
                         result.left = second.right;
-                    } else if second.right >= first.right && second.left > first.left && second.left < first.right {
+                    } else if second.right >= first.right
+                        && second.left > first.left
+                        && second.left < first.right
+                    {
                         result.right = second.left;
                     }
                 } else if second.left <= first.left && second.right >= first.right {
-                    if second.top <= first.top && second.bottom > first.top && second.bottom < first.bottom {
+                    if second.top <= first.top
+                        && second.bottom > first.top
+                        && second.bottom < first.bottom
+                    {
                         result.top = second.bottom;
-                    } else if second.bottom >= first.bottom && second.top > first.top && second.top < first.bottom {
+                    } else if second.bottom >= first.bottom
+                        && second.top > first.top
+                        && second.top < first.bottom
+                    {
                         result.bottom = second.top;
                     }
                 }
                 self.write_rect(memory, destination, result)?;
-                self.complete_return(registers, return_to.0, return_to.1, return_to.2,
-                    u32::from(!is_rect_empty(result)), return_kind)
+                self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    u32::from(!is_rect_empty(result)),
+                    return_kind,
+                )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::IsRectEmpty { rect },
@@ -406,7 +519,10 @@ impl Win16State {
                 let pointer =
                     self.checked_guest_range(rect, Rect16::SIZE, Access::Write, memory)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, Rect16::SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    Rect16::SIZE,
                 )?;
                 let call = Win16WindowCall::GetWindowRect {
                     window: self.native_window(window),
@@ -432,7 +548,10 @@ impl Win16State {
                 let pointer =
                     self.checked_guest_range(rect, Rect16::SIZE, Access::Write, memory)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, Rect16::SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    Rect16::SIZE,
                 )?;
                 let call = Win16WindowCall::GetClientRect {
                     window: self.native_window(window),
@@ -462,7 +581,10 @@ impl Win16State {
                     .map_err(crate::runtime_error)?;
                 let point = self.read_point(memory, pointer)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, POINT16_SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    POINT16_SIZE,
                 )?;
                 let host_point = Win16HostPoint {
                     x: i32::from(point.x),
@@ -493,7 +615,10 @@ impl Win16State {
                     .map_err(crate::runtime_error)?;
                 let point = self.read_point(memory, pointer)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, POINT16_SIZE,
+                    self,
+                    memory,
+                    pointer,
+                    POINT16_SIZE,
                 )?;
                 let host_point = Win16HostPoint {
                     x: i32::from(point.x),
@@ -515,37 +640,74 @@ impl Win16State {
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
-                win16_abi::Win16UserGeometryRequest::MapWindowPoints { from, to, points, count },
+                win16_abi::Win16UserGeometryRequest::MapWindowPoints {
+                    from,
+                    to,
+                    points,
+                    count,
+                },
             )) => {
                 // USER.258 is void in the Win3.1 SDK. With no points there is
                 // no memory to access or result to obtain, even for a NULL FAR
                 // pointer. Do not turn that harmless call into a guest fault.
                 if count == 0 {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, return_kind);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        return_kind,
+                    );
                 }
-                let length = usize::from(count).checked_mul(Point16::SIZE).ok_or_else(||
-                    RuntimeError::new(Kind::GuestFault, "Win16 MapWindowPoints array size overflow"))?;
+                let length = usize::from(count)
+                    .checked_mul(Point16::SIZE)
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::GuestFault,
+                            "Win16 MapWindowPoints array size overflow",
+                        )
+                    })?;
                 let pointer = self.checked_guest_range(points, length, Access::Read, memory)?;
                 let range = super::super::guest_ranges::GuestOutputRange::capture(
                     self, memory, pointer, length,
                 )?;
                 let bytes = range.read(self, memory)?;
                 let mut points = Vec::new();
-                points.try_reserve_exact(usize::from(count)).map_err(|error|
-                    RuntimeError::with_source(Kind::ResourceExhausted,
-                        "copy Win16 MapWindowPoints input", error))?;
+                points
+                    .try_reserve_exact(usize::from(count))
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::ResourceExhausted,
+                            "copy Win16 MapWindowPoints input",
+                            error,
+                        )
+                    })?;
                 for bytes in bytes.chunks_exact(Point16::SIZE) {
-                    let point = Point16::decode(bytes.try_into().map_err(|_| RuntimeError::new(
-                        Kind::InternalInvariant, "Win16 MapWindowPoints input is not a POINT16"))?);
-                    points.push(Win16HostPoint { x: i32::from(point.x), y: i32::from(point.y) });
+                    let point = Point16::decode(bytes.try_into().map_err(|_| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 MapWindowPoints input is not a POINT16",
+                        )
+                    })?);
+                    points.push(Win16HostPoint {
+                        x: i32::from(point.x),
+                        y: i32::from(point.y),
+                    });
                 }
                 self.submit_call(
-                    registers, memory, host,
+                    registers,
+                    memory,
+                    host,
                     Win16WindowCall::MapWindowPoints {
-                        from: self.native_window(from), to: self.native_window(to), points,
+                        from: self.native_window(from),
+                        to: self.native_window(to),
+                        points,
                     },
-                    Win16WindowCallOutput::Points { range, count }, return_to, return_kind, None,
+                    Win16WindowCallOutput::Points { range, count },
+                    return_to,
+                    return_kind,
+                    None,
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
@@ -575,7 +737,13 @@ impl Win16State {
                 },
             )) => {
                 host.observe_win16_io(&crate::Win16IoEvent::WindowPositionRequest {
-                    window, insert_after, x, y, width, height, flags,
+                    window,
+                    insert_after,
+                    x,
+                    y,
+                    width,
+                    height,
+                    flags,
                 });
                 // USER ignores hWndInsertAfter under SWP_NOZORDER, including
                 // unknown or retired guest handles. Keep the original flags

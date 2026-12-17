@@ -3,24 +3,39 @@
 use crate::{Win16HostWindow, Win16WindowTarget};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16WindowDataField { Style, ExStyle, ControlId }
+pub enum Win16WindowDataField {
+    Style,
+    ExStyle,
+    ControlId,
+}
 
 /// Native scalar fields only. Guest extra bytes, HINSTANCE and FAR procedures
 /// remain owned by the guest runtime and never become native indices/pointers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16WindowDataCall {
-    Get { window: Win16WindowTarget, field: Win16WindowDataField },
+    Get {
+        window: Win16WindowTarget,
+        field: Win16WindowDataField,
+    },
     Set {
         window: Win16WindowTarget,
         field: Win16WindowDataField,
         value: u32,
         mask: u32,
     },
-    GetParent { window: Win16WindowTarget },
+    GetParent {
+        window: Win16WindowTarget,
+    },
     /// GWW_HWNDPARENT: changes the owner for non-child windows.
-    SetParent { window: Win16WindowTarget, parent: Win16WindowTarget },
+    SetParent {
+        window: Win16WindowTarget,
+        parent: Win16WindowTarget,
+    },
     /// USER.233: always native SetParent, preserving the window style.
-    Reparent { window: Win16WindowTarget, parent: Win16WindowTarget },
+    Reparent {
+        window: Win16WindowTarget,
+        parent: Win16WindowTarget,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +66,8 @@ pub enum Win16WindowDataResult {
 /// no actual parent. Owner relationships are deliberately excluded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16HostWindowParentObservation {
-    Live { child_parent: Option<Win16HostWindow> },
+    Live {
+        child_parent: Option<Win16HostWindow>,
+    },
     Retired,
 }

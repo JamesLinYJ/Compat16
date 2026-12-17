@@ -14,13 +14,11 @@
 use guest_core::GuestMemory;
 
 use crate::{
-    ArgumentKind, SelectorTable, StackCleanup, Win16Argument, Win16CallFrame,
-    Win16CallingConvention, Win16Error, MAX_WIN16_STRING_BYTES,
+    ArgumentKind, MAX_WIN16_STRING_BYTES, SelectorTable, StackCleanup, Win16Argument,
+    Win16CallFrame, Win16CallingConvention, Win16Error,
 };
 
-use super::{
-    decode_generic_thunk_frame, Win16GenericThunkApi, Win16GenericThunkFrame,
-};
+use super::{Win16GenericThunkApi, Win16GenericThunkFrame, decode_generic_thunk_frame};
 
 const DWORD_ARGUMENT: &[ArgumentKind] = &[ArgumentKind::Dword];
 const TWO_DWORD_ARGUMENTS: &[ArgumentKind] = &[ArgumentKind::Dword, ArgumentKind::Dword];
@@ -29,8 +27,7 @@ const THREE_DWORD_ARGUMENTS: &[ArgumentKind] = &[
     ArgumentKind::Dword,
     ArgumentKind::Dword,
 ];
-const FAR_POINTER_AND_WORD_ARGUMENTS: &[ArgumentKind] =
-    &[ArgumentKind::Dword, ArgumentKind::Word];
+const FAR_POINTER_AND_WORD_ARGUMENTS: &[ArgumentKind] = &[ArgumentKind::Dword, ArgumentKind::Word];
 
 /// KERNEL export identities in the generic-thunk family.
 ///
@@ -147,12 +144,8 @@ pub fn decode_generic_thunk_export(
 
     let request = match export {
         Win16GenericThunkExport::LoadLibraryEx32W => {
-            let (arguments, source_stack_cleanup) = decode_fixed_frame(
-                frame,
-                selectors,
-                memory,
-                THREE_DWORD_ARGUMENTS,
-            )?;
+            let (arguments, source_stack_cleanup) =
+                decode_fixed_frame(frame, selectors, memory, THREE_DWORD_ARGUMENTS)?;
             let library_name_far = dword_argument(&arguments, 0)?;
             let library_name = crate::strings::read_ansi_z(
                 selectors,
@@ -177,12 +170,8 @@ pub fn decode_generic_thunk_export(
             }
         }
         Win16GenericThunkExport::GetProcAddress32W => {
-            let (arguments, source_stack_cleanup) = decode_fixed_frame(
-                frame,
-                selectors,
-                memory,
-                TWO_DWORD_ARGUMENTS,
-            )?;
+            let (arguments, source_stack_cleanup) =
+                decode_fixed_frame(frame, selectors, memory, TWO_DWORD_ARGUMENTS)?;
             let module_handle = dword_argument(&arguments, 0)?;
             let procedure_name_far = dword_argument(&arguments, 1)?;
             // The Microsoft 32W contract declares LPCSTR and explicitly calls
@@ -203,12 +192,8 @@ pub fn decode_generic_thunk_export(
             }
         }
         Win16GenericThunkExport::GetVDMPointer32W => {
-            let (arguments, source_stack_cleanup) = decode_fixed_frame(
-                frame,
-                selectors,
-                memory,
-                FAR_POINTER_AND_WORD_ARGUMENTS,
-            )?;
+            let (arguments, source_stack_cleanup) =
+                decode_fixed_frame(frame, selectors, memory, FAR_POINTER_AND_WORD_ARGUMENTS)?;
             Win16GenericThunkRequest::GetVDMPointer32W {
                 address_far: dword_argument(&arguments, 0)?,
                 mode: word_argument(&arguments, 1)?,
@@ -242,16 +227,9 @@ fn decode_fixed_frame(
     memory: &impl GuestMemory,
     signature: &[ArgumentKind],
 ) -> Result<(Vec<Win16Argument>, StackCleanup), Win16Error> {
-    let arguments = frame.decode_arguments(
-        selectors,
-        memory,
-        Win16CallingConvention::Pascal,
-        signature,
-    )?;
-    let cleanup = frame.cleanup(
-        Win16CallingConvention::Pascal,
-        signature,
-    )?;
+    let arguments =
+        frame.decode_arguments(selectors, memory, Win16CallingConvention::Pascal, signature)?;
+    let cleanup = frame.cleanup(Win16CallingConvention::Pascal, signature)?;
     Ok((arguments, cleanup))
 }
 

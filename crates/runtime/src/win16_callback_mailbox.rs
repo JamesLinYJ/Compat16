@@ -6,11 +6,14 @@
 //! boundary. Family modules remain responsible for allocating any byte payload
 //! in guest memory and retiring it after the callback returns.
 
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
-use win16_abi::Access;
 use crate::{DiagnosticKind, RuntimeError};
+use win16_abi::Access;
 
 /// Bound callback work before an event can sit in the cross-thread mailbox.
 /// Payloads are copied into guest memory only after the runtime accepts the
@@ -46,14 +49,18 @@ impl Win16GuestCallbackEvent {
         if self.arguments.len() > MAX_CALLBACK_EVENT_ARGUMENTS {
             return false;
         }
-        self.arguments.iter().try_fold(0_usize, |total, argument| {
-            let length = match argument {
-                Win16CallbackArgumentData::OwnedBytes { bytes, .. } => bytes.len(),
-                Win16CallbackArgumentData::Word(_) | Win16CallbackArgumentData::Dword(_) => 0,
-            };
-            total.checked_add(length)
-                .filter(|size| *size <= MAX_CALLBACK_EVENT_BYTES)
-        }).is_some()
+        self.arguments
+            .iter()
+            .try_fold(0_usize, |total, argument| {
+                let length = match argument {
+                    Win16CallbackArgumentData::OwnedBytes { bytes, .. } => bytes.len(),
+                    Win16CallbackArgumentData::Word(_) | Win16CallbackArgumentData::Dword(_) => 0,
+                };
+                total
+                    .checked_add(length)
+                    .filter(|size| *size <= MAX_CALLBACK_EVENT_BYTES)
+            })
+            .is_some()
     }
 }
 
@@ -90,13 +97,23 @@ pub fn win16_guest_callback_channel(
     capacity: usize,
 ) -> Result<(Win16GuestCallbackSender, Win16GuestCallbackReceiver), RuntimeError> {
     if capacity == 0 {
-        return Err(RuntimeError::new(DiagnosticKind::InvalidInput,
-            "Win16 callback event capacity must be nonzero"));
+        return Err(RuntimeError::new(
+            DiagnosticKind::InvalidInput,
+            "Win16 callback event capacity must be nonzero",
+        ));
     }
     let (sender, receiver) = mpsc::sync_channel(capacity);
     let pending = Arc::new(AtomicUsize::new(0));
-    Ok((Win16GuestCallbackSender { channel: sender, pending: Arc::clone(&pending) },
-        Win16GuestCallbackReceiver { channel: receiver, pending }))
+    Ok((
+        Win16GuestCallbackSender {
+            channel: sender,
+            pending: Arc::clone(&pending),
+        },
+        Win16GuestCallbackReceiver {
+            channel: receiver,
+            pending,
+        },
+    ))
 }
 
 impl Win16GuestCallbackSender {
@@ -109,8 +126,12 @@ impl Win16GuestCallbackSender {
         }
         // Reserve before publication so a concurrent receive cannot subtract
         // from zero. An in-flight reservation is only an advisory wake hint.
-        if self.pending.try_update(Ordering::AcqRel, Ordering::Acquire,
-            |count| count.checked_add(1)).is_err()
+        if self
+            .pending
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_add(1)
+            })
+            .is_err()
         {
             return Err(Win16GuestCallbackSendError::Full(event));
         }
@@ -129,11 +150,11 @@ impl Win16GuestCallbackSender {
 
 impl Win16GuestCallbackReceiver {
     /// Reading demand does not consume or acknowledge a callback event.
-    pub fn has_pending(&self) -> bool { self.pending.load(Ordering::Acquire) != 0 }
+    pub fn has_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire) != 0
+    }
 
-    pub fn try_recv(
-        &self,
-    ) -> Result<Win16GuestCallbackEvent, Win16GuestCallbackPoll> {
+    pub fn try_recv(&self) -> Result<Win16GuestCallbackEvent, Win16GuestCallbackPoll> {
         match self.channel.try_recv() {
             Ok(event) => {
                 self.pending.fetch_sub(1, Ordering::AcqRel);

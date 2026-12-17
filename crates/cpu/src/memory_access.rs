@@ -8,18 +8,18 @@
 #[path = "system/paging_access.rs"]
 mod paging_access;
 pub(crate) use paging_access::PagingAddressSpace;
-#[path = "memory_access/request.rs"]
-mod request;
+#[path = "memory_access/cpu_bus.rs"]
+mod cpu_bus;
 #[path = "memory_access/debug.rs"]
 mod debug;
 #[path = "memory_access/prepare.rs"]
 mod prepare;
-#[path = "memory_access/cpu_bus.rs"]
-mod cpu_bus;
-#[path = "memory_access/target_validation.rs"]
-mod target_validation;
+#[path = "memory_access/request.rs"]
+mod request;
 #[path = "memory_access/segment_faults.rs"]
 mod segment_faults;
+#[path = "memory_access/target_validation.rs"]
+mod target_validation;
 pub(crate) use request::{
     AccessKind, AccessOrigin, AccessRequest, DataAlignment, DataBreakpointHits, LogicalSpan,
 };
@@ -31,9 +31,7 @@ use guest_core::{AtomicMemoryRange, GuestMemory, LinearAddr, MemoryError, PhysAd
 use crate::{
     CpuCompatibilityGap, CpuError, CpuExecutionMode, SegmentResolver,
     registers::SegmentRegister,
-    system::{
-        CR0_PE, CpuSystem, SegmentCache,
-    },
+    system::{CR0_PE, CpuSystem, SegmentCache},
 };
 
 /// Identifies the guest instruction that requested an access plan.
@@ -166,11 +164,7 @@ pub(crate) trait CpuBus {
         update: &mut dyn FnMut(&mut [u8]),
     ) -> Result<(), CpuError>;
     /// Validate a near target against CS without walking target pages or fetching it.
-    fn validate_near_code_target(
-        &mut self,
-        selector: u16,
-        target: u32,
-    ) -> Result<(), CpuError>;
+    fn validate_near_code_target(&mut self, selector: u16, target: u32) -> Result<(), CpuError>;
     /// Take debug-register bits produced by completed checked data transfers.
     fn take_data_breakpoint_hits(&mut self) -> DataBreakpointHits;
 
@@ -405,7 +399,6 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         };
         self.validate_chunks(chunks, !write)
     }
-
 }
 
 impl<M: GuestMemory, S: SegmentResolver> CpuBus for CpuMemoryAccess<'_, M, S> {
@@ -561,8 +554,9 @@ impl<M: GuestMemory, S: SegmentResolver> CpuBus for CpuMemoryAccess<'_, M, S> {
                 }
                 Ok(replaced)
             }
-            Err(MemoryError::AtomicityUnavailable) => Err(self
-                .compatibility_gap(CpuCompatibilityGap::AtomicBusTransaction)),
+            Err(MemoryError::AtomicityUnavailable) => {
+                Err(self.compatibility_gap(CpuCompatibilityGap::AtomicBusTransaction))
+            }
             Err(error) => Err(CpuError::Memory(error)),
         }
     }
@@ -575,11 +569,7 @@ impl<M: GuestMemory, S: SegmentResolver> CpuBus for CpuMemoryAccess<'_, M, S> {
         cpu_bus::atomic_update(self, request, update)
     }
 
-    fn validate_near_code_target(
-        &mut self,
-        selector: u16,
-        target: u32,
-    ) -> Result<(), CpuError> {
+    fn validate_near_code_target(&mut self, selector: u16, target: u32) -> Result<(), CpuError> {
         target_validation::validate_near_code_target(self, selector, target)
     }
 

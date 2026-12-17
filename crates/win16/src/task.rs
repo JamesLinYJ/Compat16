@@ -4,7 +4,13 @@ use crate::{GlobalHeap, SelectorTable, Win16Error};
 use guest_core::OwnerId;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum TaskState { Ready, Running, Suspended, Terminating, Exited }
+pub enum TaskState {
+    Ready,
+    Running,
+    Suspended,
+    Terminating,
+    Exited,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskInfo {
@@ -31,22 +37,32 @@ pub struct TaskRegistry {
 }
 
 impl TaskRegistry {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn create(&mut self, owner: OwnerId, parent: Option<OwnerId>) -> Result<(), Win16Error> {
-        if self.tasks.contains_key(&owner) { return Err(Win16Error::TaskAlreadyExists); }
+        if self.tasks.contains_key(&owner) {
+            return Err(Win16Error::TaskAlreadyExists);
+        }
         if let Some(parent) = parent {
             let parent_task = self.tasks.get(&parent).ok_or(Win16Error::UnknownTask)?;
-            if matches!(parent_task.state, TaskState::Terminating | TaskState::Exited) {
+            if matches!(
+                parent_task.state,
+                TaskState::Terminating | TaskState::Exited
+            ) {
                 return Err(Win16Error::InvalidTaskState);
             }
         }
-        self.tasks.insert(owner, Task {
-            parent,
-            state: TaskState::Ready,
-            exit_code: None,
-            pending_events: 0,
-        });
+        self.tasks.insert(
+            owner,
+            Task {
+                parent,
+                state: TaskState::Ready,
+                exit_code: None,
+                pending_events: 0,
+            },
+        );
         Ok(())
     }
 
@@ -54,17 +70,34 @@ impl TaskRegistry {
     pub fn dispatch(&mut self, owner: OwnerId) -> Result<(), Win16Error> {
         let target = self.tasks.get(&owner).ok_or(Win16Error::UnknownTask)?;
         if self.current == Some(owner) {
-            return if target.state == TaskState::Running { Ok(()) } else { Err(Win16Error::InvalidTaskState) };
+            return if target.state == TaskState::Running {
+                Ok(())
+            } else {
+                Err(Win16Error::InvalidTaskState)
+            };
         }
-        if target.state != TaskState::Ready { return Err(Win16Error::InvalidTaskState); }
+        if target.state != TaskState::Ready {
+            return Err(Win16Error::InvalidTaskState);
+        }
         if let Some(current) = self.current {
-            let current_task = self.tasks.get(&current).ok_or(Win16Error::InvalidTaskState)?;
-            if current_task.state != TaskState::Running { return Err(Win16Error::InvalidTaskState); }
+            let current_task = self
+                .tasks
+                .get(&current)
+                .ok_or(Win16Error::InvalidTaskState)?;
+            if current_task.state != TaskState::Running {
+                return Err(Win16Error::InvalidTaskState);
+            }
         }
         if let Some(current) = self.current {
-            self.tasks.get_mut(&current).ok_or(Win16Error::InvalidTaskState)?.state = TaskState::Ready;
+            self.tasks
+                .get_mut(&current)
+                .ok_or(Win16Error::InvalidTaskState)?
+                .state = TaskState::Ready;
         }
-        self.tasks.get_mut(&owner).ok_or(Win16Error::UnknownTask)?.state = TaskState::Running;
+        self.tasks
+            .get_mut(&owner)
+            .ok_or(Win16Error::UnknownTask)?
+            .state = TaskState::Running;
         self.current = Some(owner);
         Ok(())
     }
@@ -74,15 +107,23 @@ impl TaskRegistry {
         if task.state != TaskState::Running || self.current != Some(owner) {
             return Err(Win16Error::InvalidTaskState);
         }
-        self.tasks.get_mut(&owner).ok_or(Win16Error::UnknownTask)?.state = TaskState::Suspended;
+        self.tasks
+            .get_mut(&owner)
+            .ok_or(Win16Error::UnknownTask)?
+            .state = TaskState::Suspended;
         self.current = None;
         Ok(())
     }
 
     pub fn resume(&mut self, owner: OwnerId) -> Result<(), Win16Error> {
         let task = self.tasks.get(&owner).ok_or(Win16Error::UnknownTask)?;
-        if task.state != TaskState::Suspended { return Err(Win16Error::InvalidTaskState); }
-        self.tasks.get_mut(&owner).ok_or(Win16Error::UnknownTask)?.state = TaskState::Ready;
+        if task.state != TaskState::Suspended {
+            return Err(Win16Error::InvalidTaskState);
+        }
+        self.tasks
+            .get_mut(&owner)
+            .ok_or(Win16Error::UnknownTask)?
+            .state = TaskState::Ready;
         Ok(())
     }
 
@@ -96,11 +137,15 @@ impl TaskRegistry {
         selectors: &mut SelectorTable,
     ) -> Result<usize, Win16Error> {
         let task = self.tasks.get(&owner).ok_or(Win16Error::UnknownTask)?;
-        if task.state == TaskState::Exited { return Err(Win16Error::InvalidTaskState); }
+        if task.state == TaskState::Exited {
+            return Err(Win16Error::InvalidTaskState);
+        }
         let task = self.tasks.get_mut(&owner).ok_or(Win16Error::UnknownTask)?;
         task.state = TaskState::Terminating;
         task.pending_events = 0;
-        if self.current == Some(owner) { self.current = None; }
+        if self.current == Some(owner) {
+            self.current = None;
+        }
         let freed = heap.free_owner(owner, selectors)?;
         let task = self.tasks.get_mut(&owner).ok_or(Win16Error::UnknownTask)?;
         task.state = TaskState::Exited;
@@ -110,10 +155,17 @@ impl TaskRegistry {
 
     pub fn info(&self, owner: OwnerId) -> Result<TaskInfo, Win16Error> {
         let task = self.tasks.get(&owner).ok_or(Win16Error::UnknownTask)?;
-        Ok(TaskInfo { owner, parent: task.parent, state: task.state, exit_code: task.exit_code })
+        Ok(TaskInfo {
+            owner,
+            parent: task.parent,
+            state: task.state,
+            exit_code: task.exit_code,
+        })
     }
 
-    pub fn current(&self) -> Option<OwnerId> { self.current }
+    pub fn current(&self) -> Option<OwnerId> {
+        self.current
+    }
 
     /// Returns the task's pending Win16 event count for syncing its task
     /// database representation.
@@ -173,6 +225,9 @@ impl TaskRegistry {
     }
 
     pub fn live_count(&self) -> usize {
-        self.tasks.values().filter(|task| task.state != TaskState::Exited).count()
+        self.tasks
+            .values()
+            .filter(|task| task.state != TaskState::Exited)
+            .count()
     }
 }

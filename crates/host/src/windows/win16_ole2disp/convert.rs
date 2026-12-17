@@ -3,8 +3,8 @@
 //! These are host ABI calls only. Win16 selector addresses and interface
 //! proxies are not accepted by this module.
 
-use compat_services::automation::{VT_DISPATCH, VT_TYPEMASK, VT_UNKNOWN};
 use super::super::guest_text::GuestTextCodec;
+use compat_services::automation::{VT_DISPATCH, VT_TYPEMASK, VT_UNKNOWN};
 use runtime::{
     DiagnosticKind as Kind, RuntimeError, Win16Ole2DispConversionInput as Input,
     Win16Ole2DispConversionOperation as Operation, Win16Ole2DispConversionResult as ResultValue,

@@ -1,4 +1,4 @@
-use guest_core::{real_address, GuestHandle, GuestMemory, OwnerId, Registers};
+use guest_core::{GuestHandle, GuestMemory, OwnerId, Registers, real_address};
 
 use crate::model::{GuestFarPointer, MoveRequest, PreparedCallMismatch, PreparedXmsCall, XmsError};
 use crate::service::XmsService;

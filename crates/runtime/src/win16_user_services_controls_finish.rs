@@ -46,7 +46,10 @@ fn report_session_api_failure(
     context: &'static str,
     failure: crate::Win16HostSessionApiFailure,
 ) {
-    let message = format!("Win16 USER {context} during {}", failure.phase.description());
+    let message = format!(
+        "Win16 USER {context} during {}",
+        failure.phase.description()
+    );
     host.report_diagnostic(
         &crate::Diagnostic::warning(Kind::HostFailure, message)
             .with_cause(SessionApiFailureCause::new(failure)),
@@ -60,9 +63,15 @@ impl Win16State {
         instance: u16,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        let Some(module) = self.module_handle_for_instance(instance) else { return Ok(false); };
-        let Some(record) = self.modules.records.get(&module) else { return Ok(false); };
-        let Some(definition) = record.definition.as_ref() else { return Ok(false); };
+        let Some(module) = self.module_handle_for_instance(instance) else {
+            return Ok(false);
+        };
+        let Some(record) = self.modules.records.get(&module) else {
+            return Ok(false);
+        };
+        let Some(definition) = record.definition.as_ref() else {
+            return Ok(false);
+        };
         let strings = formats::NeStringTable::from_module(&record.image, definition)
             .map_err(crate::runtime_error)?;
         // The caller resolves class identities before interpreting titles.
@@ -81,16 +90,22 @@ impl Win16State {
                     if super::dialog_creation::standard_dialog_control_ordinal(name) == Some(0x82));
             // Bit 0x10 belongs to the native STATIC type mask. In particular,
             // 0x13 is not SS_ICON; do not reinterpret its ordinal as RT_STRING.
-            if static_class && item.style & 0x1f == 0x13
+            if static_class
+                && item.style & 0x1f == 0x13
                 && matches!(&item.title, crate::Win16HostDialogAtom::Ordinal(_))
             {
                 return Ok(false);
             }
-            if static_class && item.style & 0x1f == 0x03
+            if static_class
+                && item.style & 0x1f == 0x03
                 && !matches!(&item.title, crate::Win16HostDialogAtom::None)
-                && (!icon_route || !item.creation_data.is_empty()
-                    || !matches!(&item.title, crate::Win16HostDialogAtom::Ordinal(_)
-                        | crate::Win16HostDialogAtom::String(_)))
+                && (!icon_route
+                    || !item.creation_data.is_empty()
+                    || !matches!(
+                        &item.title,
+                        crate::Win16HostDialogAtom::Ordinal(_)
+                            | crate::Win16HostDialogAtom::String(_)
+                    ))
             {
                 return Ok(false);
             }
@@ -101,22 +116,32 @@ impl Win16State {
             {
                 let name = match &item.title {
                     crate::Win16HostDialogAtom::None => continue,
-                    crate::Win16HostDialogAtom::Ordinal(id) => win16_abi::Win16ResourceName::Id(*id),
-                    crate::Win16HostDialogAtom::String(name) => win16_abi::Win16ResourceName::Name(name.clone()),
+                    crate::Win16HostDialogAtom::Ordinal(id) => {
+                        win16_abi::Win16ResourceName::Id(*id)
+                    }
+                    crate::Win16HostDialogAtom::String(name) => {
+                        win16_abi::Win16ResourceName::Name(name.clone())
+                    }
                     crate::Win16HostDialogAtom::GuestClass(_) => return Ok(false),
                 };
-                if !icon_route || !item.creation_data.is_empty() { return Ok(false); }
+                if !icon_route || !item.creation_data.is_empty() {
+                    return Ok(false);
+                }
                 // SS_ICON names and ordinals identify RT_GROUP_ICON, never
                 // RT_STRING or a resource in the host executable. Keep ANSI
                 // names in the guest resource namespace and reuse LoadIcon's
                 // validated guest group/image selection and cache ownership.
                 let handle = self.load_icon(instance, name, host)?;
-                let Some(icon) = self.guest_images.icon(handle) else { return Ok(false); };
+                let Some(icon) = self.guest_images.icon(handle) else {
+                    return Ok(false);
+                };
                 item.initial_icon = Some(icon);
                 item.title = crate::Win16HostDialogAtom::None;
                 continue;
             }
-            let crate::Win16HostDialogAtom::Ordinal(id) = &item.title else { continue; };
+            let crate::Win16HostDialogAtom::Ordinal(id) = &item.title else {
+                continue;
+            };
             let Some(bytes) = strings.get(*id).map_err(crate::runtime_error)? else {
                 return Ok(false);
             };
@@ -124,9 +149,13 @@ impl Win16State {
             // NeStringTable returns the RT_STRING payload without a terminator;
             // keep this owned byte string unterminated because the native
             // UTF-16 template writer appends its own required zero word.
-            owned.try_reserve_exact(bytes.len()).map_err(|error|
-                RuntimeError::with_source(Kind::ResourceExhausted,
-                    "copy dialog control title string resource", error))?;
+            owned.try_reserve_exact(bytes.len()).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "copy dialog control title string resource",
+                    error,
+                )
+            })?;
             owned.extend_from_slice(bytes);
             item.title = crate::Win16HostDialogAtom::String(owned);
         }
@@ -222,7 +251,11 @@ impl Win16State {
                             })?;
                             self.associate_window_creation(guest, window, creation)?;
                             self.initialize_dialog_window_data(guest, instance)?;
-                            self.record_window_class_root(guest, window, pending_dialog_class_root)?;
+                            self.record_window_class_root(
+                                guest,
+                                window,
+                                pending_dialog_class_root,
+                            )?;
                             Some(guest)
                         }
                         None => {
@@ -234,10 +267,12 @@ impl Win16State {
                     }
                 };
                 if let (Some(_), Some(menu)) = (window, menu) {
-                    self.guest_menus.intern(menu).ok_or_else(|| RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "guest menu handle table filled during dialog creation",
-                    ))?;
+                    self.guest_menus.intern(menu).ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "guest menu handle table filled during dialog creation",
+                        )
+                    })?;
                 }
                 let value = window.unwrap_or(0);
                 let window_creation_observation = Some(Win16WindowCreationObservation {
@@ -301,26 +336,32 @@ impl Win16State {
                 crate::Win16HostDialogAtom::String(name) => {
                     crate::Win16HostClassName::Name(name.clone())
                 }
-                crate::Win16HostDialogAtom::Ordinal(atom) if standard_control
-                    && (0x80..=0x85).contains(atom) => return Ok(true),
-                crate::Win16HostDialogAtom::Ordinal(win16_abi::user_abi::WC_DIALOG) if !standard_control => {
+                crate::Win16HostDialogAtom::Ordinal(atom)
+                    if standard_control && (0x80..=0x85).contains(atom) =>
+                {
+                    return Ok(true);
+                }
+                crate::Win16HostDialogAtom::Ordinal(win16_abi::user_abi::WC_DIALOG)
+                    if !standard_control =>
+                {
                     // WFW 3.1 WINDOWS.H defines WC_DIALOG as atom 0x8002.
                     // Keep that stock class atom native; it is not a guest
                     // class registration and has no guest WndProc route.
                     return Ok(true);
                 }
-                crate::Win16HostDialogAtom::Ordinal(atom) => {
-                    crate::Win16HostClassName::Atom(*atom)
+                crate::Win16HostDialogAtom::Ordinal(atom) => crate::Win16HostClassName::Atom(*atom),
+                crate::Win16HostDialogAtom::None | crate::Win16HostDialogAtom::GuestClass(_) => {
+                    return Ok(true);
                 }
-                crate::Win16HostDialogAtom::None
-                | crate::Win16HostDialogAtom::GuestClass(_) => return Ok(true),
             };
             let name = match &class_name {
                 crate::Win16HostClassName::Name(name) => name,
                 crate::Win16HostClassName::Atom(_) => &[] as &[u8],
             };
             let lookup = match &class_name {
-                crate::Win16HostClassName::Name(name) => win16_abi::Win16ClassName::Name(name.clone()),
+                crate::Win16HostClassName::Name(name) => {
+                    win16_abi::Win16ClassName::Name(name.clone())
+                }
                 crate::Win16HostClassName::Atom(atom) => win16_abi::Win16ClassName::Atom(*atom),
             };
             if let Some(class) = state.resolve_window_class(instance, &lookup, host)? {
@@ -329,7 +370,8 @@ impl Win16State {
                 return Ok(true);
             }
             if standard_control {
-                if let Some(ordinal) = super::dialog_creation::standard_dialog_control_ordinal(name) {
+                if let Some(ordinal) = super::dialog_creation::standard_dialog_control_ordinal(name)
+                {
                     *atom = crate::Win16HostDialogAtom::Ordinal(ordinal);
                     return Ok(true);
                 }
@@ -337,11 +379,25 @@ impl Win16State {
             Ok(false)
         }
 
-        if !resolve(&mut template.class, &mut template.guest_class_name, instance, false, self, host)? {
+        if !resolve(
+            &mut template.class,
+            &mut template.guest_class_name,
+            instance,
+            false,
+            self,
+            host,
+        )? {
             return Ok(false);
         }
         for item in &mut template.items {
-            if !resolve(&mut item.class, &mut item.guest_class_name, instance, true, self, host)? {
+            if !resolve(
+                &mut item.class,
+                &mut item.guest_class_name,
+                instance,
+                true,
+                self,
+                host,
+            )? {
                 return Ok(false);
             }
         }
@@ -350,9 +406,16 @@ impl Win16State {
         {
             if let crate::Win16HostDialogAtom::GuestClass(class) = &template.class {
                 if let Some(resource) = self.window_classes.menu_resource_for_host_class(*class) {
-                    let owner = self.window_classes.resolve_registered_host_class(*class)
-                        .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                            "custom dialog menu lost its exact guest class owner"))?.instance;
+                    let owner = self
+                        .window_classes
+                        .resolve_registered_host_class(*class)
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "custom dialog menu lost its exact guest class owner",
+                            )
+                        })?
+                        .instance;
                     let Some(menu) = self.resource_menu_template(owner, resource, host)? else {
                         return Ok(false);
                     };

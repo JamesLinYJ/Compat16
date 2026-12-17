@@ -7,9 +7,16 @@ const DTA: u16 = 0x400;
 #[test]
 fn fcb_search_oversized_snapshot_fails_without_publishing_and_closes_native_search() {
     let (mut dos, mut host, mut memory) = fixture(b"A       TXT", None);
-    host.search_entries_override = Some(vec![DosDirectoryEntry {
-        short_name: b"A.TXT".to_vec(), attributes: 0, write_time: 0, write_date: 0, size: 0,
-    }; 32_769]);
+    host.search_entries_override = Some(vec![
+        DosDirectoryEntry {
+            short_name: b"A.TXT".to_vec(),
+            attributes: 0,
+            write_time: 0,
+            write_date: 0,
+            size: 0,
+        };
+        32_769
+    ]);
     let mut input = [0; 22];
     memory.read(PhysAddr(0x10100), &mut input).unwrap();
     call(&mut dos, &mut host, &mut memory, 0x11, 0xff);
@@ -22,7 +29,8 @@ fn fcb_search_oversized_snapshot_fails_without_publishing_and_closes_native_sear
     assert!(host.searches.is_empty());
     assert_eq!(host.search_close_calls.len(), 1);
     let mut regs = registers(0x59);
-    dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+        .unwrap();
     assert_eq!(regs.ax(), 8);
     host.search_entries_override = None;
     call(&mut dos, &mut host, &mut memory, 0x11, 0);

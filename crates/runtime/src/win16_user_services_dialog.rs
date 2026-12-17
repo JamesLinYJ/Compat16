@@ -1,13 +1,13 @@
 //! Win16 dialog-template decoding and guest resource/selector boundaries.
 
-use guest_core::{memory::Memory, Registers};
+use guest_core::{Registers, memory::Memory};
 use win16_abi::{Access, Win16ResourceName, Win16ReturnKind};
 
-use super::{windows::WindowReturn, Win16State};
+use super::{Win16State, windows::WindowReturn};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDialogAtom,
-    Win16HostDialogFont, Win16HostDialogItem, Win16HostDialogOperation,
-    Win16HostDialogTemplate, Win16HostUserServiceOperation, Win16WindowOperation,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDialogAtom, Win16HostDialogFont,
+    Win16HostDialogItem, Win16HostDialogOperation, Win16HostDialogTemplate,
+    Win16HostUserServiceOperation, Win16WindowOperation,
 };
 
 // Win16 RT_DIALOG is the predefined numeric resource type ID 5.
@@ -94,10 +94,10 @@ impl<'a> DialogTemplateReader<'a> {
 /// been checked and copied; no available codec represents this legacy layout.
 /// A malformed or unsupported resource returns `None`, matching the dialog
 /// creation APIs' ordinary null-HWND failure result.
-pub(crate) fn parse_win16_dialog_template(
-    bytes: &[u8],
-) -> Option<Win16HostDialogTemplate> {
-    if bytes.len() > MAX_DIALOG_TEMPLATE_BYTES { return None; }
+pub(crate) fn parse_win16_dialog_template(bytes: &[u8]) -> Option<Win16HostDialogTemplate> {
+    if bytes.len() > MAX_DIALOG_TEMPLATE_BYTES {
+        return None;
+    }
     let mut reader = DialogTemplateReader { bytes, offset: 0 };
     let style = reader.dword()?;
     let item_count = usize::from(reader.byte()?);
@@ -139,14 +139,33 @@ pub(crate) fn parse_win16_dialog_template(
         owned_creation.try_reserve_exact(creation_size).ok()?;
         owned_creation.extend_from_slice(creation_data);
         items.push(Win16HostDialogItem {
-            style, x, y, width, height, id, class, guest_class_name: None, title,
-            initial_icon: None, creation_data: owned_creation,
+            style,
+            x,
+            y,
+            width,
+            height,
+            id,
+            class,
+            guest_class_name: None,
+            title,
+            initial_icon: None,
+            creation_data: owned_creation,
         });
     }
 
     Some(Win16HostDialogTemplate {
-        style, x, y, width, height, menu, menu_template: None, class,
-        guest_class_name: None, title, font, items,
+        style,
+        x,
+        y,
+        width,
+        height,
+        menu,
+        menu_template: None,
+        class,
+        guest_class_name: None,
+        title,
+        font,
+        items,
     })
 }
 
@@ -209,16 +228,29 @@ impl Win16State {
         memory: &Memory,
         far_pointer: u32,
     ) -> Result<Option<Win16HostDialogTemplate>, RuntimeError> {
-        if far_pointer == 0 { return Ok(None); }
-        let pointer = self.selectors.pointer_from_far(far_pointer)
+        if far_pointer == 0 {
+            return Ok(None);
+        }
+        let pointer = self
+            .selectors
+            .pointer_from_far(far_pointer)
             .map_err(crate::runtime_error)?;
-        let descriptor = self.selectors.describe(pointer.selector())
+        let descriptor = self
+            .selectors
+            .describe(pointer.selector())
             .map_err(crate::runtime_error)?;
-        let available = descriptor.limit.checked_sub(u32::from(pointer.offset()))
+        let available = descriptor
+            .limit
+            .checked_sub(u32::from(pointer.offset()))
             .and_then(|bytes| bytes.checked_add(1))
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 dialog template starts beyond its selector limit"))?;
-        let length = usize::try_from(available).unwrap_or(usize::MAX)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 dialog template starts beyond its selector limit",
+                )
+            })?;
+        let length = usize::try_from(available)
+            .unwrap_or(usize::MAX)
             .min(MAX_DIALOG_TEMPLATE_BYTES);
         let bytes = self.read_text_bytes(memory, pointer, length)?;
         Ok(parse_win16_dialog_template(&bytes))
@@ -231,7 +263,9 @@ impl Win16State {
         guest_handle: u16,
         memory: &Memory,
     ) -> Result<Option<Win16HostDialogTemplate>, RuntimeError> {
-        if guest_handle == 0 { return Ok(None); }
+        if guest_handle == 0 {
+            return Ok(None);
+        }
         let Some(identity) = self.global_handles.get(&guest_handle).copied() else {
             return Ok(None);
         };
@@ -240,9 +274,12 @@ impl Win16State {
             Ok(_) | Err(win16_abi::Win16Error::InvalidHandle) => return Ok(None),
             Err(error) => return Err(crate::runtime_error(error)),
         };
-        let length = usize::try_from(info.size).unwrap_or(usize::MAX)
+        let length = usize::try_from(info.size)
+            .unwrap_or(usize::MAX)
             .min(MAX_DIALOG_TEMPLATE_BYTES);
-        let pointer = self.heap.lock(identity, &mut self.selectors, memory)
+        let pointer = self
+            .heap
+            .lock(identity, &mut self.selectors, memory)
             .map_err(crate::runtime_error)?;
         let copied = self.read_text_bytes(memory, pointer, length);
         let unlocked = self.heap.unlock(identity, &mut self.selectors);
@@ -262,13 +299,10 @@ impl Win16State {
         name: &Win16ResourceName,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<Win16HostDialogTemplate>, RuntimeError> {
-        let info = self.find_resource(
-            module,
-            name,
-            &Win16ResourceName::Id(RT_DIALOG),
-            host,
-        )?;
-        if info == 0 { return Ok(None); }
+        let info = self.find_resource(module, name, &Win16ResourceName::Id(RT_DIALOG), host)?;
+        if info == 0 {
+            return Ok(None);
+        }
         let Some(metadata) = self.resource_metadata(module, info) else {
             return Ok(None);
         };
@@ -279,8 +313,10 @@ impl Win16State {
             return Ok(None);
         };
         let Some(bytes) = record.image.get(metadata.offset..end) else {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 dialog resource metadata exceeds its module image"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 dialog resource metadata exceeds its module image",
+            ));
         };
         Ok(parse_win16_dialog_template(bytes))
     }
@@ -295,9 +331,12 @@ impl Win16State {
         far_procedure: u32,
         memory: &Memory,
     ) -> Result<(), RuntimeError> {
-        let pointer = self.selectors.pointer_from_far(far_procedure)
+        let pointer = self
+            .selectors
+            .pointer_from_far(far_procedure)
             .map_err(crate::runtime_error)?;
-        self.selectors.translate(pointer, Access::Execute, 1, memory)
+        self.selectors
+            .translate(pointer, Access::Execute, 1, memory)
             .map(|_| ())
             .map_err(crate::runtime_error)
     }

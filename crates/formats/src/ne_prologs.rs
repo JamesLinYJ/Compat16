@@ -22,8 +22,8 @@ pub(super) fn patch_windows_prologs(
     }
     for entry in &module.entries {
         let single_data = entry.flags & ENTRY_SINGLE_DATA != 0;
-        let instance_callback = module.header.flags & MODULE_MULTIPLE_DATA != 0
-            && entry.flags & ENTRY_EXPORTED != 0;
+        let instance_callback =
+            module.header.flags & MODULE_MULTIPLE_DATA != 0 && entry.flags & ENTRY_EXPORTED != 0;
         if !single_data && !instance_callback {
             continue;
         }
@@ -36,9 +36,12 @@ pub(super) fn patch_windows_prologs(
         let index = usize::from(segment.checked_sub(1).ok_or(FormatError::InvalidNeLoad(
             "Windows prolog references segment zero",
         ))?);
-        let metadata = module.segments.get(index).ok_or(FormatError::InvalidNeLoad(
-            "Windows prolog references a missing segment",
-        ))?;
+        let metadata = module
+            .segments
+            .get(index)
+            .ok_or(FormatError::InvalidNeLoad(
+                "Windows prolog references a missing segment",
+            ))?;
         if metadata.flags & SEGMENT_DATA != 0 {
             continue;
         }
@@ -48,7 +51,9 @@ pub(super) fn patch_windows_prologs(
         let start = usize::from(offset);
         // Short entries and arbitrary assembly exports are valid. Only these
         // complete, documented instruction sequences reserve patchable bytes.
-        let Some(prefix) = image.get_mut(start..start + 3) else { continue; };
+        let Some(prefix) = image.get_mut(start..start + 3) else {
+            continue;
+        };
         if prefix != [0x1e, 0x58, 0x90] && prefix != [0x8c, 0xd8, 0x90] {
             continue;
         }

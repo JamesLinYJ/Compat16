@@ -8,7 +8,10 @@ pub fn current_command_line() -> Result<Vec<u16>, RuntimeError> {
     // for the process lifetime. We only read and copy it, never modify/free it.
     let raw = unsafe { GetCommandLineW() };
     if raw.is_null() {
-        return Err(RuntimeError::new(Kind::HostFailure, "native command line is unavailable"));
+        return Err(RuntimeError::new(
+            Kind::HostFailure,
+            "native command line is unavailable",
+        ));
     }
     let mut command = Vec::new();
     // CreateProcessW's limit includes the terminating NUL. Keep the scan
@@ -22,5 +25,8 @@ pub fn current_command_line() -> Result<Vec<u16>, RuntimeError> {
         }
         command.push(unit);
     }
-    Err(RuntimeError::new(Kind::InvalidInput, "native command line exceeds the process limit"))
+    Err(RuntimeError::new(
+        Kind::InvalidInput,
+        "native command line exceeds the process limit",
+    ))
 }

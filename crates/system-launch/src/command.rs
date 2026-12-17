@@ -12,21 +12,29 @@ pub(crate) fn mapped_command(
     program: &[u16],
     original: &[u16],
 ) -> Result<Vec<u16>, u32> {
-    if launcher.is_empty() || program.is_empty()
-        || launcher.contains(&u16::from(b'"')) || program.contains(&u16::from(b'"'))
+    if launcher.is_empty()
+        || program.is_empty()
+        || launcher.contains(&u16::from(b'"'))
+        || program.contains(&u16::from(b'"'))
     {
         return Err(ERROR_INVALID_NAME);
     }
     let tail = command_tail(original);
     let module_marker = " --system-module ";
     let command_marker = " --system-command ";
-    let length = launcher.len() + program.len() + tail.len()
-        + module_marker.len() + command_marker.len() + 5;
+    let length = launcher.len()
+        + program.len()
+        + tail.len()
+        + module_marker.len()
+        + command_marker.len()
+        + 5;
     if length > MAX_COMMAND_UNITS {
         return Err(ERROR_FILENAME_EXCED_RANGE);
     }
     let mut mapped = Vec::new();
-    mapped.try_reserve_exact(length).map_err(|_| ERROR_NOT_ENOUGH_MEMORY)?;
+    mapped
+        .try_reserve_exact(length)
+        .map_err(|_| ERROR_NOT_ENOUGH_MEMORY)?;
     quote(&mut mapped, launcher);
     mapped.extend(module_marker.encode_utf16());
     quote(&mut mapped, program);

@@ -1,10 +1,8 @@
-use crate::{
-    DosError, DosErrorCode, DosHost, DosHostError, DosIoctlObjectInfo, DosIoctlStream,
-};
-use guest_core::{real_address, GuestMemory, Registers};
+use crate::{DosError, DosErrorCode, DosHost, DosHostError, DosIoctlObjectInfo, DosIoctlStream};
+use guest_core::{GuestMemory, Registers, real_address};
 
-use super::system::{CON_HEADER_OFFSET, SYSTEM_SEGMENT};
 use super::DosKernel;
+use super::system::{CON_HEADER_OFFSET, SYSTEM_SEGMENT};
 
 const NUL_HEADER: u16 = 0x003a;
 const NUL_STRATEGY: u16 = 0x0100;
@@ -375,7 +373,8 @@ impl DosKernel {
                 self.device_requests[device.request_slot()] = Some(pointer);
             }
             Entry::Interrupt(device) => {
-                let Some((segment, packet)) = self.device_requests[device.request_slot()].take() else {
+                let Some((segment, packet)) = self.device_requests[device.request_slot()].take()
+                else {
                     return Err(DosError::MalformedGuestInput(
                         "DOS device interrupt entry has no strategy request",
                     ));
@@ -481,20 +480,15 @@ impl DosKernel {
                 self.console_status_request(segment, packet, true, memory, host)?;
             }
             (Device::Con, CMD_OUTPUT_STATUS) => {
-                let status = console_stream_status(
-                    host,
-                    DosIoctlStream::Output,
-                    HostDirection::Write,
-                )
-                .map_or_else(|error| error, |_| STATUS_DONE);
+                let status =
+                    console_stream_status(host, DosIoctlStream::Output, HostDirection::Write)
+                        .map_or_else(|error| error, |_| STATUS_DONE);
                 write_packet_word(memory, segment, packet, STATUS_OFFSET, status)?;
             }
             (Device::Con, CMD_INPUT_FLUSH) => {
-                if let Err(status) = console_stream_status(
-                    host,
-                    DosIoctlStream::Input,
-                    HostDirection::Read,
-                ) {
+                if let Err(status) =
+                    console_stream_status(host, DosIoctlStream::Input, HostDirection::Read)
+                {
                     write_packet_word(memory, segment, packet, STATUS_OFFSET, status)?;
                     return Ok(());
                 }
@@ -551,11 +545,8 @@ impl DosKernel {
         validate_packet_field(memory, segment, packet, IO_COUNT_OFFSET, 2, true)?;
         validate_packet_field(memory, segment, packet, STATUS_OFFSET, 2, true)?;
         validate_transfer_buffer(memory, buffer_segment, buffer_offset, count, true)?;
-        if let Err(status) = console_stream_status(
-            host,
-            DosIoctlStream::Input,
-            HostDirection::Read,
-        ) {
+        if let Err(status) = console_stream_status(host, DosIoctlStream::Input, HostDirection::Read)
+        {
             write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, 0)?;
             write_packet_word(memory, segment, packet, STATUS_OFFSET, status)?;
             return Ok(());
@@ -574,25 +565,24 @@ impl DosKernel {
             }
             Ok(read) if read <= count => {
                 if read != 0 {
-                    write_segmented(
-                        memory,
-                        buffer_segment,
-                        buffer_offset,
-                        &input[..read],
-                    )?;
+                    write_segmented(memory, buffer_segment, buffer_offset, &input[..read])?;
                 }
                 write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, read as u16)?;
                 write_packet_word(memory, segment, packet, STATUS_OFFSET, STATUS_DONE)?;
             }
-            Ok(_) => return Err(DosError::HostContractViolation("console device read exceeded its request")),
+            Ok(_) => {
+                return Err(DosError::HostContractViolation(
+                    "console device read exceeded its request",
+                ));
+            }
             Err(error) => {
                 write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, 0)?;
                 write_packet_word(
                     memory,
-                        segment,
-                        packet,
-                        STATUS_OFFSET,
-                        status_for_error(&error, HostDirection::Read),
+                    segment,
+                    packet,
+                    STATUS_OFFSET,
+                    status_for_error(&error, HostDirection::Read),
                 )?;
             }
         }
@@ -608,11 +598,8 @@ impl DosKernel {
     ) -> Result<(), DosError> {
         validate_packet_field(memory, segment, packet, SAFE_INPUT_DATA_OFFSET, 1, true)?;
         validate_packet_field(memory, segment, packet, STATUS_OFFSET, 2, true)?;
-        if let Err(status) = console_stream_status(
-            host,
-            DosIoctlStream::Input,
-            HostDirection::Read,
-        ) {
+        if let Err(status) = console_stream_status(host, DosIoctlStream::Input, HostDirection::Read)
+        {
             write_packet_word(memory, segment, packet, STATUS_OFFSET, status)?;
             return Ok(());
         }
@@ -654,19 +641,12 @@ impl DosKernel {
     ) -> Result<(), DosError> {
         validate_packet_field(memory, segment, packet, STATUS_OFFSET, 2, true)?;
         if !input {
-            let status = console_stream_status(
-                host,
-                DosIoctlStream::Output,
-                HostDirection::Write,
-            )
-            .map_or_else(|error| error, |_| STATUS_DONE);
+            let status = console_stream_status(host, DosIoctlStream::Output, HostDirection::Write)
+                .map_or_else(|error| error, |_| STATUS_DONE);
             return write_packet_word(memory, segment, packet, STATUS_OFFSET, status);
         }
-        if let Err(status) = console_stream_status(
-            host,
-            DosIoctlStream::Input,
-            HostDirection::Read,
-        ) {
+        if let Err(status) = console_stream_status(host, DosIoctlStream::Input, HostDirection::Read)
+        {
             return write_packet_word(memory, segment, packet, STATUS_OFFSET, status);
         }
         let status = match self.poll_console_byte(host) {
@@ -697,11 +677,9 @@ impl DosKernel {
         validate_packet_field(memory, segment, packet, IO_COUNT_OFFSET, 2, true)?;
         validate_packet_field(memory, segment, packet, STATUS_OFFSET, 2, true)?;
         validate_transfer_buffer(memory, buffer_segment, buffer_offset, count, false)?;
-        if let Err(status) = console_stream_status(
-            host,
-            DosIoctlStream::Output,
-            HostDirection::Write,
-        ) {
+        if let Err(status) =
+            console_stream_status(host, DosIoctlStream::Output, HostDirection::Write)
+        {
             write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, 0)?;
             write_packet_word(memory, segment, packet, STATUS_OFFSET, status)?;
             return Ok(());
@@ -715,7 +693,11 @@ impl DosKernel {
                 write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, written as u16)?;
                 write_packet_word(memory, segment, packet, STATUS_OFFSET, STATUS_DONE)?;
             }
-            Ok(_) => return Err(DosError::HostContractViolation("console device write exceeded its request")),
+            Ok(_) => {
+                return Err(DosError::HostContractViolation(
+                    "console device write exceeded its request",
+                ));
+            }
             Err(error) => {
                 write_packet_word(memory, segment, packet, IO_COUNT_OFFSET, 0)?;
                 write_packet_word(

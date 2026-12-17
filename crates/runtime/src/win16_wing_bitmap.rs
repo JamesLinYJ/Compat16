@@ -536,9 +536,14 @@ impl Win16State {
         match self.free_runtime_global_on_teardown(allocation)? {
             GlobalTeardownResult::Freed => {}
             retained @ GlobalTeardownResult::Retained { .. } => {
-                return Err(retained.retained_error("WinG DIB allocation")
-                    .unwrap_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                        "WinG DIB teardown lost its retained allocation cause")));
+                return Err(retained
+                    .retained_error("WinG DIB allocation")
+                    .unwrap_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "WinG DIB teardown lost its retained allocation cause",
+                        )
+                    }));
             }
         }
         self.wing_bitmaps.records[index].allocation = None;

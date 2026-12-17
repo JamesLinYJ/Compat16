@@ -126,26 +126,29 @@ fn retire_window_callback_payload(
         retired_window_payloads,
         ..
     } = state;
-    let frame = window_callbacks.last_mut().ok_or_else(|| crate::RuntimeError::new(
-        Kind::InternalInvariant,
-        "Win16 callback payload retirement has no retained frame",
-    ))?;
+    let frame = window_callbacks.last_mut().ok_or_else(|| {
+        crate::RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 callback payload retirement has no retained frame",
+        )
+    })?;
     if frame.payload_cleaned {
         return Ok(WindowCallbackPayloadCleanup::Released);
     }
     let callback_id = frame.callback_id;
-    let transfer_is_safe = ended.is_some() || (frame.entry_phase == super::WindowCallbackEntryPhase::GuestCallback
-        && frame.setup_error.is_none()
-        && frame.payload_error.is_none()
-        && match frame.continuation {
-            WindowCallbackContinuation::Host { .. }
-            | WindowCallbackContinuation::HostDialog { .. } => frame.payload_result.is_some(),
-            WindowCallbackContinuation::HostTimer { .. }
-            | WindowCallbackContinuation::GuestDispatch
-            | WindowCallbackContinuation::GuestDialogDispatch { .. }
-            | WindowCallbackContinuation::GuestTimer
-            | WindowCallbackContinuation::GuestProcedureCall { .. } => true,
-        });
+    let transfer_is_safe = ended.is_some()
+        || (frame.entry_phase == super::WindowCallbackEntryPhase::GuestCallback
+            && frame.setup_error.is_none()
+            && frame.payload_error.is_none()
+            && match frame.continuation {
+                WindowCallbackContinuation::Host { .. }
+                | WindowCallbackContinuation::HostDialog { .. } => frame.payload_result.is_some(),
+                WindowCallbackContinuation::HostTimer { .. }
+                | WindowCallbackContinuation::GuestDispatch
+                | WindowCallbackContinuation::GuestDialogDispatch { .. }
+                | WindowCallbackContinuation::GuestTimer
+                | WindowCallbackContinuation::GuestProcedureCall { .. } => true,
+            });
     if transfer_is_safe && frame.payload.allocation.is_some() {
         retired_window_payloads.try_reserve(1).map_err(|error| {
             crate::RuntimeError::with_source(
@@ -217,7 +220,9 @@ fn retire_window_callback_payload(
                     "locked Win16 payload cannot transfer to a deferred GlobalFree owner",
                 ));
             }
-            let first_cause = frame.payload_cleanup_error.as_ref()
+            let first_cause = frame
+                .payload_cleanup_error
+                .as_ref()
                 .or(frame.payload_error.as_ref())
                 .or(frame.setup_error.as_ref())
                 .map(Arc::clone);
@@ -316,10 +321,8 @@ impl Win16State {
                         error,
                     );
                     first_error = Some(match first_error.take() {
-                        Some(primary) => primary.with_cleanup(
-                            "retry several retained Win16 callback payloads",
-                            error,
-                        ),
+                        Some(primary) => primary
+                            .with_cleanup("retry several retained Win16 callback payloads", error),
                         None => error,
                     });
                     index += 1;

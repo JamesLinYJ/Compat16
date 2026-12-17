@@ -1,7 +1,7 @@
 use guest_core::{GuestMemory, MemoryError, PhysAddr};
 
-use crate::model::{MoveRequest, XmsError, BIOS_ROM_START, KIB};
-use crate::service::{zeroed_vec, XmsService};
+use crate::model::{BIOS_ROM_START, KIB, MoveRequest, XmsError};
+use crate::service::{XmsService, zeroed_vec};
 
 impl XmsService {
     /// Move bytes using a decoded XMS move request.

@@ -221,13 +221,7 @@ fn logfont_from_native(
     codec: crate::windows::guest_text::GuestTextCodec,
     native: LOGFONTW,
 ) -> Result<Option<Win16HostLogFont>, RuntimeError> {
-    let (
-        Some(height),
-        Some(width),
-        Some(escapement),
-        Some(orientation),
-        Some(weight),
-    ) = (
+    let (Some(height), Some(width), Some(escapement), Some(orientation), Some(weight)) = (
         guest_i16(native.lfHeight),
         guest_i16(native.lfWidth),
         guest_i16(native.lfEscapement),

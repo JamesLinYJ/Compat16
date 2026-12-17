@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use guest_core::memory::MemoryMappedDevice;
 use crate::{Win16HostDc, Win16HostDevMode, Win16HostGdiObject};
+use guest_core::memory::MemoryMappedDevice;
 
 /// Object descriptions contain copied values and opaque pattern identities,
 /// never native BITMAP bits or LOGBRUSH pointer fields.
@@ -11,7 +11,10 @@ use crate::{Win16HostDc, Win16HostDevMode, Win16HostGdiObject};
 pub enum Win16GdiObjectInfo {
     Pen(crate::Win16HostLogPen),
     Font(crate::Win16HostLogFont),
-    Brush { brush: crate::Win16HostLogBrush, pattern: Option<Win16HostGdiObject> },
+    Brush {
+        brush: crate::Win16HostLogBrush,
+        pattern: Option<Win16HostGdiObject>,
+    },
     Bitmap(crate::Win16HostBitmapInfo),
     Palette(u16),
     UnsupportedBrush,
@@ -80,18 +83,35 @@ pub enum Win16EscapeQuery {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16GdiDeviceOperation {
-    QueryEscapeSupport { dc: Win16HostDc, query: Win16EscapeQuery },
-    EscapeQuery { dc: Win16HostDc, query: Win16EscapeQuery },
-    GetObject { object: Win16HostGdiObject },
+    QueryEscapeSupport {
+        dc: Win16HostDc,
+        query: Win16EscapeQuery,
+    },
+    EscapeQuery {
+        dc: Win16HostDc,
+        query: Win16EscapeQuery,
+    },
+    GetObject {
+        object: Win16HostGdiObject,
+    },
     RecommendWinGDibFormat,
     CreateWinGDibSection {
         dc: Win16HostDc,
         info: Vec<u8>,
         image_bytes: u32,
     },
-    CreatePalette { version: u16, entries: Vec<[u8; 4]> },
-    CreateDiscardableBitmap { dc: Win16HostDc, width: i16, height: i16 },
-    CreateHalftonePalette { dc: Win16HostDc },
+    CreatePalette {
+        version: u16,
+        entries: Vec<[u8; 4]>,
+    },
+    CreateDiscardableBitmap {
+        dc: Win16HostDc,
+        width: i16,
+        height: i16,
+    },
+    CreateHalftonePalette {
+        dc: Win16HostDc,
+    },
     CreateWinGHalftonePalette,
     CreateWinGHalftoneBrush {
         dc: Win16HostDc,
@@ -110,11 +130,23 @@ pub enum Win16GdiDeviceOperation {
         source_width: i16,
         source_height: i16,
     },
-    SelectPalette { dc: Win16HostDc, palette: Win16HostGdiObject, force_background: bool },
-    RealizePalette { dc: Win16HostDc },
-    UnrealizeObject { object: Win16HostGdiObject },
-    RealizeDefaultPalette { dc: Win16HostDc },
-    UpdateColors { dc: Win16HostDc },
+    SelectPalette {
+        dc: Win16HostDc,
+        palette: Win16HostGdiObject,
+        force_background: bool,
+    },
+    RealizePalette {
+        dc: Win16HostDc,
+    },
+    UnrealizeObject {
+        object: Win16HostGdiObject,
+    },
+    RealizeDefaultPalette {
+        dc: Win16HostDc,
+    },
+    UpdateColors {
+        dc: Win16HostDc,
+    },
     PaletteEntries {
         kind: Win16PaletteTransferKind,
         palette: Win16HostGdiObject,
@@ -122,11 +154,26 @@ pub enum Win16GdiDeviceOperation {
         count: u16,
         entries: Option<Vec<[u8; 4]>>,
     },
-    ResizePalette { palette: Win16HostGdiObject, count: u16 },
-    GetNearestPaletteIndex { palette: Win16HostGdiObject, color: u32 },
-    SetSystemPaletteUse { dc: Win16HostDc, use_mode: u16 },
-    GetSystemPaletteUse { dc: Win16HostDc },
-    GetSystemPaletteEntries { dc: Win16HostDc, start: u16, count: u16 },
+    ResizePalette {
+        palette: Win16HostGdiObject,
+        count: u16,
+    },
+    GetNearestPaletteIndex {
+        palette: Win16HostGdiObject,
+        color: u32,
+    },
+    SetSystemPaletteUse {
+        dc: Win16HostDc,
+        use_mode: u16,
+    },
+    GetSystemPaletteUse {
+        dc: Win16HostDc,
+    },
+    GetSystemPaletteEntries {
+        dc: Win16HostDc,
+        start: u16,
+        count: u16,
+    },
     DibColorTable {
         kind: Win16DibColorTableKind,
         dc: Win16HostDc,
@@ -134,15 +181,27 @@ pub enum Win16GdiDeviceOperation {
         count: u16,
         entries: Option<Vec<[u8; 4]>>,
     },
-    GetBitmapDimension { bitmap: Win16HostGdiObject },
-    SetBitmapDimension { bitmap: Win16HostGdiObject, width: i16, height: i16 },
-    ResetDc { dc: Win16HostDc, devmode: Option<Win16HostDevMode> },
+    GetBitmapDimension {
+        bitmap: Win16HostGdiObject,
+    },
+    SetBitmapDimension {
+        bitmap: Win16HostGdiObject,
+        width: i16,
+        height: i16,
+    },
+    ResetDc {
+        dc: Win16HostDc,
+        devmode: Option<Win16HostDevMode>,
+    },
     StartDoc {
         dc: Win16HostDc,
         document_name: Option<Vec<u8>>,
         output: Option<Vec<u8>>,
     },
-    Print { operation: Win16PrintOperation, dc: Win16HostDc },
+    Print {
+        operation: Win16PrintOperation,
+        dc: Win16HostDc,
+    },
 }
 
 #[derive(Clone)]

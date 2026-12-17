@@ -18,7 +18,10 @@ fn call(
     expected.set_di(di);
     expected.set_ax(returned_ax);
     expected.set_bx(returned_bx);
-    let mut host = ExitHost { screens: Some(Vec::new()), ..Default::default() };
+    let mut host = ExitHost {
+        screens: Some(Vec::new()),
+        ..Default::default()
+    };
     return_from_video(runtime, expected, &mut host);
     host.screens.unwrap()
 }
@@ -33,30 +36,54 @@ fn ne_video_controller_embeds_dereferenceable_far_pointers_at_the_segment_end() 
     let es = video_selector(&mut runtime, BASE, 0x10000, AccessRights::read_write());
     let alias = real_address(es, 0xff00);
     let decoy = runtime.memory.map_physical(alias, 256).unwrap().to_vec();
-    runtime.memory.write(PhysAddr(0x60_ff00), &[0xce; 256]).unwrap();
+    runtime
+        .memory
+        .write(PhysAddr(0x60_ff00), &[0xce; 256])
+        .unwrap();
     assert!(call(&mut runtime, [0x4f00, 3, 4, 5], es, 0xff00, (OK, 3)).is_empty());
-    let block = runtime.memory.map_physical(PhysAddr(BASE + 0xff00), 256).unwrap();
+    let block = runtime
+        .memory
+        .map_physical(PhysAddr(BASE + 0xff00), 256)
+        .unwrap();
     assert_eq!(&block[..6], b"VESA\x02\x01");
     let selectors = &runtime.win16.as_ref().unwrap().selectors;
     for (field, displacement, expected) in [
         (6, 0xff40, &b"Emulated VGA\0"[..]),
-        (14, 0xff60, &b"\x01\x01\x03\x01\x05\x01\x11\x01\x14\x01\x17\x01\xff\xff"[..]),
+        (
+            14,
+            0xff60,
+            &b"\x01\x01\x03\x01\x05\x01\x11\x01\x14\x01\x17\x01\xff\xff"[..],
+        ),
     ] {
         let (segment, offset) = (word(block, field + 2), word(block, field));
         assert_eq!((segment, offset), (es, displacement));
-        let far = selectors.pointer_from_raw(Selector(segment), offset).unwrap();
+        let far = selectors
+            .pointer_from_raw(Selector(segment), offset)
+            .unwrap();
         let mut data = vec![0; expected.len()];
         selectors.read(&runtime.memory, far, &mut data).unwrap();
         assert_eq!(data, expected);
     }
-    assert_eq!(runtime.memory.map_physical(PhysAddr(0x60_ff00), 256).unwrap(), &[0xce; 256]);
+    assert_eq!(
+        runtime
+            .memory
+            .map_physical(PhysAddr(0x60_ff00), 256)
+            .unwrap(),
+        &[0xce; 256]
+    );
     assert_eq!(runtime.memory.map_physical(alias, 256).unwrap(), decoy);
 
     call(&mut runtime, [0x4f01, 3, 0x111, 5], es, 0xff00, (OK, 3));
-    let block = runtime.memory.map_physical(PhysAddr(BASE + 0xff00), 256).unwrap();
+    let block = runtime
+        .memory
+        .map_physical(PhysAddr(BASE + 0xff00), 256)
+        .unwrap();
     // WinASegment is a physical paragraph. WinFuncPtr is absent.
     assert_eq!((word(block, 8), &block[12..16]), (0xa000, &[0; 4][..]));
-    assert_eq!((word(block, 18), word(block, 20), block[25]), (640, 480, 16));
+    assert_eq!(
+        (word(block, 18), word(block, 20), block[25]),
+        (640, 480, 16)
+    );
 }
 
 #[test]
@@ -65,40 +92,83 @@ fn ne_video_functionality_returns_the_live_read_only_rom_alias() {
     let es = video_selector(&mut runtime, BASE, 0x10000, AccessRights::read_write());
     runtime.memory.write_u16(PhysAddr(0x450), 0x0306).unwrap();
     call(&mut runtime, [0x1b00, 0, 0, 7], es, 0xffc0, (0x1b1b, 0));
-    let block = runtime.memory.map_physical(PhysAddr(BASE + 0xffc0), 64).unwrap();
+    let block = runtime
+        .memory
+        .map_physical(PhysAddr(BASE + 0xffc0), 64)
+        .unwrap();
     let state = runtime.win16.as_ref().unwrap();
-    let rom = state.runtime_selector_aliases.bios_rom(&state.selectors).unwrap();
+    let rom = state
+        .runtime_selector_aliases
+        .bios_rom(&state.selectors)
+        .unwrap();
     assert_eq!((word(block, 2), word(block, 0)), (rom.raw().0, 0x3000));
     assert_eq!((block[4], word(block, 5), word(block, 11)), (3, 80, 0x0306));
-    let far = state.selectors.pointer_from_raw(Selector(word(block, 2)), word(block, 0)).unwrap();
+    let far = state
+        .selectors
+        .pointer_from_raw(Selector(word(block, 2)), word(block, 0))
+        .unwrap();
     let mut actual = [0; 16];
-    state.selectors.read(&runtime.memory, far, &mut actual).unwrap();
+    state
+        .selectors
+        .read(&runtime.memory, far, &mut actual)
+        .unwrap();
     assert_eq!(actual, devices::vga::bios::functionality_table());
-    assert!(state.selectors.translate(far, win16_abi::Access::Write, 1, &runtime.memory).is_err());
+    assert!(
+        state
+            .selectors
+            .translate(far, win16_abi::Access::Write, 1, &runtime.memory)
+            .is_err()
+    );
 
     // A replacement with identical geometry and raw selector is still stale.
     let state = runtime.win16.as_mut().unwrap();
-    let replacement = state.selectors.rebind(
-        rom, PhysAddr(0xf0000), 0x10000, AccessRights::read_only(), &runtime.memory,
-    ).unwrap();
+    let replacement = state
+        .selectors
+        .rebind(
+            rom,
+            PhysAddr(0xf0000),
+            0x10000,
+            AccessRights::read_only(),
+            &runtime.memory,
+        )
+        .unwrap();
     assert_eq!(replacement.raw(), rom.raw());
     assert_ne!(replacement.generation(), rom.generation());
     runtime.memory.write(PhysAddr(BASE), &[0xce; 64]).unwrap();
     enter_video(&mut runtime, 0x1b00, 0, 0, es, 0);
     runtime.cpu.regs.set_di(0);
-    let error = runtime.intercept_win16_firmware_service(&mut ExitHost::default()).unwrap_err();
+    let error = runtime
+        .intercept_win16_firmware_service(&mut ExitHost::default())
+        .unwrap_err();
     assert_eq!(error.kind(), Kind::GuestFault);
-    assert_eq!(runtime.memory.map_physical(PhysAddr(BASE), 64).unwrap(), &[0xce; 64]);
+    assert_eq!(
+        runtime.memory.map_physical(PhysAddr(BASE), 64).unwrap(),
+        &[0xce; 64]
+    );
 }
 
 #[test]
 fn ne_video_invalid_probes_and_empty_state_requests_never_touch_null_es() {
     let (mut runtime, _) = fixture_program(&[0xcd, 0x10, 0x90]);
     for (ax, cx, dx, returned) in [
-        (0x1b00, 0, 0, 0x1b00), (0x4f01, 1, 0, FAIL), (0x4f09, 1, 0, FAIL),
-        (0x4f04, 16, 1, FAIL), (0x4f04, 1, 3, FAIL), (0x4f04, 0, 1, OK), (0x4f04, 0, 2, OK),
+        (0x1b00, 0, 0, 0x1b00),
+        (0x4f01, 1, 0, FAIL),
+        (0x4f09, 1, 0, FAIL),
+        (0x4f04, 16, 1, FAIL),
+        (0x4f04, 1, 3, FAIL),
+        (0x4f04, 0, 1, OK),
+        (0x4f04, 0, 2, OK),
     ] {
-        assert!(call(&mut runtime, [ax, 0xffff, cx, dx], 0, 0xffff, (returned, 0xffff)).is_empty());
+        assert!(
+            call(
+                &mut runtime,
+                [ax, 0xffff, cx, dx],
+                0,
+                0xffff,
+                (returned, 0xffff)
+            )
+            .is_empty()
+        );
     }
 }
 
@@ -124,14 +194,21 @@ fn ne_video_state_restore_validates_the_saved_image_even_for_a_subset() {
     enter_video(&mut runtime, 0x4f04, bx, 4, short, 2);
     let generation = runtime.devices.video.vga().generation();
     let pending = runtime.cpu.regs.clone();
-    let error = runtime.intercept_win16_firmware_service(&mut ExitHost::default()).unwrap_err();
+    let error = runtime
+        .intercept_win16_firmware_service(&mut ExitHost::default())
+        .unwrap_err();
     assert_eq!(error.kind(), Kind::GuestFault);
     assert_eq!(runtime.cpu.regs, pending);
     assert_eq!(runtime.devices.video.vga().generation(), generation);
     // An accessible but malformed header instead reports VBE failure.
     runtime.memory.write_u8(address, 0).unwrap();
     runtime.cpu.regs.es = es;
-    assert!(runtime.intercept_win16_firmware_service(&mut ExitHost::default()).unwrap().is_some());
+    assert!(
+        runtime
+            .intercept_win16_firmware_service(&mut ExitHost::default())
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(runtime.cpu.regs.ax(), FAIL);
     assert_eq!(runtime.devices.video.vga().generation(), generation);
 }
@@ -144,7 +221,9 @@ fn ne_video_truncated_table_and_state_saves_leave_all_destination_bytes_untouche
     runtime.memory.write(guard, &[0xe7; 1025]).unwrap();
     enter_video(&mut runtime, 0x1b00, 0, 0, es, 0);
     for (ax, bx, cx, di) in [
-        (0x1b00, 0, 0, 0xffc1), (0x4f00, 0, 0, 0xff01), (0x4f01, 0, 0x101, 0xff01),
+        (0x1b00, 0, 0, 0xffc1),
+        (0x4f00, 0, 0, 0xff01),
+        (0x4f01, 0, 0x101, 0xff01),
         (0x4f04, 0xfc41, 7, 0),
     ] {
         runtime.cpu.regs.set_ax(ax);
@@ -153,9 +232,14 @@ fn ne_video_truncated_table_and_state_saves_leave_all_destination_bytes_untouche
         runtime.cpu.regs.set_di(di);
         runtime.cpu.regs.set_dx(1);
         let pending = runtime.cpu.regs.clone();
-        let error = runtime.intercept_win16_firmware_service(&mut ExitHost::default()).unwrap_err();
+        let error = runtime
+            .intercept_win16_firmware_service(&mut ExitHost::default())
+            .unwrap_err();
         assert_eq!(error.kind(), Kind::GuestFault, "AX={ax:04X}: {error}");
         assert_eq!(runtime.cpu.regs, pending);
-        assert_eq!(runtime.memory.map_physical(guard, 1025).unwrap(), &[0xe7; 1025]);
+        assert_eq!(
+            runtime.memory.map_physical(guard, 1025).unwrap(),
+            &[0xe7; 1025]
+        );
     }
 }

@@ -35,7 +35,9 @@ fn return_status_preserves_interrupt_and_trap_flags_across_stack_wrap() {
 fn guest_replaced_ivt_entry_is_used_by_interrupt_entry() {
     let mut memory = Memory::new().unwrap();
     install_service_entries(&mut memory).unwrap();
-    memory.write(PhysAddr(0x21 * 4), &[0x34, 0x12, 0x00, 0x20]).unwrap();
+    memory
+        .write(PhysAddr(0x21 * 4), &[0x34, 0x12, 0x00, 0x20])
+        .unwrap();
     let mut regs = Registers::default();
     regs.ss = 0x1000;
     regs.set_sp(0x100);

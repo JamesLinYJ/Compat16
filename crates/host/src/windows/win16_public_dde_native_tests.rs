@@ -21,10 +21,10 @@ mod advise_process;
 mod data;
 #[path = "win16_public_dde_request_native_tests.rs"]
 mod request;
-#[path = "win16_public_dde_unadvise_native_tests.rs"]
-mod unadvise;
 #[path = "win16_public_dde_terminate_native_tests.rs"]
 mod terminate;
+#[path = "win16_public_dde_unadvise_native_tests.rs"]
+mod unadvise;
 
 #[derive(Debug, PartialEq)]
 enum Capture {

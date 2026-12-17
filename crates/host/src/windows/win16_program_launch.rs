@@ -6,12 +6,12 @@ use std::fs::File;
 use std::path::PathBuf;
 
 mod child;
-mod prepare;
 mod module;
+mod prepare;
 mod spawn;
 pub use child::{GuestChildLaunch, ProgramLoadReporter};
-pub(super) use prepare::prepare;
 pub(super) use module::read_image;
+pub(super) use prepare::prepare;
 pub(super) use spawn::launch;
 
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -82,8 +82,8 @@ fn invalid(message: &'static str) -> RuntimeError {
 
 pub(super) fn native_error_code(error: u32) -> u16 {
     use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT, ERROR_FILE_NOT_FOUND, ERROR_NOT_ENOUGH_MEMORY,
-        ERROR_OUTOFMEMORY, ERROR_PATH_NOT_FOUND, ERROR_ELEVATION_REQUIRED,
+        ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT, ERROR_ELEVATION_REQUIRED, ERROR_FILE_NOT_FOUND,
+        ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY, ERROR_PATH_NOT_FOUND,
     };
     match error {
         ERROR_FILE_NOT_FOUND => 2,

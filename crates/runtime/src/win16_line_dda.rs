@@ -5,17 +5,16 @@
 //! before returning to the original Win16 caller.
 
 use dos_kernel::DosKernel;
-use guest_core::{memory::Memory, Registers, Selector};
+use guest_core::{Registers, Selector, memory::Memory};
 use win16_abi::{Access, SegmentedPointer, Win16ReturnKind};
 
-use super::{CallbackKind, Win16State};
 use super::far_callback::{
     Win16FarCallbackArgument as CallbackArgument, Win16FarCallbackConvention,
     Win16FarCallbackFrame, Win16FarCallbackReturn,
 };
+use super::{CallbackKind, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16DrawingOperation as DrawingOperation,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16DrawingOperation as DrawingOperation,
     Win16DrawingPoint, Win16DrawingResult as DrawingResult,
 };
 use x86_cpu::Cpu;
@@ -53,12 +52,21 @@ impl Win16State {
         return_kind: Win16ReturnKind,
     ) -> Result<Option<u8>, RuntimeError> {
         if callback == 0 {
-            return self.complete_return(&mut cpu.regs, return_to.0, return_to.1,
-                return_to.2, 0, return_kind);
+            return self.complete_return(
+                &mut cpu.regs,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                return_kind,
+            );
         }
-        let callback_pointer = self.selectors.pointer_from_far(callback)
+        let callback_pointer = self
+            .selectors
+            .pointer_from_far(callback)
             .map_err(crate::runtime_error)?;
-        self.selectors.translate(callback_pointer, Access::Execute, 1, memory)
+        self.selectors
+            .translate(callback_pointer, Access::Execute, 1, memory)
             .map_err(crate::runtime_error)?;
         self.preflight_callback_stack(&cpu.regs, memory)?;
 
@@ -69,29 +77,49 @@ impl Win16State {
             y_end: i32::from(y_end),
         })?;
         let DrawingResult::LineDda { success, points } = result else {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 host drawing returned the wrong result for LineDDA"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 host drawing returned the wrong result for LineDDA",
+            ));
         };
         if !success || points.is_empty() {
-            return self.complete_return(&mut cpu.regs, return_to.0, return_to.1,
-                return_to.2, 0, return_kind);
+            return self.complete_return(
+                &mut cpu.regs,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                return_kind,
+            );
         }
         if points.len() > MAX_CALLBACK_POINTS {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native LineDDA exceeded the Win16 endpoint point bound"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "native LineDDA exceeded the Win16 endpoint point bound",
+            ));
         }
-        if points.iter().any(|point| {
-            i16::try_from(point.x).is_err() || i16::try_from(point.y).is_err()
-        }) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native LineDDA returned a point outside signed Win16 coordinates"));
+        if points
+            .iter()
+            .any(|point| i16::try_from(point.x).is_err() || i16::try_from(point.y).is_err())
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "native LineDDA returned a point outside signed Win16 coordinates",
+            ));
         }
 
         let callback_id = self.reserve_callback_frame_id()?;
         self.line_dda_callbacks.push(LineDdaCallbackFrame {
-            callback_id, saved: cpu.regs.clone(), return_to, callback, data,
-            return_value: u32::from(success), return_kind,
-            points, next_index: 0, active_call: None,
+            callback_id,
+            saved: cpu.regs.clone(),
+            return_to,
+            callback,
+            data,
+            return_value: u32::from(success),
+            return_kind,
+            points,
+            next_index: 0,
+            active_call: None,
         });
         self.push_callback_kind(CallbackKind::LineDda, callback_id)?;
         self.schedule_line_dda_callback(cpu, dos, memory)?;
@@ -105,40 +133,85 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
         let callback_id = self.require_callback_top(CallbackKind::LineDda)?;
-        if self.line_dda_callbacks.last().is_none_or(|frame| frame.callback_id != callback_id) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 LineDDA callback identity changed before guest return"));
+        if self
+            .line_dda_callbacks
+            .last()
+            .is_none_or(|frame| frame.callback_id != callback_id)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback identity changed before guest return",
+            ));
         }
-        let mut active_call = self.line_dda_callbacks.last_mut()
-            .and_then(|frame| frame.active_call.take()).ok_or_else(|| RuntimeError::new(
-                Kind::GuestFault, "Win16 callback gate has no active LineDDA call"))?;
-        if let Err(error) = self.finish_guest_far_callback_checked(cpu, dos, memory, &mut active_call) {
-            self.line_dda_callbacks.last_mut().expect("frame checked").active_call = Some(active_call);
+        let mut active_call = self
+            .line_dda_callbacks
+            .last_mut()
+            .and_then(|frame| frame.active_call.take())
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 callback gate has no active LineDDA call",
+                )
+            })?;
+        if let Err(error) =
+            self.finish_guest_far_callback_checked(cpu, dos, memory, &mut active_call)
+        {
+            self.line_dda_callbacks
+                .last_mut()
+                .expect("frame checked")
+                .active_call = Some(active_call);
             return Err(error);
         }
         if let Err(error) = self.release_guest_far_callback_owner(&mut active_call, dos, memory) {
-            self.line_dda_callbacks.last_mut().expect("frame checked").active_call = Some(active_call);
+            self.line_dda_callbacks
+                .last_mut()
+                .expect("frame checked")
+                .active_call = Some(active_call);
             return Err(error);
         }
-        let frame = self.line_dda_callbacks.last().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 LineDDA callback frame disappeared"))?;
+        let frame = self.line_dda_callbacks.last().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback frame disappeared",
+            )
+        })?;
         if frame.next_index < frame.points.len() {
-            self.line_dda_callbacks.last_mut().expect("frame checked").active_call = None;
+            self.line_dda_callbacks
+                .last_mut()
+                .expect("frame checked")
+                .active_call = None;
             return self.schedule_line_dda_callback(cpu, dos, memory);
         }
 
-        self.line_dda_callbacks.last_mut().expect("frame checked").active_call = Some(active_call);
-        let frame = self.line_dda_callbacks.last().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 LineDDA callback frame disappeared"))?;
+        self.line_dda_callbacks
+            .last_mut()
+            .expect("frame checked")
+            .active_call = Some(active_call);
+        let frame = self.line_dda_callbacks.last().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback frame disappeared",
+            )
+        })?;
         let saved = frame.saved.clone();
         let return_to = frame.return_to;
         let return_value = frame.return_value;
         let return_kind = frame.return_kind;
         cpu.regs = saved.clone();
-        self.complete_return(&mut cpu.regs, return_to.0, return_to.1,
-            return_to.2, return_value, return_kind)?;
-        let frame = self.line_dda_callbacks.pop().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 LineDDA callback frame disappeared"))?;
+        self.complete_return(
+            &mut cpu.regs,
+            return_to.0,
+            return_to.1,
+            return_to.2,
+            return_value,
+            return_kind,
+        )?;
+        let frame = self.line_dda_callbacks.pop().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback frame disappeared",
+            )
+        })?;
         if let Err(error) = self.retire_callback_binding(CallbackKind::LineDda, callback_id) {
             self.line_dda_callbacks.push(frame);
             return Err(error);
@@ -154,25 +227,49 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
         let callback_id = self.require_callback_top(CallbackKind::LineDda)?;
-        let frame = self.line_dda_callbacks.last().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "top LineDDA callback has no family frame"))?;
+        let frame = self.line_dda_callbacks.last().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "top LineDDA callback has no family frame",
+            )
+        })?;
         if frame.callback_id != callback_id {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "top LineDDA callback identity differs from its family frame"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "top LineDDA callback identity differs from its family frame",
+            ));
         }
-        if let Some(mut active_call) = self.line_dda_callbacks.last_mut()
+        if let Some(mut active_call) = self
+            .line_dda_callbacks
+            .last_mut()
             .and_then(|frame| frame.active_call.take())
         {
             if let Err(error) = self.abort_guest_far_callback_after_task_execution_ended(
-                ended, CallbackKind::LineDda, callback_id, cpu, dos, memory, &mut active_call,
+                ended,
+                CallbackKind::LineDda,
+                callback_id,
+                cpu,
+                dos,
+                memory,
+                &mut active_call,
             ) {
-                self.line_dda_callbacks.last_mut().expect("frame checked").active_call = Some(active_call);
+                self.line_dda_callbacks
+                    .last_mut()
+                    .expect("frame checked")
+                    .active_call = Some(active_call);
                 return Err(error);
             }
-            self.line_dda_callbacks.last_mut().expect("frame checked").active_call = Some(active_call);
+            self.line_dda_callbacks
+                .last_mut()
+                .expect("frame checked")
+                .active_call = Some(active_call);
         }
-        let frame = self.line_dda_callbacks.pop().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "LineDDA callback frame disappeared during teardown"))?;
+        let frame = self.line_dda_callbacks.pop().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "LineDDA callback frame disappeared during teardown",
+            )
+        })?;
         if let Err(error) = self.retire_callback_binding(CallbackKind::LineDda, callback_id) {
             self.line_dda_callbacks.push(frame);
             return Err(error);
@@ -198,13 +295,24 @@ impl Win16State {
         registers: &Registers,
         memory: &Memory,
     ) -> Result<SegmentedPointer, RuntimeError> {
-        let stack_pointer = registers.sp().checked_sub(CALLBACK_STACK_BYTES).ok_or_else(|| {
-            RuntimeError::new(Kind::GuestFault, "Win16 LineDDA callback stack underflow")
-        })?;
-        let pointer = self.selectors.pointer_from_raw(Selector(registers.ss), stack_pointer)
+        let stack_pointer = registers
+            .sp()
+            .checked_sub(CALLBACK_STACK_BYTES)
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::GuestFault, "Win16 LineDDA callback stack underflow")
+            })?;
+        let pointer = self
+            .selectors
+            .pointer_from_raw(Selector(registers.ss), stack_pointer)
             .map_err(crate::runtime_error)?;
-        self.selectors.translate(pointer, Access::Write,
-            usize::from(CALLBACK_STACK_BYTES), memory).map_err(crate::runtime_error)?;
+        self.selectors
+            .translate(
+                pointer,
+                Access::Write,
+                usize::from(CALLBACK_STACK_BYTES),
+                memory,
+            )
+            .map_err(crate::runtime_error)?;
         Ok(pointer)
     }
 
@@ -214,8 +322,12 @@ impl Win16State {
         dos: &mut DosKernel,
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
-        let frame = self.line_dda_callbacks.last().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 LineDDA callback frame is missing"))?;
+        let frame = self.line_dda_callbacks.last().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback frame is missing",
+            )
+        })?;
         let point = frame.points.get(frame.next_index).copied().ok_or_else(|| {
             RuntimeError::new(Kind::InternalInvariant, "Win16 LineDDA point is missing")
         })?;
@@ -236,8 +348,12 @@ impl Win16State {
             Win16FarCallbackConvention::Pascal,
             Win16FarCallbackReturn::Void,
         )?;
-        let frame = self.line_dda_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 LineDDA callback frame disappeared"))?;
+        let frame = self.line_dda_callbacks.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 LineDDA callback frame disappeared",
+            )
+        })?;
         frame.next_index += 1;
         frame.active_call = Some(active_call);
         Ok(())

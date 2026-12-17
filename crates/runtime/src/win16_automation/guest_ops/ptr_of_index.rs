@@ -8,10 +8,10 @@
 use guest_core::memory::Memory;
 use win16_abi::{Access, SelectorTable};
 
-use super::{AutomationFailure, E_INVALIDARG, Win16AutomationState};
 use super::super::{
     checked_safe_array_huge_chunks, expected_array_data_length, read_guest_far_bytes,
 };
+use super::{AutomationFailure, E_INVALIDARG, Win16AutomationState};
 
 pub(super) fn safe_array_ptr_of_index(
     state: &Win16AutomationState,
@@ -35,19 +35,23 @@ pub(super) fn safe_array_ptr_of_index(
     let indices_length = usize::from(descriptor.dimensions)
         .checked_mul(4)
         .ok_or(AutomationFailure::HResult(E_INVALIDARG))?;
-    let indices_pointer = selectors.pointer_from_far(indices_far)
+    let indices_pointer = selectors
+        .pointer_from_far(indices_far)
         .map_err(crate::runtime_error)?;
     let indices = read_guest_far_bytes(selectors, memory, indices_pointer, indices_length)?;
     let cell = super::get_element::array_cell_index(&descriptor, &indices)?;
-    let byte_offset = cell.checked_mul(usize::from(descriptor.element_size))
+    let byte_offset = cell
+        .checked_mul(usize::from(descriptor.element_size))
         .and_then(|offset| u32::try_from(offset).ok())
         .ok_or(AutomationFailure::HResult(E_INVALIDARG))?;
-    let data_pointer = selectors.pointer_from_far(descriptor.data)
+    let data_pointer = selectors
+        .pointer_from_far(descriptor.data)
         .map_err(crate::runtime_error)?;
     // SAFEARRAY pvData uses the existing checked huge-span contract. Do not
     // copy array contents or wrap a 16-bit offset across unrelated selectors.
     checked_safe_array_huge_chunks(selectors, memory, data_pointer, data_length, Access::Read)?;
-    let element = selectors.add_bytes(data_pointer, byte_offset)
+    let element = selectors
+        .add_bytes(data_pointer, byte_offset)
         .map_err(crate::runtime_error)?;
     super::write_u32(selectors, memory, output_far, element.far_value())?;
     Ok(())

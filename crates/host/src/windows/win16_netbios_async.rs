@@ -4,8 +4,8 @@
 //! lifetime. This avoids sending Windows pointer-bearing records between
 //! threads and keeps the native request alive if the runtime disappears.
 
-use super::*;
 use super::super::multimedia_wake::MultimediaWakeSender;
+use super::*;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -14,15 +14,14 @@ use std::time::Duration;
 const NRC_CANCEL: u8 = 0x26;
 const WORKER_REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 
-#[path = "win16_netbios_worker.rs"]
-mod worker;
 #[path = "win16_netbios_wake_state.rs"]
 mod wake_state;
+#[path = "win16_netbios_worker.rs"]
+mod worker;
 use wake_state::{
     completion_publication_is, mark_no_consumer, publish_pending_wake,
-    remember_native_event_close_error, remember_teardown_handoff_error,
-    remember_worker_join_error, request_wake,
-    retained_runtime_error, teardown_receipt,
+    remember_native_event_close_error, remember_teardown_handoff_error, remember_worker_join_error,
+    request_wake, retained_runtime_error, teardown_receipt,
 };
 
 pub(in crate::windows) struct HostState {
@@ -191,7 +190,10 @@ impl HostState {
                 inline_terminal: false,
             }),
             Ok(Ok(WorkerStart::Immediate(result))) => {
-                let index = self.active.iter().position(|entry| entry.id == id)
+                let index = self
+                    .active
+                    .iter()
+                    .position(|entry| entry.id == id)
                     .ok_or_else(|| unknown_request(id))?;
                 join_worker(&mut self.active[index])?;
                 self.active.remove(index);
@@ -203,12 +205,17 @@ impl HostState {
                 })
             }
             Ok(Ok(WorkerStart::InlineTerminal { raw, projected })) => {
-                let index = self.active.iter().position(|entry| entry.id == id)
+                let index = self
+                    .active
+                    .iter()
+                    .position(|entry| entry.id == id)
                     .ok_or_else(|| unknown_request(id))?;
                 self.active[index].completion_delivered = projected.is_some();
                 if projected.is_some() {
-                    let mut status = self.active[index].wake_status
-                        .lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut status = self.active[index]
+                        .wake_status
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
                     status.completion_publication =
                         runtime::Win16HostNetbiosCompletionPublication::InlineReturn;
                 }
@@ -220,13 +227,21 @@ impl HostState {
                 })
             }
             Ok(Err(error)) => {
-                let index = self.active.iter().position(|entry| entry.id == id)
+                let index = self
+                    .active
+                    .iter()
+                    .position(|entry| entry.id == id)
                     .ok_or_else(|| unknown_request(id))?;
                 let pending = &mut self.active[index];
                 let (owner_created, native_close_proof) = {
-                    let status = pending.wake_status
-                        .lock().unwrap_or_else(PoisonError::into_inner);
-                    (status.native_owner_created, status.native_terminal && status.event_closed)
+                    let status = pending
+                        .wake_status
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    (
+                        status.native_owner_created,
+                        status.native_terminal && status.event_closed,
+                    )
                 };
                 let worker_finished = pending.thread.as_ref().is_some_and(JoinHandle::is_finished);
                 if !worker_finished && owner_created && !native_close_proof {
@@ -238,19 +253,26 @@ impl HostState {
                     return Err(retained_runtime_error(
                         Arc::clone(&cause),
                         "NetBIOS startup failed while its native owner remains retained",
-                    ).with_cleanup(
+                    )
+                    .with_cleanup(
                         "NetBIOS startup source remains owned by the host row",
                         RuntimeError::new(
                             Kind::HostFailure,
-                            format!("Windows NetBIOS request {} was retained without a join proof", id.0),
+                            format!(
+                                "Windows NetBIOS request {} was retained without a join proof",
+                                id.0
+                            ),
                         ),
                     ));
                 }
                 let join = join_worker(pending);
-                let mut status = pending.wake_status
-                    .lock().unwrap_or_else(PoisonError::into_inner);
+                let mut status = pending
+                    .wake_status
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 status.worker_joined = true;
-                let safely_retired = !owner_created || status.native_terminal && status.event_closed;
+                let safely_retired =
+                    !owner_created || status.native_terminal && status.event_closed;
                 if safely_retired {
                     drop(status);
                     self.active.remove(index);
@@ -266,7 +288,10 @@ impl HostState {
                     &mut status,
                     RuntimeError::new(
                         Kind::HostFailure,
-                        format!("Windows NetBIOS request {} ended without terminal and event-close proof", id.0),
+                        format!(
+                            "Windows NetBIOS request {} ended without terminal and event-close proof",
+                            id.0
+                        ),
                     ),
                 );
                 drop(status);
@@ -274,53 +299,82 @@ impl HostState {
                 retain_completion_error(pending, Arc::clone(&cause));
                 let retained = RuntimeError::new(
                     Kind::HostFailure,
-                    format!("Windows NetBIOS request {} remains retained without native retirement proof", id.0),
+                    format!(
+                        "Windows NetBIOS request {} remains retained without native retirement proof",
+                        id.0
+                    ),
                 );
                 Err(retained_runtime_error(
                     cause,
                     "NetBIOS startup failed but native retirement is unproven",
-                ).with_cleanup("NetBIOS source remains retained", retained))
+                )
+                .with_cleanup("NetBIOS source remains retained", retained))
             }
             Err(_) => {
-                let index = self.active.iter().position(|entry| entry.id == id)
+                let index = self
+                    .active
+                    .iter()
+                    .position(|entry| entry.id == id)
                     .ok_or_else(|| unknown_request(id))?;
                 let pending = &mut self.active[index];
                 let worker_finished = pending.thread.as_ref().is_some_and(JoinHandle::is_finished);
                 if !worker_finished {
-                    let mut status = pending.wake_status
-                        .lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut status = pending
+                        .wake_status
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
                     mark_no_consumer(
                         &mut status,
                         RuntimeError::new(
                             Kind::HostFailure,
-                            format!("Windows NetBIOS worker {} did not publish its startup receipt; source remains retained", id.0),
+                            format!(
+                                "Windows NetBIOS worker {} did not publish its startup receipt; source remains retained",
+                                id.0
+                            ),
                         ),
                     );
                     return Err(RuntimeError::new(
                         Kind::HostFailure,
-                        format!("Windows NetBIOS worker {} has no startup consumer; native owner was not joined", id.0),
+                        format!(
+                            "Windows NetBIOS worker {} has no startup consumer; native owner was not joined",
+                            id.0
+                        ),
                     ));
                 }
-                let owner_created = pending.wake_status
-                    .lock().unwrap_or_else(PoisonError::into_inner).native_owner_created;
+                let owner_created = pending
+                    .wake_status
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .native_owner_created;
                 let join = join_worker(pending);
-                let mut status = pending.wake_status
-                    .lock().unwrap_or_else(PoisonError::into_inner);
+                let mut status = pending
+                    .wake_status
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 status.worker_joined = true;
-                let safely_retired = !owner_created || status.native_terminal && status.event_closed;
+                let safely_retired =
+                    !owner_created || status.native_terminal && status.event_closed;
                 if safely_retired {
                     drop(status);
                     self.active.remove(index);
-                    return Err(join.err().unwrap_or_else(|| RuntimeError::new(
-                        Kind::InternalInvariant,
-                        format!("Windows NetBIOS worker {} exited before reporting submission", id.0),
-                    )));
+                    return Err(join.err().unwrap_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            format!(
+                                "Windows NetBIOS worker {} exited before reporting submission",
+                                id.0
+                            ),
+                        )
+                    }));
                 }
                 mark_no_consumer(
                     &mut status,
                     RuntimeError::new(
                         Kind::HostFailure,
-                        format!("Windows NetBIOS worker {} ended without native terminal and event-close proof", id.0),
+                        format!(
+                            "Windows NetBIOS worker {} ended without native terminal and event-close proof",
+                            id.0
+                        ),
                     ),
                 );
                 Err(join.err().unwrap_or_else(|| RuntimeError::new(
@@ -339,7 +393,8 @@ impl HostState {
             return Err(unknown_request(id));
         };
         if pending.teardown_receipt.is_some()
-            || pending.wake_status
+            || pending
+                .wake_status
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .teardown_requested
@@ -350,8 +405,10 @@ impl HostState {
             return Ok(None);
         }
         {
-            let mut status = pending.wake_status
-                .lock().unwrap_or_else(PoisonError::into_inner);
+            let mut status = pending
+                .wake_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if status.native_wait_failed
                 && !status.native_terminal
                 && !status.teardown_requested
@@ -362,7 +419,10 @@ impl HostState {
                     status.native_probe_pending = false;
                     return Err(RuntimeError::new(
                         Kind::InternalInvariant,
-                        format!("Windows NetBIOS worker {} cannot receive a terminal probe", id.0),
+                        format!(
+                            "Windows NetBIOS worker {} cannot receive a terminal probe",
+                            id.0
+                        ),
                     ));
                 }
             }
@@ -384,7 +444,10 @@ impl HostState {
                     Err(TryRecvError::Disconnected) if pending.completion_error.is_none() => {
                         return Err(RuntimeError::new(
                             Kind::InternalInvariant,
-                            format!("Windows NetBIOS worker {} lost its completion receipt", id.0),
+                            format!(
+                                "Windows NetBIOS worker {} lost its completion receipt",
+                                id.0
+                            ),
                         ));
                     }
                     Err(TryRecvError::Disconnected) => break,
@@ -397,8 +460,10 @@ impl HostState {
         if pending.completion_result.is_some() {
             request_wake(&pending.wake_status, true);
             publish_pending_wake(&self.multimedia_wake, &pending.wake_status)?;
-            let status = pending.wake_status
-                .lock().unwrap_or_else(PoisonError::into_inner);
+            let status = pending
+                .wake_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if status.completion_publication
                 != runtime::Win16HostNetbiosCompletionPublication::SharedWake
             {
@@ -416,9 +481,7 @@ impl HostState {
                 "Windows NetBIOS worker retained a wait or projection diagnostic",
             );
             return Err(match wake_result {
-                Ok(()) => {
-                    diagnostic
-                }
+                Ok(()) => diagnostic,
                 Err(wake_error) => diagnostic.with_cleanup(
                     "NetBIOS diagnostic publication and its USER/modal wake both failed",
                     wake_error,
@@ -436,12 +499,18 @@ impl HostState {
             return Ok(runtime::Win16HostNetbiosResult::status(NRC_CANCEL));
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        pending.commands.send(WorkerCommand::Cancel(reply_tx)).map_err(|_| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                format!("Windows NetBIOS worker {} cannot receive exact cancellation", id.0),
-            )
-        })?;
+        pending
+            .commands
+            .send(WorkerCommand::Cancel(reply_tx))
+            .map_err(|_| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    format!(
+                        "Windows NetBIOS worker {} cannot receive exact cancellation",
+                        id.0
+                    ),
+                )
+            })?;
         pending.cancel_requested = true;
         reply_rx.recv_timeout(WORKER_REPLY_TIMEOUT).map_err(|_| RuntimeError::new(
             Kind::HostFailure,
@@ -459,15 +528,18 @@ impl HostState {
         let Some(index) = self.active.iter().position(|pending| pending.id == id) else {
             return Err(unknown_request(id));
         };
-        if self.active[index].wake_status
+        if self.active[index]
+            .wake_status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .teardown_requested
         {
             return Ok(false);
         }
-        let publication = self.active[index].wake_status
-            .lock().unwrap_or_else(PoisonError::into_inner)
+        let publication = self.active[index]
+            .wake_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .completion_publication;
         let allow_release = self.active[index].completion_delivered
             && matches!(
@@ -476,15 +548,18 @@ impl HostState {
                     | runtime::Win16HostNetbiosCompletionPublication::SharedWake
             );
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.active[index].commands.send(WorkerCommand::Ack {
-            allow_release,
-            reply: reply_tx,
-        }).map_err(|_| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                format!("Windows NetBIOS worker {} cannot receive exact ACK", id.0),
-            )
-        })?;
+        self.active[index]
+            .commands
+            .send(WorkerCommand::Ack {
+                allow_release,
+                reply: reply_tx,
+            })
+            .map_err(|_| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    format!("Windows NetBIOS worker {} cannot receive exact ACK", id.0),
+                )
+            })?;
         if !reply_rx.recv_timeout(WORKER_REPLY_TIMEOUT).map_err(|_| RuntimeError::new(
             Kind::HostFailure,
             format!("Windows NetBIOS worker {} did not return its exact ACK result; source remains retained", id.0),
@@ -492,8 +567,10 @@ impl HostState {
             return Ok(false);
         }
         if let Err(error) = join_worker(&mut self.active[index]) {
-            let mut status = self.active[index].wake_status
-                .lock().unwrap_or_else(PoisonError::into_inner);
+            let mut status = self.active[index]
+                .wake_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             status.worker_joined = true;
             remember_worker_join_error(
                 &mut status,
@@ -533,7 +610,10 @@ impl HostState {
             if receipt.reason != reason {
                 return Err(RuntimeError::new(
                     Kind::InternalInvariant,
-                    format!("Windows NetBIOS request {} already has a different cached teardown reason", id.0),
+                    format!(
+                        "Windows NetBIOS request {} already has a different cached teardown reason",
+                        id.0
+                    ),
                 ));
             }
             if receipt.native_owner_retired() {
@@ -542,14 +622,19 @@ impl HostState {
         }
         let lane_terminal = self.multimedia_wake.terminal_requested();
         let pending = &mut self.active[index];
-        let mut status = pending.wake_status
-            .lock().unwrap_or_else(PoisonError::into_inner);
+        let mut status = pending
+            .wake_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(previous) = status.teardown_reason
             && previous != reason
         {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
-                format!("Windows NetBIOS request {} already has a different teardown owner", id.0),
+                format!(
+                    "Windows NetBIOS request {} already has a different teardown owner",
+                    id.0
+                ),
             ));
         }
         if reason == runtime::Win16HostNetbiosTeardownReason::TerminalWakeUnavailable
@@ -574,8 +659,10 @@ impl HostState {
             drop(status);
         } else if !status.teardown_requested && status.native_terminal && status.event_closed {
             drop(status);
-            let mut status = pending.wake_status
-                .lock().unwrap_or_else(PoisonError::into_inner);
+            let mut status = pending
+                .wake_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             status.teardown_reason = Some(reason);
             status.teardown_requested = true;
             drop(status);
@@ -585,7 +672,14 @@ impl HostState {
             if wait_probe {
                 status.native_probe_pending = true;
             }
-            if pending.commands.send(WorkerCommand::Teardown { reason, issue_cancel }).is_err() {
+            if pending
+                .commands
+                .send(WorkerCommand::Teardown {
+                    reason,
+                    issue_cancel,
+                })
+                .is_err()
+            {
                 if wait_probe {
                     status.native_probe_pending = false;
                 }
@@ -594,14 +688,20 @@ impl HostState {
                     &mut status,
                     RuntimeError::new(
                         Kind::HostFailure,
-                        format!("Windows NetBIOS worker {} has no teardown consumer; exact native source remains retained", id.0),
+                        format!(
+                            "Windows NetBIOS worker {} has no teardown consumer; exact native source remains retained",
+                            id.0
+                        ),
                     ),
                 );
                 remember_teardown_handoff_error(
                     &mut status,
                     RuntimeError::new(
                         Kind::HostFailure,
-                        format!("Windows NetBIOS worker {} did not receive its typed teardown request", id.0),
+                        format!(
+                            "Windows NetBIOS worker {} did not receive its typed teardown request",
+                            id.0
+                        ),
                     ),
                 );
                 let receipt = teardown_receipt(pending, &status, reason);
@@ -610,8 +710,10 @@ impl HostState {
             }
             pending.cancel_requested |= issue_cancel;
             drop(status);
-            let mut status = pending.wake_status
-                .lock().unwrap_or_else(PoisonError::into_inner);
+            let mut status = pending
+                .wake_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             status.teardown_reason = Some(reason);
             status.teardown_requested = true;
             drop(status);
@@ -620,8 +722,10 @@ impl HostState {
         }
 
         collect_teardown_completion(pending);
-        let status = pending.wake_status
-            .lock().unwrap_or_else(PoisonError::into_inner);
+        let status = pending
+            .wake_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if status.native_terminal && status.event_closed {
             let worker_finished = pending.thread.as_ref().is_some_and(JoinHandle::is_finished);
             if worker_finished {
@@ -631,8 +735,10 @@ impl HostState {
                 // more before freezing the final receipt so a late queued
                 // projection error cannot be hidden by an older cleanup Arc.
                 collect_teardown_completion(pending);
-                let mut status = pending.wake_status
-                    .lock().unwrap_or_else(PoisonError::into_inner);
+                let mut status = pending
+                    .wake_status
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 status.worker_joined = true;
                 if let Err(error) = join {
                     remember_worker_join_error(
@@ -660,7 +766,11 @@ impl HostState {
         if !receipt.native_owner_retired() {
             return Ok(false);
         }
-        let Some(index) = self.active.iter().position(|pending| pending.id == receipt.id) else {
+        let Some(index) = self
+            .active
+            .iter()
+            .position(|pending| pending.id == receipt.id)
+        else {
             return Err(unknown_request(receipt.id));
         };
         let Some(cached) = self.active[index].teardown_receipt.as_ref() else {
@@ -698,12 +808,13 @@ fn retain_completion_error(pending: &mut PendingRequest, error: Arc<RuntimeError
     }
 }
 
-pub(super) fn record_projection_failure(
-    wake_status: &SharedWakeStatus,
-    cause: Arc<RuntimeError>,
-) {
-    wake_status.lock().unwrap_or_else(PoisonError::into_inner)
-        .failure_diagnostics.completion_projection.record(cause);
+pub(super) fn record_projection_failure(wake_status: &SharedWakeStatus, cause: Arc<RuntimeError>) {
+    wake_status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .failure_diagnostics
+        .completion_projection
+        .record(cause);
 }
 
 fn retain_projection_error(pending: &mut PendingRequest, error: Arc<RuntimeError>) {
@@ -726,10 +837,12 @@ fn join_worker(pending: &mut PendingRequest) -> Result<(), RuntimeError> {
     let Some(worker) = pending.thread.take() else {
         return Ok(());
     };
-    worker.join().map_err(|_| RuntimeError::new(
-        Kind::InternalInvariant,
-        format!("Windows NetBIOS worker {} panicked", pending.id.0),
-    ))
+    worker.join().map_err(|_| {
+        RuntimeError::new(
+            Kind::InternalInvariant,
+            format!("Windows NetBIOS worker {} panicked", pending.id.0),
+        )
+    })
 }
 
 fn unknown_request(id: runtime::Win16HostNetbiosId) -> RuntimeError {

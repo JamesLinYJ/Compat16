@@ -304,8 +304,10 @@ fn alloc_realloc_and_free_use_checked_guest_selectors() {
     assert_eq!(state.heap.info(handle).unwrap().size, 0x1_0020);
     let state = runtime.win16.as_mut().unwrap();
     let last = state.selectors.reference(Selector(selector + 8)).unwrap();
-    let lease = state.selector_backing_lease(last, &mut runtime.dos, &mut runtime.memory)
-        .unwrap().unwrap();
+    let lease = state
+        .selector_backing_lease(last, &mut runtime.dos, &mut runtime.memory)
+        .unwrap()
+        .unwrap();
     assert!(matches!(lease,
         crate::win16_runtime::selector_ownership::SelectorBackingIdentity::GlobalHeap {
             allocation, ..
@@ -608,11 +610,25 @@ fn aliases_are_guest_selectors_and_die_with_the_object() {
 fn object_with_aliases(runtime: &mut Runtime) -> (u16, u16, u32) {
     use Arg::{Dword, Word};
     let output = far(runtime, 0x10);
-    assert_eq!(invoke(runtime, 2, &[Dword(64), Dword(output), Dword(128), Word(0)]).unwrap(), 0);
+    assert_eq!(
+        invoke(runtime, 2, &[Dword(64), Dword(output), Dword(128), Word(0)]).unwrap(),
+        0
+    );
     let selector = read_word(runtime, 0x10);
-    assert_eq!(invoke(runtime, 7, &[Word(selector), Dword(output), Word(0)]).unwrap(), 0);
+    assert_eq!(
+        invoke(runtime, 7, &[Word(selector), Dword(output), Word(0)]).unwrap(),
+        0
+    );
     let code = read_word(runtime, 0x10);
-    assert_eq!(invoke(runtime, 5, &[Word(selector), Dword(4), Dword(output), Dword(8), Word(0)]).unwrap(), 0);
+    assert_eq!(
+        invoke(
+            runtime,
+            5,
+            &[Word(selector), Dword(4), Dword(output), Dword(8), Word(0)]
+        )
+        .unwrap(),
+        0
+    );
     (selector, code, read_dword(runtime, 0x10))
 }
 
@@ -629,15 +645,24 @@ fn winmem32_suspended_code_and_kernel_alias_independently_block_free_and_resize(
     let original = runtime.cpu.regs.clone();
     runtime.cpu.regs.cs = code;
     runtime.cpu.regs.set_ip(0);
-    let frame = state.capture_legacy_cpu_call_frame(
-        &runtime.cpu, &mut runtime.dos, &mut runtime.memory,
-    ).unwrap();
+    let frame = state
+        .capture_legacy_cpu_call_frame(&runtime.cpu, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
     let check_busy = |state: &mut super::Win16State, memory: &mut guest_core::memory::Memory| {
         let invalid = u32::from(super::WINMEM32_INVALID_ARGUMENT);
-        assert_eq!(state.winmem32_code_alias_free(selector, code, 0).unwrap(), invalid);
-        assert_eq!(state.winmem32_pointer_free(selector, pointer, 0).unwrap(), invalid);
+        assert_eq!(
+            state.winmem32_code_alias_free(selector, code, 0).unwrap(),
+            invalid
+        );
+        assert_eq!(
+            state.winmem32_pointer_free(selector, pointer, 0).unwrap(),
+            invalid
+        );
         assert_eq!(state.winmem32_free(selector, 0, memory).unwrap(), invalid);
-        assert_eq!(state.winmem32_realloc(selector, 96, 0, memory).unwrap(), invalid);
+        assert_eq!(
+            state.winmem32_realloc(selector, 96, 0, memory).unwrap(),
+            invalid
+        );
         assert_eq!(state.winmem32_realloc(selector, 64, 0, memory).unwrap(), 0);
         assert_eq!(state.winmem32.objects[&selector].aliases.len(), 2);
         assert_eq!(state.winmem32.objects[&selector].size, 64);
@@ -646,18 +671,43 @@ fn winmem32_suspended_code_and_kernel_alias_independently_block_free_and_resize(
         }
     };
     check_busy(state, &mut runtime.memory);
-    let alias = state.alloc_cs_to_ds_alias(code, &mut runtime.dos, &mut runtime.memory).unwrap();
+    let alias = state
+        .alloc_cs_to_ds_alias(code, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
     assert_ne!(alias, 0);
     assert_eq!(state.heap.selector_alias_count(handle).unwrap(), 2);
-    state.release_legacy_cpu_frame(frame, &mut runtime.dos, &mut runtime.memory).unwrap();
+    state
+        .release_legacy_cpu_frame(frame, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
     runtime.cpu.regs = original;
     assert_eq!(state.heap.selector_alias_count(handle).unwrap(), 1);
     check_busy(state, &mut runtime.memory);
-    assert_eq!(state.free_selector(alias, &mut runtime.dos, &mut runtime.memory).unwrap(), 0);
-    assert_eq!(state.winmem32_code_alias_free(selector, code, 0).unwrap(), 0);
-    assert_eq!(state.winmem32_pointer_free(selector, pointer, 0).unwrap(), 0);
-    assert_eq!(state.winmem32_realloc(selector, 96, 0, &mut runtime.memory).unwrap(), 0);
-    assert_eq!(state.winmem32_free(selector, 0, &mut runtime.memory).unwrap(), 0);
+    assert_eq!(
+        state
+            .free_selector(alias, &mut runtime.dos, &mut runtime.memory)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        state.winmem32_code_alias_free(selector, code, 0).unwrap(),
+        0
+    );
+    assert_eq!(
+        state.winmem32_pointer_free(selector, pointer, 0).unwrap(),
+        0
+    );
+    assert_eq!(
+        state
+            .winmem32_realloc(selector, 96, 0, &mut runtime.memory)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        state
+            .winmem32_free(selector, 0, &mut runtime.memory)
+            .unwrap(),
+        0
+    );
     assert!(state.heap.info(handle).is_err());
 }
 
@@ -667,15 +717,21 @@ fn winmem32_task_exit_keeps_a_pinned_object_for_retry() {
     let (selector, code, pointer) = object_with_aliases(&mut runtime);
     let state = runtime.win16.as_mut().unwrap();
     let handle = state.winmem32.objects[&selector].handle;
-    let alias = state.alloc_selector(selector, &mut runtime.dos, &mut runtime.memory).unwrap();
+    let alias = state
+        .alloc_selector(selector, &mut runtime.dos, &mut runtime.memory)
+        .unwrap();
     assert_ne!(alias, 0);
-    assert_eq!(state.release_winmem32_on_task_exit().unwrap_err().kind(),
-        crate::DiagnosticKind::ResourceExhausted);
+    assert_eq!(
+        state.release_winmem32_on_task_exit().unwrap_err().kind(),
+        crate::DiagnosticKind::ResourceExhausted
+    );
     assert_eq!(state.winmem32.objects[&selector].handle, handle);
     for raw in [selector, code, (pointer >> 16) as u16, alias] {
         assert!(state.selectors.reference(Selector(raw)).is_ok());
     }
-    state.release_all_selector_backing(&mut runtime.dos, &mut runtime.memory).unwrap();
+    state
+        .release_all_selector_backing(&mut runtime.dos, &mut runtime.memory)
+        .unwrap();
     state.release_winmem32_on_task_exit().unwrap();
     assert!(state.winmem32.objects.is_empty());
     assert!(state.heap.info(handle).is_err());

@@ -13,12 +13,16 @@ pub(super) fn decode(
     memory: &impl GuestMemory,
 ) -> Result<Win16ApiRequest, Win16Error> {
     let request = match export {
-        Win16ExportId::GdiCreateMetaFile => Win16ApiRequest::GdiObjects(
-            super::Win16GdiObjectsRequest::CreateMetaFile {
+        Win16ExportId::GdiCreateMetaFile => {
+            Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::CreateMetaFile {
                 path: read_nullable_far_string(dword_argument(arguments, 0)?, selectors, memory)?,
-            }),
-        Win16ExportId::GdiCloseMetaFile => Win16ApiRequest::GdiObjects(
-            super::Win16GdiObjectsRequest::CloseMetaFile { dc: word_argument(arguments, 0)? }),
+            })
+        }
+        Win16ExportId::GdiCloseMetaFile => {
+            Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::CloseMetaFile {
+                dc: word_argument(arguments, 0)?,
+            })
+        }
         Win16ExportId::GdiGetMetaFile => {
             Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::GetMetaFile {
                 path: super::read_far_string(dword_argument(arguments, 0)?, selectors, memory)?,
@@ -30,18 +34,22 @@ pub(super) fn decode(
                 metafile: word_argument(arguments, 1)?,
             })
         }
-        Win16ExportId::GdiEnumMetaFile => Win16ApiRequest::GdiObjects(
-            super::Win16GdiObjectsRequest::EnumMetaFile {
-                dc: word_argument(arguments, 0)?, metafile: word_argument(arguments, 1)?,
-                procedure: dword_argument(arguments, 2)?, parameter: dword_argument(arguments, 3)?,
-            }),
-        Win16ExportId::GdiPlayMetaFileRecord => Win16ApiRequest::GdiObjects(
-            super::Win16GdiObjectsRequest::PlayMetaFileRecord {
+        Win16ExportId::GdiEnumMetaFile => {
+            Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::EnumMetaFile {
+                dc: word_argument(arguments, 0)?,
+                metafile: word_argument(arguments, 1)?,
+                procedure: dword_argument(arguments, 2)?,
+                parameter: dword_argument(arguments, 3)?,
+            })
+        }
+        Win16ExportId::GdiPlayMetaFileRecord => {
+            Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::PlayMetaFileRecord {
                 dc: word_argument(arguments, 0)?,
                 table: dword_argument(arguments, 1)?,
                 record: dword_argument(arguments, 2)?,
                 object_count: word_argument(arguments, 3)?,
-            }),
+            })
+        }
         Win16ExportId::GdiCopyMetaFile => {
             Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::CopyMetaFile {
                 metafile: word_argument(arguments, 0)?,
@@ -61,10 +69,13 @@ pub(super) fn decode(
                 parameter: dword_argument(arguments, 3)? as i32,
             })
         }
-        Win16ExportId::GdiGetObject => Win16ApiRequest::GdiDevice(super::super::GdiDeviceRequest::GetObject {
-            object: word_argument(arguments, 0)?, count: word_argument(arguments, 1)? as i16,
-            output: dword_argument(arguments, 2)?,
-        }),
+        Win16ExportId::GdiGetObject => {
+            Win16ApiRequest::GdiDevice(super::super::GdiDeviceRequest::GetObject {
+                object: word_argument(arguments, 0)?,
+                count: word_argument(arguments, 1)? as i16,
+                output: dword_argument(arguments, 2)?,
+            })
+        }
         Win16ExportId::GdiCreateCompatibleDc => {
             Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::CreateCompatibleDc {
                 source: word_argument(arguments, 0)?,

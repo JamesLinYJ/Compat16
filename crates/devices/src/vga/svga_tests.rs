@@ -2,7 +2,10 @@ use super::{SVGA_BANK_BYTES, VGA_VRAM_BYTES, VIDEO_MEMORY_BYTES, VgaDevice, VgaS
 
 #[test]
 fn supported_vbe_modes_report_packed_pixel_metadata() {
-    assert_eq!(svga::SUPPORTED_MODES, [0x101, 0x103, 0x105, 0x111, 0x114, 0x117]);
+    assert_eq!(
+        svga::SUPPORTED_MODES,
+        [0x101, 0x103, 0x105, 0x111, 0x114, 0x117]
+    );
     let expected = [
         (0x101, 640, 480, 8, 1),
         (0x103, 800, 600, 8, 1),

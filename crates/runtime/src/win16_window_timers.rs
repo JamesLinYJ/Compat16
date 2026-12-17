@@ -9,13 +9,12 @@ use guest_core::{Registers, memory::Memory};
 
 use super::super::window_payloads::GuestWindowPayload;
 use super::{
-    Win16State, WindowCallbackContinuation, WindowCallbackEntryPhase,
-    WindowCallbackFrame, WindowCallbackSetupJournal, WindowCallbackSetupPhase,
-    WindowClassRoot, WNDPROC_STACK_BYTES,
+    WNDPROC_STACK_BYTES, Win16State, WindowCallbackContinuation, WindowCallbackEntryPhase,
+    WindowCallbackFrame, WindowCallbackSetupJournal, WindowCallbackSetupPhase, WindowClassRoot,
 };
 use crate::{
-    RuntimeError, Win16HostCallback, Win16HostWindow,
-    Win16HostWindowOperationId, Win16NativeCallbackSource,
+    RuntimeError, Win16HostCallback, Win16HostWindow, Win16HostWindowOperationId,
+    Win16NativeCallbackSource,
 };
 
 const WM_TIMER: u16 = 0x0113;
@@ -68,8 +67,11 @@ impl Win16State {
                 )
             } else {
                 let guest_window = match host_window {
-                    Some(native) => match self.window_handles.iter().find_map(|(guest, found)|
-                        (*found == native).then_some(*guest)) {
+                    Some(native) => match self
+                        .window_handles
+                        .iter()
+                        .find_map(|(guest, found)| (*found == native).then_some(*guest))
+                    {
                         Some(guest) => guest,
                         None => return Ok(false),
                     },
@@ -93,10 +95,24 @@ impl Win16State {
             if let Some(procedure) = timer_proc {
                 // TIMERPROC(HWND, UINT, UINT_PTR, DWORD) is FAR PASCAL; its
                 // DWORD time value occupies the WndProc LPARAM stack slot.
-                (procedure, None, time, guest_timer_id, WindowClassRoot::NoRegistration)
+                (
+                    procedure,
+                    None,
+                    time,
+                    guest_timer_id,
+                    WindowClassRoot::NoRegistration,
+                )
             } else if let Some((procedure, instance, class_root)) = window_proc {
-                if guest_window == 0 { return Ok(false); }
-                (procedure, Some(instance), guest_l_param, guest_timer_id, class_root)
+                if guest_window == 0 {
+                    return Ok(false);
+                }
+                (
+                    procedure,
+                    Some(instance),
+                    guest_l_param,
+                    guest_timer_id,
+                    class_root,
+                )
             } else {
                 return Ok(false);
             };
@@ -155,10 +171,16 @@ impl Win16State {
                 callback_id,
                 WindowCallbackSetupPhase::PayloadPrepared,
             );
-            let payload = &self.window_callbacks.last().ok_or_else(|| RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
-                "pre-entry TIMERPROC frame disappeared before stack setup",
-            ))?.payload;
+            let payload = &self
+                .window_callbacks
+                .last()
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        crate::DiagnosticKind::InternalInvariant,
+                        "pre-entry TIMERPROC frame disappeared before stack setup",
+                    )
+                })?
+                .payload;
             self.write_window_callback_stack(registers, guest_window, payload, memory)?;
             self.record_preparing_window_callback_phase(
                 callback_id,
@@ -171,10 +193,12 @@ impl Win16State {
         }
 
         let instance = instance.map(|instance| self.callback_instance_selector(instance));
-        let frame = self.window_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-            crate::DiagnosticKind::InternalInvariant,
-            "pre-entry TIMERPROC frame disappeared before guest entry",
-        ))?;
+        let frame = self.window_callbacks.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "pre-entry TIMERPROC frame disappeared before guest entry",
+            )
+        })?;
         debug_assert_eq!(frame.callback_id, callback_id);
         frame.entry_phase = WindowCallbackEntryPhase::GuestCallback;
         registers.set_sp(registers.sp() - WNDPROC_STACK_BYTES);
@@ -190,17 +214,26 @@ impl Win16State {
     }
 
     fn timer_window_procedure(
-        &self, window: u16, native: Option<Win16HostWindow>,
+        &self,
+        window: u16,
+        native: Option<Win16HostWindow>,
     ) -> Option<(u32, u16, WindowClassRoot)> {
         let native = native?;
-        if self.window_handles.get(&window) != Some(&native) { return None; }
+        if self.window_handles.get(&window) != Some(&native) {
+            return None;
+        }
         if let Some((address, instance)) = self.native_subclass_procedure(window) {
             return Some((address, instance, WindowClassRoot::NoRegistration));
         }
         if let Some(&(address, instance)) = self.dialog_procedures.get(&window) {
             return (address != 0).then(|| (address, instance, self.window_class_root(window)));
         }
-        self.window_procedures.get(&window).map(|procedure|
-            (procedure.address, procedure.instance, WindowClassRoot::Class(procedure.class)))
+        self.window_procedures.get(&window).map(|procedure| {
+            (
+                procedure.address,
+                procedure.instance,
+                WindowClassRoot::Class(procedure.class),
+            )
+        })
     }
 }

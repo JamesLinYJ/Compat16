@@ -6,8 +6,7 @@ use x86_cpu::Cpu;
 use crate::pe32_call::Pe32CallNonce;
 use crate::win32_import_catalog;
 use crate::win32_import_state::{
-    Win32ImportState, Win32ProviderInvocationPin, Win32ServiceGate,
-    Win32SystemModuleIdentity,
+    Win32ImportState, Win32ProviderInvocationPin, Win32ServiceGate, Win32SystemModuleIdentity,
 };
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ModuleImage, Win32HostImportCall,
@@ -54,7 +53,9 @@ pub(crate) enum GuestProcedureLookup {
 
 pub(crate) enum GuestModuleLoadProbe {
     NotFound(u32),
-    SystemDirectory { resolved_path: Vec<u8> },
+    SystemDirectory {
+        resolved_path: Vec<u8>,
+    },
     GuestPe32 {
         file: Win16ModuleImage,
         basename: Vec<u8>,
@@ -227,9 +228,7 @@ pub(crate) fn execute_typed_service_call(
     }
     let pin = state.pin_invocation(gate.provider)?;
     let dispatched = match gate.service.family() {
-        crate::Win32HostImportFamily::Runtime => {
-            system::runtime_service(state, gate.service, args)
-        }
+        crate::Win32HostImportFamily::Runtime => system::runtime_service(state, gate.service, args),
         crate::Win32HostImportFamily::Loader => {
             loader::dispatch(state, gate, cpu, memory, host, modules, args)
         }
@@ -425,8 +424,9 @@ fn release_invocation_provider_pin(
         Err(primary) => Err(restore_invocation_provider(
             state,
             provider,
-            owner.release_failure(primary.with_context(
-                "FreeLibrary for a typed PE32 provider invocation failed")),
+            owner.release_failure(
+                primary.with_context("FreeLibrary for a typed PE32 provider invocation failed"),
+            ),
         )),
     }
 }
@@ -454,8 +454,11 @@ struct ProviderPinReleaseFailure {
 
 impl std::fmt::Display for ProviderPinReleaseFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "provider {} generation {} release failed", self.provider_id,
-            self.provider_generation)?;
+        write!(
+            formatter,
+            "provider {} generation {} release failed",
+            self.provider_id, self.provider_generation
+        )?;
         match self.last_error {
             Some(code) => write!(formatter, " with Windows error code {code}"),
             None => formatter.write_str("; Windows last-error unavailable"),

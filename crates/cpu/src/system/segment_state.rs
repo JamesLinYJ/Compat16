@@ -104,7 +104,6 @@ impl SegmentCache {
             unusable: true,
         }
     }
-
 }
 
 /// Hidden LDT or task-register descriptor state.
@@ -144,7 +143,6 @@ impl SystemSegmentCache {
             valid: state.valid,
         })
     }
-
 }
 
 /// State imported by a machine owner at a deliberate CPU-mode boundary.
@@ -200,9 +198,7 @@ impl ArchitecturalContext {
                     segments[index] = SegmentCache::real_mode(selectors[index], index == 0);
                 }
                 crate::CpuExecutionMode::Protected => {
-                    if self.segments[index].selector & 0xfffc == 0
-                        && self.segments[index].usable
-                    {
+                    if self.segments[index].selector & 0xfffc == 0 && self.segments[index].usable {
                         return Err(CpuArchitecturalStateError::InvalidSegmentCache);
                     }
                     segments[index] = SegmentCache::imported(self.segments[index])?;

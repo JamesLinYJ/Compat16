@@ -125,13 +125,15 @@ impl Win16State {
                 ))
             };
         }
-        self.ole1_com_callback_resumes.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact OLE1 COM callback outcome",
-                error,
-            )
-        })?;
+        self.ole1_com_callback_resumes
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact OLE1 COM callback outcome",
+                    error,
+                )
+            })?;
         self.ole1_com_callback_resumes.push(resume);
         Ok(())
     }
@@ -183,8 +185,7 @@ impl Win16State {
                 && *parent == resume.parent
                 && *owner == resume.owner
                 && *route == expected_route
-                && *failure == *expected_failure
-                => {}
+                && *failure == *expected_failure => {}
             _ => {
                 return Err(RuntimeError::new(
                     Kind::InternalInvariant,
@@ -194,7 +195,9 @@ impl Win16State {
         }
         self.ole1_com_callback_resumes.remove(0);
         self.ole1_com_callback_resume_failures
-            .retain(|(owner, failed_frame)| *owner != resume.owner || *failed_frame != resume.frame);
+            .retain(|(owner, failed_frame)| {
+                *owner != resume.owner || *failed_frame != resume.frame
+            });
         Ok(())
     }
 
@@ -227,15 +230,14 @@ impl Win16State {
                 )
             })?;
         let step = if let Some(parent) = resume.parent {
-            let operation = self
-                .com_guest_operation_for_host(parent)?
-                .ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::CompatibilityGap,
-                        "OLE1 COM callback parent has no registered guest continuation",
-                    )
-                })?;
-            let disposition = match self.resume_com_guest_callback(operation, resume.clone(), host) {
+            let operation = self.com_guest_operation_for_host(parent)?.ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::CompatibilityGap,
+                    "OLE1 COM callback parent has no registered guest continuation",
+                )
+            })?;
+            let disposition = match self.resume_com_guest_callback(operation, resume.clone(), host)
+            {
                 Ok(disposition) => disposition,
                 Err(primary) => {
                     self.ole1_com_callback_resume_failures
@@ -298,13 +300,19 @@ impl Win16State {
         &self,
         resume: &crate::Win16ComHostResume,
     ) -> Result<crate::Win16ComHostCallbackRoute, RuntimeError> {
-        let mut routes = self.ole1_callbacks.iter().filter_map(|frame| match frame.stage {
-            super::Win16Ole1CallbackStage::ClientComAdviseNotification { callback, .. }
-                if callback.frame == resume.frame
-                    && callback.parent == resume.parent
-                    && callback.owner == resume.owner => Some(callback.route),
-            _ => None,
-        });
+        let mut routes = self
+            .ole1_callbacks
+            .iter()
+            .filter_map(|frame| match frame.stage {
+                super::Win16Ole1CallbackStage::ClientComAdviseNotification { callback, .. }
+                    if callback.frame == resume.frame
+                        && callback.parent == resume.parent
+                        && callback.owner == resume.owner =>
+                {
+                    Some(callback.route)
+                }
+                _ => None,
+            });
         let route = routes.next().ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -319,5 +327,4 @@ impl Win16State {
         }
         Ok(route)
     }
-
 }

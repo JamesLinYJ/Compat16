@@ -180,8 +180,7 @@ pub(super) fn extract_icon_ex(
     } else {
         small_icons.len()
     };
-    let count = u16::try_from(successful)
-    .map_err(|error| {
+    let count = u16::try_from(successful).map_err(|error| {
         RuntimeError::with_source(
             Kind::InternalInvariant,
             "successful NE icon count exceeds its WORD request",

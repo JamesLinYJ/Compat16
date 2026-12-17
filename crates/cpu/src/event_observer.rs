@@ -144,9 +144,7 @@ impl Cpu {
         {
             return Err(crate::CpuCallResumeError::StaleContinuation);
         }
-        self.capture_event_observer_continuation_at_boundary(
-            deferred.intermediate_rep_boundary,
-        )
+        self.capture_event_observer_continuation_at_boundary(deferred.intermediate_rep_boundary)
     }
 
     /// Enter a guest-owned 16-bit far callback at a machine-prepared stack
@@ -364,10 +362,7 @@ impl Cpu {
             source,
             saved_cs: self.regs.cs,
             saved_ip: event.saved_eip,
-            saved_flags: event.saved_eflags(
-                self.regs.eflags,
-                self.intermediate_rep_boundary,
-            ),
+            saved_flags: event.saved_eflags(self.regs.eflags, self.intermediate_rep_boundary),
             error_code: event.error_code,
         };
         CpuDeferredEvent {
@@ -406,7 +401,10 @@ impl Cpu {
         )
         // Delivery can commit CPU state or start a nested fault. Only the
         // preflight above may return an event that is safe to try again.
-        .map_err(|error| CpuDeferredEventResumeError { error, deferred: None })
+        .map_err(|error| CpuDeferredEventResumeError {
+            error,
+            deferred: None,
+        })
     }
 
     /// Apply a checked 16-bit return image and chain the original event through
@@ -421,11 +419,7 @@ impl Cpu {
         segments: &impl SegmentResolver,
     ) -> Result<CpuDeferredEventResolution, CpuDeferredEventResumeError> {
         self.resume_deferred_event_from_16bit_frame_with_stack(
-            deferred,
-            frame,
-            None,
-            memory,
-            segments,
+            deferred, frame, None, memory, segments,
         )
     }
 
@@ -447,9 +441,7 @@ impl Cpu {
             });
         }
         let prepared_stack = if let Some((stack_selector, stack_pointer)) = faulting_stack {
-            if self.architectural_execution_mode().is_some()
-                && stack_selector != self.regs.ss
-            {
+            if self.architectural_execution_mode().is_some() && stack_selector != self.regs.ss {
                 match crate::execute::prepare_guest_16bit_stack_cache(
                     self,
                     stack_selector,
@@ -521,10 +513,7 @@ impl Cpu {
         Ok(CpuDeferredEventResolution::HandledByGuestIret)
     }
 
-    fn verify_deferred_event_owner(
-        &self,
-        deferred: &CpuDeferredEvent,
-    ) -> Result<(), CpuError> {
+    fn verify_deferred_event_owner(&self, deferred: &CpuDeferredEvent) -> Result<(), CpuError> {
         if !Arc::ptr_eq(&self.call_continuation_origin, &deferred.origin)
             || self.call_continuation_generation != deferred.generation
         {
@@ -545,5 +534,4 @@ impl Cpu {
         self.resume_deferred_event_from_16bit_frame(deferred, frame, memory, segments)
             .map(|_| ())
     }
-
 }

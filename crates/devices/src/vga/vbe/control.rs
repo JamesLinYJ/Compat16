@@ -1,6 +1,6 @@
 //! VBE mode and display control functions.
 
-use crate::vga::{svga, VgaDevice, SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES};
+use crate::vga::{SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES, VgaDevice, svga};
 use guest_core::Registers;
 
 use super::{fail, succeed};
@@ -49,7 +49,12 @@ pub(super) fn set_mode(vga: &VgaDevice, regs: &mut Registers) {
 pub(super) fn get_mode(vga: &VgaDevice, regs: &mut Registers) {
     let state = vga.borrow();
     let mode = if let Some(state) = state.svga.as_ref() {
-        state.mode | if state.preserve_memory { NO_CLEAR_MEMORY_FLAG } else { 0 }
+        state.mode
+            | if state.preserve_memory {
+                NO_CLEAR_MEMORY_FLAG
+            } else {
+                0
+            }
     } else {
         u16::from(state.bios_mode)
     };
@@ -135,7 +140,10 @@ fn set_or_get_scanline(vga: &VgaDevice, regs: &mut Registers) {
 fn set_or_get_display_start(vga: &VgaDevice, regs: &mut Registers) {
     match (regs.bl(), regs.bh()) {
         (SET_DISPLAY_START, 0) | (SET_DISPLAY_START_DURING_RETRACE, 0) => {
-            if !vga.borrow_mut().set_svga_display_start(regs.cx(), regs.dx()) {
+            if !vga
+                .borrow_mut()
+                .set_svga_display_start(regs.cx(), regs.dx())
+            {
                 fail(regs);
                 return;
             }

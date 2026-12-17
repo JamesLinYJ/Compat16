@@ -32,7 +32,12 @@ impl runtime::RuntimeDdeHost for WindowsHost {
         worker_generation: u64,
     ) -> Result<bool, RuntimeError> {
         runtime_host_windows::win16_dde_callback_retirement_is_pending(
-            self, frame, parent, instance, owner, worker_generation,
+            self,
+            frame,
+            parent,
+            instance,
+            owner,
+            worker_generation,
         )
     }
 

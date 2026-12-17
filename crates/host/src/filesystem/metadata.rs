@@ -56,7 +56,10 @@ fn current_time_zone() -> Result<DYNAMIC_TIME_ZONE_INFORMATION, DosHostError> {
     Ok(zone)
 }
 
-fn dos_file_time(ticks: u64, zone: &DYNAMIC_TIME_ZONE_INFORMATION) -> Result<(u16, u16), DosHostError> {
+fn dos_file_time(
+    ticks: u64,
+    zone: &DYNAMIC_TIME_ZONE_INFORMATION,
+) -> Result<(u16, u16), DosHostError> {
     let utc = filetime(ticks);
     let mut system = SYSTEMTIME::default();
     // SAFETY: The FILETIME input and SYSTEMTIME output are valid ABI
@@ -144,10 +147,17 @@ fn dos_to_file_time(
     // https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-tzspecificlocaltimetosystemtime
     // https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-tzspecificlocaltimetosystemtimeex
     let roundtrip = local_system_time(&utc, zone)?;
-    let fields = |system: &SYSTEMTIME| [
-        system.wYear, system.wMonth, system.wDay, system.wHour,
-        system.wMinute, system.wSecond, system.wMilliseconds,
-    ];
+    let fields = |system: &SYSTEMTIME| {
+        [
+            system.wYear,
+            system.wMonth,
+            system.wDay,
+            system.wHour,
+            system.wMinute,
+            system.wSecond,
+            system.wMilliseconds,
+        ]
+    };
     if fields(&local) != fields(&roundtrip) {
         return Err(invalid(DosErrorCode::InvalidData));
     }
@@ -185,7 +195,10 @@ fn unpack_dos_time(time: u16, date: u16) -> Result<SYSTEMTIME, DosHostError> {
     // https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-systemtimetofiletime
     // SAFETY: Inputs and output are initialized, disjoint ABI structures.
     if unsafe { SystemTimeToFileTime(&local, &mut validation) } == 0 {
-        return Err(DosHostError::with_source(DosErrorCode::InvalidData, io::Error::last_os_error()));
+        return Err(DosHostError::with_source(
+            DosErrorCode::InvalidData,
+            io::Error::last_os_error(),
+        ));
     }
     Ok(local)
 }

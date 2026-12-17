@@ -1,9 +1,9 @@
 //! Normal USER POST completion proofs remain owned by exact WAVE source rows.
 
-use super::*;
 use super::super::window_post::{
-    consume_window_post_attempt, started_failure_error, WindowPostAttempt, WindowPostOutcome,
+    WindowPostAttempt, WindowPostOutcome, consume_window_post_attempt, started_failure_error,
 };
+use super::*;
 use crate::Win16HostTaskQueue;
 
 impl Win16State {
@@ -59,20 +59,31 @@ impl Win16State {
         }
 
         let posted_to_user = {
-            let exact = self.wave_audio.pending_callbacks.iter().filter(|source| {
-                source.notification_id == notification_id && source.source == pending.source
-            }).count();
+            let exact = self
+                .wave_audio
+                .pending_callbacks
+                .iter()
+                .filter(|source| {
+                    source.notification_id == notification_id && source.source == pending.source
+                })
+                .count();
             if exact != 1 {
                 return Err(wave_invariant("WAVE source identity is not unique"));
             }
-            let source = self.wave_audio.pending_callbacks.iter_mut().find(|source| {
-                source.notification_id == notification_id && source.source == pending.source
-            }).ok_or_else(|| {
-                wave_invariant("WAVE source disappeared before USER proof consumption")
-            })?;
-            let attempt = source.post_attempt.as_mut().ok_or_else(|| {
-                wave_invariant("WAVE source lost its cached USER POST result")
-            })?;
+            let source = self
+                .wave_audio
+                .pending_callbacks
+                .iter_mut()
+                .find(|source| {
+                    source.notification_id == notification_id && source.source == pending.source
+                })
+                .ok_or_else(|| {
+                    wave_invariant("WAVE source disappeared before USER proof consumption")
+                })?;
+            let attempt = source
+                .post_attempt
+                .as_mut()
+                .ok_or_else(|| wave_invariant("WAVE source lost its cached USER POST result"))?;
             consume_window_post_attempt(host, attempt)?
         };
         if !posted_to_user {
@@ -82,12 +93,18 @@ impl Win16State {
             )?;
             return Ok(());
         }
-        let posted = self.wave_audio.pending_callbacks.pop_front().ok_or_else(|| {
-            wave_invariant("WAVE notification disappeared after USER accepted it")
-        })?;
+        let posted = self
+            .wave_audio
+            .pending_callbacks
+            .pop_front()
+            .ok_or_else(|| {
+                wave_invariant("WAVE notification disappeared after USER accepted it")
+            })?;
         if posted.notification_id != notification_id || posted.source != pending.source {
             self.wave_audio.pending_callbacks.push_front(posted);
-            return Err(wave_invariant("WAVE notification source changed after USER post"));
+            return Err(wave_invariant(
+                "WAVE notification source changed after USER post",
+            ));
         }
         retire_posted_close(self, posted);
         Ok(())
@@ -98,13 +115,20 @@ impl Win16State {
         pending: &PendingWaveCallback,
     ) -> Result<(), RuntimeError> {
         let retired = match pending.route {
-            WaveCallbackRoute::Window { window, guest_hwnd, task, .. } => {
+            WaveCallbackRoute::Window {
+                window,
+                guest_hwnd,
+                task,
+                ..
+            } => {
                 !self.wave_task_identity_is_live(task)
                     || self.window_handles.get(&guest_hwnd) != Some(&window)
             }
             WaveCallbackRoute::Task { task, .. } => !self.wave_task_identity_is_live(task),
             WaveCallbackRoute::Function { .. } => {
-                return Err(wave_invariant("WAVE function source entered USER post retry"));
+                return Err(wave_invariant(
+                    "WAVE function source entered USER post retry",
+                ));
             }
         };
         if retired {
@@ -113,9 +137,13 @@ impl Win16State {
                 WaveCallbackCancellationReason::TargetRetired,
             );
         }
-        let front = self.wave_audio.pending_callbacks.pop_front().ok_or_else(|| {
-            wave_invariant("pending WAVE USER target disappeared during eligibility retry")
-        })?;
+        let front = self
+            .wave_audio
+            .pending_callbacks
+            .pop_front()
+            .ok_or_else(|| {
+                wave_invariant("pending WAVE USER target disappeared during eligibility retry")
+            })?;
         if front.notification_id != pending.notification_id || front.source != pending.source {
             self.wave_audio.pending_callbacks.push_front(front);
             return Err(wave_invariant(
@@ -132,15 +160,21 @@ impl Win16State {
         source: crate::Win16GuestNotificationSource,
         attempt: WindowPostAttempt,
     ) -> Result<(), RuntimeError> {
-        let mut matches = self.wave_audio.pending_callbacks.iter_mut().filter(|pending| {
-            pending.notification_id == notification_id && pending.source == source
-        });
-        let pending = matches.next().ok_or_else(|| {
-            wave_invariant("WAVE normal POST attempt lost its exact source row")
-        })?;
+        let mut matches = self
+            .wave_audio
+            .pending_callbacks
+            .iter_mut()
+            .filter(|pending| {
+                pending.notification_id == notification_id && pending.source == source
+            });
+        let pending = matches
+            .next()
+            .ok_or_else(|| wave_invariant("WAVE normal POST attempt lost its exact source row"))?;
         if matches.next().is_some()
-            || !matches!(pending.route,
-                WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. })
+            || !matches!(
+                pending.route,
+                WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. }
+            )
             || pending.dispatch != WaveCallbackDispatchState::Available
             || pending.post_failure.is_some()
             || pending.post_attempt.is_some()
@@ -161,15 +195,21 @@ impl Win16State {
         source: crate::Win16GuestNotificationSource,
         failure: std::sync::Arc<crate::Win16WindowOperationStartedFailure>,
     ) -> Result<(), RuntimeError> {
-        let mut matches = self.wave_audio.pending_callbacks.iter_mut().filter(|pending| {
-            pending.notification_id == notification_id && pending.source == source
-        });
-        let pending = matches.next().ok_or_else(|| {
-            wave_invariant("WAVE failed POST lost its exact pending source row")
-        })?;
+        let mut matches = self
+            .wave_audio
+            .pending_callbacks
+            .iter_mut()
+            .filter(|pending| {
+                pending.notification_id == notification_id && pending.source == source
+            });
+        let pending = matches
+            .next()
+            .ok_or_else(|| wave_invariant("WAVE failed POST lost its exact pending source row"))?;
         if matches.next().is_some()
-            || !matches!(pending.route,
-                WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. })
+            || !matches!(
+                pending.route,
+                WaveCallbackRoute::Window { .. } | WaveCallbackRoute::Task { .. }
+            )
             || pending.dispatch != WaveCallbackDispatchState::Available
             || pending.post_failure.is_some()
             || pending.post_attempt.is_some()
@@ -195,10 +235,15 @@ impl Win16State {
 }
 
 pub(super) fn retire_posted_close(state: &mut Win16State, pending: PendingWaveCallback) {
-    if let Some(device) = state.wave_audio.devices.iter().find(|device| {
-        device.host.0 == pending.source.id
-            && device.generation == pending.source.generation
-    }).map(|device| device.host) {
+    if let Some(device) = state
+        .wave_audio
+        .devices
+        .iter()
+        .find(|device| {
+            device.host.0 == pending.source.id && device.generation == pending.source.generation
+        })
+        .map(|device| device.host)
+    {
         state.retire_unprepared_wave_header_if_idle(
             device,
             pending.source.generation,

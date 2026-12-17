@@ -1,5 +1,5 @@
-use super::{cpu_with, StepOutcome};
 use super::super::IF;
+use super::{StepOutcome, cpu_with};
 
 #[test]
 fn sti_blocks_irq_until_one_following_instruction_retires() {

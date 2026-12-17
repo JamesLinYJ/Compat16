@@ -110,25 +110,39 @@ pub(super) fn execute(
         _ => {}
     }
     match call {
-        Win16MessageCall::PostMessage { window, message, w_param, l_param, .. }
-            if let Some(ack) = l_param.dde_item_ack() => {
+        Win16MessageCall::PostMessage {
+            window,
+            message,
+            w_param,
+            l_param,
+            ..
+        } if let Some(ack) = l_param.dde_item_ack() => {
             if message != runtime::WM_DDE_ACK || w_param != 0 {
                 return Ok(Win16MessageCallResult::Boolean(false));
             }
             let posted = match ack.kind {
                 runtime::Win16DdeItemAckKind::Advise => super::win16_public_dde_advise_ack::post(
-                    state, window, ack.peer, ack.item, ack.status, ack.transfer,
+                    state,
+                    window,
+                    ack.peer,
+                    ack.item,
+                    ack.status,
+                    ack.transfer,
                 ),
                 _ => super::win16_public_dde_advise_ack::post_item(state, window, ack),
             };
             public_dde_post_result(state, posted).map(Win16MessageCallResult::Boolean)
         }
-        Win16MessageCall::DdeInitiate { server, client, atoms } => {
-            super::win16_public_dde::initiate(state, server, client, atoms)
-        }
-        Win16MessageCall::DdeInitiateAck { client, server, atoms } => {
-            super::win16_public_dde::acknowledge(state, client, server, atoms)
-        }
+        Win16MessageCall::DdeInitiate {
+            server,
+            client,
+            atoms,
+        } => super::win16_public_dde::initiate(state, server, client, atoms),
+        Win16MessageCall::DdeInitiateAck {
+            client,
+            server,
+            atoms,
+        } => super::win16_public_dde::acknowledge(state, client, server, atoms),
         Win16MessageCall::Yield { task_queue } => kernel_yield::execute(state, task_queue),
         Win16MessageCall::RegisteredMessage {
             target,
@@ -196,39 +210,81 @@ pub(super) fn execute(
             let result = unsafe { SendMessageW(hwnd, native_message, native_w, native_l) };
             Ok(Win16MessageCallResult::Long(result as i32))
         }
-        Win16MessageCall::PostDdeUnadvise { window, sender, item, format } => {
-            let posted = super::win16_public_dde_request::post_unadvise(state, window, sender, item, format);
+        Win16MessageCall::PostDdeUnadvise {
+            window,
+            sender,
+            item,
+            format,
+        } => {
+            let posted =
+                super::win16_public_dde_request::post_unadvise(state, window, sender, item, format);
             public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeUnadvisePosted)
         }
-        Win16MessageCall::PostDdeRequest { window, sender, item, format } => {
+        Win16MessageCall::PostDdeRequest {
+            window,
+            sender,
+            item,
+            format,
+        } => {
             let posted = super::win16_public_dde_request::post(state, window, sender, item, format);
             public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeRequestPosted)
         }
-        Win16MessageCall::PostDdeRequestResponse { window, sender, item, bytes, request } => {
-            let posted = super::win16_public_dde_request::post_response(state, window, sender, item, &bytes, request);
+        Win16MessageCall::PostDdeRequestResponse {
+            window,
+            sender,
+            item,
+            bytes,
+            request,
+        } => {
+            let posted = super::win16_public_dde_request::post_response(
+                state, window, sender, item, &bytes, request,
+            );
             public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeDataPosted)
         }
-        Win16MessageCall::PostDdePoke { window, sender, item, bytes } => {
+        Win16MessageCall::PostDdePoke {
+            window,
+            sender,
+            item,
+            bytes,
+        } => {
             use super::win16_public_dde_advise::{Family, post_payload};
             let posted = post_payload(state, window, sender, item, Some(&bytes), Family::Poke);
-            public_dde_post_result(state, posted).map(|r| Win16MessageCallResult::DdePokePosted(r.map(|(id, _)| id)))
+            public_dde_post_result(state, posted)
+                .map(|r| Win16MessageCallResult::DdePokePosted(r.map(|(id, _)| id)))
         }
-        Win16MessageCall::PostDdeData { window, sender, item, bytes } => {
-            let posted = super::win16_public_dde_data::post(state, window, sender, item, bytes.as_deref());
+        Win16MessageCall::PostDdeData {
+            window,
+            sender,
+            item,
+            bytes,
+        } => {
+            let posted =
+                super::win16_public_dde_data::post(state, window, sender, item, bytes.as_deref());
             public_dde_post_result(state, posted).map(|received| match received {
-                Some((id,true)) => Win16MessageCallResult::DdeWarmDataAckRequested(id),
-                value => Win16MessageCallResult::DdeDataPosted(value.map(|(id,_)|id)),
+                Some((id, true)) => Win16MessageCallResult::DdeWarmDataAckRequested(id),
+                value => Win16MessageCallResult::DdeDataPosted(value.map(|(id, _)| id)),
             })
         }
-        Win16MessageCall::PostDdeAdvise { window, sender, item, options } => {
-            let posted = super::win16_public_dde_advise::post(state, window, sender, item, &options);
+        Win16MessageCall::PostDdeAdvise {
+            window,
+            sender,
+            item,
+            options,
+        } => {
+            let posted =
+                super::win16_public_dde_advise::post(state, window, sender, item, &options);
             public_dde_post_result(state, posted).map(Win16MessageCallResult::DdeAdvisePosted)
         }
         Win16MessageCall::PostMessage {
-            window, message, w_param, l_param: Win16MessageParam::DdeTerminate { peer }, ..
+            window,
+            message,
+            w_param,
+            l_param: Win16MessageParam::DdeTerminate { peer },
+            ..
         } => Ok(Win16MessageCallResult::Boolean(
-            message == runtime::WM_DDE_TERMINATE && w_param == 0 &&
-                super::win16_public_dde::post_terminate(state, window, peer),
+            message == runtime::WM_DDE_TERMINATE
+                && w_param == 0
+                && super::win16_public_dde::post_terminate(state, window, peer),
         )),
         Win16MessageCall::PostMessage {
             window,
@@ -306,10 +362,13 @@ pub(super) fn execute(
             };
             let native_l = match l_param {
                 Win16MessageParam::WindowInput(input @ Win16WindowInputMessage::Scroll { .. })
-                    if input.message_id() == message => {
+                    if input.message_id() == message =>
+                {
                     let Some((_, packed, control)) =
                         super::win16_window_input::encode_window_input(state, input)?
-                    else { return Ok(Win16MessageCallResult::Boolean(false)); };
+                    else {
+                        return Ok(Win16MessageCallResult::Boolean(false));
+                    };
                     native_w = packed;
                     control
                 }
@@ -332,9 +391,16 @@ pub(super) fn execute(
                 Win16MessageParam::Command { .. }
                 | Win16MessageParam::ClipboardChainChange { .. }
                 | Win16MessageParam::DdeTerminate { .. }
-                | Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. }
+                | Win16MessageParam::DdeRequest { .. }
+                | Win16MessageParam::DdeUnadvise { .. }
+                | Win16MessageParam::DdePoke { .. }
+                | Win16MessageParam::DdeData { .. }
                 | Win16MessageParam::DdeAdvise { .. }
-                | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. }
+                | Win16MessageParam::DdeAdviseAck { .. }
+                | Win16MessageParam::DdeDataAck { .. }
+                | Win16MessageParam::DdeRequestAck { .. }
+                | Win16MessageParam::DdeUnadviseAck { .. }
+                | Win16MessageParam::DdePokeAck { .. }
                 | Win16MessageParam::DdeTerminateRetired { .. }
                 | Win16MessageParam::ParentNotification(_)
                 | Win16MessageParam::ControlColor(_)
@@ -842,8 +908,18 @@ fn message_arguments(
             (native_w, native_l)
         }
         Win16MessageParam::ControlColor(_) => return Ok(None),
-        Win16MessageParam::DdeRequest { .. } | Win16MessageParam::DdeUnadvise { .. } | Win16MessageParam::DdePoke { .. } | Win16MessageParam::DdeData { .. } | Win16MessageParam::DdeAdvise { .. } | Win16MessageParam::DdeAdviseAck { .. } | Win16MessageParam::DdeDataAck { .. } | Win16MessageParam::DdeRequestAck { .. } | Win16MessageParam::DdeUnadviseAck { .. } | Win16MessageParam::DdePokeAck { .. }
-        | Win16MessageParam::DdeTerminate { .. } | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
+        Win16MessageParam::DdeRequest { .. }
+        | Win16MessageParam::DdeUnadvise { .. }
+        | Win16MessageParam::DdePoke { .. }
+        | Win16MessageParam::DdeData { .. }
+        | Win16MessageParam::DdeAdvise { .. }
+        | Win16MessageParam::DdeAdviseAck { .. }
+        | Win16MessageParam::DdeDataAck { .. }
+        | Win16MessageParam::DdeRequestAck { .. }
+        | Win16MessageParam::DdeUnadviseAck { .. }
+        | Win16MessageParam::DdePokeAck { .. }
+        | Win16MessageParam::DdeTerminate { .. }
+        | Win16MessageParam::DdeTerminateRetired { .. } => return Ok(None),
         Win16MessageParam::Scalar(value) => {
             // A nonzero paint WPARAM is an HDC, requiring the synchronous
             // typed route and a lease spanning any reentrant callbacks.

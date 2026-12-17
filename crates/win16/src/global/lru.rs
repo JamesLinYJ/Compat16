@@ -1,9 +1,7 @@
 //! Discardable-block recency order shared by GlobalLRU and compaction.
 
 use super::{AllocationFlags, GlobalHandle, GlobalHeap, RawGuestHandle, Win16Error};
-use crate::global::{
-    GMEM_DISCARDABLE, GMEM_DISCARDED, GMEM_LOCKCOUNT_MASK, GMEM_NODISCARD,
-};
+use crate::global::{GMEM_DISCARDABLE, GMEM_DISCARDED, GMEM_LOCKCOUNT_MASK, GMEM_NODISCARD};
 
 impl GlobalHeap {
     /// Resource-style managers may protect data with references, then enable
@@ -11,11 +9,18 @@ impl GlobalHeap {
     /// throughout that lifetime so a later policy change cannot lose live
     /// guest locks. Ordinary nondiscardable allocations keep their Win3.1
     /// no-count behavior. The setting belongs to this allocation generation.
-    pub fn track_discard_transition_locks(&mut self, handle: GlobalHandle) -> Result<(), Win16Error> {
+    pub fn track_discard_transition_locks(
+        &mut self,
+        handle: GlobalHandle,
+    ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if !block.flags.movable { return Err(Win16Error::InvalidHandle); }
-        self.blocks_by_handle.get_mut(&handle.raw.0)
-            .ok_or(Win16Error::InvalidHandle)?.discard_transition_locks = true;
+        if !block.flags.movable {
+            return Err(Win16Error::InvalidHandle);
+        }
+        self.blocks_by_handle
+            .get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?
+            .discard_transition_locks = true;
         Ok(())
     }
 
@@ -25,7 +30,8 @@ impl GlobalHeap {
         let block = self.lookup(handle)?;
         let lock_count = block.guest_lock_count().min(GMEM_LOCKCOUNT_MASK);
         Ok((block.allocation_flags & GMEM_DISCARDABLE)
-            | lock_count | if block.discarded { GMEM_DISCARDED } else { 0 })
+            | lock_count
+            | if block.discarded { GMEM_DISCARDED } else { 0 })
     }
 
     pub fn set_discardable(
@@ -34,14 +40,18 @@ impl GlobalHeap {
         discardable: bool,
     ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if !block.flags.movable { return Err(Win16Error::InvalidHandle); }
+        if !block.flags.movable {
+            return Err(Win16Error::InvalidHandle);
+        }
         let allocation_flags = if discardable {
             block.allocation_flags | GMEM_DISCARDABLE
         } else {
             block.allocation_flags & !GMEM_DISCARDABLE
         };
         self.reserve_lru_slot(Some(handle.raw.0), block.flags, allocation_flags)?;
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
         entry.allocation_flags = allocation_flags;
         self.sync_lru_membership(handle.raw.0)?;
@@ -58,18 +68,25 @@ impl GlobalHeap {
         if Self::lru_eligible(flags, allocation_flags)
             && !raw.is_some_and(|raw| self.lru.contains(&raw))
         {
-            self.lru.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
+            self.lru
+                .try_reserve(1)
+                .map_err(|_| Win16Error::OutOfMemory)?;
         }
         Ok(())
     }
 
     pub(super) fn sync_lru_membership(&mut self, raw: u16) -> Result<(), Win16Error> {
-        let block = self.blocks_by_handle.get(&raw).ok_or(Win16Error::InvalidHandle)?;
+        let block = self
+            .blocks_by_handle
+            .get(&raw)
+            .ok_or(Win16Error::InvalidHandle)?;
         let eligible = Self::lru_eligible(block.flags, block.allocation_flags);
         let present = self.lru.contains(&raw);
         match (eligible, present) {
             (true, false) => {
-                self.lru.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
+                self.lru
+                    .try_reserve(1)
+                    .map_err(|_| Win16Error::OutOfMemory)?;
                 self.lru.push_back(raw);
             }
             (false, true) => self.lru.retain(|candidate| *candidate != raw),
@@ -95,22 +112,29 @@ impl GlobalHeap {
             self.sync_lru_membership(handle.raw.0)?;
         }
         self.lru.retain(|candidate| *candidate != handle.raw.0);
-        if oldest { self.lru.push_front(handle.raw.0); }
-        else { self.lru.push_back(handle.raw.0); }
+        if oldest {
+            self.lru.push_front(handle.raw.0);
+        } else {
+            self.lru.push_back(handle.raw.0);
+        }
         Ok(())
     }
 
     /// A successful guest lock makes a resident discardable block newest.
     pub fn touch_lru(&mut self, handle: GlobalHandle) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if !Self::lru_eligible(block.flags, block.allocation_flags) { return Ok(()); }
+        if !Self::lru_eligible(block.flags, block.allocation_flags) {
+            return Ok(());
+        }
         self.move_lru_newest(handle)
     }
 
     /// GlobalInfo and ToolHelp consume this exact oldest-to-newest order.
     pub fn lru_handles(&self) -> Result<Vec<GlobalHandle>, Win16Error> {
         let mut handles = Vec::new();
-        handles.try_reserve_exact(self.lru.len()).map_err(|_| Win16Error::OutOfMemory)?;
+        handles
+            .try_reserve_exact(self.lru.len())
+            .map_err(|_| Win16Error::OutOfMemory)?;
         for &raw in &self.lru {
             let handle = self.resolve_handle(RawGuestHandle(raw))?;
             let block = self.lookup(handle)?;
@@ -127,7 +151,8 @@ impl GlobalHeap {
     }
 
     fn lru_eligible(flags: AllocationFlags, allocation_flags: u16) -> bool {
-        flags.movable && allocation_flags & GMEM_DISCARDABLE != 0
+        flags.movable
+            && allocation_flags & GMEM_DISCARDABLE != 0
             && allocation_flags & GMEM_NODISCARD == 0
     }
 }

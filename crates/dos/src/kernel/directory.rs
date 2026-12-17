@@ -748,8 +748,7 @@ fn path_has_wildcard(path: &[u8], page: text_codec::CodePage) -> Result<bool, Do
     // Continue decoding after a match so malformed trailing bytes still fail.
     for character in text_codec::encoded_characters(path, page) {
         let character = character.map_err(|_| DosErrorCode::InvalidData)?;
-        has_wildcard |=
-            character.is_standalone_ascii(b'*') || character.is_standalone_ascii(b'?');
+        has_wildcard |= character.is_standalone_ascii(b'*') || character.is_standalone_ascii(b'?');
     }
     Ok(has_wildcard)
 }
@@ -790,8 +789,8 @@ pub(super) fn dos_path_drive(
         has_colon |= is_colon;
         match index {
             0 => {
-                first_is_drive_letter = character.is_standalone_ascii(path[0])
-                    && path[0].is_ascii_alphabetic();
+                first_is_drive_letter =
+                    character.is_standalone_ascii(path[0]) && path[0].is_ascii_alphabetic();
             }
             1 => second_is_colon = is_colon,
             _ => has_later_colon |= is_colon,

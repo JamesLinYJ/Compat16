@@ -1,8 +1,8 @@
 //! Decoding for the independent KERNEL directory and temporary-file APIs.
 
-use super::request::Win16KernelPathInfoRequest;
 use super::Win16ExportId;
-use crate::{SelectorTable, Win16Argument, Win16Error, MAX_WIN16_STRING_BYTES};
+use super::request::Win16KernelPathInfoRequest;
+use crate::{MAX_WIN16_STRING_BYTES, SelectorTable, Win16Argument, Win16Error};
 use guest_core::GuestMemory;
 
 pub(super) fn decode(
@@ -16,19 +16,33 @@ pub(super) fn decode(
     }
 
     let request = match (export.ordinal(), arguments) {
-        (92, [Win16Argument::Byte(drive)]) =>
-            Win16KernelPathInfoRequest::GetTempDrive { drive: *drive },
-        (134, [Win16Argument::Dword(output), Win16Argument::Word(capacity)]) =>
+        (92, [Win16Argument::Byte(drive)]) => {
+            Win16KernelPathInfoRequest::GetTempDrive { drive: *drive }
+        }
+        (134, [Win16Argument::Dword(output), Win16Argument::Word(capacity)]) => {
             Win16KernelPathInfoRequest::GetWindowsDirectory {
-                output: *output, capacity: *capacity,
-            },
-        (135, [Win16Argument::Dword(output), Win16Argument::Word(capacity)]) =>
+                output: *output,
+                capacity: *capacity,
+            }
+        }
+        (135, [Win16Argument::Dword(output), Win16Argument::Word(capacity)]) => {
             Win16KernelPathInfoRequest::GetSystemDirectory {
-                output: *output, capacity: *capacity,
-            },
-        (97, [Win16Argument::Word(drive), Win16Argument::Dword(prefix),
-            Win16Argument::Word(unique), Win16Argument::Dword(output)]) => {
-            let prefix = if *prefix == 0 { None } else {
+                output: *output,
+                capacity: *capacity,
+            }
+        }
+        (
+            97,
+            [
+                Win16Argument::Word(drive),
+                Win16Argument::Dword(prefix),
+                Win16Argument::Word(unique),
+                Win16Argument::Dword(output),
+            ],
+        ) => {
+            let prefix = if *prefix == 0 {
+                None
+            } else {
                 Some(read_ordinary_far_string(selectors, memory, *prefix)?)
             };
             Win16KernelPathInfoRequest::GetTempFileName {
@@ -38,9 +52,17 @@ pub(super) fn decode(
                 output: *output,
             }
         }
-        (274, [Win16Argument::Dword(path), Win16Argument::Dword(output),
-            Win16Argument::Word(capacity)]) => {
-            let long_path = if *path == 0 { None } else {
+        (
+            274,
+            [
+                Win16Argument::Dword(path),
+                Win16Argument::Dword(output),
+                Win16Argument::Word(capacity),
+            ],
+        ) => {
+            let long_path = if *path == 0 {
+                None
+            } else {
                 Some(read_ordinary_far_string(selectors, memory, *path)?)
             };
             Win16KernelPathInfoRequest::GetShortPathName {
@@ -68,14 +90,17 @@ fn read_ordinary_far_string(
 ) -> Result<Vec<u8>, Win16Error> {
     let start = selectors.pointer_from_far(far)?;
     let descriptor = selectors.describe(start.selector())?;
-    let remaining = descriptor.limit
+    let remaining = descriptor
+        .limit
         .checked_sub(u32::from(start.offset()))
         .and_then(|length| length.checked_add(1))
         .and_then(|length| usize::try_from(length).ok())
         .ok_or(Win16Error::InvalidRange)?;
     let bound = remaining.min(MAX_WIN16_STRING_BYTES);
     let mut result = Vec::new();
-    result.try_reserve(bound.min(128)).map_err(|_| Win16Error::OutOfMemory)?;
+    result
+        .try_reserve(bound.min(128))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..bound {
         let pointer = selectors.add_bytes(
             start,
@@ -83,7 +108,9 @@ fn read_ordinary_far_string(
         )?;
         let mut byte = [0];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(result); }
+        if byte[0] == 0 {
+            return Ok(result);
+        }
         result.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
         result.push(byte[0]);
     }

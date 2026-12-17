@@ -141,13 +141,32 @@ impl fmt::Display for LocalHeapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Uninitialized => f.write_str("Win16 local heap is not initialized"),
-            Self::OutOfMemory => f.write_str("Win16 local heap could not reserve a transaction buffer"),
-            Self::CallbackRequired => f.write_str("Win16 local heap operation requires an unavailable LocalNotify callback"),
-            Self::CorruptHeapInfo { offset } => write!(f, "Win16 local-heap information is corrupt at DGROUP offset 0x{offset:04X}"),
-            Self::CorruptArenaChain { offset } => write!(f, "Win16 local-heap arena chain is corrupt at DGROUP offset 0x{offset:04X}"),
-            Self::CorruptFreeList { offset } => write!(f, "Win16 local-heap free list is corrupt at DGROUP offset 0x{offset:04X}"),
-            Self::CorruptHandleTable { offset } => write!(f, "Win16 local-heap handle table is corrupt at DGROUP offset 0x{offset:04X}"),
-            Self::CorruptAtomTable { offset } => write!(f, "Win16 local atom table is corrupt at DGROUP offset 0x{offset:04X}"),
+            Self::OutOfMemory => {
+                f.write_str("Win16 local heap could not reserve a transaction buffer")
+            }
+            Self::CallbackRequired => f.write_str(
+                "Win16 local heap operation requires an unavailable LocalNotify callback",
+            ),
+            Self::CorruptHeapInfo { offset } => write!(
+                f,
+                "Win16 local-heap information is corrupt at DGROUP offset 0x{offset:04X}"
+            ),
+            Self::CorruptArenaChain { offset } => write!(
+                f,
+                "Win16 local-heap arena chain is corrupt at DGROUP offset 0x{offset:04X}"
+            ),
+            Self::CorruptFreeList { offset } => write!(
+                f,
+                "Win16 local-heap free list is corrupt at DGROUP offset 0x{offset:04X}"
+            ),
+            Self::CorruptHandleTable { offset } => write!(
+                f,
+                "Win16 local-heap handle table is corrupt at DGROUP offset 0x{offset:04X}"
+            ),
+            Self::CorruptAtomTable { offset } => write!(
+                f,
+                "Win16 local atom table is corrupt at DGROUP offset 0x{offset:04X}"
+            ),
         }
     }
 }
@@ -174,16 +193,28 @@ impl<'a> LocalHeap<'a> {
         if dgroup.len() > MAX_SEGMENT_BYTES {
             return Err(LocalHeapError::CorruptHeapInfo { offset: 0 });
         }
-        let info = read_word(dgroup, INSTANCE_HEAP_POINTER_OFFSET)
-            .ok_or(LocalHeapError::Uninitialized)?;
+        let info =
+            read_word(dgroup, INSTANCE_HEAP_POINTER_OFFSET).ok_or(LocalHeapError::Uninitialized)?;
         if info == 0 {
             return Err(LocalHeapError::Uninitialized);
         }
-        let first = read_word(dgroup, usize::from(info) + HEAP_FIRST_OFFSET)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset: usize::from(info) })?;
-        let last = read_word(dgroup, usize::from(info) + HEAP_LAST_OFFSET)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset: usize::from(info) })?;
-        let heap = Self { dgroup, write_spans: Vec::new(), info, first, last };
+        let first = read_word(dgroup, usize::from(info) + HEAP_FIRST_OFFSET).ok_or(
+            LocalHeapError::CorruptHeapInfo {
+                offset: usize::from(info),
+            },
+        )?;
+        let last = read_word(dgroup, usize::from(info) + HEAP_LAST_OFFSET).ok_or(
+            LocalHeapError::CorruptHeapInfo {
+                offset: usize::from(info),
+            },
+        )?;
+        let heap = Self {
+            dgroup,
+            write_spans: Vec::new(),
+            info,
+            first,
+            last,
+        };
         heap.validate()?;
         Ok(heap)
     }
@@ -248,8 +279,11 @@ impl<'a> LocalHeap<'a> {
     /// locked movable blocks and heap metadata retain their addresses.
     pub fn shrink(&mut self, minimum: u16) -> Result<u16, LocalHeapError> {
         let result = self.transaction(|heap| heap.shrink_inner(minimum))?;
-        self.last = read_word(self.dgroup, usize::from(self.info) + HEAP_LAST_OFFSET)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset: usize::from(self.info) })?;
+        self.last = read_word(self.dgroup, usize::from(self.info) + HEAP_LAST_OFFSET).ok_or(
+            LocalHeapError::CorruptHeapInfo {
+                offset: usize::from(self.info),
+            },
+        )?;
         Ok(result)
     }
 
@@ -259,7 +293,9 @@ impl<'a> LocalHeap<'a> {
         (usize::from(self.last) + MIN_ARENA_EXTENT).min(self.dgroup.len())
     }
 
-    pub fn first_offset(&self) -> u16 { self.first }
+    pub fn first_offset(&self) -> u16 {
+        self.first
+    }
 
     /// Only LocalInit's tail-reserve form, or an explicit range ending at
     /// the segment's final byte, admits the containing segment's whole tail.
@@ -279,9 +315,12 @@ impl<'a> LocalHeap<'a> {
                 .ok_or(LocalHeapError::CorruptHeapInfo { offset });
         }
         self.transaction(|heap| {
-            write_word(heap.dgroup, &mut heap.write_spans, offset, delta)
-                .map_err(|error| LocalHeapError::preserve_write_error(error,
-                    LocalHeapError::CorruptHeapInfo { offset }))?;
+            write_word(heap.dgroup, &mut heap.write_spans, offset, delta).map_err(|error| {
+                LocalHeapError::preserve_write_error(
+                    error,
+                    LocalHeapError::CorruptHeapInfo { offset },
+                )
+            })?;
             Ok(delta)
         })
     }
@@ -294,17 +333,19 @@ impl<'a> LocalHeap<'a> {
 
     /// Returns the arena range from the first sentinel to the terminal one.
     pub fn heap_size(&self) -> Result<u16, LocalHeapError> {
-        self.last.checked_sub(self.first).ok_or(LocalHeapError::CorruptHeapInfo {
-            offset: usize::from(self.info) + HEAP_LAST_OFFSET,
-        })
+        self.last
+            .checked_sub(self.first)
+            .ok_or(LocalHeapError::CorruptHeapInfo {
+                offset: usize::from(self.info) + HEAP_LAST_OFFSET,
+            })
     }
 
     /// Replaces the guest far procedure stored for `LocalNotify` and returns
     /// the previous one. Zero clears the slot. The value is not a host pointer.
     pub fn replace_notify(&mut self, procedure: u32) -> Result<u32, LocalHeapError> {
         let offset = usize::from(self.info) + HEAP_NOTIFY_OFFSET;
-        let low = read_word(self.dgroup, offset)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset })?;
+        let low =
+            read_word(self.dgroup, offset).ok_or(LocalHeapError::CorruptHeapInfo { offset })?;
         let high = read_word(self.dgroup, offset + 2)
             .ok_or(LocalHeapError::CorruptHeapInfo { offset: offset + 2 })?;
         let previous = u32::from(low) | (u32::from(high) << 16);
@@ -314,20 +355,21 @@ impl<'a> LocalHeap<'a> {
             offset,
             (procedure & 0xffff) as u16,
         )
-        .map_err(|error| LocalHeapError::preserve_write_error(
-            error,
-            LocalHeapError::CorruptHeapInfo { offset },
-        ))?;
+        .map_err(|error| {
+            LocalHeapError::preserve_write_error(error, LocalHeapError::CorruptHeapInfo { offset })
+        })?;
         write_word(
             self.dgroup,
             &mut self.write_spans,
             offset + 2,
             (procedure >> 16) as u16,
         )
-        .map_err(|error| LocalHeapError::preserve_write_error(
-            error,
-            LocalHeapError::CorruptHeapInfo { offset: offset + 2 },
-        ))?;
+        .map_err(|error| {
+            LocalHeapError::preserve_write_error(
+                error,
+                LocalHeapError::CorruptHeapInfo { offset: offset + 2 },
+            )
+        })?;
         Ok(previous)
     }
 
@@ -339,7 +381,9 @@ impl<'a> LocalHeap<'a> {
         let handles = self.handle_entries(&arenas)?;
         let count = arenas.len().saturating_sub(2);
         let mut entries = Vec::new();
-        entries.try_reserve_exact(count).map_err(|_| LocalHeapError::OutOfMemory)?;
+        entries
+            .try_reserve_exact(count)
+            .map_err(|_| LocalHeapError::OutOfMemory)?;
 
         for (index, arena) in arenas.iter().enumerate().skip(1).take(count) {
             let following = arenas.get(index + 1).map_or(0, |next| next.start);
@@ -359,13 +403,18 @@ impl<'a> LocalHeap<'a> {
 
             let movable = handles.iter().find(|entry| {
                 entry.lock != UNUSED_HANDLE_BYTE
-                    && entry.addr == arena.start.saturating_add(
-                        (ARENA_HEADER_BYTES + MOVEABLE_PREFIX_BYTES) as u16,
-                    )
+                    && entry.addr
+                        == arena
+                            .start
+                            .saturating_add((ARENA_HEADER_BYTES + MOVEABLE_PREFIX_BYTES) as u16)
             });
             let (handle, address, flags, lock_count) = match movable {
-                Some(entry) => (entry.handle, entry.addr, LOCAL_ENTRY_MOVEABLE,
-                    u16::from(entry.lock)),
+                Some(entry) => (
+                    entry.handle,
+                    entry.addr,
+                    LOCAL_ENTRY_MOVEABLE,
+                    u16::from(entry.lock),
+                ),
                 None => {
                     let address = arena.start.saturating_add(ARENA_HEADER_BYTES as u16);
                     (address, address, LOCAL_ENTRY_FIXED, 0)
@@ -408,7 +457,9 @@ impl<'a> LocalHeap<'a> {
         commit: impl FnOnce(u16) -> bool,
     ) -> Result<u16, LocalHeapError> {
         let mut scratch = Vec::new();
-        scratch.try_reserve_exact(self.dgroup.len()).map_err(|_| LocalHeapError::OutOfMemory)?;
+        scratch
+            .try_reserve_exact(self.dgroup.len())
+            .map_err(|_| LocalHeapError::OutOfMemory)?;
         scratch.extend_from_slice(self.dgroup);
         let (value, writes) = {
             let mut heap = LocalHeap::open(&mut scratch)?;
@@ -435,10 +486,14 @@ impl<'a> LocalHeap<'a> {
                 || self.dgroup.get(range.clone()).is_none()
                 || source.get(range.clone()).is_none()
             {
-                return Err(LocalHeapError::CorruptArenaChain { offset: range.start });
+                return Err(LocalHeapError::CorruptArenaChain {
+                    offset: range.start,
+                });
             }
         }
-        self.write_spans.try_reserve(writes.len()).map_err(|_| LocalHeapError::OutOfMemory)?;
+        self.write_spans
+            .try_reserve(writes.len())
+            .map_err(|_| LocalHeapError::OutOfMemory)?;
         for range in writes {
             self.dgroup[range.clone()].copy_from_slice(&source[range.clone()]);
             write_tracking::merge_write_span(&mut self.write_spans, range.clone());
@@ -727,10 +782,18 @@ pub fn prepare_local_heap_init(
     let mut heap_info_bytes = [0; LOCAL_HEAP_INFO_BYTES];
     put_word(&mut heap_info_bytes, HEAP_ITEMS_OFFSET, 4);
     put_word(&mut heap_info_bytes, HEAP_FIRST_OFFSET, layout.first_arena);
-    put_word(&mut heap_info_bytes, HEAP_RESERVED_END_OFFSET, layout.last_arena);
+    put_word(
+        &mut heap_info_bytes,
+        HEAP_RESERVED_END_OFFSET,
+        layout.last_arena,
+    );
     put_word(&mut heap_info_bytes, HEAP_LAST_OFFSET, layout.last_arena);
     let owns_segment_tail = start == 0 || heap_end.checked_add(1) == Some(dgroup_bytes);
-    put_word(&mut heap_info_bytes, HEAP_OWNS_TAIL_OFFSET, u16::from(owns_segment_tail));
+    put_word(
+        &mut heap_info_bytes,
+        HEAP_OWNS_TAIL_OFFSET,
+        u16::from(owns_segment_tail),
+    );
     put_word(&mut heap_info_bytes, HEAP_HANDLE_DELTA_OFFSET, 0x20);
     put_word(&mut heap_info_bytes, HEAP_EXPANSION_EXTRA_OFFSET, 0x0200);
     put_word(

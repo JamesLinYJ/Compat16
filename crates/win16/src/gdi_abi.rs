@@ -12,8 +12,7 @@ mod wire;
 #[path = "gdi_devmode_wow.rs"]
 mod devmode_wow;
 pub use devmode_wow::{
-    WOW_DEVMODE_PUBLIC_SIZE, WowDevModeExtra, decode_wow_devmode_extra,
-    encode_wow_devmode_extra,
+    WOW_DEVMODE_PUBLIC_SIZE, WowDevModeExtra, decode_wow_devmode_extra, encode_wow_devmode_extra,
 };
 
 /// Win16 `TEXTMETRIC`: eight signed words, nine bytes, then three signed words.
@@ -65,8 +64,10 @@ impl LogPen16 {
 
     pub fn encode(self) -> [u8; Self::SIZE] {
         zerocopy::transmute!(wire::LogPen16Wire {
-            style: wire::U16::new(self.style), width_x: wire::I16::new(self.width_x),
-            width_y: wire::I16::new(self.width_y), color: wire::U32::new(self.color),
+            style: wire::U16::new(self.style),
+            width_x: wire::I16::new(self.width_x),
+            width_y: wire::I16::new(self.width_y),
+            color: wire::U32::new(self.color),
         })
     }
 
@@ -95,7 +96,8 @@ impl LogFont16 {
 
     pub fn encode(self) -> [u8; Self::SIZE] {
         zerocopy::transmute!(wire::LogFont16Wire {
-            dimensions: self.dimensions.map(wire::I16::new), styles: self.styles,
+            dimensions: self.dimensions.map(wire::I16::new),
+            styles: self.styles,
             face_name: self.face_name,
         })
     }
@@ -124,7 +126,8 @@ impl LogBrush16 {
 
     pub fn encode(self) -> [u8; Self::SIZE] {
         zerocopy::transmute!(wire::LogBrush16Wire {
-            style: wire::U16::new(self.style), color: wire::U32::new(self.color),
+            style: wire::U16::new(self.style),
+            color: wire::U32::new(self.color),
             hatch: wire::I16::new(self.hatch),
         })
     }
@@ -157,9 +160,13 @@ impl Bitmap16 {
 
     pub fn encode(self) -> [u8; Self::SIZE] {
         zerocopy::transmute!(wire::Bitmap16Wire {
-            bitmap_type: wire::I16::new(self.bitmap_type), width: wire::I16::new(self.width),
-            height: wire::I16::new(self.height), width_bytes: wire::I16::new(self.width_bytes),
-            planes: self.planes, bits_per_pixel: self.bits_per_pixel, bits: wire::U32::new(self.bits),
+            bitmap_type: wire::I16::new(self.bitmap_type),
+            width: wire::I16::new(self.width),
+            height: wire::I16::new(self.height),
+            width_bytes: wire::I16::new(self.width_bytes),
+            planes: self.planes,
+            bits_per_pixel: self.bits_per_pixel,
+            bits: wire::U32::new(self.bits),
         })
     }
 
@@ -287,7 +294,8 @@ pub fn decode_devmode16(bytes: &[u8]) -> Result<DevMode16, DevMode16Error> {
     {
         return Err(DevMode16Error::InvalidPublicSize);
     }
-    let total_size = public_size.checked_add(extra_size)
+    let total_size = public_size
+        .checked_add(extra_size)
         .ok_or(DevMode16Error::InvalidPublicSize)?;
     if bytes.len() != total_size {
         return Err(DevMode16Error::IncompleteBytes);
@@ -322,7 +330,10 @@ pub fn decode_devmode16(bytes: &[u8]) -> Result<DevMode16, DevMode16Error> {
         DEVMODE16_DM_DUPLEX,
         DEVMODE16_DM_YRESOLUTION,
         DEVMODE16_DM_TTOPTION,
-    ].into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let end = DEVMODE16_SETTINGS_OFFSET + index * 2 + 2;
         if fields & mask != 0 && end > public_size {
             return Err(DevMode16Error::InvalidPublicSize);
@@ -340,30 +351,41 @@ pub fn decode_devmode16(bytes: &[u8]) -> Result<DevMode16, DevMode16Error> {
     let mut public_extension = Vec::new();
     if public_size > DEVMODE16_SIZE {
         let extension = &bytes[DEVMODE16_SIZE..public_size];
-        public_extension.try_reserve_exact(extension.len())
+        public_extension
+            .try_reserve_exact(extension.len())
             .map_err(|_| DevMode16Error::AllocationFailed)?;
         public_extension.extend_from_slice(extension);
     }
 
     let mut driver_extra = Vec::new();
-    driver_extra.try_reserve_exact(extra_size)
+    driver_extra
+        .try_reserve_exact(extra_size)
         .map_err(|_| DevMode16Error::AllocationFailed)?;
     driver_extra.extend_from_slice(&bytes[public_size..total_size]);
 
     Ok(DevMode16 {
         public_size: public_size as u16,
-        device_name, spec_version, driver_version, fields, settings,
-        public_extension, driver_extra,
+        device_name,
+        spec_version,
+        driver_version,
+        fields,
+        settings,
+        public_extension,
+        driver_extra,
     })
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, DevMode16Error> {
-    let pair = bytes.get(offset..offset + 2).ok_or(DevMode16Error::IncompleteBytes)?;
+    let pair = bytes
+        .get(offset..offset + 2)
+        .ok_or(DevMode16Error::IncompleteBytes)?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, DevMode16Error> {
-    let word = bytes.get(offset..offset + 4).ok_or(DevMode16Error::IncompleteBytes)?;
+    let word = bytes
+        .get(offset..offset + 4)
+        .ok_or(DevMode16Error::IncompleteBytes)?;
     Ok(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 

@@ -6,8 +6,8 @@ mod bit;
 mod control;
 mod cpuid;
 mod data;
-mod extensions;
 mod event_transfer;
+mod extensions;
 mod family_a;
 mod far_transfer;
 mod flags_transfer;
@@ -40,16 +40,14 @@ use bit::{execute_bit, execute_bit_scan, execute_double_shift};
 use control::{
     execute_call, execute_iret, execute_jump, execute_loop, execute_return, jump_condition_code,
 };
+use cpuid::execute as execute_cpuid;
 use data::{
     execute_bswap, execute_far_load, execute_lea, execute_mov, execute_mov_extend, execute_xchg,
 };
 use extensions::{execute_cmov, execute_cmpxchg8b, execute_xadd, execute_xlat};
-use cpuid::execute as execute_cpuid;
 use flags_transfer::{execute_pop_flags, execute_push_flags};
 use operand::{branch_target, read_immediate};
-use stack::{
-    execute_enter, execute_leave, execute_pop, execute_popa, execute_push, execute_pusha,
-};
+use stack::{execute_enter, execute_leave, execute_pop, execute_popa, execute_push, execute_pusha};
 use string::{execute_string, is_implicit_string};
 
 pub(super) use io::execute as execute_io;
@@ -82,9 +80,8 @@ pub(crate) fn merge_legacy_iret16_flags(old: u32, image: u16, model: CpuModel) -
 }
 
 pub(crate) use event_transfer::{
-    Guest16BitReturnImage, apply_16bit_return_image,
-    apply_legacy_16bit_return_image, enter_checked_16bit_callback,
-    prepare_guest_16bit_stack_cache,
+    Guest16BitReturnImage, apply_16bit_return_image, apply_legacy_16bit_return_image,
+    enter_checked_16bit_callback, prepare_guest_16bit_stack_cache,
 };
 
 pub(super) fn is_string_instruction(decoded: DecodedInstruction) -> bool {

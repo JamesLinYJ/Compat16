@@ -5,7 +5,10 @@ pub(super) fn has_exact_yield_frame(outcome: &UnclaimedMciOutcome) -> bool {
 }
 
 // Multiple receipt paths can name the same exact native owner; keep one row.
-pub(super) fn retain_owner(retained: &mut Vec<Win16HostMciRetainedOwner>, owner: Win16HostMciRetainedOwner) {
+pub(super) fn retain_owner(
+    retained: &mut Vec<Win16HostMciRetainedOwner>,
+    owner: Win16HostMciRetainedOwner,
+) {
     if !retained.contains(&owner) {
         retained.push(owner);
     }
@@ -39,6 +42,9 @@ pub(super) fn retain_entered_yield_failure_owners(
         }
     }
     if let Some(returned_yield) = failure.returned_yield {
-        retain_owner(retained, Win16HostMciRetainedOwner::YieldReturn(returned_yield));
+        retain_owner(
+            retained,
+            Win16HostMciRetainedOwner::YieldReturn(returned_yield),
+        );
     }
 }

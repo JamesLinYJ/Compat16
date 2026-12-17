@@ -107,7 +107,8 @@ pub(super) fn decode(
         ),
         Win16ExportId::KernelLocalShrink => Win16ApiRequest::Kernel(
             super::Win16KernelRequest::LocalHeap(super::Win16KernelLocalHeapRequest::LocalShrink {
-                heap: word_argument(arguments, 0)?, minimum: word_argument(arguments, 1)?,
+                heap: word_argument(arguments, 0)?,
+                minimum: word_argument(arguments, 1)?,
             }),
         ),
         Win16ExportId::KernelLocalCompact => {
@@ -117,11 +118,13 @@ pub(super) fn decode(
                 },
             ))
         }
-        Win16ExportId::KernelLocalHandleDelta => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::LocalHeap(super::Win16KernelLocalHeapRequest::LocalHandleDelta {
-                delta: word_argument(arguments, 0)?,
-            }),
-        ),
+        Win16ExportId::KernelLocalHandleDelta => {
+            Win16ApiRequest::Kernel(super::Win16KernelRequest::LocalHeap(
+                super::Win16KernelLocalHeapRequest::LocalHandleDelta {
+                    delta: word_argument(arguments, 0)?,
+                },
+            ))
+        }
         Win16ExportId::KernelLocalCountFree => {
             Win16ApiRequest::Kernel(super::Win16KernelRequest::LocalHeap(
                 super::Win16KernelLocalHeapRequest::LocalCountFree,

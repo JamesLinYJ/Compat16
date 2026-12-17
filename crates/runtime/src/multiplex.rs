@@ -27,7 +27,9 @@ pub(crate) fn dispatch(regs: &mut Registers) -> MultiplexOutcome {
     }
     // DOS itself owns AH=12h. Its internal services cannot be mistaken for
     // an absent optional provider; missing implementations remain explicit.
-    if regs.ah() == 0x12 { return MultiplexOutcome::MissingDosService; }
+    if regs.ah() == 0x12 {
+        return MultiplexOutcome::MissingDosService;
+    }
     // MS DOS 4 MS_CODE.ASM 486-503: when SHARE, network redirector or NLSFUNC
     // is absent, non-installation calls return invalid-function with carry.
     if matches!(regs.ah(), 0x10 | 0x11 | 0x14) && regs.al() != 0 {
@@ -35,10 +37,7 @@ pub(crate) fn dispatch(regs: &mut Registers) -> MultiplexOutcome {
         regs.set_carry(true);
         return MultiplexOutcome::Handled;
     }
-    if win16_abi::handle_int2f_version_query(
-        regs,
-        &win16_abi::WINDOWS_COMPATIBILITY_PROFILE,
-    ) {
+    if win16_abi::handle_int2f_version_query(regs, &win16_abi::WINDOWS_COMPATIBILITY_PROFILE) {
         return MultiplexOutcome::Handled;
     }
     if xms::handle_int2f(regs, crate::XMS_ENTRY) {

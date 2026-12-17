@@ -39,13 +39,21 @@ fn root() -> PathBuf {
 
 fn command(name: &str, root: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_build-tools"))
-        .arg(name).arg("--catalog").arg(root).args(arguments)
-        .output().expect("run build-tools")
+        .arg(name)
+        .arg("--catalog")
+        .arg(root)
+        .args(arguments)
+        .output()
+        .expect("run build-tools")
 }
 
 fn succeeded(output: &Output) {
-    assert!(output.status.success(), "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -70,10 +78,16 @@ fn inspect_and_audit_accept_shared_module_aliases() {
 fn generate_uses_the_shared_generator_for_both_fragments() {
     let compact = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compact-catalog");
     let catalog = load_catalog(&compact).unwrap();
-    let exports = catalog.exports().map(|(_, export)| export).collect::<Vec<_>>();
+    let exports = catalog
+        .exports()
+        .map(|(_, export)| export)
+        .collect::<Vec<_>>();
     assert_eq!(exports.len(), 2);
     assert_eq!(exports[0].declaration.attributes, [Attribute::Ret16]);
-    assert_eq!(exports[0].declaration.abi.as_ref().unwrap().arguments, [ArgumentEncoding::Word]);
+    assert_eq!(
+        exports[0].declaration.abi.as_ref().unwrap().arguments,
+        [ArgumentEncoding::Word]
+    );
     let abi = exports[0].entry.abi().unwrap();
     assert_eq!(abi.fixed_stack_bytes(), Some(2));
     // A retained declaration flag must not replace an explicit semantic return.
@@ -87,19 +101,31 @@ fn generate_uses_the_shared_generator_for_both_fragments() {
         let directory = TestDirectory::new();
         let generated = compile_catalog(&load_catalog(&root).unwrap());
         let output = Command::new(env!("CARGO_BIN_EXE_build-tools"))
-            .arg("generate").arg("--catalog").arg(&root)
-            .arg("--output").arg(directory.0.join("generated"))
-            .output().expect("run generator");
+            .arg("generate")
+            .arg("--catalog")
+            .arg(&root)
+            .arg("--output")
+            .arg(directory.0.join("generated"))
+            .output()
+            .expect("run generator");
         succeeded(&output);
-        assert_eq!(fs::read_to_string(directory.0.join("generated/win16_exports.rs")).unwrap(), generated.metadata);
-        assert_eq!(fs::read_to_string(directory.0.join("generated/win16_bindings.rs")).unwrap(), generated.bindings);
+        assert_eq!(
+            fs::read_to_string(directory.0.join("generated/win16_exports.rs")).unwrap(),
+            generated.metadata
+        );
+        assert_eq!(
+            fs::read_to_string(directory.0.join("generated/win16_bindings.rs")).unwrap(),
+            generated.bindings
+        );
     }
 }
 
 #[test]
 fn invalid_catalog_never_creates_generated_output() {
     let directory = TestDirectory::new();
-    fs::write(directory.0.join("catalog.toml"), r#"
+    fs::write(
+        directory.0.join("catalog.toml"),
+        r#"
 version = 999
 modules = []
 name_resolutions = []
@@ -109,11 +135,17 @@ types = []
 [defaults]
 architecture = "win16"
 ordinal_source = "explicit"
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_build-tools"))
-        .arg("generate").arg("--catalog").arg(&directory.0)
-        .arg("--output").arg(directory.0.join("generated"))
-        .output().expect("run generator");
+        .arg("generate")
+        .arg("--catalog")
+        .arg(&directory.0)
+        .arg("--output")
+        .arg(directory.0.join("generated"))
+        .output()
+        .expect("run generator");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported schema version"));
     assert!(!directory.0.join("generated").exists());
@@ -121,14 +153,21 @@ ordinal_source = "explicit"
 
 #[test]
 fn removed_spec_arguments_and_unknown_modules_fail_closed() {
-    for arguments in [vec!["--spec", "legacy.spec"], vec!["--module", "MISSING_MODULE"]] {
+    for arguments in [
+        vec!["--spec", "legacy.spec"],
+        vec!["--module", "MISSING_MODULE"],
+    ] {
         let output = command("audit-win16", &root(), &arguments);
         assert!(!output.status.success());
     }
     let output = command("inspect", &root(), &["--output", "unused"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("inspect does not accept --output"));
-    let output = command("generate", &root(), &["--module", "KERNEL", "--output", "unused"]);
+    let output = command(
+        "generate",
+        &root(),
+        &["--module", "KERNEL", "--output", "unused"],
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("does not accept --module"));
 }

@@ -1,7 +1,7 @@
 //! Owned commands crossing the native USER worker boundary.
 
-use super::*;
 use super::super::HostNativeBrushResult;
+use super::*;
 
 pub(in crate::windows::win16_windows) enum WorkerCommand {
     ImeProfile {
@@ -18,7 +18,9 @@ pub(in crate::windows::win16_windows) enum WorkerCommand {
     },
     QuerySystemClass {
         kind: runtime::Win16HostSystemClass,
-        response: Sender<Result<Option<super::super::win16_system_classes::NativeSystemClassInfo>, RuntimeError>>,
+        response: Sender<
+            Result<Option<super::super::win16_system_classes::NativeSystemClassInfo>, RuntimeError>,
+        >,
     },
     RegisterClass {
         class: Win16HostClass,

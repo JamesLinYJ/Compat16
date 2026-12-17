@@ -238,10 +238,7 @@ impl Memory {
         }
     }
 
-    fn record_storage_result<T>(
-        &self,
-        result: Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
+    fn record_storage_result<T>(&self, result: Result<T, MemoryError>) -> Result<T, MemoryError> {
         match result {
             Err(error) if matches!(&error, MemoryError::StorageAccess { .. }) => {
                 let mut failure = self.storage_failure.borrow_mut();
@@ -345,7 +342,8 @@ impl Memory {
         self.check_storage_failure()?;
         let range = self.checked_physical_range(address, length)?;
         self.reject_device_overlap(address.0, length)?;
-        self.backing.owned_bytes()
+        self.backing
+            .owned_bytes()
             .and_then(|bytes| bytes.get(range))
             .ok_or(MemoryError::InvalidMapping)
     }
@@ -364,7 +362,8 @@ impl Memory {
         let range = self.checked_physical_range(address, length)?;
         Self::check_writable_range(address.0, length, &range)?;
         self.reject_device_overlap(address.0, length)?;
-        self.backing.owned_bytes_mut()
+        self.backing
+            .owned_bytes_mut()
             .and_then(|bytes| bytes.get_mut(range))
             .ok_or(MemoryError::InvalidMapping)
     }
@@ -484,9 +483,11 @@ impl Memory {
             let output_part = &mut output[output_offset..output_end];
             if let Some(index) = chunk.device_index {
                 let mapping = &self.devices[index];
-                self.record_storage_result(mapping.device.read(
-                    chunk.address - mapping.start, output_part,
-                ))?;
+                self.record_storage_result(
+                    mapping
+                        .device
+                        .read(chunk.address - mapping.start, output_part),
+                )?;
             } else {
                 self.read_backing(chunk.address, output_part)?;
             }
@@ -516,10 +517,7 @@ impl Memory {
         for chunk in chunks {
             let input_end = input_offset + chunk.length;
             if chunk.device_index.is_none() {
-                self.write_backing(
-                    chunk.address,
-                    &input[input_offset..input_end],
-                )?;
+                self.write_backing(chunk.address, &input[input_offset..input_end])?;
             }
             input_offset = input_end;
         }
@@ -689,10 +687,10 @@ impl Memory {
 ///
 /// When A20 is disabled, bit 20 is cleared independently for each real-mode
 /// address. Cross-bank operations may therefore access two non-contiguous
-    /// physical regions; [`crate::GuestMemory::read`] handles those safely and writes
-    /// validate every decoded region before attempting the write. A backing
-    /// transfer failure is propagated with its transferred-byte count and is
-    /// not rolled back from a snapshot.
+/// physical regions; [`crate::GuestMemory::read`] handles those safely and writes
+/// validate every decoded region before attempting the write. A backing
+/// transfer failure is propagated with its transferred-byte count and is
+/// not rolled back from a snapshot.
 pub struct BusMemory<'a> {
     memory: &'a mut Memory,
 }

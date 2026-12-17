@@ -8,8 +8,8 @@ use guest_core::{OwnerId, memory::Memory};
 use win16_abi::{Access, AllocationFlags, GlobalHandle, Win16Error};
 
 use super::{
-    OLE1_ERROR_ADDRESS, OLE1_ERROR_MEMORY, OLE1_ERROR_OBJECT, Win16Ole1ClientProxyBinding,
-    Win16Ole1CallbackStage, Win16Ole1ClientProxyId, Win16Ole1PendingProxyRetirement,
+    OLE1_ERROR_ADDRESS, OLE1_ERROR_MEMORY, OLE1_ERROR_OBJECT, Win16Ole1CallbackStage,
+    Win16Ole1ClientProxyBinding, Win16Ole1ClientProxyId, Win16Ole1PendingProxyRetirement,
     Win16Ole1Status, Win16State,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError};
@@ -393,16 +393,14 @@ impl Win16State {
                 "attempted to retire an OLE1 proxy still owned by a pending operation or object",
             ));
         }
-        if self.ole1_callbacks.iter().any(|frame| {
-            match frame.stage {
-                Win16Ole1CallbackStage::ClientProxyQueryStatus(call)
-                | Win16Ole1CallbackStage::ClientProxyQueryError(call)
-                | Win16Ole1CallbackStage::ClientProxyQueryMethod(call)
-                | Win16Ole1CallbackStage::ClientProxyNotification { call, .. } => {
-                    call.proxy_id == proxy_id
-                }
-                _ => false,
+        if self.ole1_callbacks.iter().any(|frame| match frame.stage {
+            Win16Ole1CallbackStage::ClientProxyQueryStatus(call)
+            | Win16Ole1CallbackStage::ClientProxyQueryError(call)
+            | Win16Ole1CallbackStage::ClientProxyQueryMethod(call)
+            | Win16Ole1CallbackStage::ClientProxyNotification { call, .. } => {
+                call.proxy_id == proxy_id
             }
+            _ => false,
         }) {
             self.ole1_client_documents.client_proxies[binding_index].retire_requested = true;
             return Ok(());
@@ -432,12 +430,12 @@ impl Win16State {
         self.ole1_client_documents
             .client_proxies
             .remove(binding_index);
-        self.ole1_client_documents
-            .pending_proxy_retirements
-            .push(Win16Ole1PendingProxyRetirement {
+        self.ole1_client_documents.pending_proxy_retirements.push(
+            Win16Ole1PendingProxyRetirement {
                 allocation: binding.allocation,
                 unlock_pending: false,
-            });
+            },
+        );
         if defer_physical_free {
             return Ok(());
         }

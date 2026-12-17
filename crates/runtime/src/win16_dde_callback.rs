@@ -10,8 +10,8 @@ use super::far_callback::{
     Win16FarCallbackReturn,
 };
 use super::{
-    CallbackFrameId, CallbackKind, Win16DdeCallbackReadback, Win16DdeContinuation,
-    Win16DdeFinish, Win16State, runtime_dde,
+    CallbackFrameId, CallbackKind, Win16DdeCallbackReadback, Win16DdeContinuation, Win16DdeFinish,
+    Win16State, runtime_dde,
 };
 use crate::win16_dde::Win16DdeCallbackEventError;
 use crate::{
@@ -21,22 +21,22 @@ use crate::{
 use compat_services::win16_dde::DdeConvContext16;
 use compat_services::win16_dde::{error as dde_error, transaction_type};
 
-#[path = "win16_dde_callback_readback.rs"]
-mod readback;
-#[path = "win16_dde_callback_context.rs"]
-mod context;
 #[path = "win16_dde_callback_abort.rs"]
 mod abort;
+#[path = "win16_dde_callback_context.rs"]
+mod context;
+#[path = "win16_dde_callback_follow_up_cache.rs"]
+mod follow_up_cache;
+#[path = "win16_dde_callback_follow_up_driver.rs"]
+mod follow_up_driver;
+#[path = "win16_dde_callback_guest_finish.rs"]
+mod guest_finish;
+#[path = "win16_dde_callback_readback.rs"]
+mod readback;
 #[path = "win16_dde_callback_retirement.rs"]
 mod retirement;
 #[path = "win16_dde_callback_support.rs"]
 mod support;
-#[path = "win16_dde_callback_guest_finish.rs"]
-mod guest_finish;
-#[path = "win16_dde_callback_follow_up_driver.rs"]
-mod follow_up_driver;
-#[path = "win16_dde_callback_follow_up_cache.rs"]
-mod follow_up_cache;
 pub(super) use support::{
     callback_projection_fallback_for_type, clone_dde_callback_reply, combine_dde_errors,
     dde_callback_failure, invariant, validate_resumed_step,
@@ -105,8 +105,7 @@ pub(super) struct Win16DdeCallbackFollowUp {
     pub(super) callback_reply: Option<Win16DdeCallbackReply>,
     pub(super) callback_reply_step: Option<Win16HostDdeStep>,
     /// Exact child callback currently published under this follow-up call.
-    pub(super) pending_child_callback:
-        Option<std::sync::Arc<Win16HostDdeCallbackStep>>,
+    pub(super) pending_child_callback: Option<std::sync::Arc<Win16HostDdeCallbackStep>>,
 }
 
 /// A guest callback continuation is distinct from its native callback frame
@@ -179,19 +178,20 @@ impl Win16State {
                 &step,
             )?;
         }
-        if let Some(existing_index) = self.dde_callbacks.iter().position(|frame| {
-            frame.host_frame == step.frame
-        }) {
+        if let Some(existing_index) = self
+            .dde_callbacks
+            .iter()
+            .position(|frame| frame.host_frame == step.frame)
+        {
             if existing_index + 1 != self.dde_callbacks.len() {
                 return Err(invariant(
                     "replayed DDE callback is not the exact callback-family top",
                 ));
             }
             let published = self.dde_callbacks[existing_index].runtime_published;
-            if !std::sync::Arc::ptr_eq(
-                &self.dde_callbacks[existing_index].source_step,
-                &step,
-            ) || self.dde_callbacks[existing_index].origin != origin {
+            if !std::sync::Arc::ptr_eq(&self.dde_callbacks[existing_index].source_step, &step)
+                || self.dde_callbacks[existing_index].origin != origin
+            {
                 return Err(invariant(
                     "replayed DDE callback changed its exact source step or origin",
                 ));
@@ -250,10 +250,8 @@ impl Win16State {
                     "foreground DDE callback parent does not match its operation",
                 ));
             }
-            (
-                Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. },
-                Some(actual),
-            ) if operation == actual => {}
+            (Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. }, Some(actual))
+                if operation == actual => {}
             (Win16DdeCallbackOrigin::CallbackFollowUp { .. }, _) => {
                 return Err(invariant(
                     "callback-owned DDE follow-up callback has no matching submitted operation",
@@ -491,9 +489,7 @@ impl Win16State {
         let procedure = match self.dde.callback_for_route(callback_route) {
             Some(procedure) => procedure,
             None => {
-                let error = invariant(
-                    "DDE callback route lost its checked guest procedure",
-                );
+                let error = invariant("DDE callback route lost its checked guest procedure");
                 return Err(self.retain_dde_callback_entry_error(callback_id, error));
             }
         };
@@ -507,11 +503,11 @@ impl Win16State {
                 Err(error)
                     if error.kind() == Kind::ResourceExhausted
                         && self.dde_callbacks.last().is_some_and(|frame| {
-                            frame.callback_id == callback_id
-                                && frame.context_allocation.is_none()
+                            frame.callback_id == callback_id && frame.context_allocation.is_none()
                         }) =>
                 {
-                    let Some(fallback) = callback_projection_fallback_for_type(transaction_type) else {
+                    let Some(fallback) = callback_projection_fallback_for_type(transaction_type)
+                    else {
                         let error = RuntimeError::new(
                             Kind::CompatibilityGap,
                             "DDE callback return class has no defined allocation-failure fallback",
@@ -604,9 +600,10 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<Win16HostDdeStep, RuntimeError> {
         let callback_id = self.require_callback_top(CallbackKind::Dde)?;
-        let frame = self.dde_callbacks.last().ok_or_else(|| {
-            invariant("unentered DDE callback lost its published runtime owner")
-        })?;
+        let frame = self
+            .dde_callbacks
+            .last()
+            .ok_or_else(|| invariant("unentered DDE callback lost its published runtime owner"))?;
         let expected_parent = match origin {
             Win16DdeCallbackOrigin::Foreground(operation)
             | Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. } => Some(operation),
@@ -632,9 +629,8 @@ impl Win16State {
             match frame.pending_callback_reply.as_ref() {
                 Some(existing) if existing == &reply => {}
                 Some(_) => {
-                    let error = invariant(
-                        "unentered DDE callback retry changed its exact fallback reply",
-                    );
+                    let error =
+                        invariant("unentered DDE callback retry changed its exact fallback reply");
                     if frame.pending_callback_error.is_none() {
                         let error = std::sync::Arc::new(error);
                         frame.pending_callback_error = Some(std::sync::Arc::clone(&error));
@@ -645,9 +641,16 @@ impl Win16State {
                 None => frame.pending_callback_reply = Some(reply),
             }
         }
-        let copied_reply = self.dde_callbacks.last().and_then(|frame| {
-            frame.pending_callback_reply.as_ref().map(clone_dde_callback_reply)
-        }).ok_or_else(|| invariant("unentered DDE callback lost its cached reply"))?;
+        let copied_reply = self
+            .dde_callbacks
+            .last()
+            .and_then(|frame| {
+                frame
+                    .pending_callback_reply
+                    .as_ref()
+                    .map(clone_dde_callback_reply)
+            })
+            .ok_or_else(|| invariant("unentered DDE callback lost its cached reply"))?;
         let retry_reply = match copied_reply {
             Ok(reply) => reply,
             Err(error) => {
@@ -676,9 +679,10 @@ impl Win16State {
         };
         if validation.is_ok() {
             let cached = match (origin, &next) {
-                (Win16DdeCallbackOrigin::Foreground(operation), Win16HostDdeStep::Complete(result)) => {
-                    self.cache_foreground_dde_completion(operation, result.clone())
-                }
+                (
+                    Win16DdeCallbackOrigin::Foreground(operation),
+                    Win16HostDdeStep::Complete(result),
+                ) => self.cache_foreground_dde_completion(operation, result.clone()),
                 (
                     Win16DdeCallbackOrigin::Foreground(operation),
                     Win16HostDdeStep::SourceRetired { proof, result },
@@ -737,5 +741,4 @@ impl Win16State {
         }
         references
     }
-
 }

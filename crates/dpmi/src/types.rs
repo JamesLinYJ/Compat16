@@ -81,7 +81,9 @@ impl std::fmt::Display for DpmiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "DPMI error {:04X}h: ", self.dpmi_code())?;
         match self {
-            Self::InvalidArenaConfiguration => f.write_str("the DPMI memory arena configuration is invalid"),
+            Self::InvalidArenaConfiguration => {
+                f.write_str("the DPMI memory arena configuration is invalid")
+            }
             Self::InvalidSize => f.write_str("the requested DPMI memory size is invalid"),
             Self::InvalidHandle => f.write_str("the DPMI memory handle is invalid"),
             Self::InvalidLinearAddress => f.write_str("the DPMI linear address is invalid"),
@@ -122,7 +124,10 @@ mod display_tests {
 
     #[test]
     fn dpmi_display_and_source_keep_guest_memory_cause() {
-        let error = DpmiError::GuestMemory(MemoryError::ReadOnly { address: 0x1234, length: 8 });
+        let error = DpmiError::GuestMemory(MemoryError::ReadOnly {
+            address: 0x1234,
+            length: 8,
+        });
         let display = error.to_string();
         assert!(display.contains("8012h"));
         assert!(display.contains("0x00001234"));

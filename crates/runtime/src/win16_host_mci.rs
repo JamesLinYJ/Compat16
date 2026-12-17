@@ -1,8 +1,6 @@
 //! Pointer-free host contracts for Win16 MCI calls and continuations.
 
-use crate::{
-    DiagnosticKind as Kind, RuntimeError, Win16GuestNotificationSource, Win16HostWindow,
-};
+use crate::{DiagnosticKind as Kind, RuntimeError, Win16GuestNotificationSource, Win16HostWindow};
 
 /// A decoded command-string token. Quoted tokens preserve their quoted status
 /// while doubled quotes are unescaped into owned bytes for alias lookup.
@@ -24,15 +22,15 @@ pub fn parse_win16_mci_command(
     command: &[u8],
 ) -> Result<Result<Vec<Win16MciCommandToken>, Win16MciCommandSyntaxError>, RuntimeError> {
     let mut tokens = Vec::new();
-    tokens.try_reserve_exact((command.len() / 2).saturating_add(1)).map_err(
-        |error| {
+    tokens
+        .try_reserve_exact((command.len() / 2).saturating_add(1))
+        .map_err(|error| {
             RuntimeError::with_source(
                 Kind::ResourceExhausted,
                 "reserve parsed Win16 MCI command tokens",
                 error,
             )
-        },
-    )?;
+        })?;
     let mut cursor = 0;
     while cursor < command.len() {
         while command.get(cursor).is_some_and(u8::is_ascii_whitespace) {
@@ -296,14 +294,16 @@ impl Win16HostMciProducerQuiescenceReceipt {
             && self.live_yield_sources.is_empty()
             && self.barrier_causes.is_empty()
             && self.request.owners.registrations.iter().all(|owner| {
-                self.source_disable_evidence.iter().any(|evidence| matches!(
-                    evidence,
-                    Win16HostMciQuiescenceEvidence::YieldSourceDisabled {
-                        owner: recorded,
-                        observed_installed: false,
-                        ..
-                    } if recorded == owner
-                ))
+                self.source_disable_evidence.iter().any(|evidence| {
+                    matches!(
+                        evidence,
+                        Win16HostMciQuiescenceEvidence::YieldSourceDisabled {
+                            owner: recorded,
+                            observed_installed: false,
+                            ..
+                        } if recorded == owner
+                    )
+                })
             })
     }
 }
@@ -330,7 +330,11 @@ impl std::fmt::Display for Win16HostMciProducerQuiescenceFailure {
         } else if let Some(cause) = self.receipt.source_causes.first() {
             write!(formatter, "; retained source cause: {cause}")?;
         } else if !owners.pending_begins.is_empty() {
-            write!(formatter, "; {} Begin operation(s) remain owned", owners.pending_begins.len())?;
+            write!(
+                formatter,
+                "; {} Begin operation(s) remain owned",
+                owners.pending_begins.len()
+            )?;
         }
         Ok(())
     }

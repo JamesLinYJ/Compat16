@@ -4,20 +4,10 @@ use super::*;
 fn reserves_physical_zero_and_adjacent_regions() {
     let mut map = PhysicalArenaMap::new(0x11_0000).unwrap();
     let conventional = map
-        .reserve(
-            RegionKind::ConventionalMemory,
-            PhysAddr(0),
-            0xa_0000,
-            0x10,
-        )
+        .reserve(RegionKind::ConventionalMemory, PhysAddr(0), 0xa_0000, 0x10)
         .unwrap();
     let video = map
-        .reserve(
-            RegionKind::VideoMemory,
-            PhysAddr(0xa_0000),
-            0x5_0000,
-            0x10,
-        )
+        .reserve(RegionKind::VideoMemory, PhysAddr(0xa_0000), 0x5_0000, 0x10)
         .unwrap();
     let bios = map
         .reserve(RegionKind::BiosRom, PhysAddr(0xf_0000), 0x1_0000, 0x10)

@@ -31,7 +31,8 @@ impl Win16State {
         }
 
         if let Some(step) = resumed_step {
-            if let Err(error) = self.accept_resumed_callback_follow_up_step(callback_id, step, host) {
+            if let Err(error) = self.accept_resumed_callback_follow_up_step(callback_id, step, host)
+            {
                 return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);
             }
         } else {
@@ -52,22 +53,20 @@ impl Win16State {
                     ) {
                         Ok(dispatch) => dispatch,
                         Err(error) => {
-                            return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);
+                            return Err(
+                                self.retain_follow_up_failure_from_owner(callback_id, error)?
+                            );
                         }
                     };
-                    let entered = match self.begin_dde_callback(
-                        step,
-                        origin,
-                        cpu,
-                        dos,
-                        memory,
-                        host,
-                    ) {
-                        Ok(entered) => entered,
-                        Err(error) => {
-                            return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);
-                        }
-                    };
+                    let entered =
+                        match self.begin_dde_callback(step, origin, cpu, dos, memory, host) {
+                            Ok(entered) => entered,
+                            Err(error) => {
+                                return Err(
+                                    self.retain_follow_up_failure_from_owner(callback_id, error)?
+                                );
+                            }
+                        };
                     match entered {
                         None => {
                             let child = self.dde_callbacks.last().ok_or_else(|| {
@@ -108,10 +107,7 @@ impl Win16State {
                     let _ = self.retain_follow_up_failure_from_owner(callback_id, shared)?;
                     return Ok(Win16DdeCallbackFollowUpDispatch::StartedFailure { failure });
                 }
-                super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired {
-                    proof,
-                    result,
-                } => {
+                super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired { proof, result } => {
                     if let Err(error) = self.cache_callback_follow_up_retired_source(
                         callback_id,
                         std::sync::Arc::clone(&proof),
@@ -134,18 +130,22 @@ impl Win16State {
                                         std::sync::Arc::clone(error),
                                     )
                             {
-                                return Err(self.retain_dde_callback_entry_error(
-                                    callback_id,
-                                    retain_error,
-                                ));
+                                return Err(
+                                    self.retain_dde_callback_entry_error(callback_id, retain_error)
+                                );
                             }
-                            if let Err(error) = self.finish_dde_callback_frame(returned_data, host) {
-                                return Err(self.retain_dde_callback_entry_error(callback_id, error));
+                            if let Err(error) = self.finish_dde_callback_frame(returned_data, host)
+                            {
+                                return Err(
+                                    self.retain_dde_callback_entry_error(callback_id, error)
+                                );
                             }
                             return Ok(Win16DdeCallbackFollowUpDispatch::Resume { origin, step });
                         }
                         Err(error) => {
-                            return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);
+                            return Err(
+                                self.retain_follow_up_failure_from_owner(callback_id, error)?
+                            );
                         }
                     }
                 }
@@ -169,37 +169,43 @@ impl Win16State {
                 operation,
                 ..
             } => self
-                .retain_callback_follow_up_failure(
-                    callback_id,
-                    host_frame,
-                    operation,
-                    shared,
-                )
+                .retain_callback_follow_up_failure(callback_id, host_frame, operation, shared)
                 .map(|_| ()),
             Win16DdeCallbackOrigin::WindowWait { .. }
             | Win16DdeCallbackOrigin::GuestExecution { .. } => Ok(()),
         }
     }
 
-
     fn callback_follow_up_native_identity(
         &self,
         callback_id: super::CallbackFrameId,
-    ) -> Result<(crate::Win16HostDdeOperation, (crate::Win16HostDdeOwner, u64)), RuntimeError> {
-        let frame = self.dde_callbacks.last().ok_or_else(|| {
-            invariant("DDE callback follow-up lost its exact callback owner")
-        })?;
-        if frame.callback_id != callback_id || frame.callback_kind_active || frame.active_call.is_some() {
+    ) -> Result<
+        (
+            crate::Win16HostDdeOperation,
+            (crate::Win16HostDdeOwner, u64),
+        ),
+        RuntimeError,
+    > {
+        let frame = self
+            .dde_callbacks
+            .last()
+            .ok_or_else(|| invariant("DDE callback follow-up lost its exact callback owner"))?;
+        if frame.callback_id != callback_id
+            || frame.callback_kind_active
+            || frame.active_call.is_some()
+        {
             return Err(invariant(
                 "DDE callback follow-up completion is not at its exact retained callback top",
             ));
         }
-        let follow_up = frame.pending_follow_up.as_ref().ok_or_else(|| {
-            invariant("DDE callback follow-up completion lost its journal")
-        })?;
-        let continuation = follow_up.continuation.as_deref().ok_or_else(|| {
-            invariant("DDE callback follow-up completion lost its continuation")
-        })?;
+        let follow_up = frame
+            .pending_follow_up
+            .as_ref()
+            .ok_or_else(|| invariant("DDE callback follow-up completion lost its journal"))?;
+        let continuation = follow_up
+            .continuation
+            .as_deref()
+            .ok_or_else(|| invariant("DDE callback follow-up completion lost its continuation"))?;
         let operation = continuation.host_operation().ok_or_else(|| {
             invariant("DDE callback follow-up completion has no exact operation identity")
         })?;
@@ -214,20 +220,30 @@ impl Win16State {
         callback_id: super::CallbackFrameId,
         step: std::sync::Arc<Win16HostDdeCallbackStep>,
     ) -> Result<(), RuntimeError> {
-        let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE follow-up child callback has no exact callback owner")
-        })?;
-        if frame.callback_id != callback_id || frame.callback_kind_active || frame.active_call.is_some() {
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .ok_or_else(|| invariant("DDE follow-up child callback has no exact callback owner"))?;
+        if frame.callback_id != callback_id
+            || frame.callback_kind_active
+            || frame.active_call.is_some()
+        {
             return Err(invariant(
                 "DDE follow-up child callback changed its exact retained owner",
             ));
         }
-        let follow_up = frame.pending_follow_up.as_mut().ok_or_else(|| {
-            invariant("DDE follow-up child callback lost its owner journal")
-        })?;
-        let operation = follow_up.continuation.as_deref().and_then(|next| next.host_operation())
+        let follow_up = frame
+            .pending_follow_up
+            .as_mut()
+            .ok_or_else(|| invariant("DDE follow-up child callback lost its owner journal"))?;
+        let operation = follow_up
+            .continuation
+            .as_deref()
+            .and_then(|next| next.host_operation())
             .ok_or_else(|| invariant("DDE follow-up child callback has no exact operation"))?;
-        let (owner, generation) = follow_up.continuation.as_deref()
+        let (owner, generation) = follow_up
+            .continuation
+            .as_deref()
             .and_then(|next| next.host_owner_identity())
             .ok_or_else(|| invariant("DDE follow-up child callback has no owner generation"))?;
         if !step.has_valid_identity()
@@ -267,24 +283,31 @@ impl Win16State {
         proof: std::sync::Arc<crate::Win16DdeSourceRetiredProof>,
         result: crate::Win16HostDdeResult,
     ) -> Result<(), RuntimeError> {
-        let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE source proof has no callback-owned continuation")
-        })?;
-        if frame.callback_id != callback_id || frame.callback_kind_active || frame.active_call.is_some() {
-            return Err(invariant("DDE source proof changed its exact callback owner"));
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .ok_or_else(|| invariant("DDE source proof has no callback-owned continuation"))?;
+        if frame.callback_id != callback_id
+            || frame.callback_kind_active
+            || frame.active_call.is_some()
+        {
+            return Err(invariant(
+                "DDE source proof changed its exact callback owner",
+            ));
         }
         let follow_up = frame.pending_follow_up.as_mut().ok_or_else(|| {
             invariant("DDE source proof lost its callback-owned follow-up journal")
         })?;
-        let continuation = follow_up.continuation.as_mut().ok_or_else(|| {
-            invariant("DDE source proof lost its exact continuation")
-        })?;
-        let operation = continuation.host_operation().ok_or_else(|| {
-            invariant("DDE source proof has no exact submitted operation")
-        })?;
-        let (owner, generation) = continuation.host_owner_identity().ok_or_else(|| {
-            invariant("DDE source proof has no exact native owner generation")
-        })?;
+        let continuation = follow_up
+            .continuation
+            .as_mut()
+            .ok_or_else(|| invariant("DDE source proof lost its exact continuation"))?;
+        let operation = continuation
+            .host_operation()
+            .ok_or_else(|| invariant("DDE source proof has no exact submitted operation"))?;
+        let (owner, generation) = continuation
+            .host_owner_identity()
+            .ok_or_else(|| invariant("DDE source proof has no exact native owner generation"))?;
         if !proof.has_valid_identity()
             || proof.operation != operation
             || proof.owner != owner
@@ -319,10 +342,7 @@ impl Win16State {
         });
         follow_up.phase = super::runtime_dde::Win16DdeFollowUpPhase::Committed {
             owner: follow_up.owner,
-            carrier: super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired {
-                proof,
-                result,
-            },
+            carrier: super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired { proof, result },
         };
         Ok(())
     }
@@ -334,13 +354,16 @@ impl Win16State {
     ) -> Result<RuntimeError, RuntimeError> {
         let error = std::sync::Arc::new(error);
         let (owner_index, owner_host_frame) = {
-            let mut matching = self.dde_callbacks.iter().enumerate().filter(|(_, frame)| {
-                frame.callback_id == callback_id
-            });
+            let mut matching = self
+                .dde_callbacks
+                .iter()
+                .enumerate()
+                .filter(|(_, frame)| frame.callback_id == callback_id);
             let Some((owner_index, owner)) = matching.next() else {
                 return Err(super::super::callback_lifo::shared_runtime_error(
                     std::sync::Arc::clone(&error),
-                ).with_cleanup(
+                )
+                .with_cleanup(
                     "retain DDE callback follow-up failure",
                     invariant("DDE callback follow-up failure lost its exact owner frame"),
                 ));
@@ -348,7 +371,8 @@ impl Win16State {
             if matching.next().is_some() {
                 return Err(super::super::callback_lifo::shared_runtime_error(
                     std::sync::Arc::clone(&error),
-                ).with_cleanup(
+                )
+                .with_cleanup(
                     "retain DDE callback follow-up failure",
                     invariant("DDE callback follow-up failure matched duplicate callback IDs"),
                 ));
@@ -367,9 +391,12 @@ impl Win16State {
             if !exact_child {
                 return Err(super::super::callback_lifo::shared_runtime_error(
                     std::sync::Arc::clone(&error),
-                ).with_cleanup(
+                )
+                .with_cleanup(
                     "retain DDE callback follow-up failure",
-                    invariant("DDE callback follow-up failure is blocked by a different child owner"),
+                    invariant(
+                        "DDE callback follow-up failure is blocked by a different child owner",
+                    ),
                 ));
             }
             let child = &mut self.dde_callbacks[owner_index + 1];
@@ -378,17 +405,22 @@ impl Win16State {
             }
         }
         let Some(frame) = self.dde_callbacks.get_mut(owner_index) else {
-            return Err(super::super::callback_lifo::shared_runtime_error(
-                std::sync::Arc::clone(&error),
-            ).with_cleanup(
-                "retain DDE callback follow-up failure",
-                invariant("DDE callback follow-up owner disappeared while retaining its cause"),
-            ));
+            return Err(
+                super::super::callback_lifo::shared_runtime_error(std::sync::Arc::clone(&error))
+                    .with_cleanup(
+                        "retain DDE callback follow-up failure",
+                        invariant(
+                            "DDE callback follow-up owner disappeared while retaining its cause",
+                        ),
+                    ),
+            );
         };
         if frame.pending_callback_error.is_none() {
             frame.pending_callback_error = Some(std::sync::Arc::clone(&error));
         }
-        if let Some(continuation) = frame.pending_follow_up.as_mut()
+        if let Some(continuation) = frame
+            .pending_follow_up
+            .as_mut()
             .and_then(|follow_up| follow_up.continuation.as_deref_mut())
         {
             let _ = continuation.retain_finish_failure(
@@ -404,13 +436,17 @@ impl Win16State {
         &mut self,
         callback_id: super::CallbackFrameId,
         host: &mut impl RuntimeHost,
-    ) -> Result<(
-        super::runtime_dde::Win16DdeFollowUpOwner,
-        super::runtime_dde::Win16DdeFollowUpCarrier,
-    ), RuntimeError> {
-        let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE callback follow-up has no retained callback owner")
-        })?;
+    ) -> Result<
+        (
+            super::runtime_dde::Win16DdeFollowUpOwner,
+            super::runtime_dde::Win16DdeFollowUpCarrier,
+        ),
+        RuntimeError,
+    > {
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .ok_or_else(|| invariant("DDE callback follow-up has no retained callback owner"))?;
         if frame.callback_id != callback_id
             || frame.callback_kind_active
             || frame.active_call.is_some()
@@ -421,9 +457,10 @@ impl Win16State {
                 "DDE callback follow-up is not attached to its exact retained callback frame",
             ));
         }
-        let follow_up = frame.pending_follow_up.as_mut().ok_or_else(|| {
-            invariant("DDE callback owner has no prepared follow-up journal")
-        })?;
+        let follow_up = frame
+            .pending_follow_up
+            .as_mut()
+            .ok_or_else(|| invariant("DDE callback owner has no prepared follow-up journal"))?;
         let expected_owner = super::runtime_dde::Win16DdeFollowUpOwner::Callback {
             callback_id: frame.callback_id,
             host_frame: frame.host_frame,
@@ -444,10 +481,8 @@ impl Win16State {
             &mut follow_up.phase,
             host,
         )?;
-        if let super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired {
-            proof,
-            result,
-        } = &carrier
+        if let super::runtime_dde::Win16DdeFollowUpCarrier::SourceRetired { proof, result } =
+            &carrier
         {
             match follow_up.completed_step.as_ref() {
                 None => {
@@ -505,9 +540,10 @@ impl Win16State {
                 "callback-owned DDE completion is not attached to its exact retained callback frame",
             ));
         }
-        let follow_up = frame.pending_follow_up.as_mut().ok_or_else(|| {
-            invariant("callback-owned DDE completion has no follow-up journal")
-        })?;
+        let follow_up = frame
+            .pending_follow_up
+            .as_mut()
+            .ok_or_else(|| invariant("callback-owned DDE completion has no follow-up journal"))?;
         let super::runtime_dde::Win16DdeFollowUpOwner::Callback {
             callback_id: owner_callback,
             host_frame,
@@ -525,9 +561,10 @@ impl Win16State {
                 "callback-owned DDE completion changed its callback identity",
             ));
         }
-        let continuation = follow_up.continuation.as_mut().ok_or_else(|| {
-            invariant("callback-owned DDE completion lost its continuation")
-        })?;
+        let continuation = follow_up
+            .continuation
+            .as_mut()
+            .ok_or_else(|| invariant("callback-owned DDE completion lost its continuation"))?;
         if continuation.host_operation() != Some(operation)
             || continuation.host_owner_identity() != Some((owner, worker_generation))
             || continuation.cached_native_completion(operation) != Some(result)
@@ -637,13 +674,18 @@ impl Win16State {
                         | super::runtime_dde::Win16DdeFollowUpPhase::Committed { owner: actual, .. }
                         if *actual == expected
                 )
-                && follow_up.pending_child_callback.as_ref().is_some_and(|cached| {
-                    std::sync::Arc::ptr_eq(cached, step)
-                })
-                && follow_up.continuation.as_deref().is_some_and(|continuation| {
-                    continuation.host_operation() == Some(operation)
-                        && continuation.host_owner_identity() == Some((owner, worker_generation))
-                })
+                && follow_up
+                    .pending_child_callback
+                    .as_ref()
+                    .is_some_and(|cached| std::sync::Arc::ptr_eq(cached, step))
+                && follow_up
+                    .continuation
+                    .as_deref()
+                    .is_some_and(|continuation| {
+                        continuation.host_operation() == Some(operation)
+                            && continuation.host_owner_identity()
+                                == Some((owner, worker_generation))
+                    })
         });
         if frame.callback_id != callback_id
             || frame.host_frame != host_frame
@@ -672,9 +714,10 @@ impl Win16State {
         owner: crate::Win16HostDdeOwner,
         worker_generation: u64,
     ) -> Result<(), RuntimeError> {
-        let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE callback follow-up lost its return-event owner")
-        })?;
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .ok_or_else(|| invariant("DDE callback follow-up lost its return-event owner"))?;
         if frame.callback_id != callback_id || frame.host_frame != host_frame {
             return Err(invariant(
                 "DDE callback follow-up return-event reservation changed its exact owner",
@@ -698,5 +741,4 @@ impl Win16State {
         }
         continuation.reserve_guest_return_transfer()
     }
-
 }

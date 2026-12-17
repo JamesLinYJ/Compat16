@@ -285,7 +285,11 @@ impl Win16State {
             .ok_or_else(|| api_error(Some(guest), dde_error::DLL_NOT_INITIALIZED))
     }
 
-    pub(super) fn require_string(&self, instance: u32, guest: u32) -> PrepareResult<Win16HostDdeString> {
+    pub(super) fn require_string(
+        &self,
+        instance: u32,
+        guest: u32,
+    ) -> PrepareResult<Win16HostDdeString> {
         if self.dde.instance_for_string(guest) != Some(instance) {
             return Err(api_error(Some(instance), dde_error::INVALIDPARAMETER));
         }
@@ -361,7 +365,10 @@ impl Win16State {
             .ok_or_else(|| api_error(None, dde_error::INVALIDPARAMETER))
     }
 
-    pub(super) fn require_data_any_instance(&self, guest: u32) -> PrepareResult<(u32, Win16HostDdeData)> {
+    pub(super) fn require_data_any_instance(
+        &self,
+        guest: u32,
+    ) -> PrepareResult<(u32, Win16HostDdeData)> {
         let owner = self
             .dde
             .instance_for_data(guest)

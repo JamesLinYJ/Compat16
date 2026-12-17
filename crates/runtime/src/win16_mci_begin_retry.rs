@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use guest_core::memory::Memory;
 
-use super::{
-    Win16MciContinuation, Win16MciFinishPhase, Win16MciState,
-    Win16State,
-};
+use super::{Win16MciContinuation, Win16MciFinishPhase, Win16MciState, Win16State};
 use crate::{DiagnosticKind, RuntimeError, RuntimeHost, Win16HostMciStep};
 
 #[derive(Debug)]
@@ -65,7 +62,11 @@ struct MciBeginRetryHistory {
 
 impl std::fmt::Display for MciBeginRetryHistory {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "earlier retry cause: {}; later retry cause: {}", self.earlier, self.later)
+        write!(
+            formatter,
+            "earlier retry cause: {}; later retry cause: {}",
+            self.earlier, self.later
+        )
     }
 }
 
@@ -175,9 +176,7 @@ pub(super) fn retry_pending_begin(
             DiagnosticKind::InternalInvariant,
             format!(
                 "exact MCI Begin result for operation {} contains yield operation {} frame {}; the full mismatched result remains cached",
-                expected_operation.0,
-                event.operation.0,
-                event.frame.0
+                expected_operation.0, event.operation.0, event.frame.0
             ),
         ));
         if let Some(pending) = state.mci.pending_begin.as_mut() {
@@ -305,11 +304,7 @@ pub(super) fn retry_pending_begin(
                 invalid_return_snapshot: None,
                 returned_yields: Vec::new(),
             };
-            let result = state.publish_mci_yield_callback(
-                continuation,
-                &mut cpu.regs,
-                memory,
-            );
+            let result = state.publish_mci_yield_callback(continuation, &mut cpu.regs, memory);
             state.mci.resolved_finish_causes.push(pending.cause);
             if let Some(cause) = pending.retry_failure {
                 state.mci.resolved_finish_causes.push(cause);
@@ -330,7 +325,10 @@ fn retain_retry_cause(state: &mut Win16MciState, next: Arc<RuntimeError>) {
             Arc::new(RuntimeError::with_source(
                 kind,
                 "MCI Begin retry preserves both typed reconciliation failures",
-                MciBeginRetryHistory { earlier, later: next },
+                MciBeginRetryHistory {
+                    earlier,
+                    later: next,
+                },
             ))
         }
         None => next,

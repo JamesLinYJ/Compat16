@@ -13,10 +13,10 @@ use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, runtime_error};
 
 use super::Win16State;
 
-#[path = "win16_dos_interrupts/file_metadata.rs"]
-mod file_metadata;
 #[path = "win16_dos_interrupts/file_io.rs"]
 mod file_io;
+#[path = "win16_dos_interrupts/file_metadata.rs"]
+mod file_metadata;
 
 /// A resolved protected-mode destination for one software interrupt.
 ///
@@ -36,7 +36,21 @@ pub(super) enum ProtectedInterruptTarget {
 pub(super) fn needs_dos_directory_context(service: u8) -> bool {
     matches!(
         service,
-        0x11 | 0x13 | 0x17 | 0x39 | 0x3a | 0x3c | 0x3d | 0x41 | 0x43 | 0x4b | 0x4e | 0x56 | 0x5a | 0x5b | 0x60 | 0x6c
+        0x11 | 0x13
+            | 0x17
+            | 0x39
+            | 0x3a
+            | 0x3c
+            | 0x3d
+            | 0x41
+            | 0x43
+            | 0x4b
+            | 0x4e
+            | 0x56
+            | 0x5a
+            | 0x5b
+            | 0x60
+            | 0x6c
     )
 }
 
@@ -79,9 +93,15 @@ pub(super) fn dispatch_int21(
     if matches!(service, 0x3e | 0x40) {
         let hfile = regs.bx();
         let owner = state.current_task_owner()?;
-        if state.network_print_jobs.values().any(|jobs| jobs.owns_hfile(hfile)) {
+        if state
+            .network_print_jobs
+            .values()
+            .any(|jobs| jobs.owns_hfile(hfile))
+        {
             dos.prepare_external_int21(memory).map_err(runtime_error)?;
-            if state.network_print_jobs.get(&owner)
+            if state
+                .network_print_jobs
+                .get(&owner)
                 .is_some_and(|jobs| jobs.open_job(hfile).is_some())
             {
                 let result = if service == 0x3e {
@@ -90,15 +110,22 @@ pub(super) fn dispatch_int21(
                     let far_buffer = (u32::from(regs.ds) << 16) | u32::from(regs.dx());
                     state.write_file(hfile, far_buffer, i32::from(regs.cx()), memory, host)?
                 };
-                let failed = if service == 0x3e { result != 0 } else { result == u32::MAX };
+                let failed = if service == 0x3e {
+                    result != 0
+                } else {
+                    result == u32::MAX
+                };
                 if failed {
                     // WritePrinter failures without a more specific DOS
                     // mapping are reported as access denied.
-                    dos.complete_service_failure(regs, if service == 0x3e {
-                        DosErrorCode::InvalidHandle as u16
-                    } else {
-                        DosErrorCode::AccessDenied as u16
-                    });
+                    dos.complete_service_failure(
+                        regs,
+                        if service == 0x3e {
+                            DosErrorCode::InvalidHandle as u16
+                        } else {
+                            DosErrorCode::AccessDenied as u16
+                        },
+                    );
                 } else {
                     regs.set_ax(result as u16);
                     regs.set_carry(false);
@@ -109,13 +136,16 @@ pub(super) fn dispatch_int21(
             // Publish completed I/O and retire a successfully closed alias
             // before refresh. A metadata failure must not undo that identity
             // change or replay a completed host operation.
-            dos.finish_external_int21(memory, host).map_err(runtime_error)?;
+            dos.finish_external_int21(memory, host)
+                .map_err(runtime_error)?;
             state.finish_file_cdr_dos_operation(file_cdr_notice, regs, &DosAction::Continue)?;
             return Ok(DosAction::Continue);
         }
     }
 
-    if service == 0x3a && state.block_dos_remove_of_virtual_current_directory(dos, regs, memory, host)? {
+    if service == 0x3a
+        && state.block_dos_remove_of_virtual_current_directory(dos, regs, memory, host)?
+    {
         state.finish_file_cdr_dos_operation(file_cdr_notice, regs, &DosAction::Continue)?;
         return Ok(DosAction::Continue);
     }

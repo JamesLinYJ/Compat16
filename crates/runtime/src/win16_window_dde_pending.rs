@@ -16,10 +16,12 @@ impl Win16State {
         if !guest_dispatch_allowed {
             return Ok(false);
         }
-        let Some((frame_id, origin, source)) = self.window_operations.last()
-            .and_then(|frame| frame.pending_dde_callback.as_ref()
-                .map(|(origin, source)| (frame.id, *origin, Arc::clone(source))))
-        else {
+        let Some((frame_id, origin, source)) = self.window_operations.last().and_then(|frame| {
+            frame
+                .pending_dde_callback
+                .as_ref()
+                .map(|(origin, source)| (frame.id, *origin, Arc::clone(source)))
+        }) else {
             return Ok(false);
         };
         // Keep the native carrier until this read-only reconciliation succeeds
@@ -27,17 +29,28 @@ impl Win16State {
         self.refresh_pending_window_parents(host)?;
         // Failure leaves the same Arc on the operation frame. The DDE entry
         // provider retains its own partial frame and forbids duplicate entry.
-        let next = self.begin_dde_callback(Arc::clone(&source), origin,
-            cpu, dos, memory, host)?;
-        let frame = self.window_operations.last_mut()
+        let next = self.begin_dde_callback(Arc::clone(&source), origin, cpu, dos, memory, host)?;
+        let frame = self
+            .window_operations
+            .last_mut()
             .filter(|frame| frame.id == frame_id)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "accepted DDE callback lost its exact window operation owner"))?;
-        if !frame.pending_dde_callback.as_ref().is_some_and(|(cached_origin, cached)|
-            *cached_origin == origin && Arc::ptr_eq(cached, &source))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "accepted DDE callback lost its exact window operation owner",
+                )
+            })?;
+        if !frame
+            .pending_dde_callback
+            .as_ref()
+            .is_some_and(|(cached_origin, cached)| {
+                *cached_origin == origin && Arc::ptr_eq(cached, &source)
+            })
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "accepted DDE callback carrier changed before ownership transfer"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "accepted DDE callback carrier changed before ownership transfer",
+            ));
         }
         // Success means the real entered DDE frame owns this carrier, or its
         // fallback reply has completed exact native ACK and retirement.

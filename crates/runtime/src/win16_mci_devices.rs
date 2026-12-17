@@ -252,7 +252,12 @@ impl Win16State {
             self.mci.orphan_devices.retain(|orphan| *orphan != device);
             return Ok(existing_guest);
         }
-        if self.mci.devices.values().any(|entry| entry.host == device && entry.closed) {
+        if self
+            .mci
+            .devices
+            .values()
+            .any(|entry| entry.host == device && entry.closed)
+        {
             self.retain_orphan_mci_device(device);
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,

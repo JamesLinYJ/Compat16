@@ -55,10 +55,8 @@ pub use dialog_init::private_dialog_init_program;
 #[path = "image/registry.rs"]
 mod registry;
 pub use registry::{
-    registry_cursor_program,
-    registry_expand_program,
-    registry_aliases_program,
-    registry_buffer_program, registry_optional_length_program, registry_program,
+    registry_aliases_program, registry_buffer_program, registry_cursor_program,
+    registry_expand_program, registry_optional_length_program, registry_program,
     registry_query_program, registry_roots_program,
 };
 
@@ -274,8 +272,13 @@ fn ne_with_exports(
 ) -> Vec<u8> {
     // Microsoft NE layout: two segment records, counted resident/module
     // strings, and eight-byte additive imported-ordinal relocation records.
-    let code_end = 0x200 + code.bytes.len()
-        + if code.imports.is_empty() { 0 } else { 2 + code.imports.len() * 8 };
+    let code_end = 0x200
+        + code.bytes.len()
+        + if code.imports.is_empty() {
+            0
+        } else {
+            2 + code.imports.len() * 8
+        };
     let data_offset = code_end.next_multiple_of(16).max(0x600);
     let mut bytes = vec![0_u8; data_offset + data.len()];
     bytes[..2].copy_from_slice(b"MZ");

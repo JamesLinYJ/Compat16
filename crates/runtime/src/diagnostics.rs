@@ -11,11 +11,21 @@ use std::error::Error;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DiagnosticSeverity { Info, Warn, Error, Critical }
+pub enum DiagnosticSeverity {
+    Info,
+    Warn,
+    Error,
+    Critical,
+}
 
 impl DiagnosticSeverity {
     pub const fn as_str(self) -> &'static str {
-        match self { Self::Info => "info", Self::Warn => "warn", Self::Error => "error", Self::Critical => "critical" }
+        match self {
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+            Self::Critical => "critical",
+        }
     }
 }
 
@@ -49,9 +59,7 @@ impl DiagnosticKind {
     /// execution limit as the operation's stopping cause.
     pub const fn with_cleanup(self, cleanup: Self) -> Self {
         match (self, cleanup) {
-            (Self::InternalInvariant, _) | (_, Self::InternalInvariant) => {
-                Self::InternalInvariant
-            }
+            (Self::InternalInvariant, _) | (_, Self::InternalInvariant) => Self::InternalInvariant,
             (Self::ExecutionLimit, additional) => additional,
             (primary, _) => primary,
         }
@@ -78,7 +86,13 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     fn new(kind: DiagnosticKind, severity: DiagnosticSeverity, message: impl Into<String>) -> Self {
-        Self { kind, severity, message: message.into(), contexts: Vec::new(), source: None }
+        Self {
+            kind,
+            severity,
+            message: message.into(),
+            contexts: Vec::new(),
+            source: None,
+        }
     }
 
     pub fn info(kind: DiagnosticKind, message: impl Into<String>) -> Self {
@@ -101,20 +115,30 @@ impl Diagnostic {
     }
 
     pub fn cause(&self) -> Option<&(dyn Error + 'static)> {
-        self.source.as_deref().map(|source| source as &(dyn Error + 'static))
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn Error + 'static))
     }
 
-    pub const fn kind(&self) -> DiagnosticKind { self.kind }
-    pub const fn severity(&self) -> DiagnosticSeverity { self.severity }
+    pub const fn kind(&self) -> DiagnosticKind {
+        self.kind
+    }
+    pub const fn severity(&self) -> DiagnosticSeverity {
+        self.severity
+    }
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}/{}] ", self.severity().as_str(), self.kind.as_str())?;
-        for context in self.contexts.iter().rev() { write!(f, "{context}: ")?; }
+        for context in self.contexts.iter().rev() {
+            write!(f, "{context}: ")?;
+        }
         f.write_str(&self.message)?;
         if let Some(source) = &self.source {
-            if !self.message.is_empty() { f.write_str(": ")?; }
+            if !self.message.is_empty() {
+                f.write_str(": ")?;
+            }
             write!(f, "{source}")?;
         }
         Ok(())
@@ -139,7 +163,10 @@ impl RuntimeError {
         Self(Diagnostic::new(kind, kind.failure_severity(), message).with_cause(source))
     }
 
-    pub(crate) fn from_source(kind: DiagnosticKind, source: impl Error + Send + Sync + 'static) -> Self {
+    pub(crate) fn from_source(
+        kind: DiagnosticKind,
+        source: impl Error + Send + Sync + 'static,
+    ) -> Self {
         Self::with_source(kind, "", source)
     }
 
@@ -152,16 +179,31 @@ impl RuntimeError {
     /// the number of failures. Actual invariant violations remain critical.
     pub fn with_cleanup(self, context: &'static str, cleanup: Self) -> Self {
         let kind = self.kind().with_cleanup(cleanup.kind());
-        Self::with_source(kind, context, RuntimeCleanupFailure { primary: self, cleanup })
+        Self::with_source(
+            kind,
+            context,
+            RuntimeCleanupFailure {
+                primary: self,
+                cleanup,
+            },
+        )
     }
 
-    pub const fn diagnostic(&self) -> &Diagnostic { &self.0 }
-    pub const fn kind(&self) -> DiagnosticKind { self.0.kind() }
-    pub const fn severity(&self) -> DiagnosticSeverity { self.0.severity() }
+    pub const fn diagnostic(&self) -> &Diagnostic {
+        &self.0
+    }
+    pub const fn kind(&self) -> DiagnosticKind {
+        self.0.kind()
+    }
+    pub const fn severity(&self) -> DiagnosticSeverity {
+        self.0.severity()
+    }
 }
 
 impl fmt::Display for RuntimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { fmt::Display::fmt(&self.0, f) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
 }
 
 impl Error for RuntimeError {
@@ -180,7 +222,11 @@ struct RuntimeCleanupFailure {
 
 impl fmt::Display for RuntimeCleanupFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}; cleanup also failed: {}", self.primary, self.cleanup)
+        write!(
+            formatter,
+            "{}; cleanup also failed: {}",
+            self.primary, self.cleanup
+        )
     }
 }
 

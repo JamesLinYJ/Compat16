@@ -1,8 +1,11 @@
 //! Real PE32 call-loop regression: service work has its own boundary charge.
 
 use super::*;
-use guest_core::{PhysAddr, Registers, arena::{PhysicalArenaMap, RegionKind}};
 use crate::pe32::{Pe32CallCompletion, Pe32CallLeaseState};
+use guest_core::{
+    PhysAddr, Registers,
+    arena::{PhysicalArenaMap, RegionKind},
+};
 use x86_cpu::{CpuError, SegmentAccess, SegmentFaultReason, SegmentResolver};
 
 const IMAGE_BASE: u32 = 0x0040_0000;
@@ -15,22 +18,35 @@ fn assert_default_target_validation_preserves_execute_checks() {
         fn resolve(&self, _: u16, _: u32, _: bool) -> Result<PhysAddr, CpuError> {
             panic!("target validation bypassed execute permissions");
         }
-        fn resolve_execute(&self, selector: u16, offset: u32, address32: bool) -> Result<PhysAddr, CpuError> {
+        fn resolve_execute(
+            &self,
+            selector: u16,
+            offset: u32,
+            address32: bool,
+        ) -> Result<PhysAddr, CpuError> {
             assert_eq!((selector, offset, address32), (0x18, 0x1234_5678, true));
             self.0.clone()
         }
     }
     for outcome in [
         Ok(PhysAddr(0x1234)),
-        Err(CpuError::GeneralProtectionFault { error_code: 0x20, ip: 0x5678 }),
+        Err(CpuError::GeneralProtectionFault {
+            error_code: 0x20,
+            ip: 0x5678,
+        }),
     ] {
         let resolver = ExecuteOnlyResolver(outcome.clone());
-        assert_eq!(resolver.validate_near_code_target(0x18, 0x1234_5678), outcome.map(|_| ()));
+        assert_eq!(
+            resolver.validate_near_code_target(0x18, 0x1234_5678),
+            outcome.map(|_| ())
+        );
     }
 }
 
 fn assert_gate_preserves_segment_checks() {
-    use crate::pe32_call::{Pe32GuestExecutionEnvironment, Pe32GuestStackRange, Pe32SegmentAccess, Pe32SegmentMapping};
+    use crate::pe32_call::{
+        Pe32GuestExecutionEnvironment, Pe32GuestStackRange, Pe32SegmentAccess, Pe32SegmentMapping,
+    };
     for (execute, limit, reason) in [
         (false, 0xffff, Some(SegmentFaultReason::AccessDenied)),
         (true, 0x1fff, Some(SegmentFaultReason::Limit)),
@@ -43,24 +59,47 @@ fn assert_gate_preserves_segment_checks() {
                 Pe32SegmentMapping::new(24, 0, 0xffff, Pe32SegmentAccess::new(true, false, true)),
             ],
             vec![Pe32GuestCodeRange::from_linear_range(0x1000..0x1100)],
-            8, 16, 16, None, None, None,
-            Pe32GuestStackRange::new(0x3000, 0x4000, 0x4000), 0x2000,
+            8,
+            16,
+            16,
+            None,
+            None,
+            None,
+            Pe32GuestStackRange::new(0x3000, 0x4000, 0x4000),
+            0x2000,
         );
         if let Some(reason) = reason {
             // Invalid environments cannot enter a frame; the narrow resolver
             // hook also rejects their exact gate when asked directly.
             assert!(environment.validate().is_err());
-            assert_eq!(environment.resolver().validate_near_code_target(8, 0x2000), Err(CpuError::SegmentFault {
-                selector: 8, offset: 0x2000, access: SegmentAccess::Execute, reason,
-            }));
+            assert_eq!(
+                environment.resolver().validate_near_code_target(8, 0x2000),
+                Err(CpuError::SegmentFault {
+                    selector: 8,
+                    offset: 0x2000,
+                    access: SegmentAccess::Execute,
+                    reason,
+                })
+            );
         } else {
             environment.validate().unwrap();
-            assert!(environment.resolver().validate_near_code_target(8, 0x2000).is_ok());
+            assert!(
+                environment
+                    .resolver()
+                    .validate_near_code_target(8, 0x2000)
+                    .is_ok()
+            );
             // Even an executable alias of the same linear address cannot
             // acquire another selector's continuation identity.
-            assert_eq!(environment.resolver().validate_near_code_target(24, 0x2000), Err(CpuError::SegmentFault {
-                selector: 24, offset: 0x2000, access: SegmentAccess::Execute, reason: SegmentFaultReason::AccessDenied,
-            }));
+            assert_eq!(
+                environment.resolver().validate_near_code_target(24, 0x2000),
+                Err(CpuError::SegmentFault {
+                    selector: 24,
+                    offset: 0x2000,
+                    access: SegmentAccess::Execute,
+                    reason: SegmentFaultReason::AccessDenied,
+                })
+            );
         }
     }
 }
@@ -104,7 +143,11 @@ fn boundary_dll(service_gate: u32) -> Vec<u8> {
     bytes[0x200] = 0x68; // PUSH imm32
     dword(&mut bytes, 0x201, SERVICE_VALUE);
     bytes[0x205] = 0xe8; // CALL rel32
-    dword(&mut bytes, 0x206, service_gate.wrapping_sub(IMAGE_BASE + ENTRY_RVA + 10));
+    dword(
+        &mut bytes,
+        0x206,
+        service_gate.wrapping_sub(IMAGE_BASE + ENTRY_RVA + 10),
+    );
     bytes[0x20a] = 0xb8; // MOV EAX,1
     dword(&mut bytes, 0x20b, 1);
     bytes[0x20f..0x212].copy_from_slice(&[0xc2, 12, 0]); // stdcall DllMain
@@ -123,80 +166,162 @@ fn pe32_return_and_service_gates_preserve_boundary_budget() {
         let mut memory = Memory::with_size(0x0080_0000).unwrap();
         memory.set_a20_enabled(true).unwrap();
         let mut map = PhysicalArenaMap::new(0x0080_0000).unwrap();
-        let region = map.reserve(RegionKind::Pe32, PhysAddr(0x0020_0000), 0x0060_0000, 0x1000).unwrap();
-        let (mut dispatcher, mut imports) = Pe32ThunkDispatcher::new(
-            map.get(region).unwrap(), &mut memory, b"C:\\BOUNDARY.EXE",
-        ).unwrap();
-        let provider = imports.reserve_system_module(
-            &crate::Win32ImportString::Ansi(b"KERNEL32.DLL".to_vec()),
-        ).unwrap();
-        let provider = imports.register_system_module(
-            provider, crate::Win32HostModule::from_host_id(1),
-            "C:\\Windows\\System32\\kernel32.dll".encode_utf16().collect(), 1, false,
-        ).unwrap();
+        let region = map
+            .reserve(RegionKind::Pe32, PhysAddr(0x0020_0000), 0x0060_0000, 0x1000)
+            .unwrap();
+        let (mut dispatcher, mut imports) =
+            Pe32ThunkDispatcher::new(map.get(region).unwrap(), &mut memory, b"C:\\BOUNDARY.EXE")
+                .unwrap();
+        let provider = imports
+            .reserve_system_module(&crate::Win32ImportString::Ansi(b"KERNEL32.DLL".to_vec()))
+            .unwrap();
+        let provider = imports
+            .register_system_module(
+                provider,
+                crate::Win32HostModule::from_host_id(1),
+                "C:\\Windows\\System32\\kernel32.dll"
+                    .encode_utf16()
+                    .collect(),
+                1,
+                false,
+            )
+            .unwrap();
         let (resolved, _) = crate::win32_import_bridge::resolve_service_gate(
-            &mut imports, provider, crate::Win32ImportSymbol::Name(b"SetLastError".to_vec()),
-            &mut memory, |_| Ok(crate::Win32HostImportResult {
-                value: crate::Win32HostImportValue::ResolvedExport(Some(
-                    crate::Win32HostResolvedExport::from_host_id(1),
-                )),
-                last_error: None,
-            }),
-        ).unwrap();
+            &mut imports,
+            provider,
+            crate::Win32ImportSymbol::Name(b"SetLastError".to_vec()),
+            &mut memory,
+            |_| {
+                Ok(crate::Win32HostImportResult {
+                    value: crate::Win32HostImportValue::ResolvedExport(Some(
+                        crate::Win32HostResolvedExport::from_host_id(1),
+                    )),
+                    last_error: None,
+                })
+            },
+        )
+        .unwrap();
         let (_, gate) = resolved.unwrap();
-        assert_eq!(memory.map_physical(PhysAddr(gate.address), 2).unwrap(), &[0x0f, 0x0b]);
+        assert_eq!(
+            memory.map_physical(PhysAddr(gate.address), 2).unwrap(),
+            &[0x0f, 0x0b]
+        );
         let image = formats::parse_pe32(&boundary_dll(gate.address)).unwrap();
         let group = dispatcher.registry.begin_load_group().unwrap();
         let transaction = crate::pe32::prepare_unlinked_group_module(
-            &mut dispatcher.registry, &mut dispatcher.arena, &mut memory,
-            b"BOUNDARY.DLL", image, group,
-        ).unwrap();
+            &mut dispatcher.registry,
+            &mut dispatcher.arena,
+            &mut memory,
+            b"BOUNDARY.DLL",
+            image,
+            group,
+        )
+        .unwrap();
         assert_eq!(transaction.image_lease().base(), IMAGE_BASE);
         let module = transaction.module();
-        let link = dispatcher.registry.prepare_group_link(group, module, &[]).unwrap();
-        dispatcher.registry.commit_group_links(group, vec![link]).unwrap();
+        let link = dispatcher
+            .registry
+            .prepare_group_link(group, module, &[])
+            .unwrap();
+        dispatcher
+            .registry
+            .commit_group_links(group, vec![link])
+            .unwrap();
         dispatcher.modules.push(LoadedModule {
-            transaction, handle: None, basename: b"BOUNDARY.DLL".to_vec(),
+            transaction,
+            handle: None,
+            basename: b"BOUNDARY.DLL".to_vec(),
             path: b"C:\\BOUNDARY.DLL".to_vec(),
             executable_ranges: vec![Pe32GuestCodeRange::from_linear_range(
                 u64::from(IMAGE_BASE + ENTRY_RVA)..u64::from(IMAGE_BASE + ENTRY_RVA + 0x200),
             )],
-            pending_retirement: None, quarantined: false, image_released: false,
-            system_dependencies: Vec::new(), group_member: None,
+            pending_retirement: None,
+            quarantined: false,
+            image_released: false,
+            system_dependencies: Vec::new(),
+            group_member: None,
         });
         dispatcher.active_load_group = Some(ActiveLoadGroup {
-            id: group, root: Some(module), members: vec![module], attach_order: Vec::new(),
-            temporary_providers: Vec::new(), next_attach_sequence: 0, phase: LoadGroupPhase::Attaching,
+            id: group,
+            root: Some(module),
+            members: vec![module],
+            attach_order: Vec::new(),
+            temporary_providers: Vec::new(),
+            next_attach_sequence: 0,
+            phase: LoadGroupPhase::Attaching,
         });
         let mut environment = environment::for_call(
-            &dispatcher, &imports, &memory, dispatcher.default_stack_top().unwrap(), Some(module),
-        ).unwrap();
+            &dispatcher,
+            &imports,
+            &memory,
+            dispatcher.default_stack_top().unwrap(),
+            Some(module),
+        )
+        .unwrap();
         environment.validate().unwrap();
         let return_gate = environment.return_gate_offset;
         let resolver = environment.resolver();
         assert!(resolver.validate_near_code_target(8, return_gate).is_ok());
-        assert!(resolver.validate_near_code_target(8, IMAGE_BASE + ENTRY_RVA).is_ok());
+        assert!(
+            resolver
+                .validate_near_code_target(8, IMAGE_BASE + ENTRY_RVA)
+                .is_ok()
+        );
         assert!(resolver.validate_near_code_target(8, gate.address).is_ok());
         for (selector, offset) in [
-            (8, return_gate - 1), (8, return_gate + 1), (16, return_gate),
-            (0x20, return_gate), (8, IMAGE_BASE + 0x3000),
+            (8, return_gate - 1),
+            (8, return_gate + 1),
+            (16, return_gate),
+            (0x20, return_gate),
+            (8, IMAGE_BASE + 0x3000),
         ] {
-            assert!(resolver.validate_near_code_target(selector, offset).is_err());
+            assert!(
+                resolver
+                    .validate_near_code_target(selector, offset)
+                    .is_err()
+            );
         }
         for offset in [return_gate, return_gate + 1] {
-            assert_eq!(resolver.resolve_execute(8, offset, true), Err(CpuError::SegmentFault {
-                selector: 8, offset, access: SegmentAccess::Execute, reason: SegmentFaultReason::AccessDenied,
-            }));
+            assert_eq!(
+                resolver.resolve_execute(8, offset, true),
+                Err(CpuError::SegmentFault {
+                    selector: 8,
+                    offset,
+                    access: SegmentAccess::Execute,
+                    reason: SegmentFaultReason::AccessDenied,
+                })
+            );
         }
         // A service refresh changes executable modules, never gate identity or
         // fetch permissions. The real call below builds its own environment.
-        environment.replace_executable_ranges(vec![Pe32GuestCodeRange::from_linear_range(
-            u64::from(IMAGE_BASE + ENTRY_RVA)..u64::from(IMAGE_BASE + ENTRY_RVA + 0x200),
-        )]).unwrap();
-        assert!(environment.resolver().validate_near_code_target(8, return_gate).is_ok());
-        assert!(environment.resolver().resolve_execute(8, return_gate, true).is_err());
-        assert!(environment.resolver().validate_near_code_target(8, gate.address).is_err());
-        let lease = dispatcher.registry.prepare_process_attach(module).unwrap().unwrap();
+        environment
+            .replace_executable_ranges(vec![Pe32GuestCodeRange::from_linear_range(
+                u64::from(IMAGE_BASE + ENTRY_RVA)..u64::from(IMAGE_BASE + ENTRY_RVA + 0x200),
+            )])
+            .unwrap();
+        assert!(
+            environment
+                .resolver()
+                .validate_near_code_target(8, return_gate)
+                .is_ok()
+        );
+        assert!(
+            environment
+                .resolver()
+                .resolve_execute(8, return_gate, true)
+                .is_err()
+        );
+        assert!(
+            environment
+                .resolver()
+                .validate_near_code_target(8, gate.address)
+                .is_err()
+        );
+        let lease = dispatcher
+            .registry
+            .prepare_process_attach(module)
+            .unwrap()
+            .unwrap();
         let lease_id = lease.id();
         let mut cpu = Cpu::new(Registers::default());
         // CPU construction canonicalizes reserved EFLAGS bit 1. Compare the
@@ -207,18 +332,23 @@ fn pe32_return_and_service_gates_preserve_boundary_budget() {
 
         // Keep the outer shared budget alive to inspect actual dispatcher usage.
         let budget_owner = dispatcher.begin_budget(limit).unwrap();
-        let result = dispatcher.execute_lease(
-            &mut cpu, &mut memory, &mut imports, &mut host, lease, limit,
-        );
+        let result =
+            dispatcher.execute_lease(&mut cpu, &mut memory, &mut imports, &mut host, lease, limit);
         if limit == 5 {
             assert_eq!(result.unwrap(), Pe32CallCompletion::AttachAccepted);
         } else {
             assert_eq!(result.unwrap_err().kind(), Kind::ExecutionLimit);
         }
-        assert_eq!(imports.last_error(), if limit == 2 { 7 } else { SERVICE_VALUE });
+        assert_eq!(
+            imports.last_error(),
+            if limit == 2 { 7 } else { SERVICE_VALUE }
+        );
         assert_eq!(dispatcher.active_budget.unwrap().used, limit);
         assert_eq!(dispatcher.take_charged_boundaries(), limit);
-        assert_eq!(dispatcher.registry.lease_state(lease_id), Some(Pe32CallLeaseState::Retired));
+        assert_eq!(
+            dispatcher.registry.lease_state(lease_id),
+            Some(Pe32CallLeaseState::Retired)
+        );
         assert!(dispatcher.active.is_empty());
         assert!(dispatcher.retained_frames.is_empty());
         assert_eq!(cpu.regs, initial);

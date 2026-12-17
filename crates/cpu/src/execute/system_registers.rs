@@ -6,9 +6,7 @@ use crate::{
     CpuCompatibilityGap, CpuError, CpuExecutionMode,
     memory_access::{AccessKind, CpuBus, LogicalSpan},
     memory_values, read_register,
-    system::{
-        CR0_PE, CR0_TS, CpuSystem, DR6_WRITABLE_MASK, DR7_GD, DR7_WRITABLE_MASK,
-    },
+    system::{CR0_PE, CR0_TS, CpuSystem, DR6_WRITABLE_MASK, DR7_GD, DR7_WRITABLE_MASK},
     write_register,
     x86_decode::{
         NormalizedSystemInstruction, SystemOperand, SystemOperation, SystemRegister,
@@ -93,9 +91,7 @@ fn execute_move(
                 system.debug.status |= 1 << 13;
                 system.debug.control &= !DR7_GD;
                 *bus.system_mut() = system;
-                return Err(CpuError::DebugFault {
-                    ip: instruction.ip,
-                });
+                return Err(CpuError::DebugFault { ip: instruction.ip });
             }
             require_privileged_context(registers, bus, instruction)?;
             let index = canonical_debug_register(register.index);

@@ -9,9 +9,8 @@ use win16_abi::{
 use super::Win16State;
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16DibColorTableKind,
-    Win16DitherPattern, Win16GdiDeviceOperation as Operation,
-    Win16GdiDeviceResult as HostResult, Win16HostGdiObject, Win16PaletteTransferKind,
-    Win16PrintOperation,
+    Win16DitherPattern, Win16GdiDeviceOperation as Operation, Win16GdiDeviceResult as HostResult,
+    Win16HostGdiObject, Win16PaletteTransferKind, Win16PrintOperation,
 };
 
 const SRCCOPY: u32 = 0x00cc_0020;
@@ -21,16 +20,16 @@ const SP_ERROR16: u32 = u16::MAX as u32;
 
 #[path = "win16_gdi_device_services/bitmap.rs"]
 mod bitmap;
-#[path = "win16_gdi_device_services/objects.rs"]
-mod objects;
+#[path = "win16_gdi_device_services/escape.rs"]
+mod escape;
 #[path = "win16_gdi_device_services/object_query.rs"]
 mod object_query;
+#[path = "win16_gdi_device_services/objects.rs"]
+mod objects;
 #[path = "win16_gdi_device_services/palette.rs"]
 mod palette;
 #[path = "win16_gdi_device_services/printing.rs"]
 mod printing;
-#[path = "win16_gdi_device_services/escape.rs"]
-mod escape;
 
 #[derive(Clone, Copy)]
 enum BitmapDimensionMode {
@@ -58,9 +57,18 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         use GdiDeviceRequest as Request;
         match request {
-            Request::Escape { dc, escape, input_size, input, output } =>
-                self.gdi_escape(memory, dc, escape, input_size, input, output, host),
-            Request::GetObject { object, count, output } => self.query_gdi_object(object, count, output, memory, host),
+            Request::Escape {
+                dc,
+                escape,
+                input_size,
+                input,
+                output,
+            } => self.gdi_escape(memory, dc, escape, input_size, input, output, host),
+            Request::GetObject {
+                object,
+                count,
+                output,
+            } => self.query_gdi_object(object, count, output, memory, host),
             Request::GetBitmapBits {
                 bitmap,
                 byte_count,
@@ -358,8 +366,8 @@ fn wrong_device_result(operation: &'static str) -> RuntimeError {
 }
 
 #[cfg(test)]
-#[path = "win16_gdi_device_services/palette_tests.rs"]
-mod palette_tests;
-#[cfg(test)]
 #[path = "win16_gdi_device_services/object_query_tests.rs"]
 mod object_query_tests;
+#[cfg(test)]
+#[path = "win16_gdi_device_services/palette_tests.rs"]
+mod palette_tests;

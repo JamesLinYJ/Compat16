@@ -87,7 +87,11 @@ impl Win16State {
                 let control_form = (l_param as u16) != 0;
                 Win16WindowInputMessage::NextDialogControl {
                     direction: if control_form { 0 } else { w_param },
-                    control: if control_form { host_window(w_param)? } else { None },
+                    control: if control_form {
+                        host_window(w_param)?
+                    } else {
+                        None
+                    },
                     control_form,
                 }
             }
@@ -102,31 +106,67 @@ impl Win16State {
         input: Win16WindowInputMessage,
     ) -> Result<(u16, u16, u32), RuntimeError> {
         let (w_param, l_param) = match input {
-            Win16WindowInputMessage::Scroll { request, position, control, .. } => {
+            Win16WindowInputMessage::Scroll {
+                request,
+                position,
+                control,
+                ..
+            } => {
                 let control = self.guest_window(control)?;
-                (request, Win16WindowInputMessage::scroll_guest_lparam(position, control))
+                (
+                    request,
+                    Win16WindowInputMessage::scroll_guest_lparam(position, control),
+                )
             }
-            Win16WindowInputMessage::Activate { state, minimized, other } => {
+            Win16WindowInputMessage::Activate {
+                state,
+                minimized,
+                other,
+            } => {
                 let other = self.guest_window(other)?;
                 (state, u32::from(other) | (u32::from(minimized) << 16))
             }
-            Win16WindowInputMessage::NonClientActivate { active, minimized, other } => {
+            Win16WindowInputMessage::NonClientActivate {
+                active,
+                minimized,
+                other,
+            } => {
                 let other = self.guest_window(other)?;
                 (active, u32::from(other) | (u32::from(minimized) << 16))
             }
-            Win16WindowInputMessage::Focus { other, .. } => {
-                (self.guest_window(other)?, 0)
-            }
-            Win16WindowInputMessage::SetCursor { target, hit_test, mouse_message } => {
+            Win16WindowInputMessage::Focus { other, .. } => (self.guest_window(other)?, 0),
+            Win16WindowInputMessage::SetCursor {
+                target,
+                hit_test,
+                mouse_message,
+            } => {
                 let target = self.guest_window(target)?;
-                (target, u32::from(hit_test) | (u32::from(mouse_message) << 16))
+                (
+                    target,
+                    u32::from(hit_test) | (u32::from(mouse_message) << 16),
+                )
             }
-            Win16WindowInputMessage::MouseActivate { parent, hit_test, mouse_message } => {
+            Win16WindowInputMessage::MouseActivate {
+                parent,
+                hit_test,
+                mouse_message,
+            } => {
                 let parent = self.guest_window(parent)?;
-                (parent, u32::from(hit_test) | (u32::from(mouse_message) << 16))
+                (
+                    parent,
+                    u32::from(hit_test) | (u32::from(mouse_message) << 16),
+                )
             }
-            Win16WindowInputMessage::NextDialogControl { direction, control, control_form } => {
-                let control = if control_form { self.guest_window(control)? } else { 0 };
+            Win16WindowInputMessage::NextDialogControl {
+                direction,
+                control,
+                control_form,
+            } => {
+                let control = if control_form {
+                    self.guest_window(control)?
+                } else {
+                    0
+                };
                 Win16WindowInputMessage::next_dialog_guest_params(direction, control, control_form)
             }
         };

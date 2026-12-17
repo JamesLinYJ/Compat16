@@ -49,8 +49,9 @@ pub(super) fn atomic_update<M: GuestMemory, S: SegmentResolver>(
             bus.record_data_breakpoints(&access, true);
             Ok(())
         }
-        Err(MemoryError::AtomicityUnavailable) => Err(bus
-            .compatibility_gap(CpuCompatibilityGap::AtomicBusTransaction)),
+        Err(MemoryError::AtomicityUnavailable) => {
+            Err(bus.compatibility_gap(CpuCompatibilityGap::AtomicBusTransaction))
+        }
         Err(error) => Err(CpuError::Memory(error)),
     }
 }

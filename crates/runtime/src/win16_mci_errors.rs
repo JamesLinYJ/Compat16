@@ -55,7 +55,10 @@ impl std::fmt::Display for MciFinishFailure {
         }
         write!(formatter, ": {}", self.cause)?;
         if let Some(gap) = &self.cancellation_gap {
-            write!(formatter, "; native yield cancellation is unresolved: {gap}")?;
+            write!(
+                formatter,
+                "; native yield cancellation is unresolved: {gap}"
+            )?;
         }
         if let Some(step) = &self.unexpected_step {
             write!(

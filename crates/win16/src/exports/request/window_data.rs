@@ -43,7 +43,10 @@ pub fn decode_window_data(
 ) -> Result<Win16WindowDataRequest, Win16Error> {
     let request = match (ordinal, arguments) {
         (233, [Win16Argument::Word(window), Win16Argument::Word(parent)]) => {
-            Win16WindowDataRequest::SetParent { window: *window, parent: *parent }
+            Win16WindowDataRequest::SetParent {
+                window: *window,
+                parent: *parent,
+            }
         }
         (133, [Win16Argument::Word(window), Win16Argument::Word(index)]) => {
             Win16WindowDataRequest::GetWindowWord {
@@ -51,26 +54,36 @@ pub fn decode_window_data(
                 index: *index as i16,
             }
         }
-        (134, [Win16Argument::Word(window), Win16Argument::Word(index), Win16Argument::Word(value)]) => {
-            Win16WindowDataRequest::SetWindowWord {
-                window: *window,
-                index: *index as i16,
-                value: *value,
-            }
-        }
+        (
+            134,
+            [
+                Win16Argument::Word(window),
+                Win16Argument::Word(index),
+                Win16Argument::Word(value),
+            ],
+        ) => Win16WindowDataRequest::SetWindowWord {
+            window: *window,
+            index: *index as i16,
+            value: *value,
+        },
         (135, [Win16Argument::Word(window), Win16Argument::Word(index)]) => {
             Win16WindowDataRequest::GetWindowLong {
                 window: *window,
                 index: *index as i16,
             }
         }
-        (136, [Win16Argument::Word(window), Win16Argument::Word(index), Win16Argument::Dword(value)]) => {
-            Win16WindowDataRequest::SetWindowLong {
-                window: *window,
-                index: *index as i16,
-                value: *value as i32,
-            }
-        }
+        (
+            136,
+            [
+                Win16Argument::Word(window),
+                Win16Argument::Word(index),
+                Win16Argument::Dword(value),
+            ],
+        ) => Win16WindowDataRequest::SetWindowLong {
+            window: *window,
+            index: *index as i16,
+            value: *value as i32,
+        },
         _ => return Err(Win16Error::InvalidRange),
     };
     Ok(request)

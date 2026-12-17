@@ -22,7 +22,11 @@ impl Win16LzFileHandle {
     }
 
     pub const fn from_guest_word(value: u16) -> Option<Self> {
-        if value <= i16::MAX as u16 { Some(Self(value as i16)) } else { None }
+        if value <= i16::MAX as u16 {
+            Some(Self(value as i16))
+        } else {
+            None
+        }
     }
 
     pub const fn signed(self) -> i16 {

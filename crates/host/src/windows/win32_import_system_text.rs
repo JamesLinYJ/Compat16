@@ -13,30 +13,48 @@ pub(super) fn to_wide(codec: GuestTextCodec, value: S) -> Result<Vec<u16>, Runti
     }
 }
 
-pub(super) fn to_wide_z(codec: GuestTextCodec, value: S, context: &'static str)
-    -> Result<Vec<u16>, RuntimeError> {
+pub(super) fn to_wide_z(
+    codec: GuestTextCodec,
+    value: S,
+    context: &'static str,
+) -> Result<Vec<u16>, RuntimeError> {
     let mut units = to_wide(codec, value)?;
     if units.contains(&0) {
         return Err(RuntimeError::new(Kind::InvalidInput, context));
     }
-    units.try_reserve(1).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "terminate guest UTF-16 text", error))?;
+    units.try_reserve(1).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "terminate guest UTF-16 text",
+            error,
+        )
+    })?;
     units.push(0);
     Ok(units)
 }
 
-pub(super) fn optional_to_wide_z(codec: GuestTextCodec, value: Option<S>, context: &'static str)
-    -> Result<Option<Vec<u16>>, RuntimeError> {
-    value.map(|value| to_wide_z(codec, value, context)).transpose()
+pub(super) fn optional_to_wide_z(
+    codec: GuestTextCodec,
+    value: Option<S>,
+    context: &'static str,
+) -> Result<Option<Vec<u16>>, RuntimeError> {
+    value
+        .map(|value| to_wide_z(codec, value, context))
+        .transpose()
 }
 
 pub(super) fn from_wide(codec: GuestTextCodec, units: &[u16]) -> Result<Vec<u8>, RuntimeError> {
     Ok(codec.from_wide(units)?.bytes)
 }
 
-pub(super) fn from_wide_z(codec: GuestTextCodec, units: &[u16], context: &'static str)
-    -> Result<Vec<u8>, RuntimeError> {
-    let end = units.iter().position(|unit| *unit == 0)
+pub(super) fn from_wide_z(
+    codec: GuestTextCodec,
+    units: &[u16],
+    context: &'static str,
+) -> Result<Vec<u8>, RuntimeError> {
+    let end = units
+        .iter()
+        .position(|unit| *unit == 0)
         .ok_or_else(|| RuntimeError::new(Kind::HostFailure, context))?;
     from_wide(codec, &units[..end])
 }
@@ -44,9 +62,14 @@ pub(super) fn from_wide_z(codec: GuestTextCodec, units: &[u16], context: &'stati
 /// Convert a native fixed-width W filename to the guest A record. The guest
 /// arrays have a byte-sized code-page contract, so leave room for NUL and clip
 /// only at complete Unicode scalar boundaries using the shared codec.
-pub(super) fn fixed_ansi<const N: usize>(codec: GuestTextCodec, units: &[u16], context: &'static str)
-    -> Result<[u8; N], RuntimeError> {
-    let end = units.iter().position(|unit| *unit == 0)
+pub(super) fn fixed_ansi<const N: usize>(
+    codec: GuestTextCodec,
+    units: &[u16],
+    context: &'static str,
+) -> Result<[u8; N], RuntimeError> {
+    let end = units
+        .iter()
+        .position(|unit| *unit == 0)
         .ok_or_else(|| RuntimeError::new(Kind::HostFailure, context))?;
     let mut output = [0_u8; N];
     if N > 1 {
@@ -58,8 +81,8 @@ pub(super) fn fixed_ansi<const N: usize>(codec: GuestTextCodec, units: &[u16], c
 
 fn copy_wide(units: &[u16], context: &'static str) -> Result<Vec<u16>, RuntimeError> {
     let mut copy = Vec::new();
-    copy.try_reserve_exact(units.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, context, error))?;
+    copy.try_reserve_exact(units.len())
+        .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted, context, error))?;
     copy.extend_from_slice(units);
     Ok(copy)
 }
@@ -91,8 +114,13 @@ mod tests {
     #[test]
     fn fixed_ansi_arrays_keep_terminators_and_never_split_dbcs_characters() {
         let codec = cp936();
-        assert_eq!(fixed_ansi::<4>(codec, &[0x4e2d, b'A' as u16, 0], "test").unwrap(),
-            [0xd6, 0xd0, b'A', 0]);
-        assert_eq!(fixed_ansi::<2>(codec, &[0x4e2d, 0], "test").unwrap(), [0, 0]);
+        assert_eq!(
+            fixed_ansi::<4>(codec, &[0x4e2d, b'A' as u16, 0], "test").unwrap(),
+            [0xd6, 0xd0, b'A', 0]
+        );
+        assert_eq!(
+            fixed_ansi::<2>(codec, &[0x4e2d, 0], "test").unwrap(),
+            [0, 0]
+        );
     }
 }

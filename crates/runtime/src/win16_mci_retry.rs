@@ -3,9 +3,7 @@
 use guest_core::memory::Memory;
 use std::sync::Arc;
 
-use super::{
-    CallbackKind, Win16MciFinishPhase, Win16State,
-};
+use super::{CallbackKind, Win16MciFinishPhase, Win16State};
 use crate::{RuntimeError, RuntimeHost, Win16HostMciResume, Win16HostMciStep};
 
 pub(super) fn finish_callback(
@@ -14,7 +12,11 @@ pub(super) fn finish_callback(
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<(), RuntimeError> {
-    let callback_id = state.mci.active.last().map(|continuation| continuation.callback_id);
+    let callback_id = state
+        .mci
+        .active
+        .last()
+        .map(|continuation| continuation.callback_id);
     if !matches!(state.callback_kinds.last(), Some(CallbackKind::Mci))
         || callback_id.is_none_or(|id| !state.mci.callback_top_matches(id))
     {
@@ -62,7 +64,7 @@ pub(super) fn finish_callback(
             return Err(record_active_failure(
                 state,
                 RuntimeError::new(
-                crate::DiagnosticKind::InternalInvariant,
+                    crate::DiagnosticKind::InternalInvariant,
                     "MCI callback return has no exact entered guest FAR frame; its pre-entry phase remains retained",
                 ),
             ));
@@ -107,7 +109,11 @@ pub(super) fn retry_on_run_entry(
             Win16MciFinishPhase::PreEntryPending | Win16MciFinishPhase::PreEntryAborted
         )
     }) {
-        let continuation = state.mci.active.last().expect("phase owner remains retained");
+        let continuation = state
+            .mci
+            .active
+            .last()
+            .expect("phase owner remains retained");
         let cause = continuation.finish_failure.clone().unwrap_or_else(|| {
             Arc::new(RuntimeError::new(
                 crate::DiagnosticKind::CompatibilityGap,
@@ -371,13 +377,17 @@ pub(super) fn retry_pending(
                     .last()
                     .is_some_and(|pending| pending.continuation.finish_failure.is_some());
                 if has_prior_failure {
-                    state.mci.resolved_finish_causes.try_reserve(1).map_err(|error| {
-                        RuntimeError::with_source(
-                            crate::DiagnosticKind::ResourceExhausted,
-                            "reserve resolved MCI resume evidence before retrying native owner",
-                            error,
-                        )
-                    })?;
+                    state
+                        .mci
+                        .resolved_finish_causes
+                        .try_reserve(1)
+                        .map_err(|error| {
+                            RuntimeError::with_source(
+                                crate::DiagnosticKind::ResourceExhausted,
+                                "reserve resolved MCI resume evidence before retrying native owner",
+                                error,
+                            )
+                        })?;
                 }
                 state
                     .mci
@@ -400,20 +410,28 @@ pub(super) fn retry_pending(
                     .last()
                     .map(|pending| pending.continuation.returned_yields.len().saturating_add(1))
                     .unwrap_or(1);
-                state.mci.completed_yields.try_reserve(completed_yield_capacity).map_err(|error| {
-                    RuntimeError::with_source(
-                        crate::DiagnosticKind::ResourceExhausted,
-                        "reserve exact returned-yield proof history before native resume",
-                        error,
-                    )
-                })?;
-                state.mci.completed_operations.try_reserve(1).map_err(|error| {
-                    RuntimeError::with_source(
-                        crate::DiagnosticKind::ResourceExhausted,
-                        "reserve exact native operation completion history before resume",
-                        error,
-                    )
-                })?;
+                state
+                    .mci
+                    .completed_yields
+                    .try_reserve(completed_yield_capacity)
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            crate::DiagnosticKind::ResourceExhausted,
+                            "reserve exact returned-yield proof history before native resume",
+                            error,
+                        )
+                    })?;
+                state
+                    .mci
+                    .completed_operations
+                    .try_reserve(1)
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            crate::DiagnosticKind::ResourceExhausted,
+                            "reserve exact native operation completion history before resume",
+                            error,
+                        )
+                    })?;
                 let (operation, event, guest_return) = {
                     let continuation = &state
                         .mci
@@ -455,8 +473,7 @@ pub(super) fn retry_pending(
                         .last_mut()
                         .expect("native resume continuation remains retained");
                     pending.unexpected_step = Some(resume_receipt.clone());
-                    pending.continuation.finish_phase =
-                        Win16MciFinishPhase::UnexpectedHostStep;
+                    pending.continuation.finish_phase = Win16MciFinishPhase::UnexpectedHostStep;
                     return Err(record_pending_failure(
                         state,
                         RuntimeError::new(
@@ -508,10 +525,9 @@ pub(super) fn retry_pending(
                             .continuation;
                         continuation.event = next_event;
                         continuation.next_event = None;
-                        continuation.callback_id = continuation
-                            .next_callback_id
-                            .take()
-                            .expect("next-yield callback identity was reserved before native resume");
+                        continuation.callback_id = continuation.next_callback_id.take().expect(
+                            "next-yield callback identity was reserved before native resume",
+                        );
                         continuation.guest_return = None;
                         continuation.finish_phase = Win16MciFinishPhase::EnterNextCallback;
                     }
@@ -564,21 +580,21 @@ pub(super) fn retry_pending(
                 })?;
                 pending.continuation.active_call = None;
                 pending.continuation.finish_phase = Win16MciFinishPhase::PreEntryPending;
-                state.publish_mci_yield_callback(
-                    pending.continuation,
-                    &mut cpu.regs,
-                    memory,
-                )?;
+                state.publish_mci_yield_callback(pending.continuation, &mut cpu.regs, memory)?;
                 return Ok(());
             }
             Win16MciFinishPhase::CompleteGuestCall => {
-                state.mci.resolved_finish_causes.try_reserve(1).map_err(|error| {
-                    RuntimeError::with_source(
-                        crate::DiagnosticKind::ResourceExhausted,
-                        "reserve resolved MCI callback causes before guest completion",
-                        error,
-                    )
-                })?;
+                state
+                    .mci
+                    .resolved_finish_causes
+                    .try_reserve(1)
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            crate::DiagnosticKind::ResourceExhausted,
+                            "reserve resolved MCI callback causes before guest completion",
+                            error,
+                        )
+                    })?;
                 let (request, result, return_to, return_kind) = {
                     let continuation = &state
                         .mci
@@ -660,10 +676,7 @@ pub(super) fn record_active_failure(state: &mut Win16State, cause: RuntimeError)
     let Some(continuation) = state.mci.active.last_mut() else {
         return cause;
     };
-    let retained = super::errors::retain_finish_failure(
-        &mut continuation.finish_failure,
-        cause,
-    );
+    let retained = super::errors::retain_finish_failure(&mut continuation.finish_failure, cause);
     finish_error(
         continuation.callback_id,
         continuation.event,
@@ -679,10 +692,8 @@ fn record_pending_failure(state: &mut Win16State, cause: RuntimeError) -> Runtim
     let Some(pending) = state.mci.pending_cleanup.last_mut() else {
         return cause;
     };
-    let retained = super::errors::retain_finish_failure(
-        &mut pending.continuation.finish_failure,
-        cause,
-    );
+    let retained =
+        super::errors::retain_finish_failure(&mut pending.continuation.finish_failure, cause);
     finish_error(
         pending.continuation.callback_id,
         pending.continuation.event,

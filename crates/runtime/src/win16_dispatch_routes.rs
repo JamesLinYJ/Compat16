@@ -72,7 +72,9 @@ pub(super) fn route_for_request(request: &Win16ApiRequest) -> DispatchRoute {
         Win16ApiRequest::Shell(..) => DispatchRoute::Libraries,
         Win16ApiRequest::ShellIcon(..) => DispatchRoute::Libraries,
         Win16ApiRequest::ShellExecution(..) => DispatchRoute::Libraries,
-        Win16ApiRequest::ShellDrop(..) | Win16ApiRequest::ShellDrive(..) => DispatchRoute::Libraries,
+        Win16ApiRequest::ShellDrop(..) | Win16ApiRequest::ShellDrive(..) => {
+            DispatchRoute::Libraries
+        }
         Win16ApiRequest::ShellRegistry(..) => DispatchRoute::Libraries,
         Win16ApiRequest::ToolhelpStack(..) => DispatchRoute::Libraries,
         Win16ApiRequest::Ver(..) => DispatchRoute::Libraries,

@@ -48,21 +48,23 @@ fn main() {
 
     let bridge = out_dir.join("host_windows_bindings_module.rs");
     let module_path = format!("{output_path:?}");
-    let bridge_source = format!(
-        "#[path = {module_path}]\nmod generated;\npub(super) use generated::*;\n"
-    );
-    fs::write(&bridge, bridge_source)
-        .expect("write the host Windows bindings module bridge");
+    let bridge_source =
+        format!("#[path = {module_path}]\nmod generated;\npub(super) use generated::*;\n");
+    fs::write(&bridge, bridge_source).expect("write the host Windows bindings module bridge");
 
     // The sys bindings expose API functions and data, but no callable COM
     // interface wrappers or callback implementation traits. Generate those
     // from the same official metadata, avoiding handwritten vtable layouts.
     let com_output = out_dir.join("host_com_bindings.rs");
-    let com_path = com_output.to_str()
+    let com_path = com_output
+        .to_str()
         .expect("Cargo OUT_DIR must be Unicode for COM bindings");
     let mut com_arguments = vec![
-        "--out".to_owned(), com_path.to_owned(), "--flat".to_owned(),
-        "--implement".to_owned(), "Windows.Win32.IOleClientSite".to_owned(),
+        "--out".to_owned(),
+        com_path.to_owned(),
+        "--flat".to_owned(),
+        "--implement".to_owned(),
+        "Windows.Win32.IOleClientSite".to_owned(),
         "Windows.Win32.IAdviseSink".to_owned(),
     ];
     for interface in WINDOWS_COM_INTERFACES.lines().map(str::trim) {
@@ -72,9 +74,7 @@ fn main() {
         }
     }
     windows_bindgen::bindgen(com_arguments);
-    let com_bridge = format!(
-        "#[path = {com_path:?}]\npub(super) mod generated;\n"
-    );
+    let com_bridge = format!("#[path = {com_path:?}]\npub(super) mod generated;\n");
     fs::write(out_dir.join("host_com_bindings_module.rs"), com_bridge)
         .expect("write the host COM bindings module bridge");
 }

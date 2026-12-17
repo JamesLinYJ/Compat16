@@ -120,7 +120,7 @@ impl MouseInputBridge {
                 cpu.regs.esp == saved.stack_pointer
             } else {
                 cpu.regs.sp() == saved.stack_pointer as u16
-        };
+            };
         if !returned_to_stub {
             return Ok(false);
         }
@@ -173,9 +173,7 @@ impl MouseInputBridge {
         if !cpu.allows_real_mode_service_intercepts() {
             return Ok(false);
         }
-        if self.saved_cpu_callback.is_some()
-            || cpu.regs.eflags & INTERRUPT_FLAG == 0
-        {
+        if self.saved_cpu_callback.is_some() || cpu.regs.eflags & INTERRUPT_FLAG == 0 {
             return Ok(false);
         }
         #[cfg(test)]

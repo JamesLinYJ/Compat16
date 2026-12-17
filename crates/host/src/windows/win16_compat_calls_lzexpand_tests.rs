@@ -1,6 +1,4 @@
-use super::{
-    close, copy, init, is_action_only_style, is_lz_read_style, read, seek,
-};
+use super::{close, copy, init, is_action_only_style, is_lz_read_style, read, seek};
 use crate::windows::guest_text::GuestTextCodec;
 use crate::windows::win16::{Win16Files, Win16NativeFile};
 use runtime::{Win16HostLzInit, Win16HostLzRead};
@@ -33,7 +31,8 @@ fn lzopenfile_modes_preserve_plain_hfile_write_path() {
 #[test]
 fn lz_paths_decode_with_the_fixed_guest_page() {
     let codec = GuestTextCodec::new(1252).expect("Windows-1252 is installed");
-    let path = codec.to_wide_z(b"C:\\apps\\caf\xe9.txt")
+    let path = codec
+        .to_wide_z(b"C:\\apps\\caf\xe9.txt")
         .expect("convert path");
     assert_eq!(
         path,

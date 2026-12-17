@@ -41,12 +41,24 @@ fn decode_winsock_inner(
         },
         2 => Win16WinsockRequest::Bind {
             socket: word(arguments, 0)?,
-            address: read_bytes(dword(arguments, 1)?, signed_length(word(arguments, 2)?)?, selectors, memory)?,
+            address: read_bytes(
+                dword(arguments, 1)?,
+                signed_length(word(arguments, 2)?)?,
+                selectors,
+                memory,
+            )?,
         },
-        3 => Win16WinsockRequest::CloseSocket { socket: word(arguments, 0)? },
+        3 => Win16WinsockRequest::CloseSocket {
+            socket: word(arguments, 0)?,
+        },
         4 => Win16WinsockRequest::Connect {
             socket: word(arguments, 0)?,
-            address: read_bytes(dword(arguments, 1)?, signed_length(word(arguments, 2)?)?, selectors, memory)?,
+            address: read_bytes(
+                dword(arguments, 1)?,
+                signed_length(word(arguments, 2)?)?,
+                selectors,
+                memory,
+            )?,
         },
         5 => Win16WinsockRequest::GetPeerName {
             socket: word(arguments, 0)?,
@@ -74,7 +86,10 @@ fn decode_winsock_inner(
                 value_pointer,
             }
         }
-        13 => Win16WinsockRequest::Listen { socket: word(arguments, 0)?, backlog: word(arguments, 1)? as i16 },
+        13 => Win16WinsockRequest::Listen {
+            socket: word(arguments, 0)?,
+            backlog: word(arguments, 1)? as i16,
+        },
         14 => Win16WinsockRequest::NetworkToHostLong(dword(arguments, 0)?),
         15 => Win16WinsockRequest::NetworkToHostShort(word(arguments, 0)?),
         16 => Win16WinsockRequest::Receive {
@@ -91,33 +106,72 @@ fn decode_winsock_inner(
         18 => Win16WinsockRequest::Select(decode_select(arguments, selectors, memory)?),
         19 => Win16WinsockRequest::Send {
             socket: word(arguments, 0)?,
-            bytes: read_bytes(dword(arguments, 1)?, signed_length(word(arguments, 2)?)?, selectors, memory)?,
+            bytes: read_bytes(
+                dword(arguments, 1)?,
+                signed_length(word(arguments, 2)?)?,
+                selectors,
+                memory,
+            )?,
             flags: word(arguments, 3)? as i16,
         },
         20 => Win16WinsockRequest::SendTo {
             socket: word(arguments, 0)?,
-            bytes: read_bytes(dword(arguments, 1)?, signed_length(word(arguments, 2)?)?, selectors, memory)?,
+            bytes: read_bytes(
+                dword(arguments, 1)?,
+                signed_length(word(arguments, 2)?)?,
+                selectors,
+                memory,
+            )?,
             flags: word(arguments, 3)? as i16,
-            address: read_bytes(dword(arguments, 4)?, signed_length(word(arguments, 5)?)?, selectors, memory)?,
+            address: read_bytes(
+                dword(arguments, 4)?,
+                signed_length(word(arguments, 5)?)?,
+                selectors,
+                memory,
+            )?,
         },
         21 => Win16WinsockRequest::SetSocketOption {
             socket: word(arguments, 0)?,
             level: word(arguments, 1)? as i16,
             option: word(arguments, 2)? as i16,
-            value: read_bytes(dword(arguments, 3)?, signed_length(word(arguments, 4)?)?, selectors, memory)?,
+            value: read_bytes(
+                dword(arguments, 3)?,
+                signed_length(word(arguments, 4)?)?,
+                selectors,
+                memory,
+            )?,
         },
-        22 => Win16WinsockRequest::Shutdown { socket: word(arguments, 0)?, how: word(arguments, 1)? as i16 },
+        22 => Win16WinsockRequest::Shutdown {
+            socket: word(arguments, 0)?,
+            how: word(arguments, 1)? as i16,
+        },
         23 => Win16WinsockRequest::CreateSocket {
-            address_family: word(arguments, 0)? as i16, socket_type: word(arguments, 1)? as i16,
+            address_family: word(arguments, 0)? as i16,
+            socket_type: word(arguments, 1)? as i16,
             protocol: word(arguments, 2)? as i16,
         },
         51 => Win16WinsockRequest::Query(Win16HostQuery::HostByAddress {
-            address: read_bytes(dword(arguments, 0)?, signed_length(word(arguments, 1)?)?, selectors, memory)?,
+            address: read_bytes(
+                dword(arguments, 0)?,
+                signed_length(word(arguments, 1)?)?,
+                selectors,
+                memory,
+            )?,
             address_type: word(arguments, 2)? as i16,
         }),
-        52 => Win16WinsockRequest::Query(Win16HostQuery::HostByName(read_z(dword(arguments, 0)?, selectors, memory)?)),
-        53 => Win16WinsockRequest::Query(Win16HostQuery::ProtocolByName(read_z(dword(arguments, 0)?, selectors, memory)?)),
-        54 => Win16WinsockRequest::Query(Win16HostQuery::ProtocolByNumber(word(arguments, 0)? as i16)),
+        52 => Win16WinsockRequest::Query(Win16HostQuery::HostByName(read_z(
+            dword(arguments, 0)?,
+            selectors,
+            memory,
+        )?)),
+        53 => Win16WinsockRequest::Query(Win16HostQuery::ProtocolByName(read_z(
+            dword(arguments, 0)?,
+            selectors,
+            memory,
+        )?)),
+        54 => {
+            Win16WinsockRequest::Query(Win16HostQuery::ProtocolByNumber(word(arguments, 0)? as i16))
+        }
         55 => Win16WinsockRequest::Query(Win16HostQuery::ServiceByName {
             name: read_z(dword(arguments, 0)?, selectors, memory)?,
             protocol: read_optional_z(dword(arguments, 1)?, selectors, memory)?,
@@ -130,7 +184,10 @@ fn decode_winsock_inner(
             output: writable_buffer(dword(arguments, 0)?, word(arguments, 1)?),
         },
         101 => Win16WinsockRequest::AsyncSelect {
-            socket: word(arguments, 0)?, window: word(arguments, 1)?, message: word(arguments, 2)?, events: dword(arguments, 3)?,
+            socket: word(arguments, 0)?,
+            window: word(arguments, 1)?,
+            message: word(arguments, 2)?,
+            events: dword(arguments, 3)?,
         },
         102 => Win16WinsockRequest::AsyncQuery {
             window: word(arguments, 0)?,
@@ -161,7 +218,11 @@ fn decode_winsock_inner(
         105 => Win16WinsockRequest::AsyncQuery {
             window: word(arguments, 0)?,
             message: word(arguments, 1)?,
-            lookup: Win16AsyncLookup::ProtocolByName(read_z(dword(arguments, 2)?, selectors, memory)?),
+            lookup: Win16AsyncLookup::ProtocolByName(read_z(
+                dword(arguments, 2)?,
+                selectors,
+                memory,
+            )?),
             output: writable_buffer(dword(arguments, 3)?, word(arguments, 4)?),
         },
         106 => Win16WinsockRequest::AsyncQuery {
@@ -182,8 +243,12 @@ fn decode_winsock_inner(
             },
             output: writable_buffer(dword(arguments, 4)?, word(arguments, 5)?),
         },
-        108 => Win16WinsockRequest::CancelAsyncRequest { task: word(arguments, 0)? },
-        109 => Win16WinsockRequest::SetBlockingHook { callback: dword(arguments, 0)? },
+        108 => Win16WinsockRequest::CancelAsyncRequest {
+            task: word(arguments, 0)?,
+        },
+        109 => Win16WinsockRequest::SetBlockingHook {
+            callback: dword(arguments, 0)?,
+        },
         110 => Win16WinsockRequest::UnhookBlockingHook,
         111 => Win16WinsockRequest::GetLastError,
         112 => Win16WinsockRequest::SetLastError(word(arguments, 0)?),
@@ -210,18 +275,27 @@ fn decode_winsock_inner(
 }
 
 fn guest_pointer_fault(error: &Win16Error) -> bool {
-    matches!(error,
-        Win16Error::InvalidRange | Win16Error::InvalidSelector
-            | Win16Error::StaleSelector | Win16Error::ForeignSelector
-            | Win16Error::LimitViolation { .. } | Win16Error::AccessDenied { .. }
-            | Win16Error::Memory(guest_core::MemoryError::AddressOverflow
-                | guest_core::MemoryError::OutOfBounds { .. }
-                | guest_core::MemoryError::InvalidMapping))
+    matches!(
+        error,
+        Win16Error::InvalidRange
+            | Win16Error::InvalidSelector
+            | Win16Error::StaleSelector
+            | Win16Error::ForeignSelector
+            | Win16Error::LimitViolation { .. }
+            | Win16Error::AccessDenied { .. }
+            | Win16Error::Memory(
+                guest_core::MemoryError::AddressOverflow
+                    | guest_core::MemoryError::OutOfBounds { .. }
+                    | guest_core::MemoryError::InvalidMapping
+            )
+    )
 }
 
 fn signed_length(word: u16) -> Result<usize, Win16Error> {
     let length = word as i16;
-    if length < 0 { return Err(Win16Error::InvalidSize); }
+    if length < 0 {
+        return Err(Win16Error::InvalidSize);
+    }
     Ok(length as usize)
 }
 
@@ -240,33 +314,61 @@ fn decode_select(
         let bytes = read_bytes(timeout_far, 8, selectors, memory)?;
         Some(bytes.try_into().map_err(|_| Win16Error::InvalidRange)?)
     };
-    Ok(Win16SelectInput { nfds: word(arguments, 0)? as i16, read, write, except, timeout })
+    Ok(Win16SelectInput {
+        nfds: word(arguments, 0)? as i16,
+        read,
+        write,
+        except,
+        timeout,
+    })
 }
 
-fn socket_set(far: u32, selectors: &SelectorTable, memory: &impl GuestMemory)
-    -> Result<Win16SocketSetInput, Win16Error> {
-    if far == 0 { return Ok(Win16SocketSetInput::Null); }
+fn socket_set(
+    far: u32,
+    selectors: &SelectorTable,
+    memory: &impl GuestMemory,
+) -> Result<Win16SocketSetInput, Win16Error> {
+    if far == 0 {
+        return Ok(Win16SocketSetInput::Null);
+    }
     let bytes = read_fd_set(far, selectors, memory)?;
-    Ok(Win16SocketSetInput::Encoded { far_pointer: far, bytes })
+    Ok(Win16SocketSetInput::Encoded {
+        far_pointer: far,
+        bytes,
+    })
 }
 
 fn required_inout(buffer_far: u32, length_far: u32) -> Win16GuestInOutBuffer {
-    Win16GuestInOutBuffer { buffer_far, length_pointer: length_far }
+    Win16GuestInOutBuffer {
+        buffer_far,
+        length_pointer: length_far,
+    }
 }
 
 fn optional_inout(buffer_far: u32, length_far: u32) -> Option<Win16GuestInOutBuffer> {
-    (buffer_far != 0).then_some(Win16GuestInOutBuffer { buffer_far, length_pointer: length_far })
+    (buffer_far != 0).then_some(Win16GuestInOutBuffer {
+        buffer_far,
+        length_pointer: length_far,
+    })
 }
 
 fn writable_buffer(far_pointer: u32, capacity: u16) -> Win16GuestBuffer {
-    Win16GuestBuffer { far_pointer, capacity }
+    Win16GuestBuffer {
+        far_pointer,
+        capacity,
+    }
 }
 
-fn read_fd_set(far_pointer: u32, selectors: &SelectorTable, memory: &impl GuestMemory)
-    -> Result<Vec<u8>, Win16Error> {
+fn read_fd_set(
+    far_pointer: u32,
+    selectors: &SelectorTable,
+    memory: &impl GuestMemory,
+) -> Result<Vec<u8>, Win16Error> {
     let header = read_bytes(far_pointer, 2, selectors, memory)?;
     let count = usize::from(u16::from_le_bytes([header[0], header[1]]));
-    if count > 64 { return Ok(header); }
+    if count > 64 {
+        return Ok(header);
+    }
     read_bytes(far_pointer, 2 + count * 2, selectors, memory)
 }
 
@@ -276,32 +378,48 @@ fn read_bytes(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Vec<u8>, Win16Error> {
-    if far_pointer == 0 && length == 0 { return Ok(Vec::new()); }
+    if far_pointer == 0 && length == 0 {
+        return Ok(Vec::new());
+    }
     let pointer = selectors.pointer_from_far(far_pointer)?;
     let address = selectors.translate(pointer, Access::Read, length, memory)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     bytes.resize(length, 0);
     memory.read(address, &mut bytes)?;
     Ok(bytes)
 }
 
-fn read_z(far_pointer: u32, selectors: &SelectorTable, memory: &impl GuestMemory)
-    -> Result<Vec<u8>, Win16Error> {
+fn read_z(
+    far_pointer: u32,
+    selectors: &SelectorTable,
+    memory: &impl GuestMemory,
+) -> Result<Vec<u8>, Win16Error> {
     let start = selectors.pointer_from_far(far_pointer)?;
     let descriptor = selectors.describe(start.selector())?;
-    let remaining = descriptor.limit.checked_sub(u32::from(start.offset()))
-        .and_then(|length| length.checked_add(1)).and_then(|length| usize::try_from(length).ok())
+    let remaining = descriptor
+        .limit
+        .checked_sub(u32::from(start.offset()))
+        .and_then(|length| length.checked_add(1))
+        .and_then(|length| usize::try_from(length).ok())
         .ok_or(Win16Error::InvalidRange)?;
     let bound = remaining.min(crate::exports::MAX_WIN16_STRING_BYTES);
     let mut result = Vec::new();
-    result.try_reserve(bound.min(128)).map_err(|_| Win16Error::OutOfMemory)?;
+    result
+        .try_reserve(bound.min(128))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..bound {
-        let pointer = selectors.add_bytes(start,
-            u32::try_from(offset).map_err(|_| Win16Error::InvalidRange)?)?;
+        let pointer = selectors.add_bytes(
+            start,
+            u32::try_from(offset).map_err(|_| Win16Error::InvalidRange)?,
+        )?;
         let mut byte = [0];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(result); }
+        if byte[0] == 0 {
+            return Ok(result);
+        }
         result.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
         result.push(byte[0]);
     }
@@ -313,7 +431,9 @@ fn read_optional_z(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Vec<u8>>, Win16Error> {
-    if far_pointer == 0 { return Ok(None); }
+    if far_pointer == 0 {
+        return Ok(None);
+    }
     read_z(far_pointer, selectors, memory).map(Some)
 }
 

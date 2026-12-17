@@ -31,27 +31,25 @@ use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ClassicDdeAckStatus,
     Win16ClassicDdeAckValue, Win16ClassicDdeCallbackSource, Win16ClassicDdeDeliveryKind,
     Win16ClassicDdeEventId, Win16ClassicDdeMessage, Win16ClassicDdeOperationIdentity,
-    Win16HostClassicDdeCall,
-    Win16HostClassicDdeCallbackReply, Win16HostClassicDdeCallbackResult,
+    Win16HostClassicDdeCall, Win16HostClassicDdeCallbackReply, Win16HostClassicDdeCallbackResult,
     Win16HostClassicDdeCallbackStep, Win16HostClassicDdeEndpoint, Win16HostClassicDdeEvent,
-    Win16HostClassicDdeResult, Win16HostClassicDdeStep,
-    Win16HostClassicDdeTerminal,
+    Win16HostClassicDdeResult, Win16HostClassicDdeStep, Win16HostClassicDdeTerminal,
 };
 
+#[path = "win16_classic_dde_executor_callback_teardown.rs"]
+mod callback_teardown;
 #[path = "win16_classic_dde_executor_client_terminal.rs"]
 mod client_terminal;
 #[path = "win16_classic_dde_executor_events.rs"]
 mod events;
-#[path = "win16_classic_dde_executor_release.rs"]
-mod release;
-#[path = "win16_classic_dde_executor_terminal.rs"]
-mod terminal;
-#[path = "win16_classic_dde_executor_shutdown.rs"]
-mod shutdown;
-#[path = "win16_classic_dde_executor_callback_teardown.rs"]
-mod callback_teardown;
 #[path = "win16_classic_dde_executor_guest_finish.rs"]
 mod guest_finish;
+#[path = "win16_classic_dde_executor_release.rs"]
+mod release;
+#[path = "win16_classic_dde_executor_shutdown.rs"]
+mod shutdown;
+#[path = "win16_classic_dde_executor_terminal.rs"]
+mod terminal;
 
 impl Win16State {
     /// A Started source is still a synchronous owner, even before it yields
@@ -68,10 +66,14 @@ impl Win16State {
         if self.ole1_server_state.retry_sync_source_retirement(host)? {
             return Ok(true);
         }
-        let returned_callback = self.classic_dde.callbacks.last().is_some_and(|frame|
-            frame.returned_value.is_some());
+        let returned_callback = self
+            .classic_dde
+            .callbacks
+            .last()
+            .is_some_and(|frame| frame.returned_value.is_some());
         if !returned_callback
-            && (self.classic_dde.operations.is_empty() || !self.callback_kinds.is_empty()
+            && (self.classic_dde.operations.is_empty()
+                || !self.callback_kinds.is_empty()
                 || self.classic_dde_waits_for_ole1_unblock())
         {
             return Ok(false);
@@ -92,8 +94,11 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        if self.classic_dde.callbacks.last().is_some_and(|frame|
-            frame.returned_value.is_some())
+        if self
+            .classic_dde
+            .callbacks
+            .last()
+            .is_some_and(|frame| frame.returned_value.is_some())
         {
             let owned = self.retry_returned_classic_dde_guest_callback(cpu, dos, memory, host)?;
             return Ok(owned || !self.classic_dde.operations.is_empty());
@@ -189,7 +194,10 @@ impl Win16State {
             return Ok(true);
         }
         if let Some(identity) = self.classic_dde.operations.last().and_then(|frame| {
-            frame.pending_callback_event_cleanup.as_ref().map(|_| frame.identity)
+            frame
+                .pending_callback_event_cleanup
+                .as_ref()
+                .map(|_| frame.identity)
         }) {
             self.retry_classic_dde_callback_event_cleanup(identity, host)?;
         }
@@ -468,11 +476,9 @@ impl Win16State {
             Err(error) => {
                 let mut failure = error;
                 if let Some(proof) = prepared_document_proof {
-                    if let Err(cleanup) = self.cancel_prepared_server_document_callback(
-                        proof,
-                        memory,
-                        host,
-                    ) {
+                    if let Err(cleanup) =
+                        self.cancel_prepared_server_document_callback(proof, memory, host)
+                    {
                         failure = failure.with_cleanup(
                             "cancel exact prepared OLE1 document after checked-entry failure",
                             cleanup,

@@ -1,5 +1,8 @@
 use crate::bios::{high_byte, low_byte, set_high_byte};
-use crate::vga::{modes::{mode_info, ModeInfo, ModeKind}, VgaDevice};
+use crate::vga::{
+    VgaDevice,
+    modes::{ModeInfo, ModeKind, mode_info},
+};
 use crate::{BDA_BASE, DeviceError};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
@@ -36,7 +39,12 @@ pub struct TextCell {
 }
 
 impl Default for TextCell {
-    fn default() -> Self { Self { character: b' ', attribute: 0x07 } }
+    fn default() -> Self {
+        Self {
+            character: b' ',
+            attribute: 0x07,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,7 +84,9 @@ pub struct VideoDevice {
 }
 
 impl Default for VideoDevice {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl VideoDevice {
@@ -90,12 +100,18 @@ impl VideoDevice {
     pub fn with_vga(vga: VgaDevice) -> Self {
         let mode = vga.borrow().bios_mode;
         let info = mode_info(mode).or_else(|| mode_info(3));
-        let cell_count = info.map_or(CELL_COUNT, |info| usize::from(info.columns) * usize::from(info.rows));
+        let cell_count = info.map_or(CELL_COUNT, |info| {
+            usize::from(info.columns) * usize::from(info.rows)
+        });
         let default_shape = info.map_or(0x0607, default_cursor_shape);
         let state = vga.borrow();
         let start_cell = usize::from(crtc_word(&state.crtc, 0x0c));
         let register_shape = u16::from_be_bytes([state.crtc[0x0a], state.crtc[0x0b]]);
-        let cursor_shape = if register_shape == 0 { default_shape } else { register_shape };
+        let cursor_shape = if register_shape == 0 {
+            default_shape
+        } else {
+            register_shape
+        };
         drop(state);
         Self {
             vga,
@@ -110,10 +126,18 @@ impl VideoDevice {
         }
     }
 
-    pub fn vga(&self) -> &VgaDevice { &self.vga }
-    pub fn mode(&self) -> u8 { self.vga.borrow().bios_mode }
-    pub fn version(&self) -> u64 { self.version }
-    pub fn active_page(&self) -> u8 { self.active_page }
+    pub fn vga(&self) -> &VgaDevice {
+        &self.vga
+    }
+    pub fn mode(&self) -> u8 {
+        self.vga.borrow().bios_mode
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    pub fn active_page(&self) -> u8 {
+        self.active_page
+    }
     pub fn cursor(&self) -> (u8, u8) {
         if self.is_text() && !self.suppress_crtc_sync {
             let state = self.vga.borrow();
@@ -130,7 +154,9 @@ impl VideoDevice {
     }
     pub fn cursor_for_page(&self, page: u8) -> Option<(u8, u8)> {
         let page_index = usize::from(page);
-        if page_index >= self.page_count() { return None; }
+        if page_index >= self.page_count() {
+            return None;
+        }
         if self.is_text() && self.visible_page() == page_index {
             let start = self.crtc_start_cell();
             let cursor = self.crtc_cursor_cell();
@@ -143,7 +169,9 @@ impl VideoDevice {
         let cursor = self.cursors[page_index];
         Some((cursor.column, cursor.row))
     }
-    pub fn display_start_bytes(&self) -> usize { self.display_start_cell_wrapped().saturating_mul(2) }
+    pub fn display_start_bytes(&self) -> usize {
+        self.display_start_cell_wrapped().saturating_mul(2)
+    }
     pub fn cursor_shape(&self) -> u16 {
         let state = self.vga.borrow();
         u16::from_be_bytes([state.crtc[0x0a], state.crtc[0x0b]])
@@ -164,20 +192,38 @@ impl VideoDevice {
         )
     }
 
-    pub fn char_height(&self) -> u8 { self.current_info().char_height }
+    pub fn char_height(&self) -> u8 {
+        self.current_info().char_height
+    }
     pub fn crtc_base(&self) -> u16 {
-        if self.vga.borrow().misc_output & 0x01 == 0 { 0x03b4 } else { 0x03d4 }
+        if self.vga.borrow().misc_output & 0x01 == 0 {
+            0x03b4
+        } else {
+            0x03d4
+        }
     }
 
     pub fn snapshot(&self) -> ConsoleSnapshot {
         let info = self.current_info();
         let is_text = info.kind == ModeKind::Text;
-        let cells = if is_text { self.cells.clone() } else { Vec::new() };
+        let cells = if is_text {
+            self.cells.clone()
+        } else {
+            Vec::new()
+        };
         let (cursor_column, cursor_row) = if is_text { self.cursor() } else { (0, 0) };
         ConsoleSnapshot {
             mode: self.mode(),
-            columns: if is_text { info.columns.min(u16::from(u8::MAX)) as u8 } else { 0 },
-            rows: if is_text { info.rows.min(u16::from(u8::MAX)) as u8 } else { 0 },
+            columns: if is_text {
+                info.columns.min(u16::from(u8::MAX)) as u8
+            } else {
+                0
+            },
+            rows: if is_text {
+                info.rows.min(u16::from(u8::MAX)) as u8
+            } else {
+                0
+            },
             cells,
             cursor_column,
             cursor_row,
@@ -187,9 +233,18 @@ impl VideoDevice {
     }
 
     // BIOS services use the guest's per-page cursor. CRTC state still drives scanout.
-    fn bios_cursor(&self, memory: &impl GuestMemory, live: bool, page: u8) -> Result<TextCursor, MemoryError> {
-        if !live { return Ok(self.cursors[usize::from(page)]); }
-        let [column, row] = memory.read_u16(PhysAddr(BDA_BASE + 0x50 + 2 * u32::from(page)))?.to_le_bytes();
+    fn bios_cursor(
+        &self,
+        memory: &impl GuestMemory,
+        live: bool,
+        page: u8,
+    ) -> Result<TextCursor, MemoryError> {
+        if !live {
+            return Ok(self.cursors[usize::from(page)]);
+        }
+        let [column, row] = memory
+            .read_u16(PhysAddr(BDA_BASE + 0x50 + 2 * u32::from(page)))?
+            .to_le_bytes();
         Ok(TextCursor { column, row })
     }
 
@@ -229,7 +284,9 @@ impl VideoDevice {
             }
             0x02 => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                if !self.page_valid(page) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 self.with_page(page, memory, function, |video| {
                     video.set_cursor(low_byte(regs.edx), high_byte(regs.edx));
                 })?;
@@ -237,17 +294,23 @@ impl VideoDevice {
             }
             0x03 => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                if !self.page_valid(page) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 let cursor = self.bios_cursor(memory, bda_initialized, page)?;
                 let shape = if bda_initialized {
                     memory.read_u16(PhysAddr(BDA_BASE + 0x60))?
-                } else { self.cursor_shape() };
+                } else {
+                    self.cursor_shape()
+                };
                 regs.set_dx(u16::from_le_bytes([cursor.column, cursor.row]));
                 regs.set_cx(shape);
             }
             0x05 => {
                 let page = regs.al();
-                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                if !self.page_valid(page) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 let cursor = self.bios_cursor(memory, bda_initialized, page)?;
                 if self.contains_cursor(cursor) {
                     self.cursors[usize::from(page)] = cursor;
@@ -267,39 +330,63 @@ impl VideoDevice {
                     high_byte(regs.ebx),
                     function == 0x07,
                 );
-                if self.cells != old_cells { self.sync_to_guest(memory)?; }
+                if self.cells != old_cells {
+                    self.sync_to_guest(memory)?;
+                }
             }
             0x08..=0x0a => {
                 let page = high_byte(regs.ebx);
-                if !self.page_valid(page) { return Ok(VideoBdaUpdate::None); }
+                if !self.page_valid(page) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 let cursor = self.bios_cursor(memory, bda_initialized, page)?;
-                if !self.contains_cursor(cursor) { return Ok(VideoBdaUpdate::None); }
+                if !self.contains_cursor(cursor) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 self.with_page(page, memory, function, |video| {
                     if function == 0x08 {
                         let cell = video.cell_at(cursor.column, cursor.row);
                         regs.set_ax(u16::from_le_bytes([cell.character, cell.attribute]));
                     } else {
                         let attribute = (function == 0x09).then_some(regs.bl());
-                        video.write_repeated(cursor.column, cursor.row, regs.al(), attribute, regs.cx());
+                        video.write_repeated(
+                            cursor.column,
+                            cursor.row,
+                            regs.al(),
+                            attribute,
+                            regs.cx(),
+                        );
                     }
                 })?;
             }
             0x0c => {
                 let (width, height) = {
                     let state = self.vga.borrow();
-                    mode_info(state.bios_mode).map(|info| (info.width, info.height)).unwrap_or((0, 0))
+                    mode_info(state.bios_mode)
+                        .map(|info| (info.width, info.height))
+                        .unwrap_or((0, 0))
                 };
                 if regs.cx() < width && regs.dx() < height {
-                    let _ = self.vga.borrow_mut().write_pixel(regs.cx(), regs.dx(), high_byte(regs.ebx), regs.al());
+                    let _ = self.vga.borrow_mut().write_pixel(
+                        regs.cx(),
+                        regs.dx(),
+                        high_byte(regs.ebx),
+                        regs.al(),
+                    );
                 }
             }
             0x0d => {
                 let (width, height) = {
                     let state = self.vga.borrow();
-                    mode_info(state.bios_mode).map(|info| (info.width, info.height)).unwrap_or((0, 0))
+                    mode_info(state.bios_mode)
+                        .map(|info| (info.width, info.height))
+                        .unwrap_or((0, 0))
                 };
                 let color = if regs.cx() < width && regs.dx() < height {
-                    self.vga.borrow_mut().read_pixel(regs.cx(), regs.dx(), high_byte(regs.ebx)).unwrap_or(0)
+                    self.vga
+                        .borrow_mut()
+                        .read_pixel(regs.cx(), regs.dx(), high_byte(regs.ebx))
+                        .unwrap_or(0)
                 } else {
                     0
                 };
@@ -309,10 +396,16 @@ impl VideoDevice {
                 self.ensure_text(function)?;
                 let page = if bda_initialized {
                     memory.read_u8(PhysAddr(BDA_BASE + 0x62))?
-                } else { self.active_page };
-                if !self.page_valid(page) || regs.al() == 7 { return Ok(VideoBdaUpdate::None); }
+                } else {
+                    self.active_page
+                };
+                if !self.page_valid(page) || regs.al() == 7 {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 let cursor = self.bios_cursor(memory, bda_initialized, page)?;
-                if !self.contains_cursor(cursor) { return Ok(VideoBdaUpdate::None); }
+                if !self.contains_cursor(cursor) {
+                    return Ok(VideoBdaUpdate::None);
+                }
                 self.with_page(page, memory, function, |video| {
                     video.set_cursor(cursor.column, cursor.row);
                     video.teletype(regs.al(), regs.bl());
@@ -332,9 +425,11 @@ impl VideoDevice {
                 regs.set_ah(info.columns.min(u16::from(u8::MAX)) as u8);
                 set_high_byte(&mut regs.ebx, self.active_page);
             }
-            0x13 => return self.write_string(regs, memory, |memory, bytes| {
-                crate::vga::bios::read_guest_buffer(memory, regs.es, regs.bp(), bytes)
-            }),
+            0x13 => {
+                return self.write_string(regs, memory, |memory, bytes| {
+                    crate::vga::bios::read_guest_buffer(memory, regs.es, regs.bp(), bytes)
+                });
+            }
             // Unimplemented INT 10h extensions are optional BIOS capabilities.
             // A real-mode caller can probe them without making the whole guest
             // fail; preserve all registers and leave the machine state alone.
@@ -352,22 +447,33 @@ impl VideoDevice {
         read: impl FnOnce(&M, &mut [u8]) -> Result<(), E>,
     ) -> Result<VideoBdaUpdate, E> {
         let page = regs.bh();
-        let mut cursor = TextCursor { column: regs.dl(), row: regs.dh() };
+        let mut cursor = TextCursor {
+            column: regs.dl(),
+            row: regs.dh(),
+        };
         if !self.page_valid(page) || !self.contains_cursor(cursor) {
             return Ok(VideoBdaUpdate::None);
         }
         let stride = if regs.al() & 2 != 0 { 2 } else { 1 };
         let mut bytes = vec![0; usize::from(regs.cx()) * stride];
-        if !bytes.is_empty() { read(memory, &mut bytes)?; }
+        if !bytes.is_empty() {
+            read(memory, &mut bytes)?;
+        }
         let update_cursor = regs.al() & 1 != 0;
         self.with_page(page, memory, 0x13, |video| {
             for pair in bytes.chunks_exact(stride) {
                 let attribute = pair.get(1).copied().unwrap_or(regs.bl());
                 video.write_teletype(&mut cursor, pair[0], Some(attribute));
             }
-            if update_cursor { video.set_cursor(cursor.column, cursor.row); }
+            if update_cursor {
+                video.set_cursor(cursor.column, cursor.row);
+            }
         })?;
-        Ok(if update_cursor { VideoBdaUpdate::Cursor(page) } else { VideoBdaUpdate::None })
+        Ok(if update_cursor {
+            VideoBdaUpdate::Cursor(page)
+        } else {
+            VideoBdaUpdate::None
+        })
     }
 
     /// Reset the existing shared VGA object to the BIOS startup mode. This
@@ -427,30 +533,62 @@ impl VideoDevice {
 
     fn cell_at(&self, column: u8, row: u8) -> TextCell {
         let columns = self.dimensions().0;
-        self.cells.get(usize::from(row) * columns + usize::from(column)).copied().unwrap_or_default()
+        self.cells
+            .get(usize::from(row) * columns + usize::from(column))
+            .copied()
+            .unwrap_or_default()
     }
 
-    pub fn write_repeated(&mut self, column: u8, row: u8, character: u8, attribute: Option<u8>, count: u16) {
+    pub fn write_repeated(
+        &mut self,
+        column: u8,
+        row: u8,
+        character: u8,
+        attribute: Option<u8>,
+        count: u16,
+    ) {
         let (columns, rows) = self.dimensions();
         let start = usize::from(row.min(rows.saturating_sub(1) as u8)) * columns
             + usize::from(column.min(columns.saturating_sub(1) as u8));
-        let changed = write_repeated_cells(&mut self.cells, start, character, attribute, usize::from(count));
-        if changed { self.bump_version(); }
+        let changed = write_repeated_cells(
+            &mut self.cells,
+            start,
+            character,
+            attribute,
+            usize::from(count),
+        );
+        if changed {
+            self.bump_version();
+        }
     }
 
     pub fn put_cell(&mut self, column: usize, row: usize, character: u8, attribute: u8) {
         let (columns, rows) = self.dimensions();
-        if column >= columns || row >= rows { return; }
+        if column >= columns || row >= rows {
+            return;
+        }
         let cell = &mut self.cells[row * columns + column];
         if cell.character != character || cell.attribute != attribute {
-            *cell = TextCell { character, attribute };
+            *cell = TextCell {
+                character,
+                attribute,
+            };
             self.bump_version();
         }
     }
 
     /// BIOS scroll/clear rectangle, inclusive at all four edges. Coordinates
     /// outside the active mode's text geometry are clipped as BIOS does.
-    pub fn scroll(&mut self, top: u8, left: u8, bottom: u8, right: u8, lines: u8, attribute: u8, down: bool) {
+    pub fn scroll(
+        &mut self,
+        top: u8,
+        left: u8,
+        bottom: u8,
+        right: u8,
+        lines: u8,
+        attribute: u8,
+        down: bool,
+    ) {
         let (columns, rows) = self.dimensions();
         let changed = scroll_cells(
             &mut self.cells,
@@ -464,7 +602,9 @@ impl VideoDevice {
             attribute,
             down,
         );
-        if changed { self.bump_version(); }
+        if changed {
+            self.bump_version();
+        }
     }
 
     /// BIOS teletype output keeps the cell's existing text attribute.
@@ -483,8 +623,14 @@ impl VideoDevice {
             b'\r' => cursor.column = 0,
             b'\n' => cursor.row += 1,
             _ => {
-                let color = attribute.unwrap_or_else(|| self.cell_at(cursor.column, cursor.row).attribute);
-                self.put_cell(usize::from(cursor.column), usize::from(cursor.row), character, color);
+                let color =
+                    attribute.unwrap_or_else(|| self.cell_at(cursor.column, cursor.row).attribute);
+                self.put_cell(
+                    usize::from(cursor.column),
+                    usize::from(cursor.row),
+                    character,
+                    color,
+                );
                 cursor.column += 1;
                 if usize::from(cursor.column) >= columns {
                     cursor.column = 0;
@@ -494,12 +640,22 @@ impl VideoDevice {
         }
         if usize::from(cursor.row) >= rows {
             cursor.row = (rows - 1) as u8;
-            self.scroll(0, 0, cursor.row, (columns - 1) as u8, 1, attribute.unwrap_or(0x07), false);
+            self.scroll(
+                0,
+                0,
+                cursor.row,
+                (columns - 1) as u8,
+                1,
+                attribute.unwrap_or(0x07),
+                false,
+            );
         }
     }
 
     pub fn sync_to_guest(&self, memory: &mut impl GuestMemory) -> Result<(), MemoryError> {
-        if !self.is_text() { return Ok(()); }
+        if !self.is_text() {
+            return Ok(());
+        }
         let (base, offset, _, _, _) = self.active_page_address();
         let mut bytes = Vec::with_capacity(self.cells.len() * 2);
         for cell in &self.cells {
@@ -510,27 +666,40 @@ impl VideoDevice {
     }
 
     pub fn refresh_from_guest(&mut self, memory: &impl GuestMemory) -> Result<(), MemoryError> {
-        if !self.is_text() { return Ok(()); }
+        if !self.is_text() {
+            return Ok(());
+        }
         self.ensure_cache_geometry();
-        if !self.suppress_crtc_sync { self.synchronize_page_and_cursor_from_crtc(); }
+        if !self.suppress_crtc_sync {
+            self.synchronize_page_and_cursor_from_crtc();
+        }
         let (base, offset, columns, rows, _) = self.active_page_address();
         let mut bytes = vec![0; columns * rows * 2];
         text_memory::read_wrapped(memory, base, offset, &mut bytes)?;
         let mut changed = false;
         for (index, pair) in bytes.chunks_exact(2).enumerate() {
-            let cell = TextCell { character: pair[0], attribute: pair[1] };
+            let cell = TextCell {
+                character: pair[0],
+                attribute: pair[1],
+            };
             if self.cells[index] != cell {
                 self.cells[index] = cell;
                 changed = true;
             }
         }
-        if changed { self.bump_version(); }
+        if changed {
+            self.bump_version();
+        }
         Ok(())
     }
 
     fn set_mode(&mut self, mode: u8, clear: bool) -> bool {
-        if mode_info(mode).is_none() { return false; }
-        if !self.vga.borrow_mut().set_mode(mode, clear) { return false; }
+        if mode_info(mode).is_none() {
+            return false;
+        }
+        if !self.vga.borrow_mut().set_mode(mode, clear) {
+            return false;
+        }
         self.active_page = 0;
         self.cursors = [TextCursor::default(); MAX_TEXT_PAGES];
         self.cursor_shape = self.cursor_shape();
@@ -541,7 +710,9 @@ impl VideoDevice {
     }
 
     fn set_active_page(&mut self, page: u8, memory: &impl GuestMemory) -> Result<(), DeviceError> {
-        if !self.page_valid(page) { return Ok(()); }
+        if !self.page_valid(page) {
+            return Ok(());
+        }
         let changed = self.active_page != page;
         self.active_page = page;
         self.update_crtc_start_for_page(page);
@@ -554,11 +725,19 @@ impl VideoDevice {
         Ok(())
     }
 
-    fn page_valid(&self, page: u8) -> bool { usize::from(page) < self.page_count() }
+    fn page_valid(&self, page: u8) -> bool {
+        usize::from(page) < self.page_count()
+    }
 
     fn ensure_text(&self, function: u16) -> Result<(), DeviceError> {
-        if self.is_text() { Ok(()) } else {
-            Err(DeviceError::InvalidRequest { interrupt: 0x10, function, detail: "service requires a text video mode" })
+        if self.is_text() {
+            Ok(())
+        } else {
+            Err(DeviceError::InvalidRequest {
+                interrupt: 0x10,
+                function,
+                detail: "service requires a text video mode",
+            })
         }
     }
 
@@ -581,13 +760,16 @@ impl VideoDevice {
             self.refresh_from_guest(memory)?;
             let old_cells = self.cells.clone();
             let result = operation(self);
-            if self.cells != old_cells { self.sync_to_guest(memory)?; }
+            if self.cells != old_cells {
+                self.sync_to_guest(memory)?;
+            }
             return Ok(result);
         }
 
         let original_page = self.active_page;
         let cell_count = self.screen_cell_count();
-        let original_cells = std::mem::replace(&mut self.cells, vec![TextCell::default(); cell_count]);
+        let original_cells =
+            std::mem::replace(&mut self.cells, vec![TextCell::default(); cell_count]);
         let original_suppression = self.suppress_version;
         let original_crtc_suppression = self.suppress_crtc_sync;
         self.active_page = page;
@@ -597,7 +779,9 @@ impl VideoDevice {
             self.refresh_from_guest(memory)?;
             let old_cells = self.cells.clone();
             let result = operation(self);
-            if self.cells != old_cells { self.sync_to_guest(memory)?; }
+            if self.cells != old_cells {
+                self.sync_to_guest(memory)?;
+            }
             Ok::<T, MemoryError>(result)
         })();
         self.active_page = original_page;
@@ -619,16 +803,27 @@ impl VideoDevice {
 
     fn page_count(&self) -> usize {
         let info = self.current_info();
-        if info.kind != ModeKind::Text { return 0; }
+        if info.kind != ModeKind::Text {
+            return 0;
+        }
         let (_, _, _, page_bytes) = self.text_layout();
-        if page_bytes == 0 { return 1; }
-        let available = (if self.mode() == 7 { MONO_TEXT_BYTES } else { COLOR_TEXT_BYTES }) as usize;
+        if page_bytes == 0 {
+            return 1;
+        }
+        let available = (if self.mode() == 7 {
+            MONO_TEXT_BYTES
+        } else {
+            COLOR_TEXT_BYTES
+        }) as usize;
         (available / page_bytes).clamp(1, MAX_TEXT_PAGES)
     }
 
     fn dimensions(&self) -> (usize, usize) {
         let info = self.current_info();
-        (usize::from(info.columns.max(1)), usize::from(info.rows.max(1)))
+        (
+            usize::from(info.columns.max(1)),
+            usize::from(info.rows.max(1)),
+        )
     }
 
     fn screen_cell_count(&self) -> usize {
@@ -636,9 +831,17 @@ impl VideoDevice {
         columns.saturating_mul(rows)
     }
 
-    fn text_base(&self) -> u32 { if self.mode() == 7 { MONO_TEXT_MEMORY } else { COLOR_TEXT_MEMORY } }
+    fn text_base(&self) -> u32 {
+        if self.mode() == 7 {
+            MONO_TEXT_MEMORY
+        } else {
+            COLOR_TEXT_MEMORY
+        }
+    }
 
-    fn page_cells(&self) -> usize { self.text_layout().3 / 2 }
+    fn page_cells(&self) -> usize {
+        self.text_layout().3 / 2
+    }
 
     fn crtc_start_cell(&self) -> usize {
         usize::from(crtc_word(&self.vga.borrow().crtc, 0x0c))
@@ -650,11 +853,19 @@ impl VideoDevice {
 
     fn visible_page(&self) -> usize {
         let page_cells = self.page_cells();
-        if page_cells == 0 { 0 } else { self.display_start_cell_wrapped() / page_cells }
+        if page_cells == 0 {
+            0
+        } else {
+            self.display_start_cell_wrapped() / page_cells
+        }
     }
 
     fn display_start_cell_wrapped(&self) -> usize {
-        let text_memory_bytes = (if self.mode() == 7 { MONO_TEXT_BYTES } else { COLOR_TEXT_BYTES }) as usize;
+        let text_memory_bytes = (if self.mode() == 7 {
+            MONO_TEXT_BYTES
+        } else {
+            COLOR_TEXT_BYTES
+        }) as usize;
         let addressable_cells = (text_memory_bytes / 2).max(1);
         self.crtc_start_cell() % addressable_cells
     }
@@ -671,7 +882,9 @@ impl VideoDevice {
             self.bump_version();
         }
         let page = self.visible_page();
-        if page >= self.page_count() { return; }
+        if page >= self.page_count() {
+            return;
+        }
         let page = page as u8;
         if self.active_page != page {
             self.active_page = page;
@@ -681,7 +894,10 @@ impl VideoDevice {
         let cell = cursor.wrapping_sub(start);
         let (columns, rows) = self.dimensions();
         if cell < columns.saturating_mul(rows) {
-            let new_cursor = TextCursor { column: (cell % columns) as u8, row: (cell / columns) as u8 };
+            let new_cursor = TextCursor {
+                column: (cell % columns) as u8,
+                row: (cell / columns) as u8,
+            };
             let slot = &mut self.cursors[usize::from(page)];
             if *slot != new_cursor {
                 *slot = new_cursor;
@@ -702,7 +918,9 @@ impl VideoDevice {
     }
 
     fn update_crtc_cursor(&self) {
-        if self.visible_page() != usize::from(self.active_page) { return; }
+        if self.visible_page() != usize::from(self.active_page) {
+            return;
+        }
         let page_start = self.crtc_start_cell();
         let cursor = self.cursors[usize::from(self.active_page)];
         let (columns, _) = self.dimensions();
@@ -727,7 +945,11 @@ impl VideoDevice {
     }
 
     fn rebuild_cache(&mut self) {
-        let count = if self.is_text() { self.screen_cell_count() } else { 0 };
+        let count = if self.is_text() {
+            self.screen_cell_count()
+        } else {
+            0
+        };
         self.cells.resize(count, TextCell::default());
         self.cells.fill(TextCell::default());
     }
@@ -757,12 +979,20 @@ fn crtc_word(registers: &[u8; 25], index: usize) -> u16 {
     u16::from_be_bytes([registers[index], registers[index + 1]])
 }
 
-fn write_repeated_cells(cells: &mut [TextCell], start: usize, character: u8, attribute: Option<u8>, count: usize) -> bool {
+fn write_repeated_cells(
+    cells: &mut [TextCell],
+    start: usize,
+    character: u8,
+    attribute: Option<u8>,
+    count: usize,
+) -> bool {
     let mut changed = false;
     for cell in cells.iter_mut().skip(start).take(count) {
         if cell.character != character || attribute.is_some_and(|value| value != cell.attribute) {
             cell.character = character;
-            if let Some(value) = attribute { cell.attribute = value; }
+            if let Some(value) = attribute {
+                cell.attribute = value;
+            }
             changed = true;
         }
     }
@@ -782,13 +1012,24 @@ fn scroll_cells(
     down: bool,
 ) -> bool {
     let (top, left) = (usize::from(top), usize::from(left));
-    if rows == 0 || columns == 0 || top >= rows || left >= columns { return false; }
+    if rows == 0 || columns == 0 || top >= rows || left >= columns {
+        return false;
+    }
     let bottom = usize::from(bottom).min(rows - 1);
     let right = usize::from(right).min(columns - 1);
-    if top > bottom || left > right { return false; }
+    if top > bottom || left > right {
+        return false;
+    }
     let height = bottom - top + 1;
-    let shift = if lines == 0 { height } else { usize::from(lines).min(height) };
-    let fill = TextCell { character: b' ', attribute };
+    let shift = if lines == 0 {
+        height
+    } else {
+        usize::from(lines).min(height)
+    };
+    let fill = TextCell {
+        character: b' ',
+        attribute,
+    };
     let mut next = cells.clone();
     for row in top..=bottom {
         for column in left..=right {
@@ -798,7 +1039,9 @@ fn scroll_cells(
                 row.checked_add(shift).filter(|source| *source <= bottom)
             };
             let destination = row * columns + column;
-            next[destination] = source_row.map(|source| cells[source * columns + column]).unwrap_or(fill);
+            next[destination] = source_row
+                .map(|source| cells[source * columns + column])
+                .unwrap_or(fill);
         }
     }
     if *cells != next {

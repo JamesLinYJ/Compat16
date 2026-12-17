@@ -13,8 +13,7 @@ pub(crate) use environment::{
     Pe32SegmentMapping,
 };
 pub(crate) use frame::{
-    Pe32CallConvention, Pe32CallNonce, Pe32ExecutingCall, Pe32ReturnObservation,
-    begin_pe32_call,
+    Pe32CallConvention, Pe32CallNonce, Pe32ExecutingCall, Pe32ReturnObservation, begin_pe32_call,
 };
 pub(crate) use thunk::{
     Pe32GenericThunkTarget, process_attach_arguments, process_detach_arguments,

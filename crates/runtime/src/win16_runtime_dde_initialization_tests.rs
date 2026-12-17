@@ -93,8 +93,7 @@ impl RuntimeHost for InitializationHost {
         &mut self,
         operation: Win16WindowOperation,
     ) -> Result<Win16WindowStep, RuntimeError> {
-        let Win16WindowOperation::Dde(call) = operation
-        else {
+        let Win16WindowOperation::Dde(call) = operation else {
             panic!("unexpected native operation");
         };
         self.calls.push(call);
@@ -102,7 +101,8 @@ impl RuntimeHost for InitializationHost {
             BeginResult::SourceRetired => Win16WindowStep::DdeSourceRetired {
                 proof: Arc::clone(&self.proof),
                 result: Box::new(Win16WindowStep::Complete(Win16WindowResult::Dde(
-                    self.result.clone().unwrap_or_else(native_result)))),
+                    self.result.clone().unwrap_or_else(native_result),
+                ))),
             },
             BeginResult::RawComplete => {
                 Win16WindowStep::Complete(Win16WindowResult::Dde(native_result()))
@@ -113,10 +113,14 @@ impl RuntimeHost for InitializationHost {
         })
     }
     fn win16_window_terminal_source_top(
-        &mut self, _receipt: &Win16WindowAbortReceipt,
+        &mut self,
+        _receipt: &Win16WindowAbortReceipt,
     ) -> Result<Option<Win16WindowTerminalSourceTop>, RuntimeError> {
         if std::mem::take(&mut self.fail_terminal_source_once) {
-            return Err(RuntimeError::new(Kind::HostFailure, "test defers shared-source query"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "test defers shared-source query",
+            ));
         }
         Ok(self.terminal_source)
     }
@@ -140,8 +144,13 @@ impl RuntimeDdeHost for InitializationHost {
         proof: &Win16DdeSourceRetiredProof,
     ) -> Result<bool, RuntimeError> {
         assert!(proof == self.proof.as_ref() || self.additional_proofs.contains(proof));
-        assert!(!self.retired.iter().any(|retired| retired.cancellation.operation == proof.operation),
-            "normal proof readback replayed after shutdown ACK");
+        assert!(
+            !self
+                .retired
+                .iter()
+                .any(|retired| retired.cancellation.operation == proof.operation),
+            "normal proof readback replayed after shutdown ACK"
+        );
         self.source_readbacks += 1;
         if std::mem::take(&mut self.fail_source_readback_once) {
             return Err(RuntimeError::new(
@@ -157,7 +166,10 @@ impl RuntimeDdeHost for InitializationHost {
     ) -> Result<(), RuntimeError> {
         assert!(proof == self.proof.as_ref() || self.additional_proofs.contains(proof));
         assert!(
-            !self.consumed.iter().any(|entry| entry.operation == proof.operation),
+            !self
+                .consumed
+                .iter()
+                .any(|entry| entry.operation == proof.operation),
             "DDE source ACK replayed after consumption"
         );
         self.consumed.push(proof.clone());
@@ -171,23 +183,39 @@ impl RuntimeDdeHost for InitializationHost {
         assert!(proof.matches_receipt(receipt));
         assert_eq!(proof.owner, OWNER);
         assert_eq!(proof.worker_generation, GENERATION);
-        assert!(proof.cancellation.operation == OPERATION
-            || self.additional_proofs.iter().any(|normal| normal.operation == proof.cancellation.operation));
+        assert!(
+            proof.cancellation.operation == OPERATION
+                || self
+                    .additional_proofs
+                    .iter()
+                    .any(|normal| normal.operation == proof.cancellation.operation)
+        );
         if let BeginResult::StartedFailure(failure) = &self.begin_result {
             assert!(proof.matches_started_failure(failure));
         }
         if std::mem::take(&mut self.fail_retirement_before_once) {
-            return Err(RuntimeError::new(Kind::HostFailure, "test defers exact shutdown ACK"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "test defers exact shutdown ACK",
+            ));
         }
-        if let Some(cached) = self.retired.iter().find(|cached|
-            cached.cancellation.operation == proof.cancellation.operation)
+        if let Some(cached) = self
+            .retired
+            .iter()
+            .find(|cached| cached.cancellation.operation == proof.cancellation.operation)
         {
-            assert_eq!(cached, proof, "terminal ACK changed across reply-loss retry");
+            assert_eq!(
+                cached, proof,
+                "terminal ACK changed across reply-loss retry"
+            );
         } else {
             self.retired.push(proof.clone());
         }
         if std::mem::take(&mut self.fail_retirement_reply_once) {
-            return Err(RuntimeError::new(Kind::HostFailure, "test loses exact shutdown ACK reply"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "test loses exact shutdown ACK reply",
+            ));
         }
         Ok(())
     }
@@ -398,17 +426,27 @@ fn begin_request(
         }
         _ => panic!("fixture needs the request's actual SDK return kind"),
     };
-    let return_to = (runtime.cpu.regs.cs, 0x12, u32::from(runtime.cpu.regs.sp()) + 20);
+    let return_to = (
+        runtime.cpu.regs.cs,
+        0x12,
+        u32::from(runtime.cpu.regs.sp()) + 20,
+    );
     let context = runtime.cpu.capture_context();
     let state = runtime.win16.as_mut().unwrap();
     let owner = state.capture_legacy_cpu_call_frame(
-        &mut runtime.cpu, &mut runtime.dos, &mut runtime.memory,
+        &mut runtime.cpu,
+        &mut runtime.dos,
+        &mut runtime.memory,
     )?;
     assert!(state.window_dispatch_context.replace(context).is_none());
     assert!(state.active_dispatch_call_owner.replace(owner).is_none());
     let result = state.begin_dde_request(
-        request, &mut runtime.cpu.regs, &mut runtime.memory, host,
-        return_to, return_kind,
+        request,
+        &mut runtime.cpu.regs,
+        &mut runtime.memory,
+        host,
+        return_to,
+        return_kind,
     );
     state.window_dispatch_context = None;
     assert!(state.active_dispatch_call_owner.is_none());
@@ -626,16 +664,27 @@ fn initialize_projection_failure_retains_proof_and_caller() {
 
     install_terminal_receipts(&mut runtime, shutdown_receipt(None));
     host.fail_terminal_source_once = true;
-    assert_eq!(terminal_retire(&mut runtime, &mut host).unwrap_err().kind(), Kind::GuestFault);
+    assert_eq!(
+        terminal_retire(&mut runtime, &mut host).unwrap_err().kind(),
+        Kind::GuestFault
+    );
     assert!(host.retired.is_empty());
     assert_eq!(host.source_readbacks, 0);
     host.fail_retirement_before_once = true;
     let error = terminal_retire(&mut runtime, &mut host).unwrap_err();
-    assert_eq!(error.kind(), Kind::GuestFault, "projection failure remains the primary cause");
+    assert_eq!(
+        error.kind(),
+        Kind::GuestFault,
+        "projection failure remains the primary cause"
+    );
     assert!(host.retired.is_empty());
     assert_eq!(runtime.win16.as_ref().unwrap().window_operations.len(), 1);
     terminal_retire(&mut runtime, &mut host).unwrap();
-    assert_eq!(read_instance(&runtime), 0, "terminal cleanup must not project again");
+    assert_eq!(
+        read_instance(&runtime),
+        0,
+        "terminal cleanup must not project again"
+    );
     assert_eq!(host.calls.len(), 1);
     assert_eq!(host.retired.len(), 1);
     assert!(host.consumed.is_empty());

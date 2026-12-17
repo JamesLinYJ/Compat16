@@ -1,14 +1,13 @@
 //! Disjoint owner borrows for DDE completion while its window frame stays in place.
 
 use super::super::super::{
-    CallbackKind,
-    CallbackFrameId,
-    Win16State,
-    callback_scheduler::Win16CallbackScheduler,
-    dde_callback::Win16DdeCallbackFrame,
-    global_teardown::GlobalMemoryTeardownAccess,
+    CallbackFrameId, CallbackKind, Win16State, callback_scheduler::Win16CallbackScheduler,
+    dde_callback::Win16DdeCallbackFrame, global_teardown::GlobalMemoryTeardownAccess,
 };
-use crate::{Win16GuestCallbackToken, win16_dde::{Win16DdeRetiredGuestBlock, Win16DdeState}};
+use crate::{
+    Win16GuestCallbackToken,
+    win16_dde::{Win16DdeRetiredGuestBlock, Win16DdeState},
+};
 
 pub(in crate::win16_runtime) struct DdeCompletionAccess<'a> {
     pub(in crate::win16_runtime) memory: GlobalMemoryTeardownAccess<'a>,
@@ -48,7 +47,6 @@ impl<'a> DdeCompletionAccess<'a> {
     pub(in crate::win16_runtime) fn selectors(&self) -> &win16_abi::SelectorTable {
         self.memory.selectors()
     }
-
 }
 
 impl Win16State {

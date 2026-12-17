@@ -12,19 +12,37 @@ pub enum PortWidth {
 
 impl PortWidth {
     pub const fn bytes(self) -> u8 {
-        match self { Self::Byte => 1, Self::Word => 2, Self::Dword => 4 }
+        match self {
+            Self::Byte => 1,
+            Self::Word => 2,
+            Self::Dword => 4,
+        }
     }
 
     pub const fn mask(self) -> u32 {
-        match self { Self::Byte => 0xff, Self::Word => 0xffff, Self::Dword => u32::MAX }
+        match self {
+            Self::Byte => 0xff,
+            Self::Word => 0xffff,
+            Self::Dword => u32::MAX,
+        }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PortError {
-    Unsupported { port: u16, width: PortWidth, write: bool },
-    InvalidState { port: u16, detail: &'static str },
-    InternalInvariant { port: u16, detail: &'static str },
+    Unsupported {
+        port: u16,
+        width: PortWidth,
+        write: bool,
+    },
+    InvalidState {
+        port: u16,
+        detail: &'static str,
+    },
+    InternalInvariant {
+        port: u16,
+        detail: &'static str,
+    },
 }
 
 impl std::fmt::Display for PortError {
@@ -68,9 +86,17 @@ pub struct NoPorts;
 
 impl PortIo for NoPorts {
     fn read(&mut self, port: u16, width: PortWidth) -> Result<u32, PortError> {
-        Err(PortError::Unsupported { port, width, write: false })
+        Err(PortError::Unsupported {
+            port,
+            width,
+            write: false,
+        })
     }
     fn write(&mut self, port: u16, width: PortWidth, _value: u32) -> Result<(), PortError> {
-        Err(PortError::Unsupported { port, width, write: true })
+        Err(PortError::Unsupported {
+            port,
+            width,
+            write: true,
+        })
     }
 }

@@ -14,9 +14,12 @@ pub(super) fn clipboard_retained_error(
     page_locks: u16,
     internal_pins: u16,
 ) -> RuntimeError {
-    RuntimeError::new(Kind::ResourceExhausted, format!(
-        "Win16 clipboard {operation} is deferred by {selector_aliases} selector aliases, {page_locks} page locks and {internal_pins} internal pins",
-    ))
+    RuntimeError::new(
+        Kind::ResourceExhausted,
+        format!(
+            "Win16 clipboard {operation} is deferred by {selector_aliases} selector aliases, {page_locks} page locks and {internal_pins} internal pins",
+        ),
+    )
 }
 
 #[derive(Debug)]
@@ -41,9 +44,14 @@ impl ClipboardRetirementCause {
     pub(super) fn retained(result: GlobalTeardownResult) -> Self {
         match result {
             GlobalTeardownResult::Retained {
-                selector_aliases, page_locks, internal_pins,
+                selector_aliases,
+                page_locks,
+                internal_pins,
             } => Self::Retained {
-                selector_aliases, page_locks, internal_pins, original: None,
+                selector_aliases,
+                page_locks,
+                internal_pins,
+                original: None,
             },
             GlobalTeardownResult::Freed => Self::Pending,
         }
@@ -52,7 +60,8 @@ impl ClipboardRetirementCause {
     pub(super) fn from_error(error: RuntimeError) -> (Self, RuntimeError) {
         let error = Arc::new(error);
         let report = RuntimeError::with_source(
-            error.kind(), "Win16 clipboard owner teardown retained its typed failure",
+            error.kind(),
+            "Win16 clipboard owner teardown retained its typed failure",
             Arc::clone(&error),
         );
         (Self::Error(error), report)
@@ -60,23 +69,34 @@ impl ClipboardRetirementCause {
 
     fn remember_retained(&mut self, result: GlobalTeardownResult) -> Option<RuntimeError> {
         let GlobalTeardownResult::Retained {
-            selector_aliases, page_locks, internal_pins,
-        } = result else { return None; };
+            selector_aliases,
+            page_locks,
+            internal_pins,
+        } = result
+        else {
+            return None;
+        };
         let original = match self {
             Self::Error(error) => Some(Arc::clone(error)),
             Self::Retained { original, .. } => original.clone(),
             Self::Pending => None,
         };
-        let retry = clipboard_retained_error(
-            "owner cleanup", selector_aliases, page_locks, internal_pins,
-        );
+        let retry =
+            clipboard_retained_error("owner cleanup", selector_aliases, page_locks, internal_pins);
         *self = Self::Retained {
-            selector_aliases, page_locks, internal_pins,
+            selector_aliases,
+            page_locks,
+            internal_pins,
             original: original.clone(),
         };
-        original.map(|cause| RuntimeError::with_source(
-            cause.kind(), "Win16 clipboard owner retains its first typed cleanup cause", cause,
-        ).with_cleanup("retrying retained clipboard owner", retry))
+        original.map(|cause| {
+            RuntimeError::with_source(
+                cause.kind(),
+                "Win16 clipboard owner retains its first typed cleanup cause",
+                cause,
+            )
+            .with_cleanup("retrying retained clipboard owner", retry)
+        })
     }
 
     fn remember_error(&mut self, error: RuntimeError) -> RuntimeError {
@@ -88,12 +108,16 @@ impl ClipboardRetirementCause {
         if let Some(cause) = original {
             *self = Self::Error(Arc::clone(&cause));
             RuntimeError::with_source(
-                cause.kind(), "Win16 clipboard owner retains its first typed cleanup cause", cause,
-            ).with_cleanup("retrying clipboard owner cleanup", error)
+                cause.kind(),
+                "Win16 clipboard owner retains its first typed cleanup cause",
+                cause,
+            )
+            .with_cleanup("retrying clipboard owner cleanup", error)
         } else {
             let cause = Arc::new(error);
             let report = RuntimeError::with_source(
-                cause.kind(), "Win16 clipboard owner retained its first typed cleanup cause",
+                cause.kind(),
+                "Win16 clipboard owner retained its first typed cleanup cause",
                 Arc::clone(&cause),
             );
             *self = Self::Error(cause);
@@ -105,17 +129,29 @@ impl ClipboardRetirementCause {
         match self {
             Self::Pending => None,
             Self::Error(error) => Some(RuntimeError::with_source(
-                error.kind(), "Win16 clipboard owner has a retained earlier cleanup failure",
+                error.kind(),
+                "Win16 clipboard owner has a retained earlier cleanup failure",
                 Arc::clone(error),
             )),
-            Self::Retained { selector_aliases, page_locks, internal_pins, original } => {
+            Self::Retained {
+                selector_aliases,
+                page_locks,
+                internal_pins,
+                original,
+            } => {
                 let latest = clipboard_retained_error(
-                    "previous owner cleanup", *selector_aliases, *page_locks, *internal_pins,
+                    "previous owner cleanup",
+                    *selector_aliases,
+                    *page_locks,
+                    *internal_pins,
                 );
                 Some(match original {
-                    Some(cause) => RuntimeError::with_source(cause.kind(),
+                    Some(cause) => RuntimeError::with_source(
+                        cause.kind(),
                         "Win16 clipboard owner retains its first typed cleanup cause",
-                        Arc::clone(cause)).with_cleanup("previous owner cleanup remains deferred", latest),
+                        Arc::clone(cause),
+                    )
+                    .with_cleanup("previous owner cleanup remains deferred", latest),
                     None => latest,
                 })
             }
@@ -137,13 +173,17 @@ impl Win16State {
         let displaced = self.clipboard_state.entries.len();
         if let Some(reserved) = reservation.as_mut() {
             if **reserved < displaced || self.clipboard_state.reserved_retired < displaced {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "EmptyClipboard retirement exceeded its pre-host owner reservation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "EmptyClipboard retirement exceeded its pre-host owner reservation",
+                ));
             }
             for _ in 0..displaced {
                 if !self.clipboard_state.consume_retired_reservation(*reserved) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "clipboard owner reservation accounting changed during transfer"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "clipboard owner reservation accounting changed during transfer",
+                    ));
                 }
             }
         } else {
@@ -154,7 +194,8 @@ impl Win16State {
                 continue;
             }
             self.clipboard_state.retired.push(RetiredClipboardOwner {
-                entry, cause: ClipboardRetirementCause::Pending,
+                entry,
+                cause: ClipboardRetirementCause::Pending,
             });
         }
 
@@ -163,10 +204,16 @@ impl Win16State {
         while index < self.clipboard_state.retired.len() {
             let (handle, identity, ownership) = {
                 let owner = &self.clipboard_state.retired[index];
-                (owner.entry.handle, owner.entry.identity, owner.entry.ownership)
+                (
+                    owner.entry.handle,
+                    owner.entry.identity,
+                    owner.entry.ownership,
+                )
             };
             match (handle, identity) {
-                (None, None) => { self.clipboard_state.retired.remove(index); }
+                (None, None) => {
+                    self.clipboard_state.retired.remove(index);
+                }
                 (Some(handle), Some(identity)) => {
                     match self.free_global_on_teardown(handle, identity) {
                         Ok(GlobalTeardownResult::Freed) => {
@@ -185,23 +232,30 @@ impl Win16State {
                         }
                         Err(error) => {
                             let owner = &mut self.clipboard_state.retired[index];
-                            let report = owner.cause.remember_error(
-                                error.with_context(ownership.cleanup_context()));
+                            let report = owner
+                                .cause
+                                .remember_error(error.with_context(ownership.cleanup_context()));
                             remember_clipboard_failure(&mut failure, report);
                             index += 1;
                         }
                     }
                 }
                 _ => {
-                    remember_clipboard_failure(&mut failure, RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "retired Win16 clipboard owner lost its exact creation identity",
-                    ));
+                    remember_clipboard_failure(
+                        &mut failure,
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "retired Win16 clipboard owner lost its exact creation identity",
+                        ),
+                    );
                     index += 1;
                 }
             }
         }
-        match failure { Some(error) => Err(error), None => Ok(()) }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn retire_clipboard_format(
@@ -213,9 +267,9 @@ impl Win16State {
         let Some(entry) = self.clipboard_state.get(format).cloned() else {
             return Ok(GlobalTeardownResult::Freed);
         };
-        if except.is_some_and(|(handle, identity)|
-            entry.handle == Some(handle) && entry.identity == Some(identity))
-        {
+        if except.is_some_and(|(handle, identity)| {
+            entry.handle == Some(handle) && entry.identity == Some(identity)
+        }) {
             self.clipboard_state.remove(format);
             return Ok(GlobalTeardownResult::Freed);
         }
@@ -240,18 +294,28 @@ impl Win16State {
                     }
                     Err(error) => {
                         let cleanup_context = entry.ownership.cleanup_context();
-                        self.transfer_clipboard_owner(format, entry, reservation,
-                            GlobalTeardownResult::Freed)?;
-                        let owner = self.clipboard_state.retired.last_mut().ok_or_else(||
-                            RuntimeError::new(Kind::InternalInvariant,
-                                "failed clipboard owner transfer lost its retry record"))?;
-                        return Err(owner.cause.remember_error(
-                            error.with_context(cleanup_context)));
+                        self.transfer_clipboard_owner(
+                            format,
+                            entry,
+                            reservation,
+                            GlobalTeardownResult::Freed,
+                        )?;
+                        let owner = self.clipboard_state.retired.last_mut().ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "failed clipboard owner transfer lost its retry record",
+                            )
+                        })?;
+                        return Err(owner
+                            .cause
+                            .remember_error(error.with_context(cleanup_context)));
                     }
                 }
             }
-            _ => Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 clipboard owner has a raw handle without its creation identity")),
+            _ => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 clipboard owner has a raw handle without its creation identity",
+            )),
         }
     }
 
@@ -262,17 +326,25 @@ impl Win16State {
         reservation: Option<&mut usize>,
         cause: GlobalTeardownResult,
     ) -> Result<(), RuntimeError> {
-        if !self.clipboard_state.get(format).is_some_and(|current|
-            current.handle == expected.handle && current.identity == expected.identity)
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "clipboard owner generation changed before exact retirement transfer"));
+        if !self.clipboard_state.get(format).is_some_and(|current| {
+            current.handle == expected.handle && current.identity == expected.identity
+        }) {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "clipboard owner generation changed before exact retirement transfer",
+            ));
         }
-        let reserved = reservation.is_some_and(|token|
-            self.clipboard_state.consume_retired_reservation(token));
-        if !reserved { self.clipboard_state.ensure_retired_capacity(1)?; }
-        let entry = self.clipboard_state.remove(format).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "clipboard owner disappeared during retirement transfer"))?;
+        let reserved = reservation
+            .is_some_and(|token| self.clipboard_state.consume_retired_reservation(token));
+        if !reserved {
+            self.clipboard_state.ensure_retired_capacity(1)?;
+        }
+        let entry = self.clipboard_state.remove(format).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "clipboard owner disappeared during retirement transfer",
+            )
+        })?;
         self.clipboard_state.retired.push(RetiredClipboardOwner {
             entry,
             cause: match cause {
@@ -295,27 +367,40 @@ impl Win16State {
         let (handle, identity) = match (entry.handle, entry.identity) {
             (None, None) => return Ok(GlobalTeardownResult::Freed),
             (Some(handle), Some(identity)) => (handle, identity),
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "displaced Win16 clipboard owner lost its exact creation identity")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "displaced Win16 clipboard owner lost its exact creation identity",
+                ));
+            }
         };
         match self.free_global_on_teardown(handle, identity) {
             Ok(GlobalTeardownResult::Freed) => Ok(GlobalTeardownResult::Freed),
             Ok(retained @ GlobalTeardownResult::Retained { .. }) => {
-                if !self.clipboard_state.consume_retired_reservation(reservation) {
+                if !self
+                    .clipboard_state
+                    .consume_retired_reservation(reservation)
+                {
                     self.clipboard_state.ensure_retired_capacity(1)?;
                 }
                 self.clipboard_state.retired.push(RetiredClipboardOwner {
-                    entry, cause: ClipboardRetirementCause::retained(retained),
+                    entry,
+                    cause: ClipboardRetirementCause::retained(retained),
                 });
                 Ok(retained)
             }
             Err(error) => {
-                if !self.clipboard_state.consume_retired_reservation(reservation) {
+                if !self
+                    .clipboard_state
+                    .consume_retired_reservation(reservation)
+                {
                     self.clipboard_state.ensure_retired_capacity(1)?;
                 }
-                let (cause, report) = ClipboardRetirementCause::from_error(
-                    error.with_context(cleanup_context));
-                self.clipboard_state.retired.push(RetiredClipboardOwner { entry, cause });
+                let (cause, report) =
+                    ClipboardRetirementCause::from_error(error.with_context(cleanup_context));
+                self.clipboard_state
+                    .retired
+                    .push(RetiredClipboardOwner { entry, cause });
                 Err(report)
             }
         }

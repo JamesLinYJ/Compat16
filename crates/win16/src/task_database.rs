@@ -59,7 +59,9 @@ pub struct TaskDatabase {
 impl TaskDatabase {
     /// Creates a zero-initialized task-database prefix.
     pub const fn new() -> Self {
-        Self { bytes: [0; TASK_DATABASE_PREFIX_SIZE] }
+        Self {
+            bytes: [0; TASK_DATABASE_PREFIX_SIZE],
+        }
     }
 
     /// Returns the complete fixed-size guest prefix for checked guest-memory

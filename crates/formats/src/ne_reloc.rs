@@ -1,10 +1,10 @@
-use crate::ne_checked::{read_u16, read_u8, write_stage};
+use crate::ne_checked::{read_u8, read_u16, write_stage};
 use crate::ne_entrypoints::segment_allocation;
+use crate::ne_load::{FarAddress, NeImportTarget, NeImportValue, NeLoadResolver};
 use crate::{
     FormatError, NeFixup, NeFixupAddressType, NeFixupTarget, NeImportModule, NeModule,
     NeRelocationKind,
 };
-use crate::ne_load::{FarAddress, NeImportTarget, NeImportValue, NeLoadResolver};
 use std::collections::HashSet;
 
 const SEGMENT_FLAG_HAS_FIXUPS: u16 = 0x0100;
@@ -33,25 +33,44 @@ pub(super) fn resolve_fixups(
     pristine_images: &[Vec<u8>],
 ) -> Result<Vec<Vec<ResolvedFixup>>, FormatError> {
     if pristine_images.len() != module.segments.len() {
-        return Err(FormatError::InvalidNeLoad("staged image count disagrees with segment table"));
+        return Err(FormatError::InvalidNeLoad(
+            "staged image count disagrees with segment table",
+        ));
     }
     let mut all = Vec::new();
-    all.try_reserve_exact(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
+    all.try_reserve_exact(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     for (segment_index, segment) in module.segments.iter().enumerate() {
-        let image = pristine_images.get(segment_index)
-            .ok_or(FormatError::InvalidNeLoad("missing unrelocated segment image"))?;
+        let image = pristine_images
+            .get(segment_index)
+            .ok_or(FormatError::InvalidNeLoad(
+                "missing unrelocated segment image",
+            ))?;
         if !segment.fixups.is_empty() && segment.flags & SEGMENT_FLAG_HAS_FIXUPS == 0 {
-            return Err(FormatError::InvalidNeLoad("fixup records are present without the segment fixup flag"));
+            return Err(FormatError::InvalidNeLoad(
+                "fixup records are present without the segment fixup flag",
+            ));
         }
         let mut resolved = Vec::new();
-        resolved.try_reserve_exact(segment.fixups.len()).map_err(|_| FormatError::AllocationFailed)?;
+        resolved
+            .try_reserve_exact(segment.fixups.len())
+            .map_err(|_| FormatError::AllocationFailed)?;
         for fixup in &segment.fixups {
-            let width = fixup.address_type.width()
-                .ok_or(FormatError::UnsupportedNeFixup("unknown NE source address type"))?;
-            let source_end = u32::from(fixup.source_offset).checked_add(width)
+            let width = fixup
+                .address_type
+                .width()
+                .ok_or(FormatError::UnsupportedNeFixup(
+                    "unknown NE source address type",
+                ))?;
+            let source_end = u32::from(fixup.source_offset)
+                .checked_add(width)
                 .ok_or(FormatError::ArithmeticOverflow)?;
-            if usize::try_from(source_end).map_err(|_| FormatError::ArithmeticOverflow)? > image.len() {
-                return Err(FormatError::InvalidNeLoad("fixup source extends past its allocated segment"));
+            if usize::try_from(source_end).map_err(|_| FormatError::ArithmeticOverflow)?
+                > image.len()
+            {
+                return Err(FormatError::InvalidNeLoad(
+                    "fixup source extends past its allocated segment",
+                ));
             }
             if let (NeRelocationKind::OsFixup, NeFixupTarget::OsFixup { target1, target2 }) =
                 (&fixup.relocation_kind, &fixup.target)
@@ -62,15 +81,29 @@ pub(super) fn resolve_fixups(
                 {
                     continue;
                 }
-                return Err(FormatError::UnsupportedNeFixup("unknown OS fixup relocation"));
+                return Err(FormatError::UnsupportedNeFixup(
+                    "unknown OS fixup relocation",
+                ));
             }
-            let target = resolve_fixup_target(module, fixup, selectors, allocation_sizes, entry_points, resolver)?;
+            let target = resolve_fixup_target(
+                module,
+                fixup,
+                selectors,
+                allocation_sizes,
+                entry_points,
+                resolver,
+            )?;
             let sites = if fixup.additive {
                 vec![fixup.source_offset]
             } else {
                 chain_sites(image, fixup.source_offset, width)?
             };
-            resolved.push(ResolvedFixup { address_type: fixup.address_type, additive: fixup.additive, target, sites });
+            resolved.push(ResolvedFixup {
+                address_type: fixup.address_type,
+                additive: fixup.additive,
+                target,
+                sites,
+            });
         }
         all.push(resolved);
     }
@@ -82,14 +115,23 @@ pub(super) fn apply_fixups(
     fixups: &[Vec<ResolvedFixup>],
 ) -> Result<(), FormatError> {
     if images.len() != fixups.len() {
-        return Err(FormatError::InvalidNeLoad("fixup groups disagree with the staged image count"));
+        return Err(FormatError::InvalidNeLoad(
+            "fixup groups disagree with the staged image count",
+        ));
     }
     for (segment_index, segment_fixups) in fixups.iter().enumerate() {
-        let image = images.get_mut(segment_index)
+        let image = images
+            .get_mut(segment_index)
             .ok_or(FormatError::InvalidNeLoad("missing staged segment image"))?;
         for fixup in segment_fixups {
             for site in &fixup.sites {
-                apply_fixup(image, *site, fixup.address_type, fixup.additive, fixup.target)?;
+                apply_fixup(
+                    image,
+                    *site,
+                    fixup.address_type,
+                    fixup.additive,
+                    fixup.target,
+                )?;
             }
         }
     }
@@ -104,48 +146,79 @@ fn resolve_fixup_target(
     entry_points: &[Option<NeImportValue>],
     resolver: &mut impl NeLoadResolver,
 ) -> Result<NeImportValue, FormatError> {
-    let target = match (&fixup.relocation_kind, &fixup.target) {
-        (NeRelocationKind::Internal, NeFixupTarget::InternalSegment { segment, offset }) => {
-            let (selector, allocation_size) = segment_allocation(selectors, allocation_sizes, *segment)?;
-            if u32::from(*offset) >= allocation_size {
-                return Err(FormatError::InvalidNeLoad("internal relocation offset is outside its allocated segment"));
+    let target =
+        match (&fixup.relocation_kind, &fixup.target) {
+            (NeRelocationKind::Internal, NeFixupTarget::InternalSegment { segment, offset }) => {
+                let (selector, allocation_size) =
+                    segment_allocation(selectors, allocation_sizes, *segment)?;
+                if u32::from(*offset) >= allocation_size {
+                    return Err(FormatError::InvalidNeLoad(
+                        "internal relocation offset is outside its allocated segment",
+                    ));
+                }
+                NeImportValue::Address(FarAddress {
+                    selector,
+                    offset: *offset,
+                })
             }
-            NeImportValue::Address(FarAddress { selector, offset: *offset })
-        }
-        (NeRelocationKind::Internal, NeFixupTarget::InternalEntry { ordinal }) => {
-            let zero_based = usize::from(ordinal.checked_sub(1)
-                .ok_or(FormatError::InvalidNeLoad("internal entry ordinal zero is invalid"))?);
-            entry_points.get(zero_based).copied().flatten()
-                .ok_or(FormatError::InvalidNeLoad("internal relocation references an unused entry"))?
-        }
-        (NeRelocationKind::ImportByOrdinal, NeFixupTarget::ImportOrdinal { module_index, ordinal }) => {
-            let import = import_module(&module.imported_modules, *module_index)?;
-            resolver.resolve_import(&import.name, &NeImportTarget::Ordinal(*ordinal))?
-        }
-        (NeRelocationKind::ImportByName, NeFixupTarget::ImportName { module_index, name }) => {
-            let import = import_module(&module.imported_modules, *module_index)?;
-            resolver.resolve_import(&import.name, &NeImportTarget::Name(name.clone()))?
-        }
-        (NeRelocationKind::OsFixup, _) | (_, NeFixupTarget::OsFixup { .. }) => {
-            return Err(FormatError::UnsupportedNeFixup("OS fixup relocation"));
-        }
-        _ => return Err(FormatError::InvalidNeLoad("fixup relocation kind and target disagree")),
-    };
+            (NeRelocationKind::Internal, NeFixupTarget::InternalEntry { ordinal }) => {
+                let zero_based = usize::from(ordinal.checked_sub(1).ok_or(
+                    FormatError::InvalidNeLoad("internal entry ordinal zero is invalid"),
+                )?);
+                entry_points.get(zero_based).copied().flatten().ok_or(
+                    FormatError::InvalidNeLoad("internal relocation references an unused entry"),
+                )?
+            }
+            (
+                NeRelocationKind::ImportByOrdinal,
+                NeFixupTarget::ImportOrdinal {
+                    module_index,
+                    ordinal,
+                },
+            ) => {
+                let import = import_module(&module.imported_modules, *module_index)?;
+                resolver.resolve_import(&import.name, &NeImportTarget::Ordinal(*ordinal))?
+            }
+            (NeRelocationKind::ImportByName, NeFixupTarget::ImportName { module_index, name }) => {
+                let import = import_module(&module.imported_modules, *module_index)?;
+                resolver.resolve_import(&import.name, &NeImportTarget::Name(name.clone()))?
+            }
+            (NeRelocationKind::OsFixup, _) | (_, NeFixupTarget::OsFixup { .. }) => {
+                return Err(FormatError::UnsupportedNeFixup("OS fixup relocation"));
+            }
+            _ => {
+                return Err(FormatError::InvalidNeLoad(
+                    "fixup relocation kind and target disagree",
+                ));
+            }
+        };
     let target_selector = match target {
         NeImportValue::Address(address) => Some(address.selector),
         NeImportValue::Selector(selector) => Some(selector),
         NeImportValue::Constant(_) => None,
     };
     if target_selector.is_some_and(|selector| selector.0 == 0) {
-        return Err(FormatError::InvalidNeLoad("fixup resolved to the null selector"));
+        return Err(FormatError::InvalidNeLoad(
+            "fixup resolved to the null selector",
+        ));
     }
     Ok(target)
 }
 
-fn import_module(imports: &[NeImportModule], module_index: u16) -> Result<&NeImportModule, FormatError> {
-    let zero_based = usize::from(module_index.checked_sub(1)
-        .ok_or(FormatError::InvalidNeLoad("import module index zero is invalid"))?);
-    imports.get(zero_based).ok_or(FormatError::InvalidNeLoad("fixup references a missing import module"))
+fn import_module(
+    imports: &[NeImportModule],
+    module_index: u16,
+) -> Result<&NeImportModule, FormatError> {
+    let zero_based = usize::from(
+        module_index
+            .checked_sub(1)
+            .ok_or(FormatError::InvalidNeLoad(
+                "import module index zero is invalid",
+            ))?,
+    );
+    imports.get(zero_based).ok_or(FormatError::InvalidNeLoad(
+        "fixup references a missing import module",
+    ))
 }
 
 fn chain_sites(image: &[u8], first: u16, width: u32) -> Result<Vec<u16>, FormatError> {
@@ -153,18 +226,33 @@ fn chain_sites(image: &[u8], first: u16, width: u32) -> Result<Vec<u16>, FormatE
     let mut visited = HashSet::new();
     let mut current = u32::from(first);
     loop {
-        let site_end = current.checked_add(width).ok_or(FormatError::ArithmeticOverflow)?;
+        let site_end = current
+            .checked_add(width)
+            .ok_or(FormatError::ArithmeticOverflow)?;
         if usize::try_from(site_end).map_err(|_| FormatError::ArithmeticOverflow)? > image.len() {
-            return Err(FormatError::InvalidNeLoad("fixup chain site extends past its segment"));
+            return Err(FormatError::InvalidNeLoad(
+                "fixup chain site extends past its segment",
+            ));
         }
-        visited.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
+        visited
+            .try_reserve(1)
+            .map_err(|_| FormatError::AllocationFailed)?;
         if !visited.insert(current) {
             return Err(FormatError::InvalidNeLoad("fixup chain contains a cycle"));
         }
-        sites.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
-        sites.push(u16::try_from(current).map_err(|_| FormatError::InvalidNeLoad("fixup site exceeds 16 bits"))?);
-        let next_field_end = current.checked_add(2).ok_or(FormatError::ArithmeticOverflow)?;
-        if usize::try_from(next_field_end).map_err(|_| FormatError::ArithmeticOverflow)? > image.len() {
+        sites
+            .try_reserve(1)
+            .map_err(|_| FormatError::AllocationFailed)?;
+        sites.push(
+            u16::try_from(current)
+                .map_err(|_| FormatError::InvalidNeLoad("fixup site exceeds 16 bits"))?,
+        );
+        let next_field_end = current
+            .checked_add(2)
+            .ok_or(FormatError::ArithmeticOverflow)?;
+        if usize::try_from(next_field_end).map_err(|_| FormatError::ArithmeticOverflow)?
+            > image.len()
+        {
             return Err(FormatError::InvalidNeLoad("fixup chain link is truncated"));
         }
         let next = read_u16(
@@ -194,15 +282,30 @@ fn apply_fixup(
             // relocation therefore uses the low byte of this 16-bit value.
             NeFixupAddressType::LowByte => {
                 let existing = read_u8(image, base, "NE byte constant-fixup source")?;
-                let value = if additive { existing.wrapping_add(value as u8) } else { value as u8 };
+                let value = if additive {
+                    existing.wrapping_add(value as u8)
+                } else {
+                    value as u8
+                };
                 write_stage(image, base, &[value], "NE byte constant-fixup source")?;
             }
             NeFixupAddressType::Offset16 => {
                 let existing = read_u16(image, base, "NE constant-fixup source")?;
-                let value = if additive { existing.wrapping_add(value) } else { value };
-                write_stage(image, base, &value.to_le_bytes(), "NE constant-fixup source")?;
+                let value = if additive {
+                    existing.wrapping_add(value)
+                } else {
+                    value
+                };
+                write_stage(
+                    image,
+                    base,
+                    &value.to_le_bytes(),
+                    "NE constant-fixup source",
+                )?;
             }
-            NeFixupAddressType::Selector | NeFixupAddressType::FarPointer32 | NeFixupAddressType::FarPointer48 => {
+            NeFixupAddressType::Selector
+            | NeFixupAddressType::FarPointer32
+            | NeFixupAddressType::FarPointer48 => {
                 return Err(FormatError::UnsupportedNeFixup(
                     "constant target used as a selector or far pointer",
                 ));
@@ -211,7 +314,9 @@ fn apply_fixup(
                 write_wide_offset(image, base, value, additive)?;
             }
             NeFixupAddressType::Unknown(_) => {
-                return Err(FormatError::UnsupportedNeFixup("unknown NE source address type"));
+                return Err(FormatError::UnsupportedNeFixup(
+                    "unknown NE source address type",
+                ));
             }
         }
         return Ok(());
@@ -219,11 +324,16 @@ fn apply_fixup(
     let (target, scalar_value) = match target {
         NeImportValue::Address(target) => (target, target.offset),
         NeImportValue::Selector(selector) => (
-            FarAddress { selector, offset: 0 },
+            FarAddress {
+                selector,
+                offset: 0,
+            },
             selector.0,
         ),
         NeImportValue::Constant(_) => {
-            return Err(FormatError::InvalidNeLoad("NE import value kind is invalid"));
+            return Err(FormatError::InvalidNeLoad(
+                "NE import value kind is invalid",
+            ));
         }
     };
     match address_type {
@@ -238,32 +348,64 @@ fn apply_fixup(
         }
         NeFixupAddressType::Offset16 => {
             let existing = read_u16(image, base, "NE offset fixup source")?;
-            let value = if additive { existing.wrapping_add(scalar_value) } else { scalar_value };
+            let value = if additive {
+                existing.wrapping_add(scalar_value)
+            } else {
+                scalar_value
+            };
             write_stage(image, base, &value.to_le_bytes(), "NE offset fixup source")?;
         }
         NeFixupAddressType::Selector => {
             let existing = read_u16(image, base, "NE selector fixup source")?;
             if additive && existing != 0 {
-                return Err(FormatError::InvalidNeLoad("additive selector fixup source is not zero"));
+                return Err(FormatError::InvalidNeLoad(
+                    "additive selector fixup source is not zero",
+                ));
             }
-            write_stage(image, base, &target.selector.0.to_le_bytes(), "NE selector fixup source")?;
+            write_stage(
+                image,
+                base,
+                &target.selector.0.to_le_bytes(),
+                "NE selector fixup source",
+            )?;
         }
         NeFixupAddressType::FarPointer32 => {
             let existing_offset = read_u16(image, base, "NE far-pointer fixup offset")?;
-            let fixed_offset = if additive { existing_offset.wrapping_add(target.offset) } else { target.offset };
-            write_stage(image, base, &fixed_offset.to_le_bytes(), "NE far-pointer fixup offset")?;
+            let fixed_offset = if additive {
+                existing_offset.wrapping_add(target.offset)
+            } else {
+                target.offset
+            };
+            write_stage(
+                image,
+                base,
+                &fixed_offset.to_le_bytes(),
+                "NE far-pointer fixup offset",
+            )?;
             let selector_offset = base.checked_add(2).ok_or(FormatError::ArithmeticOverflow)?;
-            write_stage(image, selector_offset, &target.selector.0.to_le_bytes(), "NE far-pointer fixup selector")?;
+            write_stage(
+                image,
+                selector_offset,
+                &target.selector.0.to_le_bytes(),
+                "NE far-pointer fixup selector",
+            )?;
         }
         NeFixupAddressType::FarPointer48 => {
             write_wide_offset(image, base, target.offset, additive)?;
-            write_stage(image, base + 4, &target.selector.0.to_le_bytes(), "NE far-pointer selector")?;
+            write_stage(
+                image,
+                base + 4,
+                &target.selector.0.to_le_bytes(),
+                "NE far-pointer selector",
+            )?;
         }
         NeFixupAddressType::Offset32 => {
             write_wide_offset(image, base, scalar_value, additive)?;
         }
         NeFixupAddressType::Unknown(_) => {
-            return Err(FormatError::UnsupportedNeFixup("unknown NE source address type"));
+            return Err(FormatError::UnsupportedNeFixup(
+                "unknown NE source address type",
+            ));
         }
     }
     Ok(())
@@ -277,10 +419,17 @@ fn write_wide_offset(
     value: u16,
     additive: bool,
 ) -> Result<(), FormatError> {
-    let field: &mut [u8; 4] = image.get_mut(base..)
+    let field: &mut [u8; 4] = image
+        .get_mut(base..)
         .and_then(|tail| tail.first_chunk_mut())
-        .ok_or(FormatError::InvalidNeLoad("truncated NE 32-bit offset fixup"))?;
-    let addend = if additive { u32::from_le_bytes(*field) } else { 0 };
+        .ok_or(FormatError::InvalidNeLoad(
+            "truncated NE 32-bit offset fixup",
+        ))?;
+    let addend = if additive {
+        u32::from_le_bytes(*field)
+    } else {
+        0
+    };
     *field = addend.wrapping_add(u32::from(value)).to_le_bytes();
     Ok(())
 }

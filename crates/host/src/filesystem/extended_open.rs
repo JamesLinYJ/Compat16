@@ -41,27 +41,39 @@ impl Filesystem {
         self.next_file
             .checked_add(1)
             .ok_or_else(|| invalid(DosErrorCode::TooManyOpenFiles))?;
-        let ((file, path), outcome) = open_with_disposition(
-            request.disposition,
-            request.access,
-            |attempt| {
+        let ((file, path), outcome) =
+            open_with_disposition(request.disposition, request.access, |attempt| {
                 let create = attempt == OpenAttempt::CreateNew;
                 let replace = attempt == OpenAttempt::ReplaceExisting;
                 let path = self.resolve_path(path, false).map_err(|error| {
-                    if create { create_new_path_error(error) } else { error }
+                    if create {
+                        create_new_path_error(error)
+                    } else {
+                        error
+                    }
                 })?;
                 // Follow an existing file's final entry, but CREATE_NEW must
                 // retain that entry: even a dangling symlink already exists.
-                let path = self.confined_path(&path, !create, create).map_err(|error| {
-                    if create { create_new_path_error(error) } else { error }
-                })?;
+                let path = self
+                    .confined_path(&path, !create, create)
+                    .map_err(|error| {
+                        if create {
+                            create_new_path_error(error)
+                        } else {
+                            error
+                        }
+                    })?;
                 // Creation/replacement requests a mutation even when the
                 // returned DOS handle is read-only. Acquire the mutation right
                 // only for this operation, then reduce the same owned object
                 // through DuplicateHandle, without reopening its path.
-                let mutation_only_access = (replace || create)
-                    && request.access == DosFileAccess::ReadOnly;
-                let access = if mutation_only_access { DosFileAccess::ReadWrite } else { request.access };
+                let mutation_only_access =
+                    (replace || create) && request.access == DosFileAccess::ReadOnly;
+                let access = if mutation_only_access {
+                    DosFileAccess::ReadWrite
+                } else {
+                    request.access
+                };
                 let mut options = open_options(access, request.sharing);
                 if create {
                     let attributes = if request.attributes == 0 {
@@ -71,17 +83,26 @@ impl Filesystem {
                     };
                     options.create_new(true).attributes(attributes);
                 }
-                if replace { options.truncate(true); }
+                if replace {
+                    options.truncate(true);
+                }
                 let file = self.root.open_with(&path, &options).map_err(|error| {
-                    if create { create_new_error(error) } else { os_error(error) }
+                    if create {
+                        create_new_error(error)
+                    } else {
+                        os_error(error)
+                    }
                 })?;
-                if replace { replacement::set_attributes(&file, request.attributes)?; }
+                if replace {
+                    replacement::set_attributes(&file, request.attributes)?;
+                }
                 let file = if mutation_only_access {
                     replacement::read_only_handle(file)?
-                } else { file };
+                } else {
+                    file
+                };
                 Ok((file, path))
-            },
-        )?;
+            })?;
         // Like the existing create services, a later alias/metadata failure
         // closes this native handle but may leave the newly created entry.
         // Do not unlink by path as rollback: another actor may now own it.
@@ -106,7 +127,8 @@ fn open_with_disposition<T>(
     }
     match attempt(OpenAttempt::ReplaceExisting) {
         Ok(file) => return Ok((file, DosFileOpenOutcome::Replaced)),
-        Err(error) if disposition == ReplaceOrCreate && error.code == DosErrorCode::FileNotFound => {}
+        Err(error)
+            if disposition == ReplaceOrCreate && error.code == DosErrorCode::FileNotFound => {}
         Err(error) => return Err(error),
     }
     match attempt(OpenAttempt::CreateNew) {
@@ -114,8 +136,7 @@ fn open_with_disposition<T>(
         Err(error) if error.code == DosErrorCode::FileExists => {
             // A concurrent creator won. Retry only the existing-only
             // truncation: another disappearance never becomes implicit create.
-            attempt(OpenAttempt::ReplaceExisting)
-                .map(|file| (file, DosFileOpenOutcome::Replaced))
+            attempt(OpenAttempt::ReplaceExisting).map(|file| (file, DosFileOpenOutcome::Replaced))
         }
         Err(error) => Err(error),
     }
@@ -132,7 +153,8 @@ fn nontruncating_open<T>(
     if disposition != CreateNew {
         match attempt(OpenAttempt::Existing) {
             Ok(file) => return Ok((file, Opened)),
-            Err(error) if disposition == OpenOrCreate && error.code == DosErrorCode::FileNotFound => {}
+            Err(error)
+                if disposition == OpenOrCreate && error.code == DosErrorCode::FileNotFound => {}
             Err(error) => return Err(error),
         }
     }

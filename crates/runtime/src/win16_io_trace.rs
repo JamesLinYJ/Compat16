@@ -121,22 +121,39 @@ pub enum Win16WindowCallbackReturn {
 
 /// Observation only: these values cannot change guest results or own resources.
 pub enum Win16IoEvent<'a> {
-    ModuleFileName { path: &'a [u8], copied: usize },
-    DosOpenFailure { path: &'a [u8], error: u16 },
+    ModuleFileName {
+        path: &'a [u8],
+        copied: usize,
+    },
+    DosOpenFailure {
+        path: &'a [u8],
+        error: u16,
+    },
     ShellExecuteRequest {
         file: &'a [u8],
         parameters: Option<&'a [u8]>,
         directory: Option<&'a [u8]>,
     },
-    ShellExecuteResult { value: u32 },
-    WinExecRequest { command_line: &'a [u8], directory: &'a str, show: u16 },
-    WinExecResult { value: u16, native_error: Option<u32> },
+    ShellExecuteResult {
+        value: u32,
+    },
+    WinExecRequest {
+        command_line: &'a [u8],
+        directory: &'a str,
+        show: u16,
+    },
+    WinExecResult {
+        value: u16,
+        native_error: Option<u32>,
+    },
     Dialog {
         api: &'static str,
         caption: &'a [u8],
         text: &'a [u8],
     },
-    TaskExit { status: u16 },
+    TaskExit {
+        status: u16,
+    },
     /// Already decoded geometry, without additional guest reads or USER calls.
     WindowPositionRequest {
         window: u16,
@@ -155,7 +172,10 @@ pub enum Win16IoEvent<'a> {
         rect: crate::Win16HostRect,
     },
     /// Actual completed GDI metrics, borrowed before guest-wire projection.
-    TextMetrics { dc: u16, dimensions: &'a [i32; 8] },
+    TextMetrics {
+        dc: u16,
+        dimensions: &'a [i32; 8],
+    },
     /// Already decoded request; observing it performs no additional guest read.
     Pe32ThunkRequest {
         request: &'a win16_abi::generic_thunk::Win16GenericThunkRequest,
@@ -300,22 +320,38 @@ impl fmt::Display for Win16IoEvent<'_> {
                 write_quoted(f, path)?;
                 write!(f, " error={error:04X}")
             }
-            Self::ShellExecuteRequest { file, parameters, directory } => {
+            Self::ShellExecuteRequest {
+                file,
+                parameters,
+                directory,
+            } => {
                 f.write_str("shell-execute file=")?;
                 write_quoted(f, file)?;
                 f.write_str(" parameters=")?;
-                match parameters { Some(value) => write_quoted(f, value)?, None => f.write_str("null")? };
+                match parameters {
+                    Some(value) => write_quoted(f, value)?,
+                    None => f.write_str("null")?,
+                };
                 f.write_str(" directory=")?;
-                match directory { Some(value) => write_quoted(f, value), None => f.write_str("null") }
+                match directory {
+                    Some(value) => write_quoted(f, value),
+                    None => f.write_str("null"),
+                }
             }
             Self::ShellExecuteResult { value } => write!(f, "shell-execute result={value}"),
-            Self::WinExecRequest { command_line, directory, show } => {
+            Self::WinExecRequest {
+                command_line,
+                directory,
+                show,
+            } => {
                 f.write_str("win-exec command=")?;
                 write_quoted(f, command_line)?;
                 write!(f, " directory={directory:?} show={show}")
             }
-            Self::WinExecResult { value, native_error } =>
-                write!(f, "win-exec result={value} native-error={native_error:?}"),
+            Self::WinExecResult {
+                value,
+                native_error,
+            } => write!(f, "win-exec result={value} native-error={native_error:?}"),
             Self::Dialog { api, caption, text } => {
                 write!(f, "dialog api={api} caption=")?;
                 write_quoted(f, caption)?;
@@ -324,16 +360,34 @@ impl fmt::Display for Win16IoEvent<'_> {
             }
             Self::TaskExit { status } => write!(f, "guest-task-exit status={status}"),
             Self::WindowPositionRequest {
-                window, insert_after, x, y, width, height, flags,
-            } => write!(f,
-                "window-position-request window={window:04X} insert-after={insert_after:04X} x={x} y={y} width={width} height={height} flags={flags:04X}"),
-            Self::WindowRectResult { api, window, rect } => write!(f,
+                window,
+                insert_after,
+                x,
+                y,
+                width,
+                height,
+                flags,
+            } => write!(
+                f,
+                "window-position-request window={window:04X} insert-after={insert_after:04X} x={x} y={y} width={width} height={height} flags={flags:04X}"
+            ),
+            Self::WindowRectResult { api, window, rect } => write!(
+                f,
                 "window-rect-result api={api} hwnd={window:04X} left={} top={} right={} bottom={}",
-                rect.left, rect.top, rect.right, rect.bottom),
-            Self::TextMetrics { dc, dimensions } => write!(f,
+                rect.left, rect.top, rect.right, rect.bottom
+            ),
+            Self::TextMetrics { dc, dimensions } => write!(
+                f,
                 "text-metrics dc={dc:04X} height={} ascent={} descent={} internal-leading={} external-leading={} average-width={} maximum-width={} weight={}",
-                dimensions[0], dimensions[1], dimensions[2], dimensions[3],
-                dimensions[4], dimensions[5], dimensions[6], dimensions[7]),
+                dimensions[0],
+                dimensions[1],
+                dimensions[2],
+                dimensions[3],
+                dimensions[4],
+                dimensions[5],
+                dimensions[6],
+                dimensions[7]
+            ),
             Self::Pe32ThunkRequest { request } => write_pe32_thunk_request(f, request),
             Self::ModuleSearch { name, result } => {
                 f.write_str("module-search name=")?;
@@ -349,8 +403,11 @@ impl fmt::Display for Win16IoEvent<'_> {
                                     formats::PeHeaderKind::Pe32 => "PE32",
                                     formats::PeHeaderKind::Pe32Plus => "PE32+",
                                 };
-                                write!(f, " pe={kind} machine=0x{:04X} dll={}",
-                                    header.machine, header.is_dll)
+                                write!(
+                                    f,
+                                    " pe={kind} machine=0x{:04X} dll={}",
+                                    header.machine, header.is_dll
+                                )
                             }
                             None => f.write_str(" pe-header=unavailable"),
                         }
@@ -400,8 +457,16 @@ impl fmt::Display for Win16IoEvent<'_> {
                     }
                 }
             }
-            Self::SelectorChange { operation, source, destination, result } => {
-                write!(f, "selector-change operation={operation} source={source:04X} destination=")?;
+            Self::SelectorChange {
+                operation,
+                source,
+                destination,
+                result,
+            } => {
+                write!(
+                    f,
+                    "selector-change operation={operation} source={source:04X} destination="
+                )?;
                 match destination {
                     Some(value) => write!(f, "{value:04X}")?,
                     None => f.write_str("none")?,
@@ -461,14 +526,19 @@ impl fmt::Display for Win16IoEvent<'_> {
                 dialog_ncdestroy_observed,
                 dialog_template,
             } => {
-                write!(f, "window-create api={api} phase={phase} native-return={native_return} preflight=")?;
+                write!(
+                    f,
+                    "window-create api={api} phase={phase} native-return={native_return} preflight="
+                )?;
                 match preflight_rejection {
                     Some(rejection) => write!(f, "{rejection}")?,
                     None => f.write_str("none")?,
                 }
                 f.write_str(" window-class=")?;
                 match (class_instance, window_class) {
-                    (Some(instance), Some(class)) => write_window_class_reference(f, *instance, class)?,
+                    (Some(instance), Some(class)) => {
+                        write_window_class_reference(f, *instance, class)?
+                    }
                     _ => f.write_str("not-applicable")?,
                 }
                 f.write_str(" live-host-window=")?;
@@ -497,7 +567,10 @@ impl fmt::Display for Win16IoEvent<'_> {
                 return_value,
                 dialog_message_result,
             } => {
-                write!(f, "window-callback phase={phase} procedure={procedure} callback={callback} window={window:04X} message={message:04X} return=")?;
+                write!(
+                    f,
+                    "window-callback phase={phase} procedure={procedure} callback={callback} window={window:04X} message={message:04X} return="
+                )?;
                 match return_value {
                     Some(Win16WindowCallbackReturn::WindowProcedure(value)) => {
                         write!(f, "WNDPROC32:{value:08X}")
@@ -698,7 +771,12 @@ fn write_dialog_template_reference(
             write!(f, "global:{instance:04X}:{template:04X}")
         }
         win16_abi::Win16DialogTemplateRef::FarAddress { instance, template } => {
-            write!(f, "far:{instance:04X}:{:04X}:{:04X}", template >> 16, template & 0xffff)
+            write!(
+                f,
+                "far:{instance:04X}:{:04X}:{:04X}",
+                template >> 16,
+                template & 0xffff
+            )
         }
     }
 }
@@ -721,18 +799,32 @@ fn write_pe32_thunk_request(
 ) -> fmt::Result {
     use win16_abi::generic_thunk::Win16GenericThunkRequest as Request;
     match request {
-        Request::LoadLibraryEx32W { library_name, reserved_hfile, flags, .. } => {
-            write!(f, "thunk-load flags=0x{flags:08X} hfile=0x{reserved_hfile:08X} name=")?;
+        Request::LoadLibraryEx32W {
+            library_name,
+            reserved_hfile,
+            flags,
+            ..
+        } => {
+            write!(
+                f,
+                "thunk-load flags=0x{flags:08X} hfile=0x{reserved_hfile:08X} name="
+            )?;
             write_quoted(f, library_name)
         }
         Request::FreeLibrary32W { module_handle, .. } => {
             write!(f, "thunk-free module=0x{module_handle:08X}")
         }
-        Request::GetProcAddress32W { module_handle, procedure_name, .. } => {
+        Request::GetProcAddress32W {
+            module_handle,
+            procedure_name,
+            ..
+        } => {
             write!(f, "thunk-lookup module=0x{module_handle:08X} name=")?;
             write_quoted(f, procedure_name)
         }
-        Request::GetVDMPointer32W { address_far, mode, .. } => {
+        Request::GetVDMPointer32W {
+            address_far, mode, ..
+        } => {
             write!(f, "thunk-pointer far=0x{address_far:08X} mode=0x{mode:04X}")
         }
         Request::CallProc32W(frame) | Request::CallProcEx32W(frame) => {
@@ -740,8 +832,11 @@ fn write_pe32_thunk_request(
                 win16_abi::generic_thunk::Win16GenericThunkApi::CallProc32W => "CallProc32W",
                 win16_abi::generic_thunk::Win16GenericThunkApi::CallProcEx32W => "CallProcEx32W",
             };
-            write!(f, "thunk-call api={api} procedure=0x{:08X} count={} mask=0x{:08X}",
-                frame.target_procedure, frame.parameter_count, frame.pointer_mask)
+            write!(
+                f,
+                "thunk-call api={api} procedure=0x{:08X} count={} mask=0x{:08X}",
+                frame.target_procedure, frame.parameter_count, frame.pointer_mask
+            )
         }
     }
 }

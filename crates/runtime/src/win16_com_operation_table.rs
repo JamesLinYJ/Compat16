@@ -573,8 +573,8 @@ impl Win16ComOperationTable {
         id: Win16ComGuestOperationId,
     ) -> Result<(), RuntimeError> {
         let entry = self.entry_mut(id)?;
-        let consumed_terminal = matches!(&entry.phase, Phase::Terminal(_))
-            && entry.terminal_acknowledged;
+        let consumed_terminal =
+            matches!(&entry.phase, Phase::Terminal(_)) && entry.terminal_acknowledged;
         if !consumed_terminal && !matches!(&entry.phase, Phase::StartFailed(_)) {
             return Err(invariant(
                 "guest COM call was returned before consuming its exact host terminal",
@@ -590,13 +590,21 @@ impl Win16ComOperationTable {
     ) -> Result<(Win16ComHostOwnerIdentity, Win16ComHostOperationIdentity), RuntimeError> {
         let entry = self.entry(id)?;
         if entry.terminal_acknowledged {
-            return Err(invariant("COM host terminal was acknowledged more than once"));
+            return Err(invariant(
+                "COM host terminal was acknowledged more than once",
+            ));
         }
         let operation = match &entry.phase {
             Phase::Terminal(Win16ComHostStep::Complete(completion))
-                if completion.operation == id.host => completion.operation,
+                if completion.operation == id.host =>
+            {
+                completion.operation
+            }
             Phase::Terminal(Win16ComHostStep::OperationFailed { operation, .. })
-                if *operation == id.host => *operation,
+                if *operation == id.host =>
+            {
+                *operation
+            }
             _ => {
                 return Err(invariant(
                     "COM terminal acknowledgement has no exact retained terminal result",
@@ -638,14 +646,12 @@ impl Win16ComOperationTable {
         Ok(matches!(entry.phase, Phase::Terminal(_)) && entry.terminal_acknowledged)
     }
 
-
     pub(super) fn pending_for_owner(&self, owner: Win16ComHostOwnerIdentity) -> usize {
         self.entries
             .iter()
             .filter(|entry| entry.owner == owner)
             .count()
     }
-
 
     pub(super) fn retire_guest_returned(
         &mut self,
@@ -675,8 +681,7 @@ impl Win16ComOperationTable {
     ) -> Result<(), RuntimeError> {
         let index = self.entry_index(id)?;
         let entry = &self.entries[index];
-        let consumed = matches!(&entry.phase, Phase::Terminal(_))
-            && entry.terminal_acknowledged;
+        let consumed = matches!(&entry.phase, Phase::Terminal(_)) && entry.terminal_acknowledged;
         if entry.legacy_cpu_frame != legacy_cpu_frame
             || (!consumed && !matches!(&entry.phase, Phase::StartFailed(_)))
         {

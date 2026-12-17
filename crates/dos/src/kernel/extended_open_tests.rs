@@ -7,9 +7,16 @@ mod code_page_tests;
 
 fn registers(mode: u16, action: u16, attributes: u16) -> Registers {
     let mut regs = Registers {
-        eax: 0xaaaa_6c00, ebx: 0xbbbb_0000, ecx: 0xcccc_0000,
-        edx: 0xdddd_0000, esi: 0xeeee_0100, edi: 0xffff_9abc,
-        eflags: 0xad7, ds: 0x1000, es: 0x4321, ..Default::default()
+        eax: 0xaaaa_6c00,
+        ebx: 0xbbbb_0000,
+        ecx: 0xcccc_0000,
+        edx: 0xdddd_0000,
+        esi: 0xeeee_0100,
+        edi: 0xffff_9abc,
+        eflags: 0xad7,
+        ds: 0x1000,
+        es: 0x4321,
+        ..Default::default()
     };
     regs.set_bx(mode);
     regs.set_dx(action);
@@ -26,7 +33,10 @@ fn call(
     attributes: u16,
 ) -> Registers {
     let mut regs = registers(mode, action, attributes);
-    assert_eq!(dos.interrupt(0x21, &mut regs, memory, host).unwrap(), DosAction::Continue);
+    assert_eq!(
+        dos.interrupt(0x21, &mut regs, memory, host).unwrap(),
+        DosAction::Continue
+    );
     regs
 }
 
@@ -86,11 +96,15 @@ fn extended_open_action_matrix_is_non_destructive_and_preserves_registers() {
 #[test]
 fn extended_open_forwards_all_access_and_sharing_modes() {
     for (access_bits, access) in [
-        (0, DosFileAccess::ReadOnly), (1, DosFileAccess::WriteOnly), (2, DosFileAccess::ReadWrite),
+        (0, DosFileAccess::ReadOnly),
+        (1, DosFileAccess::WriteOnly),
+        (2, DosFileAccess::ReadWrite),
     ] {
         for (sharing_bits, sharing) in [
-            (0x00, DosFileSharing::Compatibility), (0x10, DosFileSharing::DenyAll),
-            (0x20, DosFileSharing::DenyWrite), (0x30, DosFileSharing::DenyRead),
+            (0x00, DosFileSharing::Compatibility),
+            (0x10, DosFileSharing::DenyAll),
+            (0x20, DosFileSharing::DenyWrite),
+            (0x30, DosFileSharing::DenyRead),
             (0x40, DosFileSharing::DenyNone),
         ] {
             for flags in [0, 0x0080, 0x2000, 0x2080] {
@@ -101,10 +115,19 @@ fn extended_open_forwards_all_access_and_sharing_modes() {
                 let result = call(&mut dos, &mut host, &mut memory, mode, 1, 0xffff);
                 assert!(!result.carry());
                 assert_eq!(result.cx(), 1);
-                assert_eq!(host.extended_open_calls[0].1, DosFileOpenRequest {
-                    access, sharing, disposition: DosFileDisposition::OpenExisting, attributes: 0,
-                });
-                assert_eq!(dos.file_table.is_handle_inheritable(result.ax()), flags & 0x80 == 0);
+                assert_eq!(
+                    host.extended_open_calls[0].1,
+                    DosFileOpenRequest {
+                        access,
+                        sharing,
+                        disposition: DosFileDisposition::OpenExisting,
+                        attributes: 0,
+                    }
+                );
+                assert_eq!(
+                    dos.file_table.is_handle_inheritable(result.ax()),
+                    flags & 0x80 == 0
+                );
             }
         }
     }
@@ -112,19 +135,30 @@ fn extended_open_forwards_all_access_and_sharing_modes() {
 
 #[test]
 fn extended_open_rejects_invalid_words_and_unsupported_actions_before_host_call() {
-    let invalid_modes = [3, 4, 5, 6, 7, 8, 0x50, 0x60, 0x70,
-        0x100, 0x200, 0x400, 0x800, 0x1000, 0x8000, 0xffff];
+    let invalid_modes = [
+        3, 4, 5, 6, 7, 8, 0x50, 0x60, 0x70, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x8000, 0xffff,
+    ];
     for mode in invalid_modes {
         let (mut dos, mut host, mut memory) = fixture();
         let result = call(&mut dos, &mut host, &mut memory, mode, 0x11, 0);
-        assert_eq!(result.ax(), DosErrorCode::InvalidAccess as u16, "BX={mode:04x}");
+        assert_eq!(
+            result.ax(),
+            DosErrorCode::InvalidAccess as u16,
+            "BX={mode:04x}"
+        );
         assert!(result.carry());
         assert!(host.extended_open_calls.is_empty());
     }
-    for action in [0, 3, 4, 0xf, 0x13, 0x20, 0x21, 0x100, 0x103, 0x1111, 0x201, 0x8001, 0xffff] {
+    for action in [
+        0, 3, 4, 0xf, 0x13, 0x20, 0x21, 0x100, 0x103, 0x1111, 0x201, 0x8001, 0xffff,
+    ] {
         let (mut dos, mut host, mut memory) = fixture();
         let result = call(&mut dos, &mut host, &mut memory, 2, action, 0);
-        assert_eq!(result.ax(), DosErrorCode::InvalidFunction as u16, "DX={action:04x}");
+        assert_eq!(
+            result.ax(),
+            DosErrorCode::InvalidFunction as u16,
+            "DX={action:04x}"
+        );
         assert!(result.carry());
         assert!(host.extended_open_calls.is_empty());
         assert!(host.paths.is_empty());
@@ -139,7 +173,8 @@ fn extended_open_rejects_invalid_words_and_unsupported_actions_before_host_call(
         let (mut dos, mut host, mut memory) = fixture();
         let mut regs = registers(2, 0x11, 0);
         regs.set_al(al);
-        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+            .unwrap();
         assert!(regs.carry());
         assert_eq!(regs.ax(), DosErrorCode::InvalidFunction as u16);
         assert!(host.extended_open_calls.is_empty());
@@ -167,12 +202,18 @@ fn extended_open_checks_creation_attributes_before_narrowing_to_a_byte() {
 #[test]
 fn extended_open_host_errors_release_reserved_slots_and_preserve_cx() {
     let (mut dos, mut host, mut memory) = fixture();
-    for code in [DosErrorCode::InvalidFunction, DosErrorCode::PathNotFound,
-        DosErrorCode::AccessDenied, DosErrorCode::SharingViolation, DosErrorCode::DiskFull] {
+    for code in [
+        DosErrorCode::InvalidFunction,
+        DosErrorCode::PathNotFound,
+        DosErrorCode::AccessDenied,
+        DosErrorCode::SharingViolation,
+        DosErrorCode::DiskFull,
+    ] {
         host.extended_open_error = Some(code);
         let mut result = registers(2, 0x11, 0x22);
         result.set_carry(false);
-        dos.interrupt(0x21, &mut result, &mut memory, &mut host).unwrap();
+        dos.interrupt(0x21, &mut result, &mut memory, &mut host)
+            .unwrap();
         assert_eq!(result.ax(), code as u16);
         assert_eq!(result.ecx, 0xcccc_0022);
         assert!(result.carry());
@@ -220,22 +261,36 @@ fn extended_open_jft_and_shared_sft_exhaustion_precede_creation() {
 fn extended_open_no_inherit_survives_duplication_and_inherited_tokens_are_distinct() {
     for no_inherit in [false, true] {
         let (mut dos, mut host, mut memory) = fixture();
-        let result = call(&mut dos, &mut host, &mut memory, if no_inherit { 0x2082 } else { 0x2002 }, 0x10, 0);
+        let result = call(
+            &mut dos,
+            &mut host,
+            &mut memory,
+            if no_inherit { 0x2082 } else { 0x2002 },
+            0x10,
+            0,
+        );
         let mut regs = Registers::default();
         regs.set_ax(0x4500);
         regs.set_bx(result.ax());
-        dos.interrupt(0x21, &mut regs, &mut memory, &mut host).unwrap();
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+            .unwrap();
         let duplicate = regs.ax();
         assert_eq!(dos.file_table.is_handle_inheritable(duplicate), !no_inherit);
         let mut child = DosKernel::new(0x2000);
         child.inherit_handles_from(&dos, &mut host).unwrap();
         assert_eq!(child.handles.contains_key(&result.ax()), !no_inherit);
         assert_eq!(child.handles.contains_key(&duplicate), !no_inherit);
-        let Handle::File(original) = dos.handles[&result.ax()] else { panic!("file"); };
-        let Handle::File(copy) = dos.handles[&duplicate] else { panic!("file"); };
+        let Handle::File(original) = dos.handles[&result.ax()] else {
+            panic!("file");
+        };
+        let Handle::File(copy) = dos.handles[&duplicate] else {
+            panic!("file");
+        };
         assert_ne!(original, copy);
         if !no_inherit {
-            let Handle::File(inherited) = child.handles[&result.ax()] else { panic!("file"); };
+            let Handle::File(inherited) = child.handles[&result.ax()] else {
+                panic!("file");
+            };
             assert_ne!(original, inherited);
             assert_ne!(copy, inherited);
             host.file_write(inherited, b"child").unwrap();
@@ -251,10 +306,18 @@ fn extended_open_no_inherit_survives_duplication_and_inherited_tokens_are_distin
 fn extended_open_reused_token_is_not_closed_or_attached_twice() {
     let (mut dos, mut host, mut memory) = fixture();
     let result = call(&mut dos, &mut host, &mut memory, 2, 0x11, 0);
-    let Handle::File(file) = dos.handles[&result.ax()] else { panic!("file"); };
-    host.extended_open_result_override = Some(DosFileOpenResult { file, outcome: DosFileOpenOutcome::Opened });
+    let Handle::File(file) = dos.handles[&result.ax()] else {
+        panic!("file");
+    };
+    host.extended_open_result_override = Some(DosFileOpenResult {
+        file,
+        outcome: DosFileOpenOutcome::Opened,
+    });
     let mut regs = registers(2, 1, 0);
-    assert!(matches!(dos.interrupt(0x21, &mut regs, &mut memory, &mut host), Err(DosError::HostContractViolation(_))));
+    assert!(matches!(
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host),
+        Err(DosError::HostContractViolation(_))
+    ));
     assert_eq!(host.handles.len(), 1);
     assert!(!dos.file_table.is_handle_inheritable(4));
     host.file_write(file, b"still open").unwrap();
@@ -265,10 +328,16 @@ fn extended_open_inconsistent_outcome_closes_or_retains_the_new_token() {
     for close_fails in [false, true] {
         let (mut dos, mut host, mut memory) = fixture();
         let file = host.file_create(b"TARGET.DAT", 0).unwrap();
-        host.extended_open_result_override = Some(DosFileOpenResult { file, outcome: DosFileOpenOutcome::Created });
+        host.extended_open_result_override = Some(DosFileOpenResult {
+            file,
+            outcome: DosFileOpenOutcome::Created,
+        });
         host.file_close_error = close_fails.then_some(DosErrorCode::AccessDenied);
         let mut regs = registers(2, 1, 0);
-        assert!(matches!(dos.interrupt(0x21, &mut regs, &mut memory, &mut host), Err(DosError::HostContractViolation(_))));
+        assert!(matches!(
+            dos.interrupt(0x21, &mut regs, &mut memory, &mut host),
+            Err(DosError::HostContractViolation(_))
+        ));
         assert!(!dos.file_table.is_handle_inheritable(3));
         assert_eq!(host.handles.contains_key(&file), close_fails);
         assert_eq!(dos.orphan_file_handles.contains(&file), close_fails);
@@ -283,11 +352,18 @@ fn extended_open_path_validation_uses_si_and_never_enters_scalar_route() {
     let (mut dos, mut host, mut memory) = fixture();
     let mut regs = registers(2, 0x11, 0);
     let before = regs.clone();
-    assert_eq!(dos.interrupt_scalar(0x21, &mut regs, &mut memory, &mut host).unwrap(), None);
+    assert_eq!(
+        dos.interrupt_scalar(0x21, &mut regs, &mut memory, &mut host)
+            .unwrap(),
+        None
+    );
     assert_eq!(regs, before);
     assert!(host.extended_open_calls.is_empty());
     regs.ds = 0xffff;
-    assert!(matches!(dos.interrupt(0x21, &mut regs, &mut memory, &mut host), Err(DosError::Memory(_))));
+    assert!(matches!(
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host),
+        Err(DosError::Memory(_))
+    ));
     assert!(host.extended_open_calls.is_empty());
     memory.put(0x10100, &[b'X'; 260]);
     let result = call(&mut dos, &mut host, &mut memory, 2, 0x11, 0);
@@ -320,15 +396,27 @@ fn extended_open_publishes_the_full_mode_in_the_shared_sft() {
     dos.initialize_system_tables(&mut memory).unwrap();
     let file = host.file_create(b"TARGET.DAT", 0).unwrap();
     host.file_for(file).unwrap().status = Some(DosFileStatus {
-        short_name: *b"TARGET  DAT", size: 0, position: 0,
-        attributes: 0, write_time: 0, write_date: 0,
+        short_name: *b"TARGET  DAT",
+        size: 0,
+        position: 0,
+        attributes: 0,
+        write_time: 0,
+        write_date: 0,
     });
     let mode = 0x20c2;
     let result = call(&mut dos, &mut host, &mut memory, mode, 1, 0xffff);
     assert!(!result.carry());
-    let index = memory.read_u8(PhysAddr(0x10018 + u32::from(result.ax()))).unwrap();
-    let offset = usize::from(SFT_OFFSET) + SFT_HEADER_BYTES + usize::from(index) * SFT_ENTRY_BYTES + 2;
-    assert_eq!(memory.read_u16(guest_core::real_address(SYSTEM_SEGMENT, offset as u16)).unwrap(), mode);
+    let index = memory
+        .read_u8(PhysAddr(0x10018 + u32::from(result.ax())))
+        .unwrap();
+    let offset =
+        usize::from(SFT_OFFSET) + SFT_HEADER_BYTES + usize::from(index) * SFT_ENTRY_BYTES + 2;
+    assert_eq!(
+        memory
+            .read_u16(guest_core::real_address(SYSTEM_SEGMENT, offset as u16))
+            .unwrap(),
+        mode
+    );
 }
 
 #[test]
@@ -341,7 +429,10 @@ fn extended_open_corrupt_system_metadata_precedes_host_side_effects() {
     dos.initialize_system_tables(&mut memory).unwrap();
     memory.put(0xfff0, b"X");
     let mut regs = registers(2, 0x11, 0);
-    assert!(matches!(dos.interrupt(0x21, &mut regs, &mut memory, &mut host), Err(DosError::InvalidMcbSignature { .. })));
+    assert!(matches!(
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host),
+        Err(DosError::InvalidMcbSignature { .. })
+    ));
     assert!(host.extended_open_calls.is_empty());
     assert!(host.paths.is_empty());
 }

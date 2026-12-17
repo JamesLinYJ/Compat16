@@ -2,12 +2,9 @@
 
 use runtime::{DiagnosticKind as Kind, RuntimeError};
 
-use super::terminal_responses::preserve_abort_receipt_after_publication_failure;
-use super::{
-    WindowWorker, combine_worker_failures,
-    shared_terminal_response_failure,
-};
 use super::shutdown::ShutdownResult;
+use super::terminal_responses::preserve_abort_receipt_after_publication_failure;
+use super::{WindowWorker, combine_worker_failures, shared_terminal_response_failure};
 
 impl WindowWorker {
     pub(in crate::windows::win16_windows) fn request_abort(
@@ -22,11 +19,11 @@ impl WindowWorker {
         };
         if let Err(publication_failure) = publication {
             return match self.canonical_abort_response.response_if_ready() {
-                Ok(Some(Ok(receipt))) => Err(
-                    preserve_abort_receipt_after_publication_failure(
-                        publication_failure, request_id, receipt,
-                    ),
-                ),
+                Ok(Some(Ok(receipt))) => Err(preserve_abort_receipt_after_publication_failure(
+                    publication_failure,
+                    request_id,
+                    receipt,
+                )),
                 Ok(Some(Err(worker_failure))) => Err(combine_worker_failures(
                     publication_failure,
                     RuntimeError::with_source(
@@ -61,28 +58,32 @@ impl WindowWorker {
             return Ok(None);
         };
         let response = match publication_failure.as_ref() {
-            Some(publication_failure) => {
-                match self.canonical_abort_response.response_if_ready() {
-                    Ok(Some(response)) => response,
-                    Ok(None) => return Err(shared_terminal_response_failure(
+            Some(publication_failure) => match self.canonical_abort_response.response_if_ready() {
+                Ok(Some(response)) => response,
+                Ok(None) => {
+                    return Err(shared_terminal_response_failure(
                         publication_failure,
                         "canonical Abort wake publication failed before its response arrived",
-                    )),
-                    Err(receive_failure) => return Err(combine_worker_failures(
+                    ));
+                }
+                Err(receive_failure) => {
+                    return Err(combine_worker_failures(
                         shared_terminal_response_failure(
                             publication_failure,
                             "canonical Abort wake publication failed",
                         ),
                         receive_failure,
                         "canonical Abort publication and response failures combined",
-                    )),
+                    ));
                 }
-            }
+            },
             None => self.canonical_abort_response.wait_for_response()?,
         };
         if self.canonical_abort_response.request_id() != Some(request_id) {
-            let identity_failure = RuntimeError::new(Kind::InternalInvariant,
-                "canonical Win16 USER Abort changed identity while shutdown retained its source");
+            let identity_failure = RuntimeError::new(
+                Kind::InternalInvariant,
+                "canonical Win16 USER Abort changed identity while shutdown retained its source",
+            );
             return match publication_failure {
                 Some(publication_failure) => Err(combine_worker_failures(
                     shared_terminal_response_failure(
@@ -97,10 +98,12 @@ impl WindowWorker {
         }
         Ok(Some((
             response,
-            publication_failure.map(|failure| shared_terminal_response_failure(
-                &failure,
-                "canonical Abort wake publication failed",
-            )),
+            publication_failure.map(|failure| {
+                shared_terminal_response_failure(
+                    &failure,
+                    "canonical Abort wake publication failed",
+                )
+            }),
         )))
     }
 }

@@ -303,12 +303,15 @@ impl Win16State {
             match self.flush_mmio_buffer(guest, memory, host) {
                 Ok(0) => {}
                 Ok(code) => {
-                    keep(&mut first, RuntimeError::new(
-                        Kind::HostFailure,
-                        format!(
-                            "Win16 MMIO buffer flush failed during task cleanup (0x{code:04X})"
+                    keep(
+                        &mut first,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            format!(
+                                "Win16 MMIO buffer flush failed during task cleanup (0x{code:04X})"
+                            ),
                         ),
-                    ));
+                    );
                     continue;
                 }
                 Err(error) => {
@@ -316,7 +319,10 @@ impl Win16State {
                     continue;
                 }
             }
-            let owned = self.media_services.mmio_buffer(guest).map_or(0, |buffer| buffer.owned);
+            let owned = self
+                .media_services
+                .mmio_buffer(guest)
+                .map_or(0, |buffer| buffer.owned);
             if let Err(error) = self.release_mmio_allocation(owned) {
                 keep(&mut first, error);
                 continue;

@@ -5,7 +5,10 @@
 use guest_core::memory::Memory;
 use win16_abi::Access;
 
-use super::{guest_ranges::{GuestOutputRange, commit_guest_writes}, Win16State};
+use super::{
+    Win16State,
+    guest_ranges::{GuestOutputRange, commit_guest_writes},
+};
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 impl Win16State {
@@ -19,8 +22,10 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         if data.is_some_and(|bytes| bytes.len() != usize::from(data_size)) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 profile-struct payload length differs from its checked size"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 profile-struct payload length differs from its checked size",
+            ));
         }
         let filename = self.private_profile_path(filename, host)?;
         Ok(u32::from(host.win16_profile_struct_write(
@@ -46,21 +51,31 @@ impl Win16State {
         let range = if capacity == 0 {
             None
         } else {
-            let pointer = self.selectors.pointer_from_far(output).map_err(crate::runtime_error)?;
-            self.selectors.translate(pointer, Access::Write, usize::from(capacity), memory)
+            let pointer = self
+                .selectors
+                .pointer_from_far(output)
                 .map_err(crate::runtime_error)?;
-            Some(GuestOutputRange::capture(self, memory, pointer, usize::from(capacity))?)
+            self.selectors
+                .translate(pointer, Access::Write, usize::from(capacity), memory)
+                .map_err(crate::runtime_error)?;
+            Some(GuestOutputRange::capture(
+                self,
+                memory,
+                pointer,
+                usize::from(capacity),
+            )?)
         };
         let filename = self.private_profile_path(filename, host)?;
-        let (succeeded, data) = host.win16_profile_struct_read(
-            section, key, capacity, &filename,
-        )?;
+        let (succeeded, data) =
+            host.win16_profile_struct_read(section, key, capacity, &filename)?;
         if !succeeded {
             return Ok(0);
         }
         if data.len() != usize::from(capacity) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "GetPrivateProfileStruct host returned a different byte count"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "GetPrivateProfileStruct host returned a different byte count",
+            ));
         }
         if let Some(range) = range {
             commit_guest_writes(self, memory, vec![(range, data)])?;

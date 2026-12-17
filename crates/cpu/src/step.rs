@@ -51,7 +51,8 @@ impl Cpu {
         ports: &mut impl PortIo,
         segments: &impl SegmentResolver,
     ) -> Result<crate::CpuObservedStepOutcome, CpuError> {
-        self.step_with_context_observing_events_report(memory, ports, segments).outcome
+        self.step_with_context_observing_events_report(memory, ports, segments)
+            .outcome
     }
 
     pub(crate) fn step_with_context_observing_events_report(
@@ -70,7 +71,10 @@ impl Cpu {
             (Err(error), None) => Err(error),
             (Err(error), Some(_)) => Err(error),
         };
-        ExecutionBoundaryReport { progress: report.progress, outcome }
+        ExecutionBoundaryReport {
+            progress: report.progress,
+            outcome,
+        }
     }
 
     /// The machine owner supplies code/stack sizes and checked segment aliases.
@@ -80,7 +84,8 @@ impl Cpu {
         ports: &mut impl PortIo,
         segments: &impl SegmentResolver,
     ) -> Result<StepOutcome, CpuError> {
-        self.step_with_context_report(memory, ports, segments).outcome
+        self.step_with_context_report(memory, ports, segments)
+            .outcome
     }
 
     pub(crate) fn step_with_context_report(
@@ -305,8 +310,7 @@ impl Cpu {
                     && matches!(boundary.outcome, StepOutcome::Continue | StepOutcome::Halt)
                     && self.system.architectural_context_initialized;
                 if boundary.data_breakpoint_hits.enabled != 0 || single_step {
-                    self.system.debug.status |=
-                        u32::from(boundary.data_breakpoint_hits.matching);
+                    self.system.debug.status |= u32::from(boundary.data_breakpoint_hits.matching);
                     if single_step {
                         self.system.debug.status |= 1 << 14;
                     }
@@ -378,9 +382,8 @@ impl Cpu {
                 eflags: self.regs.eflags,
             },
         );
-        let decoded = x86_decode::decode_cached(
-            &mut bus, self.regs.cs, start_ip, &mut self.decode_cache,
-        )?;
+        let decoded =
+            x86_decode::decode_cached(&mut bus, self.regs.cs, start_ip, &mut self.decode_cache)?;
         bus.set_instruction_opcode(decoded.opcode);
         if !self
             .model
@@ -391,12 +394,16 @@ impl Cpu {
                 ip: decoded.start_ip,
             });
         }
-        if matches!(decoded.instruction.mnemonic(), Mnemonic::Iret | Mnemonic::Iretd) {
+        if matches!(
+            decoded.instruction.mnemonic(),
+            Mnemonic::Iret | Mnemonic::Iretd
+        ) {
             // Intel clears NMI blocking when IRET starts, before frame reads;
             // a fault in the return frame does not re-block NMI recognition.
             self.non_maskable_interrupt_blocked = false;
         }
-        self.jit.observe(decoded, self.regs.cs, &mut self.decode_cache);
+        self.jit
+            .observe(decoded, self.regs.cs, &mut self.decode_cache);
         let transfer_candidate = decoded.control_transfer_candidate(self.regs.cs, self.regs.ss);
         let interrupt_shadow = decoded
             .creates_interrupt_shadow(self.regs.eflags & IF != 0, self.maskable_interrupt_shadow);
@@ -442,8 +449,8 @@ impl Cpu {
                             self.pending_x87_irq13 = true;
                         }
                         self.maskable_interrupt_shadow = interrupt_shadow;
-                        self.debug_exception_shadow = !debug_shadow_was_active
-                            && decoded.creates_debug_exception_shadow();
+                        self.debug_exception_shadow =
+                            !debug_shadow_was_active && decoded.creates_debug_exception_shadow();
                         let data_breakpoint_hits = retire_data_breakpoints(
                             &mut self.deferred_data_breakpoint_hits,
                             bus.take_data_breakpoint_hits(),
@@ -466,10 +473,9 @@ impl Cpu {
             regs.eflags &= !EFLAGS_RF;
             self.regs = regs;
             self.x87 = state;
-            let newly_recorded_unmasked_exception_flags = (self.x87.status_word
-                & !exception_flags_before
-                & !self.x87.control_word)
-                & crate::x87_state::X87_EXCEPTION_FLAGS;
+            let newly_recorded_unmasked_exception_flags =
+                (self.x87.status_word & !exception_flags_before & !self.x87.control_word)
+                    & crate::x87_state::X87_EXCEPTION_FLAGS;
             if bus.system().architectural_context_initialized
                 && bus.system().cr0 & crate::system::CR0_NE == 0
                 && !had_pending_exception
@@ -485,8 +491,8 @@ impl Cpu {
                 self.pending_x87_irq13 = true;
             }
             self.maskable_interrupt_shadow = interrupt_shadow;
-            self.debug_exception_shadow = !debug_shadow_was_active
-                && decoded.creates_debug_exception_shadow();
+            self.debug_exception_shadow =
+                !debug_shadow_was_active && decoded.creates_debug_exception_shadow();
             let data_breakpoint_hits = retire_data_breakpoints(
                 &mut self.deferred_data_breakpoint_hits,
                 bus.take_data_breakpoint_hits(),
@@ -510,8 +516,8 @@ impl Cpu {
             regs.eflags &= !EFLAGS_RF;
             self.regs = regs;
             self.maskable_interrupt_shadow = interrupt_shadow;
-            self.debug_exception_shadow = !debug_shadow_was_active
-                && decoded.creates_debug_exception_shadow();
+            self.debug_exception_shadow =
+                !debug_shadow_was_active && decoded.creates_debug_exception_shadow();
             let data_breakpoint_hits = retire_data_breakpoints(
                 &mut self.deferred_data_breakpoint_hits,
                 bus.take_data_breakpoint_hits(),
@@ -528,14 +534,14 @@ impl Cpu {
         }
         if !jit_completed
             && let Some((next_ip, unfinished_repeat, data_breakpoint_hits)) =
-            execute::execute_io(&mut self.regs, &mut bus, ports, decoded)?
+                execute::execute_io(&mut self.regs, &mut bus, ports, decoded)?
         {
             self.regs.eip = next_ip;
             self.regs.eflags &= !EFLAGS_RF;
             self.intermediate_rep_boundary = unfinished_repeat;
             self.maskable_interrupt_shadow = interrupt_shadow;
-            self.debug_exception_shadow = !debug_shadow_was_active
-                && decoded.creates_debug_exception_shadow();
+            self.debug_exception_shadow =
+                !debug_shadow_was_active && decoded.creates_debug_exception_shadow();
             return Ok(StepBoundary {
                 progress: ExecutionProgress::after_repeat(unfinished_repeat),
                 outcome: StepOutcome::Continue,
@@ -550,13 +556,15 @@ impl Cpu {
             });
         }
         let task_before = bus.system().task;
-        let (outcome, next_ip, task_debug_trap, data_breakpoint_hits, progress) =
-            if jit_completed {
-                (
-                    StepOutcome::Continue, decoded.next_ip, false,
-                    bus.take_data_breakpoint_hits(), ExecutionProgress::InstructionBodyCompleted,
-                )
-            } else if execute::is_string_instruction(decoded) {
+        let (outcome, next_ip, task_debug_trap, data_breakpoint_hits, progress) = if jit_completed {
+            (
+                StepOutcome::Continue,
+                decoded.next_ip,
+                false,
+                bus.take_data_breakpoint_hits(),
+                ExecutionProgress::InstructionBodyCompleted,
+            )
+        } else if execute::is_string_instruction(decoded) {
             // REP commits each completed iteration. A later fault must retain
             // that progress alongside its memory/device side effects; replacing
             // the entire register context would undo only half the operation.
@@ -564,7 +572,10 @@ impl Cpu {
                 Ok((next_ip, unfinished_repeat, data_breakpoint_hits)) => {
                     self.intermediate_rep_boundary = unfinished_repeat;
                     (
-                        StepOutcome::Continue, next_ip, false, data_breakpoint_hits,
+                        StepOutcome::Continue,
+                        next_ip,
+                        false,
+                        data_breakpoint_hits,
                         ExecutionProgress::after_repeat(unfinished_repeat),
                     )
                 }
@@ -586,20 +597,25 @@ impl Cpu {
             let (outcome, next_ip, task_debug) =
                 if execute::execute_jit_memory(&mut self.jit, &mut regs, &mut bus, decoded)? {
                     (StepOutcome::Continue, decoded.next_ip, false)
-                } else { match execute::execute(&mut regs, &mut bus, decoded, self.model) {
-                    Ok(result) => result,
-                    Err(error @ CpuError::TaskSwitchCommitted { target_ip, .. }) => {
-                        regs.eip = target_ip;
-                        self.regs = regs;
-                        self.normalize_model_eflags();
-                        return Err(error);
+                } else {
+                    match execute::execute(&mut regs, &mut bus, decoded, self.model) {
+                        Ok(result) => result,
+                        Err(error @ CpuError::TaskSwitchCommitted { target_ip, .. }) => {
+                            regs.eip = target_ip;
+                            self.regs = regs;
+                            self.normalize_model_eflags();
+                            return Err(error);
+                        }
+                        Err(error) => return Err(error),
                     }
-                    Err(error) => return Err(error),
-                } };
+                };
             self.regs = regs;
             let data_breakpoint_hits = bus.take_data_breakpoint_hits();
             (
-                outcome, next_ip, task_debug, data_breakpoint_hits,
+                outcome,
+                next_ip,
+                task_debug,
+                data_breakpoint_hits,
                 ExecutionProgress::InstructionBodyCompleted,
             )
         };
@@ -616,12 +632,10 @@ impl Cpu {
             self.regs.eflags &= !EFLAGS_RF;
         }
         self.maskable_interrupt_shadow = interrupt_shadow;
-        self.debug_exception_shadow = !switched_tasks
-            && !debug_shadow_was_active
-            && decoded.creates_debug_exception_shadow();
+        self.debug_exception_shadow =
+            !switched_tasks && !debug_shadow_was_active && decoded.creates_debug_exception_shadow();
         self.control_transfer = transfer_candidate;
-        self.control_transfer_sequence =
-            transfer_candidate.map(|_| self.call_boundary_sequence);
+        self.control_transfer_sequence = transfer_candidate.map(|_| self.call_boundary_sequence);
         if outcome == StepOutcome::Halt {
             self.halted = true;
         }
@@ -668,10 +682,7 @@ impl Cpu {
         }
     }
 
-    fn instruction_breakpoint_matches(
-        &mut self,
-        instruction_ip: u32,
-    ) -> Result<bool, CpuError> {
+    fn instruction_breakpoint_matches(&mut self, instruction_ip: u32) -> Result<bool, CpuError> {
         if !self.system.architectural_context_initialized
             || self.system.execution_mode(self.regs.eflags).is_none()
             || self.regs.eflags & EFLAGS_RF != 0

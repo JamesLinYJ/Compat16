@@ -203,13 +203,14 @@ impl Win16State {
                         WaveCompletionProjection::Suppressed
                     };
                 }
-                let callback_source_retained = self.wave_audio.pending_callbacks.iter().any(|pending| {
-                    pending.source.id == device.host.0
-                        && pending.source.generation == device.generation
-                        && pending.source.sequence == event_sequence
-                        && pending.guest_handle == record.guest_handle
-                        && pending.header_far == record.header_far
-                });
+                let callback_source_retained =
+                    self.wave_audio.pending_callbacks.iter().any(|pending| {
+                        pending.source.id == device.host.0
+                            && pending.source.generation == device.generation
+                            && pending.source.sequence == event_sequence
+                            && pending.guest_handle == record.guest_handle
+                            && pending.header_far == record.header_far
+                    });
                 if !record.guest_prepared && !callback_source_retained {
                     self.wave_audio.headers.remove(index);
                 }
@@ -254,9 +255,7 @@ impl Win16State {
             .iter()
             .find(|device| device.host == source_device)
             .map(|device| device.generation)
-            .ok_or_else(|| wave_invariant(
-                "WAVE notification source device lost its generation",
-            ))?;
+            .ok_or_else(|| wave_invariant("WAVE notification source device lost its generation"))?;
         self.wave_audio
             .pending_callbacks
             .try_reserve(1)

@@ -40,9 +40,9 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        let Some((operation, disposition)) = self.process_ole1_client_dde_committed_event(
-            event.clone(), cpu, dos, memory, host,
-        )? else {
+        let Some((operation, disposition)) =
+            self.process_ole1_client_dde_committed_event(event.clone(), cpu, dos, memory, host)?
+        else {
             return Ok(false);
         };
         if matches!(event.message, crate::Win16ClassicDdeMessage::Terminate) {
@@ -99,54 +99,57 @@ impl Win16State {
             let mut event = materialized;
             self.materialize_classic_dde_event_global(&mut event, memory, host)?;
 
-            let disposition = match self
-                .route_classic_dde_queued_event(&event, cpu, dos, memory, host)?
-            {
-                Ole1ServerDdeDisposition::NotOwned => {
-                    match self.commit_ole1_client_dde_event(event.clone())? {
-                        Win16Ole1ClientDdeEventCommit::NotOwned(returned)
-                        | Win16Ole1ClientDdeEventCommit::Ambiguous(returned) => {
-                            if returned != event {
-                                return Err(dde_invariant(
-                                    "unclaimed classic DDE event changed its owned payload",
-                                ));
+            let disposition =
+                match self.route_classic_dde_queued_event(&event, cpu, dos, memory, host)? {
+                    Ole1ServerDdeDisposition::NotOwned => {
+                        match self.commit_ole1_client_dde_event(event.clone())? {
+                            Win16Ole1ClientDdeEventCommit::NotOwned(returned)
+                            | Win16Ole1ClientDdeEventCommit::Ambiguous(returned) => {
+                                if returned != event {
+                                    return Err(dde_invariant(
+                                        "unclaimed classic DDE event changed its owned payload",
+                                    ));
+                                }
+                                self.retain_classic_dde_queued_event(event.clone())?;
+                                self.retain_classic_dde_deferred_queued_event(event.clone())?;
+                                self.classic_dde.event_tracker.publication_succeeded(
+                                    event.owner,
+                                    event.endpoint,
+                                    event.worker_generation,
+                                    event.event_id,
+                                )?;
+                                // Keep this exact mailbox entry for an owner-scoped
+                                // retry. Ambiguity is not permission to acknowledge.
+                                return Ok(());
                             }
-                            self.retain_classic_dde_queued_event(event.clone())?;
-                            self.retain_classic_dde_deferred_queued_event(event.clone())?;
-                            self.classic_dde.event_tracker.publication_succeeded(
-                                event.owner,
-                                event.endpoint,
-                                event.worker_generation,
-                                event.event_id,
-                            )?;
-                            // Keep this exact mailbox entry for an owner-scoped
-                            // retry. Ambiguity is not permission to acknowledge.
-                            return Ok(());
-                        }
-                        Win16Ole1ClientDdeEventCommit::Committed(event_id)
-                        | Win16Ole1ClientDdeEventCommit::AlreadyCommitted(event_id) => {
-                            self.validate_committed_classic_dde_client_event(&event, event_id)?;
-                            self.retain_classic_dde_queued_event(event.clone())?;
-                            self.retain_classic_dde_deferred_queued_event(event.clone())?;
-                            self.classic_dde.event_tracker.publication_succeeded(
-                                event.owner,
-                                event.endpoint,
-                                event.worker_generation,
-                                event.event_id,
-                            )?;
-                            // The exact client response remains retained until
-                            // the OLE1 operation journal accepts its EventId.
-                            if self.process_classic_dde_client_committed_event(
-                                event.clone(), cpu, dos, memory, host,
-                            )? {
-                                self.remove_classic_dde_deferred_queued_event(&event)?;
+                            Win16Ole1ClientDdeEventCommit::Committed(event_id)
+                            | Win16Ole1ClientDdeEventCommit::AlreadyCommitted(event_id) => {
+                                self.validate_committed_classic_dde_client_event(&event, event_id)?;
+                                self.retain_classic_dde_queued_event(event.clone())?;
+                                self.retain_classic_dde_deferred_queued_event(event.clone())?;
+                                self.classic_dde.event_tracker.publication_succeeded(
+                                    event.owner,
+                                    event.endpoint,
+                                    event.worker_generation,
+                                    event.event_id,
+                                )?;
+                                // The exact client response remains retained until
+                                // the OLE1 operation journal accepts its EventId.
+                                if self.process_classic_dde_client_committed_event(
+                                    event.clone(),
+                                    cpu,
+                                    dos,
+                                    memory,
+                                    host,
+                                )? {
+                                    self.remove_classic_dde_deferred_queued_event(&event)?;
+                                }
+                                return Ok(());
                             }
-                            return Ok(());
                         }
                     }
-                }
-                owned => owned,
-            };
+                    owned => owned,
+                };
 
             self.retain_classic_dde_queued_event(event.clone())?;
             self.classic_dde.event_tracker.publication_succeeded(
@@ -304,7 +307,9 @@ impl Win16State {
             })?;
         // This list owns the materialized snapshot. Publication/ACK phases
         // remain in event_tracker and are advanced by their exact receipts.
-        self.classic_dde.queued_events.push(ClassicDdeQueuedEvent { event });
+        self.classic_dde
+            .queued_events
+            .push(ClassicDdeQueuedEvent { event });
         Ok(())
     }
 
@@ -406,7 +411,11 @@ impl Win16State {
                         self.validate_committed_classic_dde_client_event(&event, event_id)?;
                         self.retain_classic_dde_queued_event(event.clone())?;
                         if self.process_classic_dde_client_committed_event(
-                            event.clone(), cpu, dos, memory, host,
+                            event.clone(),
+                            cpu,
+                            dos,
+                            memory,
+                            host,
                         )? {
                             self.remove_classic_dde_deferred_queued_event(&event)?;
                             Ok(true)
@@ -421,8 +430,7 @@ impl Win16State {
             Ole1ServerDdeDisposition::AwaitHostOperation { .. }
             | Ole1ServerDdeDisposition::DeferredEvent(_)
             | Ole1ServerDdeDisposition::Deferred
-            | Ole1ServerDdeDisposition::OwnedMessage(_)
-            => Ok(false),
+            | Ole1ServerDdeDisposition::OwnedMessage(_) => Ok(false),
             actionable => {
                 self.apply_server_queued_disposition(
                     actionable,

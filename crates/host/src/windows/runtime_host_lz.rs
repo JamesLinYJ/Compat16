@@ -76,8 +76,12 @@ pub(super) fn expanded_name(
     search_name: Option<&str>,
 ) -> Result<runtime::Win16HostLzName, RuntimeError> {
     super::win16_lz_file_paths::expanded_name(
-        &mut host.filesystem, host.win16_dcs.text_codec(),
-        source, path, search_name)
+        &mut host.filesystem,
+        host.win16_dcs.text_codec(),
+        source,
+        path,
+        search_name,
+    )
 }
 
 macro_rules! lz_runtime_host_methods {

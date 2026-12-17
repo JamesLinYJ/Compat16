@@ -6,15 +6,19 @@
 //! framebuffer bytes, or host pointers. Its private buffer format is not a
 //! claim that this device implements VBE 2.0.
 
-use super::super::{VgaDevice, VgaState, modes, svga::{self, SvgaState}};
-use crate::{bios::BDA_BASE, DeviceError};
+use super::super::{
+    VgaDevice, VgaState, modes,
+    svga::{self, SvgaState},
+};
+use crate::{DeviceError, bios::BDA_BASE};
 use guest_core::{GuestMemory, PhysAddr, real_address};
 
 pub(super) const STATE_HARDWARE: u16 = 1 << 0;
 pub(super) const STATE_BIOS_DATA: u16 = 1 << 1;
 pub(super) const STATE_DAC: u16 = 1 << 2;
 pub(super) const STATE_SVGA: u16 = 1 << 3;
-pub(super) const SUPPORTED_STATE_MASK: u16 = STATE_HARDWARE | STATE_BIOS_DATA | STATE_DAC | STATE_SVGA;
+pub(super) const SUPPORTED_STATE_MASK: u16 =
+    STATE_HARDWARE | STATE_BIOS_DATA | STATE_DAC | STATE_SVGA;
 
 pub(super) const HEADER_BYTES: usize = 24;
 const HARDWARE_BYTES: usize = 75;
@@ -42,7 +46,9 @@ const BDA_VIDEO_CONTROL: usize = 0x87;
 const NO_CLEAR: usize = 20;
 
 pub(super) fn block_count(mask: u16) -> Option<u16> {
-    if mask & !SUPPORTED_STATE_MASK != 0 { return None; }
+    if mask & !SUPPORTED_STATE_MASK != 0 {
+        return None;
+    }
     if mask == 0 {
         return Some(0);
     }
@@ -86,10 +92,16 @@ pub(super) fn encode_state(
     } else {
         None
     };
-    let svga = if mask & STATE_SVGA != 0 { Some(state.svga.clone()) } else { None };
+    let svga = if mask & STATE_SVGA != 0 {
+        Some(state.svga.clone())
+    } else {
+        None
+    };
     let payload_size = payload_bytes(mask).ok_or_else(invalid_state_error)?;
     let blocks = block_count(mask).ok_or_else(invalid_state_error)? as usize;
-    let total_size = blocks.checked_mul(STATE_BLOCK_BYTES).ok_or_else(invalid_state_error)?;
+    let total_size = blocks
+        .checked_mul(STATE_BLOCK_BYTES)
+        .ok_or_else(invalid_state_error)?;
     let mut bytes = vec![0; total_size];
     let mut payload = Vec::with_capacity(payload_size);
 
@@ -270,7 +282,10 @@ impl BiosState {
             columns: read_word(bda, BDA_COLUMNS)?,
             page_bytes: read_word(bda, BDA_PAGE_BYTES)?,
             display_start: read_word(bda, BDA_DISPLAY_START)?,
-            cursor_positions: bda.get(BDA_CURSOR_POSITIONS..BDA_CURSOR_POSITIONS + 16)?.try_into().ok()?,
+            cursor_positions: bda
+                .get(BDA_CURSOR_POSITIONS..BDA_CURSOR_POSITIONS + 16)?
+                .try_into()
+                .ok()?,
             cursor_shape: read_word(bda, BDA_CURSOR_SHAPE)?,
             active_page: bda[BDA_ACTIVE_PAGE],
             crtc_base: read_word(bda, BDA_CRTC_BASE)?,
@@ -336,7 +351,10 @@ fn valid_bios_mode(mode: u8) -> bool {
     mode == 0xff || modes::mode_info(mode).is_some()
 }
 
-fn read_bios_state(bios_mode: u8, memory: &impl GuestMemory) -> Result<Option<BiosState>, DeviceError> {
+fn read_bios_state(
+    bios_mode: u8,
+    memory: &impl GuestMemory,
+) -> Result<Option<BiosState>, DeviceError> {
     let mut bda = [0; crate::bios::BDA_SIZE];
     memory.read(PhysAddr(BDA_BASE), &mut bda)?;
     Ok(BiosState::from_bda(bios_mode, &bda))
@@ -433,13 +451,23 @@ impl StateHeader {
         let bios_mode = bytes[16];
         let svga_present = decode_bool(bytes[17])?;
         let svga_mode = u16::from_le_bytes([bytes[18], bytes[19]]);
-        let svga_mode = if svga_present { Some(svga_mode) } else if svga_mode == 0 { None } else { return None };
+        let svga_mode = if svga_present {
+            Some(svga_mode)
+        } else if svga_mode == 0 {
+            None
+        } else {
+            return None;
+        };
         if !valid_mode_pair(bios_mode, svga_mode) {
             return None;
         }
-        Some(Self { mask, total_bytes, bios_mode, svga_mode })
+        Some(Self {
+            mask,
+            total_bytes,
+            bios_mode,
+            svga_mode,
+        })
     }
-
 }
 
 fn valid_mode_pair(bios_mode: u8, svga_mode: Option<u16>) -> bool {
@@ -498,7 +526,11 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
         None
     };
     let bios = if header.mask & STATE_BIOS_DATA != 0 {
-        Some(BiosState::decode(&mut cursor, header.bios_mode, bytes[NO_CLEAR])?)
+        Some(BiosState::decode(
+            &mut cursor,
+            header.bios_mode,
+            bytes[NO_CLEAR],
+        )?)
     } else {
         None
     };
@@ -516,9 +548,18 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
         let display_y = cursor.u16()?;
         let preserve_memory = decode_bool(cursor.u8()?)?;
         let state = if present {
-            Some(SvgaState { mode, stride, bank, display_x, display_y, preserve_memory })
+            Some(SvgaState {
+                mode,
+                stride,
+                bank,
+                display_x,
+                display_y,
+                preserve_memory,
+            })
         } else {
-            if [mode, stride, bank, display_x, display_y].iter().any(|field| *field != 0)
+            if [mode, stride, bank, display_x, display_y]
+                .iter()
+                .any(|field| *field != 0)
                 || preserve_memory
             {
                 return None;
@@ -538,7 +579,13 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
         return None;
     }
 
-    let decoded = DecodedState { header, hardware, bios, dac, svga };
+    let decoded = DecodedState {
+        header,
+        hardware,
+        bios,
+        dac,
+        svga,
+    };
     decoded.contains(requested).then_some(decoded)
 }
 
@@ -565,8 +612,14 @@ pub(super) fn apply_state(
     {
         let state = vga.borrow();
         let bios_mode = bios.as_ref().map_or(state.bios_mode, |bios| bios.bios_mode);
-        let svga_mode = svga.as_ref().unwrap_or(&state.svga).as_ref().map(|svga| svga.mode);
-        if !valid_mode_pair(bios_mode, svga_mode) { return Ok(false); }
+        let svga_mode = svga
+            .as_ref()
+            .unwrap_or(&state.svga)
+            .as_ref()
+            .map(|svga| svga.mode);
+        if !valid_mode_pair(bios_mode, svga_mode) {
+            return Ok(false);
+        }
     }
     if let Some(bios) = &bios {
         restore_bios_data(memory, bios)?;
@@ -574,7 +627,10 @@ pub(super) fn apply_state(
 
     let mut state = vga.borrow_mut();
     let mut changed = false;
-    if let Some(hardware) = snapshot.hardware.filter(|_| requested & STATE_HARDWARE != 0) {
+    if let Some(hardware) = snapshot
+        .hardware
+        .filter(|_| requested & STATE_HARDWARE != 0)
+    {
         let previous = HardwareState::capture(&state);
         if previous != hardware {
             hardware.apply(&mut state);
@@ -637,7 +693,9 @@ fn decode_bool(value: u8) -> Option<bool> {
 }
 
 fn read_word(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(offset..offset.checked_add(2)?)?.try_into().ok()?))
+    Some(u16::from_le_bytes(
+        bytes.get(offset..offset.checked_add(2)?)?.try_into().ok()?,
+    ))
 }
 
 fn write_word(bytes: &mut [u8], offset: usize, value: u16) {
@@ -650,7 +708,9 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self { Self { bytes, position: 0 } }
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
 
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
         let end = self.position.checked_add(N)?;
@@ -659,8 +719,12 @@ impl<'a> Cursor<'a> {
         Some(value)
     }
 
-    fn u8(&mut self) -> Option<u8> { Some(self.take::<1>()?[0]) }
-    fn u16(&mut self) -> Option<u16> { Some(u16::from_le_bytes(self.take()?)) }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take::<1>()?[0])
+    }
+    fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.take()?))
+    }
 }
 
 pub(super) fn read_far_buffer(
@@ -705,7 +769,11 @@ fn far_chunks(segment: u16, start: u16, length: usize) -> Vec<(PhysAddr, usize, 
     while remaining != 0 {
         let until_wrap = 0x1_0000 - usize::from(current_offset);
         let chunk_length = remaining.min(until_wrap);
-        chunks.push((real_address(segment, current_offset), data_offset, chunk_length));
+        chunks.push((
+            real_address(segment, current_offset),
+            data_offset,
+            chunk_length,
+        ));
         remaining -= chunk_length;
         data_offset += chunk_length;
         current_offset = 0;

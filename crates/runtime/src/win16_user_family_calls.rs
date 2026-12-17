@@ -1,10 +1,11 @@
 //! Submission of owned USER family requests to the native UI worker.
 
-use guest_core::{memory::Memory, Registers};
+use guest_core::{Registers, memory::Memory};
 use win16_abi::{Win16ReturnKind, Win16UserFamilyRequest};
 
-use super::{user_services_controls::Win16UserFamilyPreparation, windows::WindowReturn,
-    Win16State};
+use super::{
+    Win16State, user_services_controls::Win16UserFamilyPreparation, windows::WindowReturn,
+};
 use crate::{RuntimeError, RuntimeHost, Win16WindowOperation};
 
 impl Win16State {
@@ -24,16 +25,28 @@ impl Win16State {
                 if let Some(status) = self.finish_task(memory, host, status)? {
                     return Ok(Some(status));
                 }
-                self.complete_return(registers, return_to.0, return_to.1,
-                    return_to.2, u32::from(status), return_kind)
+                self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    u32::from(status),
+                    return_kind,
+                )
             }
             Win16UserFamilyPreparation::Immediate {
                 value,
                 return_kind,
                 window_creation_observation,
             } => {
-                let result = self.complete_return(registers, return_to.0, return_to.1,
-                    return_to.2, value, return_kind)?;
+                let result = self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    value,
+                    return_kind,
+                )?;
                 if let Some(observation) = window_creation_observation {
                     if host.win16_service_trace_enabled() {
                         host.observe_win16_io(&crate::Win16IoEvent::WindowCreation {
@@ -52,11 +65,17 @@ impl Win16State {
                 }
                 Ok(result)
             }
-            Win16UserFamilyPreparation::WindowService { operation, continuation } => {
-                self.begin_window_operation(registers, memory, host,
-                    Win16WindowOperation::UserService(operation),
-                    WindowReturn::UserFamily(continuation), return_to)
-            }
+            Win16UserFamilyPreparation::WindowService {
+                operation,
+                continuation,
+            } => self.begin_window_operation(
+                registers,
+                memory,
+                host,
+                Win16WindowOperation::UserService(operation),
+                WindowReturn::UserFamily(continuation),
+                return_to,
+            ),
         }
     }
 }

@@ -9,9 +9,8 @@ use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError, Win16DrawingPoint,
-    Win16PrinterCapabilities, Win16PrinterCapabilitiesResult,
-    Win16PrinterCapabilityData,
+    DiagnosticKind as Kind, RuntimeError, Win16DrawingPoint, Win16PrinterCapabilities,
+    Win16PrinterCapabilitiesResult, Win16PrinterCapabilityData,
 };
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::DEVMODEW;
@@ -101,20 +100,40 @@ pub(super) fn capabilities_in_worker(
 }
 
 fn is_scalar_capability(index: u16) -> bool {
-    matches!(index,
-        DC_FIELDS | DC_MINEXTENT | DC_MAXEXTENT | DC_DUPLEX | DC_SIZE | DC_EXTRA
-        | DC_VERSION | DC_DRIVER | DC_TRUETYPE | DC_ORIENTATION | DC_COPIES)
+    matches!(
+        index,
+        DC_FIELDS
+            | DC_MINEXTENT
+            | DC_MAXEXTENT
+            | DC_DUPLEX
+            | DC_SIZE
+            | DC_EXTRA
+            | DC_VERSION
+            | DC_DRIVER
+            | DC_TRUETYPE
+            | DC_ORIENTATION
+            | DC_COPIES
+    )
 }
 
 fn is_array_capability(index: u16) -> bool {
-    matches!(index,
-        DC_PAPERS | DC_PAPERSIZE | DC_BINS | DC_BINNAMES | DC_ENUMRESOLUTIONS
-        | DC_FILEDEPENDENCIES | DC_PAPERNAMES)
+    matches!(
+        index,
+        DC_PAPERS
+            | DC_PAPERSIZE
+            | DC_BINS
+            | DC_BINNAMES
+            | DC_ENUMRESOLUTIONS
+            | DC_FILEDEPENDENCIES
+            | DC_PAPERNAMES
+    )
 }
 
 fn unknown_output_layout(index: u16) -> RuntimeError {
-    RuntimeError::new(Kind::CompatibilityGap, format!(
-        "Win16 DeviceCapabilities index {index} has no verified output layout"))
+    RuntimeError::new(
+        Kind::CompatibilityGap,
+        format!("Win16 DeviceCapabilities index {index} has no verified output layout"),
+    )
 }
 
 fn array_capabilities(
@@ -125,32 +144,52 @@ fn array_capabilities(
     match request.index {
         DC_PAPERS | DC_BINS => {
             let (native_value, values) = query_array::<u16>(inputs, request.index, 1)?;
-            Ok(array_result(request.index, native_value,
-                values.map(Win16PrinterCapabilityData::Words)))
+            Ok(array_result(
+                request.index,
+                native_value,
+                values.map(Win16PrinterCapabilityData::Words),
+            ))
         }
         DC_PAPERSIZE => {
-            let (native_value, values) = query_array::<NativePointOutput>(inputs, request.index, 1)?;
+            let (native_value, values) =
+                query_array::<NativePointOutput>(inputs, request.index, 1)?;
             let points = values.map(points_from_native).transpose()?;
-            Ok(array_result(request.index, native_value,
-                points.map(Win16PrinterCapabilityData::Points)))
+            Ok(array_result(
+                request.index,
+                native_value,
+                points.map(Win16PrinterCapabilityData::Points),
+            ))
         }
         DC_BINNAMES => {
             let (native_value, bytes) = query_names(inputs, request.index, 24, codec)?;
-            Ok(array_result(request.index, native_value, bytes.map(|bytes| {
-                Win16PrinterCapabilityData::Names { record_bytes: 24, bytes }
-            })))
+            Ok(array_result(
+                request.index,
+                native_value,
+                bytes.map(|bytes| Win16PrinterCapabilityData::Names {
+                    record_bytes: 24,
+                    bytes,
+                }),
+            ))
         }
         DC_ENUMRESOLUTIONS => {
             let (native_value, values) = query_array::<i32>(inputs, request.index, 2)?;
             let pairs = values.map(resolution_pairs).transpose()?;
-            Ok(array_result(request.index, native_value,
-                pairs.map(Win16PrinterCapabilityData::ResolutionPairs)))
+            Ok(array_result(
+                request.index,
+                native_value,
+                pairs.map(Win16PrinterCapabilityData::ResolutionPairs),
+            ))
         }
         DC_FILEDEPENDENCIES | DC_PAPERNAMES => {
             let (native_value, bytes) = query_names(inputs, request.index, 64, codec)?;
-            Ok(array_result(request.index, native_value, bytes.map(|bytes| {
-                Win16PrinterCapabilityData::Names { record_bytes: 64, bytes }
-            })))
+            Ok(array_result(
+                request.index,
+                native_value,
+                bytes.map(|bytes| Win16PrinterCapabilityData::Names {
+                    record_bytes: 64,
+                    bytes,
+                }),
+            ))
         }
         index => Err(unknown_output_layout(index)),
     }
@@ -169,15 +208,28 @@ impl NativeInputs {
     ) -> Result<Self, RuntimeError> {
         let device = wide_input(codec, request.device.as_deref(), "device")?;
         let port = wide_input(codec, request.port.as_deref(), "port")?;
-        let devmode = request.devmode.as_ref()
-            .map(|value| super::win16_devmode::printer_input(value, codec)).transpose()?;
-        Ok(Self { device, port, devmode })
+        let devmode = request
+            .devmode
+            .as_ref()
+            .map(|value| super::win16_devmode::printer_input(value, codec))
+            .transpose()?;
+        Ok(Self {
+            device,
+            port,
+            devmode,
+        })
     }
 
     fn query(&self, index: u16, output: *mut core::ffi::c_void) -> i32 {
-        let device = self.device.as_ref().map_or(ptr::null(), |name| name.as_ptr());
+        let device = self
+            .device
+            .as_ref()
+            .map_or(ptr::null(), |name| name.as_ptr());
         let port = self.port.as_ref().map_or(ptr::null(), |name| name.as_ptr());
-        let devmode = self.devmode.as_ref().map_or(ptr::null(), NativeDevMode::as_ptr);
+        let devmode = self
+            .devmode
+            .as_ref()
+            .map_or(ptr::null(), NativeDevMode::as_ptr);
         // SAFETY: Optional UTF-16 strings and converted DEVMODE remain owned by
         // self. A non-NULL output pointer is only supplied by
         // capabilities_in_worker and ends at its inaccessible guard page.
@@ -190,10 +242,14 @@ fn wide_input(
     bytes: Option<&[u8]>,
     label: &str,
 ) -> Result<Option<Vec<u16>>, RuntimeError> {
-    let Some(bytes) = bytes else { return Ok(None); };
+    let Some(bytes) = bytes else {
+        return Ok(None);
+    };
     if bytes.contains(&0) {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            format!("Win16 printer {label} contains an embedded NUL")));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            format!("Win16 printer {label} contains an embedded NUL"),
+        ));
     }
     codec.to_wide_z(bytes).map(Some)
 }
@@ -205,7 +261,9 @@ fn query_names(
     codec: GuestTextCodec,
 ) -> Result<(i32, Option<Vec<u8>>), RuntimeError> {
     let (native_value, units) = query_array::<u16>(inputs, index, record_units)?;
-    let Some(units) = units else { return Ok((native_value, None)); };
+    let Some(units) = units else {
+        return Ok((native_value, None));
+    };
     encode_name_records(codec, &units, record_units).map(|bytes| (native_value, Some(bytes)))
 }
 
@@ -215,21 +273,35 @@ fn encode_name_records(
     record_units: usize,
 ) -> Result<Vec<u8>, RuntimeError> {
     if record_units == 0 || native.len() % record_units != 0 {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "native printer name array ended inside a fixed WCHAR record"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "native printer name array ended inside a fixed WCHAR record",
+        ));
     }
     // Win16 PRINT.H exposes fixed ANSI record widths. DeviceCapabilitiesW
     // returns WCHAR records of the same unit count; convert each name
     // separately and retain the guest record size and NUL padding.
     let record_bytes = record_units;
     let records = native.len() / record_units;
-    let output_size = records.checked_mul(record_bytes).ok_or_else(|| RuntimeError::new(
-        Kind::ResourceExhausted, "Win16 printer name output size overflow"))?;
+    let output_size = records.checked_mul(record_bytes).ok_or_else(|| {
+        RuntimeError::new(
+            Kind::ResourceExhausted,
+            "Win16 printer name output size overflow",
+        )
+    })?;
     let mut output = Vec::new();
-    output.try_reserve_exact(output_size).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "allocate Win16 printer name records", error))?;
+    output.try_reserve_exact(output_size).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "allocate Win16 printer name records",
+            error,
+        )
+    })?;
     for record in native.chunks_exact(record_units) {
-        let end = record.iter().position(|unit| *unit == 0).unwrap_or(record.len());
+        let end = record
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(record.len());
         let converted = codec.from_wide_bounded(&record[..end], record_bytes)?;
         output.extend_from_slice(&converted.bytes);
         output.resize(output.len() + record_bytes - converted.bytes.len(), 0);
@@ -247,25 +319,55 @@ fn query_array<T: FromBytes + Copy + Default>(
     // count is a snapshot. This function only runs in the disposable worker;
     // the guard mapping contains a changed second-call count.
     let count = inputs.query(index, ptr::null_mut());
-    if count < 0 { return Ok((count, None)); }
-    let count = usize::try_from(count).map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "printer capability count does not fit host usize", error))?;
-    let native_count = count.checked_mul(native_components_per_record).ok_or_else(||
-        RuntimeError::new(Kind::ResourceExhausted, "native printer array count overflow"))?;
-    if native_count == 0 { return Ok((0, Some(Vec::new()))); }
+    if count < 0 {
+        return Ok((count, None));
+    }
+    let count = usize::try_from(count).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "printer capability count does not fit host usize",
+            error,
+        )
+    })?;
+    let native_count = count
+        .checked_mul(native_components_per_record)
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "native printer array count overflow",
+            )
+        })?;
+    if native_count == 0 {
+        return Ok((0, Some(Vec::new())));
+    }
 
     let mut output = super::native_output_buffer::NativeOutputBuffer::<T>::new(native_count)?;
 
     let copied = inputs.query(index, output.as_mut_ptr().cast());
-    if copied < 0 { return Ok((copied, None)); }
-    let copied_count = usize::try_from(copied).map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "printer capability result count does not fit host usize", error))?;
-    if copied_count > count {
-        return Err(RuntimeError::new(Kind::HostFailure,
-            "printer driver returned more records than its count query"));
+    if copied < 0 {
+        return Ok((copied, None));
     }
-    let copied_elements = copied_count.checked_mul(native_components_per_record).ok_or_else(||
-        RuntimeError::new(Kind::InternalInvariant, "printer output truncation overflow"))?;
+    let copied_count = usize::try_from(copied).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "printer capability result count does not fit host usize",
+            error,
+        )
+    })?;
+    if copied_count > count {
+        return Err(RuntimeError::new(
+            Kind::HostFailure,
+            "printer driver returned more records than its count query",
+        ));
+    }
+    let copied_elements = copied_count
+        .checked_mul(native_components_per_record)
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "printer output truncation overflow",
+            )
+        })?;
     Ok((copied, Some(output.copy_prefix(copied_elements)?)))
 }
 
@@ -273,20 +375,35 @@ fn points_from_native(
     points: Vec<NativePointOutput>,
 ) -> Result<Vec<Win16DrawingPoint>, RuntimeError> {
     let mut output = Vec::new();
-    output.try_reserve_exact(points.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "convert native printer POINT array", error))?;
-    output.extend(points.into_iter().map(|point| Win16DrawingPoint { x: point.x, y: point.y }));
+    output.try_reserve_exact(points.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "convert native printer POINT array",
+            error,
+        )
+    })?;
+    output.extend(points.into_iter().map(|point| Win16DrawingPoint {
+        x: point.x,
+        y: point.y,
+    }));
     Ok(output)
 }
 
 fn resolution_pairs(values: Vec<i32>) -> Result<Vec<[i32; 2]>, RuntimeError> {
     if values.len() % 2 != 0 {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "native printer resolution array ended inside a LONG pair"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "native printer resolution array ended inside a LONG pair",
+        ));
     }
     let mut pairs = Vec::new();
-    pairs.try_reserve_exact(values.len() / 2).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "convert printer resolution pairs", error))?;
+    pairs.try_reserve_exact(values.len() / 2).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "convert printer resolution pairs",
+            error,
+        )
+    })?;
     pairs.extend(values.chunks_exact(2).map(|pair| [pair[0], pair[1]]));
     Ok(pairs)
 }
@@ -310,14 +427,17 @@ fn array_result(
 }
 
 fn project_value(index: u16, native_value: i32) -> u32 {
-    if native_value == -1 { return u32::MAX; }
+    if native_value == -1 {
+        return u32::MAX;
+    }
     match index {
         // The WOW extension now preserves every native field bit and value.
         DC_FIELDS => native_value as u32,
         DC_SIZE if native_value == size_of::<DEVMODEW>() as i32 => WIN16_DEVMODE_SIZE,
         DC_SIZE => u32::MAX,
         DC_VERSION if native_value > 0 => (native_value as u32).min(WIN16_DM_SPECVERSION),
-        DC_EXTRA => u32::try_from(native_value).ok()
+        DC_EXTRA => u32::try_from(native_value)
+            .ok()
             .and_then(|value| value.checked_add(super::win16_devmode::WOW_EXTRA_OVERHEAD as u32))
             .filter(|value| *value <= 65536 - WIN16_DEVMODE_SIZE)
             .unwrap_or(u32::MAX),

@@ -104,9 +104,9 @@ pub(super) fn execute(
             // void and fills a POINT of signed ints. A coordinate outside that
             // int is not stored. The call has no failure value, so the guest
             // buffer stays unchanged.
-            let point = success.then_some(host_point(point)).filter(|point| {
-                i16::try_from(point.x).is_ok() && i16::try_from(point.y).is_ok()
-            });
+            let point = success
+                .then_some(host_point(point))
+                .filter(|point| i16::try_from(point.x).is_ok() && i16::try_from(point.y).is_ok());
             ResultValue::Point(point)
         }
         call @ (Call::SetWindowProperty { .. }

@@ -25,13 +25,8 @@ impl Win16State {
             Win16HostDdeStep::Complete(result) => self
                 .callback_follow_up_native_identity(callback_id)
                 .and_then(|(operation, _)| {
-                    self.retire_callback_owned_dde_completion(
-                        callback_id,
-                        operation,
-                        &result,
-                        host,
-                    )
-                    .map(|_| ())
+                    self.retire_callback_owned_dde_completion(callback_id, operation, &result, host)
+                        .map(|_| ())
                 }),
             Win16HostDdeStep::SourceRetired { proof, result } => {
                 self.cache_callback_follow_up_retired_source(callback_id, proof, result)
@@ -39,11 +34,9 @@ impl Win16State {
             Win16HostDdeStep::Callback(step) => {
                 self.cache_next_callback_follow_up_child(callback_id, step)
             }
-            Win16HostDdeStep::CallbackFrameComplete { .. } => {
-                Err(invariant(
-                    "callback-owned DDE operation retained a parentless callback-frame completion",
-                ))
-            }
+            Win16HostDdeStep::CallbackFrameComplete { .. } => Err(invariant(
+                "callback-owned DDE operation retained a parentless callback-frame completion",
+            )),
         };
         if let Err(error) = result {
             return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);
@@ -112,12 +105,7 @@ impl Win16State {
         let result = match step {
             Win16HostDdeStep::Complete(result) => {
                 let (operation, _) = self.callback_follow_up_native_identity(callback_id)?;
-                self.retire_callback_owned_dde_completion(
-                    callback_id,
-                    operation,
-                    &result,
-                    host,
-                )?;
+                self.retire_callback_owned_dde_completion(callback_id, operation, &result, host)?;
                 Ok(())
             }
             Win16HostDdeStep::SourceRetired { proof, result } => {
@@ -126,11 +114,9 @@ impl Win16State {
             Win16HostDdeStep::Callback(step) => {
                 self.cache_next_callback_follow_up_child(callback_id, step)
             }
-            Win16HostDdeStep::CallbackFrameComplete { .. } => {
-                Err(invariant(
-                    "callback-owned DDE operation returned a parentless callback-frame completion",
-                ))
-            }
+            Win16HostDdeStep::CallbackFrameComplete { .. } => Err(invariant(
+                "callback-owned DDE operation returned a parentless callback-frame completion",
+            )),
         };
         if let Err(error) = result {
             return Err(self.retain_follow_up_failure_from_owner(callback_id, error)?);

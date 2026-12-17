@@ -47,10 +47,7 @@ impl CpuModel {
         matches!(self, Self::PentiumProCompat)
     }
 
-    pub(crate) const fn supports_instruction_features(
-        self,
-        required: CpuFeatureSet,
-    ) -> bool {
+    pub(crate) const fn supports_instruction_features(self, required: CpuFeatureSet) -> bool {
         required.0 & !self.available_features().0 == 0
     }
 

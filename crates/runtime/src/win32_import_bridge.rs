@@ -69,7 +69,11 @@ where
     let Some(export) = export else {
         return Ok((
             None,
-            Some(last_error.filter(|code| *code != 0).unwrap_or(ERROR_PROC_NOT_FOUND)),
+            Some(
+                last_error
+                    .filter(|code| *code != 0)
+                    .unwrap_or(ERROR_PROC_NOT_FOUND),
+            ),
         ));
     };
     let reservation = match state.reserve_service_gate(provider, descriptor.service, export)? {

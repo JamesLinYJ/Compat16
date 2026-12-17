@@ -10,10 +10,10 @@ use std::fmt;
 use formats::{
     FormatError, NeImportTarget, NeImportValue, NeLoadResolver, NeLoadedModule, NeModule,
 };
-use guest_core::{memory::Memory, OwnerId, PhysAddr, Selector};
+use guest_core::{OwnerId, PhysAddr, Selector, memory::Memory};
 use win16_abi::{
-    Access, AccessRights, AllocationFlags, GlobalHandle, GlobalHeap, SelectorRef,
-    SelectorTable, SegmentedPointer, Win16Error,
+    Access, AccessRights, AllocationFlags, GlobalHandle, GlobalHeap, SegmentedPointer, SelectorRef,
+    SelectorTable, Win16Error,
 };
 
 use crate::{DiagnosticKind, RuntimeError};
@@ -68,8 +68,10 @@ impl ModuleAllocation {
             ));
         }
         if capacity < size || capacity > MAX_NE_SEGMENT_SIZE {
-            return Err(RuntimeError::new(DiagnosticKind::InvalidInput,
-                "Win16 NE segment capacity is outside its logical size and 64 KiB limit"));
+            return Err(RuntimeError::new(
+                DiagnosticKind::InvalidInput,
+                "Win16 NE segment capacity is outside its logical size and 64 KiB limit",
+            ));
         }
 
         let flags = if executable {
@@ -79,7 +81,9 @@ impl ModuleAllocation {
         };
         let handle = heap
             .alloc_reserved(memory, MODULE_ALLOCATION_OWNER, size, capacity, flags)
-            .map_err(|error| RuntimeError::from(error).with_context("allocating a Win16 NE segment"))?;
+            .map_err(|error| {
+                RuntimeError::from(error).with_context("allocating a Win16 NE segment")
+            })?;
 
         let pointer = match heap.lock(handle, selectors, memory) {
             Ok(pointer) => pointer,
@@ -136,11 +140,20 @@ impl ModuleAllocation {
         new_size: u32,
     ) -> Result<(), RuntimeError> {
         if !self.locked {
-            return Err(RuntimeError::new(DiagnosticKind::InternalInvariant,
-                "Win16 data growth lost its module lifetime pin"));
+            return Err(RuntimeError::new(
+                DiagnosticKind::InternalInvariant,
+                "Win16 data growth lost its module lifetime pin",
+            ));
         }
-        heap.resize_reserved_in_place(self.handle, MODULE_ALLOCATION_OWNER,
-            old_size, new_size, selectors, memory).map_err(crate::runtime_error)
+        heap.resize_reserved_in_place(
+            self.handle,
+            MODULE_ALLOCATION_OWNER,
+            old_size,
+            new_size,
+            selectors,
+            memory,
+        )
+        .map_err(crate::runtime_error)
     }
 
     /// Unlock this allocation's baseline heap pin and free the block.
@@ -170,26 +183,29 @@ impl ModuleAllocation {
         // UnlockSegment. GlobalBlockInfo reports guest lock counts, not this
         // owner's internal loader pin. Keep that pin while guest locks remain
         // so FreeLibrary can retire logically and UnlockSegment can find it.
-        let info = heap.info(self.handle)
+        let info = heap
+            .info(self.handle)
             .map_err(|error| internal_module_error("querying Win16 segment guest locks", error))?;
-        let aliases = heap.selector_alias_count(self.handle)
-            .map_err(|error| internal_module_error("querying Win16 segment selector aliases", error))?;
+        let aliases = heap.selector_alias_count(self.handle).map_err(|error| {
+            internal_module_error("querying Win16 segment selector aliases", error)
+        })?;
         if info.lock_count != 0 || info.page_lock_count != 0 || aliases != 0 {
             return Ok(ModuleAllocationRelease::DeferredByGuestLock);
         }
 
         if self.locked {
-            let pins = heap.internal_pin_count(self.handle)
-                .map_err(|error| internal_module_error("querying a loaded Win16 segment pin", error))?;
+            let pins = heap.internal_pin_count(self.handle).map_err(|error| {
+                internal_module_error("querying a loaded Win16 segment pin", error)
+            })?;
             if pins != 1 {
                 return Err(RuntimeError::new(
                     DiagnosticKind::InternalInvariant,
                     "loaded Win16 segment owner does not hold exactly its baseline selector pin",
                 ));
             }
-            let remaining = heap
-                .unlock(self.handle, selectors)
-                .map_err(|error| internal_module_error("unlocking a loaded Win16 segment", error))?;
+            let remaining = heap.unlock(self.handle, selectors).map_err(|error| {
+                internal_module_error("unlocking a loaded Win16 segment", error)
+            })?;
             self.locked = false;
             if remaining != 0 {
                 return Err(RuntimeError::new(
@@ -199,17 +215,22 @@ impl ModuleAllocation {
             }
         }
 
-        let info = heap.info(self.handle)
-            .map_err(|error| internal_module_error("rechecking Win16 segment guest locks", error))?;
-        let aliases = heap.selector_alias_count(self.handle)
-            .map_err(|error| internal_module_error("rechecking Win16 segment selector aliases", error))?;
+        let info = heap.info(self.handle).map_err(|error| {
+            internal_module_error("rechecking Win16 segment guest locks", error)
+        })?;
+        let aliases = heap.selector_alias_count(self.handle).map_err(|error| {
+            internal_module_error("rechecking Win16 segment selector aliases", error)
+        })?;
         if info.lock_count != 0 || info.page_lock_count != 0 || aliases != 0 {
             return Ok(ModuleAllocationRelease::DeferredByGuestLock);
         }
-        let pins = heap.internal_pin_count(self.handle)
-            .map_err(|error| internal_module_error("rechecking a loaded Win16 segment pin", error))?;
-        if pins != 0 || heap.retention_pin_count(self.handle)
-            .map_err(|error| internal_module_error("rechecking Win16 segment retained owners", error))? != 0
+        let pins = heap.internal_pin_count(self.handle).map_err(|error| {
+            internal_module_error("rechecking a loaded Win16 segment pin", error)
+        })?;
+        if pins != 0
+            || heap.retention_pin_count(self.handle).map_err(|error| {
+                internal_module_error("rechecking Win16 segment retained owners", error)
+            })? != 0
         {
             return Err(RuntimeError::new(
                 DiagnosticKind::InternalInvariant,
@@ -252,11 +273,13 @@ where
         memory_len: u32,
         imports: F,
     ) -> Result<Self, FormatError> {
-        let expected_allocation_count = plan
-            .segments
-            .len()
-            .checked_add(1)
-            .ok_or(FormatError::InvalidNeLoad("prepared NE segment count overflowed"))?;
+        let expected_allocation_count =
+            plan.segments
+                .len()
+                .checked_add(1)
+                .ok_or(FormatError::InvalidNeLoad(
+                    "prepared NE segment count overflowed",
+                ))?;
         if definition.segments.len() != plan.segments.len()
             || allocations.len() != expected_allocation_count
             || allocations.is_empty()
@@ -271,14 +294,11 @@ where
         planned_selectors
             .try_reserve_exact(plan.segments.len())
             .map_err(|_| FormatError::AllocationFailed)?;
-        for (index, (segment, loaded)) in definition
-            .segments
-            .iter()
-            .zip(&plan.segments)
-            .enumerate()
+        for (index, (segment, loaded)) in definition.segments.iter().zip(&plan.segments).enumerate()
         {
-            let expected_number = u16::try_from(index + 1)
-                .map_err(|_| FormatError::InvalidNeLoad("prepared NE segment number exceeds its limit"))?;
+            let expected_number = u16::try_from(index + 1).map_err(|_| {
+                FormatError::InvalidNeLoad("prepared NE segment number exceeds its limit")
+            })?;
             if segment.number != expected_number
                 || loaded.number != expected_number
                 || loaded.selector.0 == 0
@@ -353,12 +373,20 @@ where
         let index = usize::from(segment_number.checked_sub(1).ok_or(
             FormatError::InvalidNeLoad("NE segment number zero is invalid"),
         )?);
-        let segment = self.definition.segments.get(index).ok_or(FormatError::InvalidNeLoad(
-            "requested NE segment is outside the parsed module",
-        ))?;
-        let loaded = self.plan.segments.get(index).ok_or(FormatError::InvalidNeLoad(
-            "requested NE segment has no prepared allocation requirement",
-        ))?;
+        let segment = self
+            .definition
+            .segments
+            .get(index)
+            .ok_or(FormatError::InvalidNeLoad(
+                "requested NE segment is outside the parsed module",
+            ))?;
+        let loaded = self
+            .plan
+            .segments
+            .get(index)
+            .ok_or(FormatError::InvalidNeLoad(
+                "requested NE segment has no prepared allocation requirement",
+            ))?;
         if segment.number != segment_number
             || loaded.number != segment_number
             || loaded.memory_size != size
@@ -409,10 +437,9 @@ where
                 "NE selector has no corresponding definition",
             ))?
             .flags;
-        let allocation_index = find_segment_allocation_index(self.allocations, selector)
-            .ok_or(FormatError::InvalidNeLoad(
-                "NE selector no longer has a live prepared allocation",
-            ))?;
+        let allocation_index = find_segment_allocation_index(self.allocations, selector).ok_or(
+            FormatError::InvalidNeLoad("NE selector no longer has a live prepared allocation"),
+        )?;
         validate_allocation(
             self.heap,
             self.selectors,
@@ -430,11 +457,18 @@ where
                 length,
                 self.memory_len,
             )
-            .map_err(|_| FormatError::InvalidNeLoad("NE selector range exceeds its prepared segment"))
+            .map_err(|_| {
+                FormatError::InvalidNeLoad("NE selector range exceeds its prepared segment")
+            })
     }
 
     fn release_segment(&mut self, selector: Selector) {
-        if !self.plan.segments.iter().any(|segment| segment.selector == selector) {
+        if !self
+            .plan
+            .segments
+            .iter()
+            .any(|segment| segment.selector == selector)
+        {
             self.record_release_error(RuntimeError::new(
                 DiagnosticKind::InternalInvariant,
                 "NE loader attempted to release an unowned prepared segment selector",
@@ -454,15 +488,16 @@ where
             Ok(ModuleAllocationRelease::Released) => {
                 self.allocations.remove(index);
             }
-            Ok(ModuleAllocationRelease::DeferredByGuestLock) => self.record_release_error(
-                RuntimeError::new(
+            Ok(ModuleAllocationRelease::DeferredByGuestLock) => {
+                self.record_release_error(RuntimeError::new(
                     DiagnosticKind::ResourceExhausted,
                     "prepared Win16 NE segment still has an outstanding guest segment lock",
-                ),
-            ),
-            Err(error) => self.record_release_error(error.with_context(
-                format!("rolling back NE segment selector {:#06x}", selector.0),
-            )),
+                ))
+            }
+            Err(error) => self.record_release_error(error.with_context(format!(
+                "rolling back NE segment selector {:#06x}",
+                selector.0
+            ))),
         }
     }
 
@@ -512,9 +547,9 @@ fn validate_allocation(
         ));
     }
 
-    let descriptor = selectors.describe(allocation.selector).map_err(|_| {
-        FormatError::InvalidNeLoad("prepared NE segment has a stale selector")
-    })?;
+    let descriptor = selectors
+        .describe(allocation.selector)
+        .map_err(|_| FormatError::InvalidNeLoad("prepared NE segment has a stale selector"))?;
     let rights = if executable {
         AccessRights::read_write_execute()
     } else {
@@ -539,9 +574,9 @@ fn validate_metadata_allocation(
     let block = heap.info(allocation.handle).map_err(|_| {
         FormatError::InvalidNeLoad("module metadata has a stale global-heap handle")
     })?;
-    let descriptor = selectors.describe(allocation.selector).map_err(|_| {
-        FormatError::InvalidNeLoad("module metadata has a stale selector")
-    })?;
+    let descriptor = selectors
+        .describe(allocation.selector)
+        .map_err(|_| FormatError::InvalidNeLoad("module metadata has a stale selector"))?;
     let pins = heap.internal_pin_count(allocation.handle).map_err(|_| {
         FormatError::InvalidNeLoad("module metadata has a stale global-heap handle")
     })?;
@@ -570,9 +605,7 @@ fn find_segment_allocation_index(
         .iter()
         .enumerate()
         .skip(1)
-        .filter_map(|(index, allocation)| {
-            (allocation.selector.raw() == selector).then_some(index)
-        });
+        .filter_map(|(index, allocation)| (allocation.selector.raw() == selector).then_some(index));
     let index = matches.next()?;
     matches.next().is_none().then_some(index)
 }
@@ -611,7 +644,11 @@ struct AllocationRollbackRuntimeFailure {
 
 impl fmt::Display for AllocationRollbackRuntimeFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}; cleanup also failed: {}", self.primary, self.rollback)
+        write!(
+            f,
+            "{}; cleanup also failed: {}",
+            self.primary, self.rollback
+        )
     }
 }
 

@@ -436,7 +436,9 @@ impl DosKernel {
             Self::success(regs);
             return Ok(DosAction::Continue);
         }
-        if matches!(source, Handle::File(_)) && let Err(error) = self.reserve_file_cleanup_slot() {
+        if matches!(source, Handle::File(_))
+            && let Err(error) = self.reserve_file_cleanup_slot()
+        {
             self.failure(regs, error);
             return Ok(DosAction::Continue);
         }
@@ -456,12 +458,14 @@ impl DosKernel {
             },
         };
         let old = self.handles.get(&target_id).copied();
-        let replaced = self.file_table.duplicate_handle_after(source_id, target_id, || {
-            if let Some(Handle::File(file)) = old {
-                host.file_close(file)?;
-            }
-            Ok(())
-        });
+        let replaced = self
+            .file_table
+            .duplicate_handle_after(source_id, target_id, || {
+                if let Some(Handle::File(file)) = old {
+                    host.file_close(file)?;
+                }
+                Ok(())
+            });
         if let Err(error) = replaced {
             if let Handle::File(file) = replacement {
                 self.close_or_retain_file(file, host)?;

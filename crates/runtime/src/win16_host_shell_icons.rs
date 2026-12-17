@@ -4,8 +4,14 @@ use crate::Win16HostIcon;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostShellIconCall {
-    ExtractIcon { path: Vec<u8>, index: i16 },
-    ExtractAssociatedIcon { path: Vec<u8>, index: u16 },
+    ExtractIcon {
+        path: Vec<u8>,
+        index: i16,
+    },
+    ExtractAssociatedIcon {
+        path: Vec<u8>,
+        index: u16,
+    },
     ExtractIconEx {
         path: Vec<u8>,
         index: i16,

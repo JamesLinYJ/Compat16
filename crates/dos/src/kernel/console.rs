@@ -80,13 +80,18 @@ impl DosKernel {
     }
 
     fn readable_standard_input(&self) -> Result<Handle, DosHostError> {
-        let handle = self.handles.get(&0).copied()
+        let handle = self
+            .handles
+            .get(&0)
+            .copied()
             .ok_or_else(|| DosHostError::new(DosErrorCode::InvalidHandle))?;
         match handle {
             Handle::Standard(StandardHandle::Input) => Ok(handle),
             Handle::Standard(_) => Err(DosHostError::new(DosErrorCode::InvalidHandle)),
             Handle::File(_) => {
-                let mode = self.file_table.file_open_mode(0)
+                let mode = self
+                    .file_table
+                    .file_open_mode(0)
                     .ok_or_else(|| DosHostError::new(DosErrorCode::InvalidHandle))?;
                 match mode & 0x0007 {
                     0 | 2 => Ok(handle),
@@ -97,10 +102,7 @@ impl DosKernel {
         }
     }
 
-    fn direct_input_byte(
-        &mut self,
-        host: &mut impl DosHost,
-    ) -> Result<Option<u8>, DosHostError> {
+    fn direct_input_byte(&mut self, host: &mut impl DosHost) -> Result<Option<u8>, DosHostError> {
         // MS-DOS 4.0 Programmer's Reference, Functions 06H/0BH/46H:
         // standard input follows handle 0 after forced duplication.
         // https://www.pcjs.org/documents/books/mspl13/msdos/dosref40/
@@ -326,8 +328,10 @@ impl DosKernel {
         };
         // MS-DOS 4.0 CPMIO2.ASM ($STD_CON_INPUT_FLUSH) flushes the object
         // bound to JFT slot 0. DEV.ASM treats a file flush here as a no-op.
-        if matches!(self.handles.get(&0), Some(Handle::Standard(StandardHandle::Input)))
-            && host.stdin_has_console_buffer()
+        if matches!(
+            self.handles.get(&0),
+            Some(Handle::Standard(StandardHandle::Input))
+        ) && host.stdin_has_console_buffer()
         {
             if let Err(error) = host.flush_stdin() {
                 self.failure(regs, error);

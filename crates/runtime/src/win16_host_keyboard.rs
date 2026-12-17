@@ -4,13 +4,29 @@
 /// translated the guest OEM code page where needed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostKeyboardCall {
-    AnsiToOem { source: Vec<u8> },
-    OemToAnsi { source: Vec<u8> },
-    IsDbcsLeadByte { code_page: u32, value: u8 },
-    OemKeyScan { character: u16 },
-    VirtualKeyScan { ansi_character: u8 },
-    KeyboardType { selector: i16 },
-    MapVirtualKey { code: u16, map_type: u16 },
+    AnsiToOem {
+        source: Vec<u8>,
+    },
+    OemToAnsi {
+        source: Vec<u8>,
+    },
+    IsDbcsLeadByte {
+        code_page: u32,
+        value: u8,
+    },
+    OemKeyScan {
+        character: u16,
+    },
+    VirtualKeyScan {
+        ansi_character: u8,
+    },
+    KeyboardType {
+        selector: i16,
+    },
+    MapVirtualKey {
+        code: u16,
+        map_type: u16,
+    },
     GetCodePage,
     ToAscii {
         virtual_key: u16,
@@ -19,8 +35,13 @@ pub enum Win16HostKeyboardCall {
         flags: u16,
     },
     /// Map KEYBOARD.7 onto the host's current keyboard repeat-rate setting.
-    SetSpeed { speed: u16 },
-    KeyNameText { parameter: i32, output: Vec<u8> },
+    SetSpeed {
+        speed: u16,
+    },
+    KeyNameText {
+        parameter: i32,
+        output: Vec<u8>,
+    },
 }
 
 /// Operation-tagged results prevent adapters from returning one API's result

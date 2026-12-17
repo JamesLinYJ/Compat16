@@ -1,9 +1,9 @@
 use super::{
-    commit_rounded_store, decode_packed_bcd, encode_packed_bcd,
-    encode_packed_bcd_with_sign, packed_bcd_to_ext80, BCD_INDEFINITE,
+    BCD_INDEFINITE, commit_rounded_store, decode_packed_bcd, encode_packed_bcd,
+    encode_packed_bcd_with_sign, packed_bcd_to_ext80,
 };
 use crate::x87_math::{X87_OE, X87_PE};
-use crate::x87_state::{Ext80, X87State, X87_C1};
+use crate::x87_state::{Ext80, X87_C1, X87State};
 
 #[test]
 fn packed_bcd_uses_byte_nibbles_and_sign_bit_79() {
@@ -30,17 +30,14 @@ fn packed_bcd_preserves_signed_zero_on_load_and_store() {
     assert_eq!(decode_packed_bcd(&encoded), 0);
     assert_eq!(
         packed_bcd_to_ext80(&encoded),
-        Ext80 { significand: 0, sign_exponent: 0x8000 },
+        Ext80 {
+            significand: 0,
+            sign_exponent: 0x8000
+        },
     );
 
-    assert_eq!(
-        encode_packed_bcd_with_sign(0, true),
-        Some(encoded),
-    );
-    assert_eq!(
-        encode_packed_bcd_with_sign(0, false),
-        Some([0; 10]),
-    );
+    assert_eq!(encode_packed_bcd_with_sign(0, true), Some(encoded),);
+    assert_eq!(encode_packed_bcd_with_sign(0, false), Some([0; 10]),);
 }
 
 #[test]

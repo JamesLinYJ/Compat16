@@ -127,10 +127,14 @@ fn target(
             let mut guest = runtime::Win16GuestPath {
                 drive: canonical.drive,
                 namespace: runtime::Win16PathNamespace::DosVirtual,
-                components: canonical.components.into_iter().map(|text| runtime::Win16PathComponent {
-                    text,
-                    source: runtime::Win16PathComponentSource::CanonicalCwd,
-                }).collect(),
+                components: canonical
+                    .components
+                    .into_iter()
+                    .map(|text| runtime::Win16PathComponent {
+                        text,
+                        source: runtime::Win16PathComponentSource::CanonicalCwd,
+                    })
+                    .collect(),
             };
             // Normalize relative input without allowing escape above the
             // capability root. Preserve guest identity for alias lookup.

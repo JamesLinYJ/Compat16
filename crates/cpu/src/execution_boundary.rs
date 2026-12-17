@@ -26,7 +26,11 @@ pub(crate) enum ExecutionProgress {
 
 impl ExecutionProgress {
     pub(crate) const fn after_repeat(unfinished: bool) -> Self {
-        if unfinished { Self::RepeatPartial } else { Self::InstructionBodyCompleted }
+        if unfinished {
+            Self::RepeatPartial
+        } else {
+            Self::InstructionBodyCompleted
+        }
     }
 }
 

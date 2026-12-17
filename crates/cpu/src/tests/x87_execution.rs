@@ -7,16 +7,22 @@ fn native_x87_cpu_with(code: &[u8], ram_size: usize) -> (Cpu, Ram) {
     let (mut cpu, ram) = cpu_with(code, ram_size);
     // Intel486 CR0.NE selects native #MF delivery rather than the external
     // FERR#/IRQ13 compatibility path selected by the reset value NE=0.
-    cpu.system.write_cr0(cpu.system.cr0 | crate::system::CR0_NE).unwrap();
+    cpu.system
+        .write_cr0(cpu.system.cr0 | crate::system::CR0_NE)
+        .unwrap();
     (cpu, ram)
 }
 
 fn assert_pending_mf(cpu: &mut Cpu, ram: &mut Ram, waiting_ip: u32) {
     let registers = cpu.regs.clone();
     let state = cpu.x87.clone();
-    let outcome = cpu.step_with_context_observing_events(
-        ram, &mut guest_core::io::NoPorts, &crate::RealModeSegments,
-    ).unwrap();
+    let outcome = cpu
+        .step_with_context_observing_events(
+            ram,
+            &mut guest_core::io::NoPorts,
+            &crate::RealModeSegments,
+        )
+        .unwrap();
     let crate::CpuObservedStepOutcome::EventDeferred(event) = outcome else {
         panic!("expected a pending native x87 fault, got {outcome:?}");
     };
@@ -33,16 +39,21 @@ fn assert_pending_mf(cpu: &mut Cpu, ram: &mut Ram, waiting_ip: u32) {
 
 #[test]
 fn basic_x87_sequence_decodes_executes_stores_and_pops() {
-    let (mut cpu, mut ram) = cpu_with(&[
-        0xdb, 0xe3, // fninit
-        0xd9, 0xe8, // fld1
-        0xd9, 0xe8, // fld1
-        0xde, 0xc1, // faddp st1,st0
-        0xd9, 0x1e, 0x00, 0x02, // fstp dword [0200]
-        0xdf, 0xe0, // fnstsw ax
-        0xf4,
-    ], 0x3000);
-    for _ in 0..6 { assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue); }
+    let (mut cpu, mut ram) = cpu_with(
+        &[
+            0xdb, 0xe3, // fninit
+            0xd9, 0xe8, // fld1
+            0xd9, 0xe8, // fld1
+            0xde, 0xc1, // faddp st1,st0
+            0xd9, 0x1e, 0x00, 0x02, // fstp dword [0200]
+            0xdf, 0xe0, // fnstsw ax
+            0xf4,
+        ],
+        0x3000,
+    );
+    for _ in 0..6 {
+        assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
+    }
     assert_eq!(&ram.bytes[0x200..0x204], &0x4000_0000u32.to_le_bytes());
     assert_eq!(cpu.regs.ax() & 0x3fff, 0);
     assert_eq!(cpu.x87.tag_word, 0xffff);
@@ -51,10 +62,13 @@ fn basic_x87_sequence_decodes_executes_stores_and_pops() {
 #[test]
 fn x87_bcd_round_trip_uses_bit_79_for_sign() {
     for sign in [0, 0x80] {
-        let (mut cpu, mut ram) = cpu_with(&[
-            0xdf, 0x26, 0x00, 0x02, // fbld [0200]
-            0xdf, 0x36, 0x10, 0x02, // fbstp [0210]
-        ], 0x3000);
+        let (mut cpu, mut ram) = cpu_with(
+            &[
+                0xdf, 0x26, 0x00, 0x02, // fbld [0200]
+                0xdf, 0x36, 0x10, 0x02, // fbstp [0210]
+            ],
+            0x3000,
+        );
         let bytes = [0x89, 0x67, 0x45, 0x23, 0x01, 0x89, 0x67, 0x45, 0x23, sign];
         ram.put(0x200, &bytes);
         cpu.step(&mut ram).unwrap();
@@ -142,7 +156,13 @@ fn fndisi_is_nonwaiting_but_a_following_fwait_checks_pending_exception() {
 #[test]
 fn faulting_x87_store_keeps_stack_registers_and_memory_unchanged() {
     let (mut cpu, mut ram) = cpu_with(&[0xdb, 0x3e, 0x00, 0x02], 0x3000); // fstp tbyte [0200]
-    cpu.x87.write_st(0, Ext80 { significand: 1 << 63, sign_exponent: 0x3fff });
+    cpu.x87.write_st(
+        0,
+        Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x3fff,
+        },
+    );
     cpu.x87.status_word |= X87_C1;
     ram.put(0x200, &[0xa5; 10]);
     ram.reject_write_at(0x209);
@@ -157,9 +177,21 @@ fn faulting_x87_store_keeps_stack_registers_and_memory_unchanged() {
 #[test]
 fn square_root_is_reached_through_instruction_dispatch() {
     let (mut cpu, mut ram) = cpu_with(&[0xd9, 0xfa], 0x3000);
-    cpu.x87.write_st(0, Ext80 { significand: 1 << 63, sign_exponent: 0x4001 });
+    cpu.x87.write_st(
+        0,
+        Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x4001,
+        },
+    );
     cpu.step(&mut ram).unwrap();
-    assert_eq!(cpu.x87.read_st(0), Some(Ext80 { significand: 1 << 63, sign_exponent: 0x4000 }));
+    assert_eq!(
+        cpu.x87.read_st(0),
+        Some(Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x4000
+        })
+    );
 }
 
 #[test]
@@ -178,9 +210,14 @@ fn constant_loads_obey_rc_and_clear_c1_without_precision_exception() {
             cpu.x87.status_word |= X87_C1;
             cpu.step(&mut ram).unwrap();
             let increment = mode == 2 || (mode == 0 && nearest_up);
-            assert_eq!(cpu.x87.read_st(0), Some(Ext80 {
-                significand: lower + u64::from(increment), sign_exponent,
-            }), "opcode {opcode:02x}, RC {mode}");
+            assert_eq!(
+                cpu.x87.read_st(0),
+                Some(Ext80 {
+                    significand: lower + u64::from(increment),
+                    sign_exponent,
+                }),
+                "opcode {opcode:02x}, RC {mode}"
+            );
             assert_eq!(cpu.x87.status_word & (X87_C1 | 0x3f), 0);
         }
     }
@@ -190,10 +227,28 @@ fn constant_loads_obey_rc_and_clear_c1_without_precision_exception() {
 fn unmasked_precision_commits_register_result_then_faults_on_wait() {
     let (mut cpu, mut ram) = native_x87_cpu_with(&[0xd8, 0xc1, 0x9b], 0x3000);
     cpu.x87.control_word &= !(1 << 5);
-    cpu.x87.write_st(0, Ext80 { significand: 1 << 63, sign_exponent: 0x3fff });
-    cpu.x87.write_st(1, Ext80 { significand: 0xc000_0000_0000_0000, sign_exponent: 0x3fc0 });
+    cpu.x87.write_st(
+        0,
+        Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x3fff,
+        },
+    );
+    cpu.x87.write_st(
+        1,
+        Ext80 {
+            significand: 0xc000_0000_0000_0000,
+            sign_exponent: 0x3fc0,
+        },
+    );
     cpu.step(&mut ram).unwrap(); // 1 + 1.5 ULP rounds to the even 1 + 2 ULP.
-    assert_eq!(cpu.x87.read_st(0), Some(Ext80 { significand: (1 << 63) + 2, sign_exponent: 0x3fff }));
+    assert_eq!(
+        cpu.x87.read_st(0),
+        Some(Ext80 {
+            significand: (1 << 63) + 2,
+            sign_exponent: 0x3fff
+        })
+    );
     assert_ne!(cpu.x87.status_word & 0x20, 0);
     assert_pending_mf(&mut cpu, &mut ram, 2);
     assert_eq!(cpu.regs.eip, 2);
@@ -203,7 +258,13 @@ fn unmasked_precision_commits_register_result_then_faults_on_wait() {
 fn unmasked_precision_on_fstp_stores_and_pops_before_wait() {
     let (mut cpu, mut ram) = native_x87_cpu_with(&[0xd9, 0x1e, 0x00, 0x02, 0x9b], 0x3000);
     cpu.x87.control_word &= !(1 << 5);
-    cpu.x87.write_st(0, Ext80 { significand: 0x8000_0000_0000_0001, sign_exponent: 0x3fff });
+    cpu.x87.write_st(
+        0,
+        Ext80 {
+            significand: 0x8000_0000_0000_0001,
+            sign_exponent: 0x3fff,
+        },
+    );
     cpu.step(&mut ram).unwrap();
     assert_eq!(&ram.bytes[0x200..0x204], &0x3f80_0000u32.to_le_bytes());
     assert_eq!(cpu.x87.tag_word, 0xffff);
@@ -214,11 +275,15 @@ fn unmasked_precision_on_fstp_stores_and_pops_before_wait() {
 
 #[test]
 fn transcendental_stack_pairs_commit_before_unmasked_precision_waits() {
-    for opcode in [0xfb, 0xf2] { // FSINCOS and FPTAN
+    for opcode in [0xfb, 0xf2] {
+        // FSINCOS and FPTAN
         let code = [0xd9, opcode, 0x9b];
         let (mut masked, mut masked_ram) = native_x87_cpu_with(&code, 0x3000);
         let (mut unmasked, mut unmasked_ram) = native_x87_cpu_with(&code, 0x3000);
-        let half = Ext80 { significand: 1 << 63, sign_exponent: 0x3ffe };
+        let half = Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x3ffe,
+        };
         masked.x87.write_st(0, half);
         unmasked.x87.write_st(0, half);
         unmasked.x87.control_word &= !0x20;
@@ -234,21 +299,53 @@ fn transcendental_stack_pairs_commit_before_unmasked_precision_waits() {
 
 #[test]
 fn unmasked_range_traps_commit_biased_multiply_results_and_normal_pop() {
-    let two = Ext80 { significand: 1 << 63, sign_exponent: 0x4000 };
-    let half = Ext80 { significand: 1 << 63, sign_exponent: 0x3ffe };
+    let two = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x4000,
+    };
+    let half = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3ffe,
+    };
     for (value, factor, expected, flag) in [
-        (Ext80 { significand: u64::MAX, sign_exponent: 0x7ffe }, two,
-         Ext80 { significand: u64::MAX, sign_exponent: 0x1fff }, 0x08),
-        (Ext80 { significand: 1 << 63, sign_exponent: 0x0001 }, half,
-         Ext80 { significand: 1 << 63, sign_exponent: 0x6000 }, 0x10),
+        (
+            Ext80 {
+                significand: u64::MAX,
+                sign_exponent: 0x7ffe,
+            },
+            two,
+            Ext80 {
+                significand: u64::MAX,
+                sign_exponent: 0x1fff,
+            },
+            0x08,
+        ),
+        (
+            Ext80 {
+                significand: 1 << 63,
+                sign_exponent: 0x0001,
+            },
+            half,
+            Ext80 {
+                significand: 1 << 63,
+                sign_exponent: 0x6000,
+            },
+            0x10,
+        ),
     ] {
         for negative in [false, true] {
             for pop in [false, true] {
                 let code = [if pop { 0xde } else { 0xd8 }, 0xc9, 0x9b];
                 let (mut cpu, mut ram) = native_x87_cpu_with(&code, 0x3000);
                 let sign = if negative { 0x8000 } else { 0 };
-                let value = Ext80 { sign_exponent: value.sign_exponent | sign, ..value };
-                let expected = Ext80 { sign_exponent: expected.sign_exponent | sign, ..expected };
+                let value = Ext80 {
+                    sign_exponent: value.sign_exponent | sign,
+                    ..value
+                };
+                let expected = Ext80 {
+                    sign_exponent: expected.sign_exponent | sign,
+                    ..expected
+                };
                 cpu.x87.control_word &= !flag;
                 cpu.x87.status_word |= X87_C1;
                 cpu.x87.write_st(u8::from(pop), value);
@@ -279,19 +376,38 @@ fn unmasked_fscale_preserves_stack_and_commits_adjusted_or_massive_results() {
                 sign_exponent: (16383 + exponent) as u16 | if scale < 0 { 0x8000 } else { 0 },
             };
             cpu.x87.control_word &= !flag;
-            cpu.x87.write_st(0, Ext80 { significand: 1 << 63, sign_exponent: sign | 0x3fff });
+            cpu.x87.write_st(
+                0,
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | 0x3fff,
+                },
+            );
             cpu.x87.write_st(1, amount);
             let biased = scale + if scale > 0 { -24576 } else { 24576 };
             let expected = if biased > 16383 {
-                Ext80 { significand: 1 << 63, sign_exponent: sign | 0x7fff }
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | 0x7fff,
+                }
             } else if biased < -16445 {
-                Ext80 { significand: 0, sign_exponent: sign }
+                Ext80 {
+                    significand: 0,
+                    sign_exponent: sign,
+                }
             } else {
-                Ext80 { significand: 1 << 63, sign_exponent: sign | (biased + 16383) as u16 }
+                Ext80 {
+                    significand: 1 << 63,
+                    sign_exponent: sign | (biased + 16383) as u16,
+                }
             };
             cpu.step(&mut ram).unwrap();
             assert_eq!(cpu.x87.top(), 0);
-            assert_eq!(cpu.x87.read_st(0), Some(expected), "scale {scale}, sign {negative}");
+            assert_eq!(
+                cpu.x87.read_st(0),
+                Some(expected),
+                "scale {scale}, sign {negative}"
+            );
             assert_eq!(cpu.x87.read_st(1), Some(amount));
             assert_eq!(cpu.x87.pending_unmasked_exceptions(), flag);
             assert_pending_mf(&mut cpu, &mut ram, 2);
@@ -304,12 +420,30 @@ fn external_x87_error_requests_irq13_and_stalls_wait_without_native_fault() {
     let (mut cpu, mut ram) = cpu_with(&[0xd8, 0xc1, 0x90, 0x9b], 0x3000);
     assert_eq!(cpu.system.cr0 & crate::system::CR0_NE, 0);
     cpu.x87.control_word &= !0x20;
-    cpu.x87.write_st(0, Ext80 { significand: 1 << 63, sign_exponent: 0x3fff });
-    cpu.x87.write_st(1, Ext80 { significand: 0xc000_0000_0000_0000, sign_exponent: 0x3fc0 });
+    cpu.x87.write_st(
+        0,
+        Ext80 {
+            significand: 1 << 63,
+            sign_exponent: 0x3fff,
+        },
+    );
+    cpu.x87.write_st(
+        1,
+        Ext80 {
+            significand: 0xc000_0000_0000_0000,
+            sign_exponent: 0x3fc0,
+        },
+    );
 
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
     assert_eq!(cpu.regs.eip, 2);
-    assert_eq!(cpu.x87.read_st(0), Some(Ext80 { significand: (1 << 63) + 2, sign_exponent: 0x3fff }));
+    assert_eq!(
+        cpu.x87.read_st(0),
+        Some(Ext80 {
+            significand: (1 << 63) + 2,
+            sign_exponent: 0x3fff
+        })
+    );
     assert_eq!(cpu.x87.pending_unmasked_exceptions(), 0x20);
     assert!(cpu.take_pending_x87_irq13());
     assert!(!cpu.take_pending_x87_irq13());
@@ -321,10 +455,17 @@ fn external_x87_error_requests_irq13_and_stalls_wait_without_native_fault() {
     let registers = cpu.regs.clone();
     let state = cpu.x87.clone();
     for _ in 0..2 {
-        let outcome = cpu.step_with_context_observing_events(
-            &mut ram, &mut guest_core::io::NoPorts, &crate::RealModeSegments,
-        ).unwrap();
-        assert!(matches!(outcome, crate::CpuObservedStepOutcome::Executed(StepOutcome::Continue)));
+        let outcome = cpu
+            .step_with_context_observing_events(
+                &mut ram,
+                &mut guest_core::io::NoPorts,
+                &crate::RealModeSegments,
+            )
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::CpuObservedStepOutcome::Executed(StepOutcome::Continue)
+        ));
         assert_eq!(cpu.regs, registers);
         assert_eq!(cpu.x87, state);
         assert!(cpu.take_pending_x87_irq13());

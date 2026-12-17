@@ -19,17 +19,17 @@ use compat_services::win16_dde::{DdeConvContext16, error as dde_error};
 
 #[path = "win16_runtime_dde_prepare.rs"]
 mod prepare;
-#[path = "win16_runtime_dde_snapshot.rs"]
-mod snapshot;
 #[path = "win16_runtime_dde_retirement.rs"]
 mod retirement;
-#[path = "win16_runtime_dde_transfer.rs"]
-mod transfer;
+#[path = "win16_runtime_dde_snapshot.rs"]
+mod snapshot;
 #[path = "win16_runtime_dde_source.rs"]
 mod source_lifecycle;
+#[path = "win16_runtime_dde_transfer.rs"]
+mod transfer;
 
-pub(in crate::win16_runtime) use retirement::prepare_dde_window_operation_retirement;
 pub(in crate::win16_runtime) use completion::DdeCompletionAccess;
+pub(in crate::win16_runtime) use retirement::prepare_dde_window_operation_retirement;
 use source_lifecycle::Win16DdeNormalCompletion;
 use source_lifecycle::Win16DdeSourceRetirementRecord;
 pub(in crate::win16_runtime) use source_lifecycle::consume_source_retirements;
@@ -135,7 +135,9 @@ pub(in crate::win16_runtime) enum Win16DdeFollowUpOwner {
 impl Win16DdeFollowUpOwner {
     pub(in crate::win16_runtime) fn window_frame_id(self) -> Option<u64> {
         match self {
-            Self::Operation { window_frame_id, .. } => Some(window_frame_id),
+            Self::Operation {
+                window_frame_id, ..
+            } => Some(window_frame_id),
             Self::Callback { .. } => None,
         }
     }
@@ -144,10 +146,16 @@ impl Win16DdeFollowUpOwner {
         self,
     ) -> Option<(crate::Win16HostDdeOwner, u64)> {
         match self {
-            Self::Operation { owner, worker_generation, .. }
-            | Self::Callback { owner, worker_generation, .. } => {
-                Some((owner, worker_generation))
+            Self::Operation {
+                owner,
+                worker_generation,
+                ..
             }
+            | Self::Callback {
+                owner,
+                worker_generation,
+                ..
+            } => Some((owner, worker_generation)),
         }
     }
 }
@@ -274,8 +282,13 @@ impl Win16DdeContinuation {
     /// The native request owner, distinct from Initialize's provisional output.
     pub(in crate::win16_runtime) fn native_input_guest_instance(&self) -> Option<u32> {
         match self.request {
-            Win16DdeRequest::Initialize { initial_instance: 0, .. } => None,
-            Win16DdeRequest::Initialize { initial_instance, .. } => Some(initial_instance),
+            Win16DdeRequest::Initialize {
+                initial_instance: 0,
+                ..
+            } => None,
+            Win16DdeRequest::Initialize {
+                initial_instance, ..
+            } => Some(initial_instance),
             // Match the input recorded by the native operation ledger. Calls
             // that resolve an instance through a data/conversation token have
             // no explicit instance argument, even though runtime resources
@@ -352,10 +365,13 @@ impl Win16DdeContinuation {
                 entry.proof().owner != failure.owner
                     || entry.proof().worker_generation != failure.worker_generation
             })
-            || self.operation_retirement_proof.as_ref().is_some_and(|proof| {
-                proof.owner != failure.owner
-                    || proof.worker_generation != failure.worker_generation
-            })
+            || self
+                .operation_retirement_proof
+                .as_ref()
+                .is_some_and(|proof| {
+                    proof.owner != failure.owner
+                        || proof.worker_generation != failure.worker_generation
+                })
         {
             return Err(invariant(
                 "DDE started failure changed the retained owner or worker generation",
@@ -365,9 +381,11 @@ impl Win16DdeContinuation {
         match self.host_operation {
             None => self.host_operation = Some(failure.operation),
             Some(operation) if operation == failure.operation => {}
-            Some(_) => return Err(invariant(
-                "DDE Begin failure changed the exact native operation identity",
-            )),
+            Some(_) => {
+                return Err(invariant(
+                    "DDE Begin failure changed the exact native operation identity",
+                ));
+            }
         }
         if let Some(existing) = self.started_failure.as_ref() {
             if !Arc::ptr_eq(existing, &failure) {
@@ -414,7 +432,10 @@ impl Win16DdeContinuation {
                 Ok(())
             }
             (Some(existing_owner), Some(existing_generation))
-                if existing_owner == owner && existing_generation == worker_generation => Ok(()),
+                if existing_owner == owner && existing_generation == worker_generation =>
+            {
+                Ok(())
+            }
             _ => Err(invariant(
                 "DDE continuation changed its exact native owner or worker generation",
             )),
@@ -435,13 +456,15 @@ impl Win16DdeContinuation {
         &mut self,
     ) -> Result<(), RuntimeError> {
         if self.guest_return_transfers.len() == self.guest_return_transfers.capacity() {
-            self.guest_return_transfers.try_reserve(1).map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::ResourceExhausted,
-                    "reserve exact DDE callback return provenance before guest entry",
-                    error,
-                )
-            })?;
+            self.guest_return_transfers
+                .try_reserve(1)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "reserve exact DDE callback return provenance before guest entry",
+                        error,
+                    )
+                })?;
         }
         Ok(())
     }
@@ -461,9 +484,11 @@ impl Win16DdeContinuation {
                 "DDE guest-return transfer lacks an exact foreground operation and return event",
             ));
         }
-        if let Some(existing) = self.guest_return_transfers.iter().find(|entry| {
-            entry.operation == operation && entry.callback_frame == callback_frame
-        }) {
+        if let Some(existing) = self
+            .guest_return_transfers
+            .iter()
+            .find(|entry| entry.operation == operation && entry.callback_frame == callback_frame)
+        {
             if existing.transfer == transfer {
                 return Ok(());
             }
@@ -485,11 +510,12 @@ impl Win16DdeContinuation {
                 "DDE guest-return provenance was not reserved before callback entry",
             ));
         }
-        self.guest_return_transfers.push(Win16DdeGuestReturnTransfer {
-            operation,
-            callback_frame,
-            transfer,
-        });
+        self.guest_return_transfers
+            .push(Win16DdeGuestReturnTransfer {
+                operation,
+                callback_frame,
+                transfer,
+            });
         Ok(())
     }
 
@@ -532,8 +558,7 @@ pub(super) fn invariant(message: &'static str) -> RuntimeError {
 #[path = "win16_runtime_dde_follow_up.rs"]
 mod follow_up;
 pub(in crate::win16_runtime) use follow_up::{
-    callback_owned_follow_up_origin, follow_up_carrier_step,
-    submit_callback_owned_dde_follow_up,
+    callback_owned_follow_up_origin, follow_up_carrier_step, submit_callback_owned_dde_follow_up,
     submit_dde_follow_up_in_place,
 };
 

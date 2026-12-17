@@ -9,7 +9,10 @@ pub(super) fn status_runtime(status: u16) -> RuntimeError {
     } else {
         Kind::HostFailure
     };
-    RuntimeError::new(kind, format!("OLE1 creation could not reserve state (status {status})"))
+    RuntimeError::new(
+        kind,
+        format!("OLE1 creation could not reserve state (status {status})"),
+    )
 }
 
 pub(super) fn hresult_failure(operation: &'static str, status: u32) -> RuntimeError {

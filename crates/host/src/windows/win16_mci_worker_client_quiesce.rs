@@ -5,7 +5,9 @@ mod entered_failure;
 use entered_failure::{retain_entered_yield_failure_owners, retain_owner};
 #[path = "win16_mci_worker_client_quiesce_retain.rs"]
 mod retain;
-use retain::{retained_request_capacity, retain_request_owners, retain_step_owners, retain_yield_owner};
+use retain::{
+    retain_request_owners, retain_step_owners, retain_yield_owner, retained_request_capacity,
+};
 
 impl Win16MciWorker {
     pub(in crate::windows::win16_mci_owner) fn quiesce_owned(
@@ -54,9 +56,10 @@ impl Win16MciWorker {
                     ));
                 }
                 completed if completed.phase == MciQuiescencePhase::PreEffectFailure => {
-                    prior_cause = completed.first_cause.clone().or_else(|| {
-                        completed.result.as_ref().err().cloned()
-                    });
+                    prior_cause = completed
+                        .first_cause
+                        .clone()
+                        .or_else(|| completed.result.as_ref().err().cloned());
                     retry_index = Some(index);
                 }
                 completed => {
@@ -71,9 +74,10 @@ impl Win16MciWorker {
             }
         }
         let begin_pending = !request.pending_begins.is_empty()
-            || self.deferred_receipts.iter().any(|receipt| {
-                matches!(receipt, DeferredWorkerReceipt::Begin { .. })
-            })
+            || self
+                .deferred_receipts
+                .iter()
+                .any(|receipt| matches!(receipt, DeferredWorkerReceipt::Begin { .. }))
             || self.unclaimed.iter().any(|receipt| {
                 receipt.source_frame.is_none()
                     && matches!(
@@ -83,12 +87,18 @@ impl Win16MciWorker {
                             | UnclaimedMciOutcome::Failure { frame: None, .. }
                     )
             });
-        let resume_pending = self.deferred_receipts.iter().any(|receipt| {
-            matches!(receipt, DeferredWorkerReceipt::Resume { .. })
-        }) || self.unclaimed.iter().any(|receipt| {
-            receipt.source_frame.is_some()
-                || entered_failure::has_exact_yield_frame(&receipt.outcome)
-        }) || self.pending.values().any(|pending| pending.resume_in_flight.is_some());
+        let resume_pending = self
+            .deferred_receipts
+            .iter()
+            .any(|receipt| matches!(receipt, DeferredWorkerReceipt::Resume { .. }))
+            || self.unclaimed.iter().any(|receipt| {
+                receipt.source_frame.is_some()
+                    || entered_failure::has_exact_yield_frame(&receipt.outcome)
+            })
+            || self
+                .pending
+                .values()
+                .any(|pending| pending.resume_in_flight.is_some());
         let quiescence_pending = self
             .deferred_receipts
             .iter()
@@ -235,13 +245,19 @@ fn retained_pending_receipt(
     request: Win16HostMciQuiesceRequest,
     wake_error: Option<Arc<RuntimeError>>,
 ) -> Result<Win16HostMciQuiescenceReceipt, RuntimeError> {
-    let deferred_owner_capacity = worker.deferred_receipts.iter().fold(0usize, |capacity, receipt| {
-        capacity.saturating_add(match receipt {
-            DeferredWorkerReceipt::Begin { .. } => 2,
-            DeferredWorkerReceipt::Resume { .. } => 5,
-            DeferredWorkerReceipt::Quiesce { request, .. } => retained_request_capacity(request),
-        })
-    });
+    let deferred_owner_capacity =
+        worker
+            .deferred_receipts
+            .iter()
+            .fold(0usize, |capacity, receipt| {
+                capacity.saturating_add(match receipt {
+                    DeferredWorkerReceipt::Begin { .. } => 2,
+                    DeferredWorkerReceipt::Resume { .. } => 5,
+                    DeferredWorkerReceipt::Quiesce { request, .. } => {
+                        retained_request_capacity(request)
+                    }
+                })
+            });
     let unclaimed_owner_capacity = worker.unclaimed.iter().fold(0usize, |capacity, receipt| {
         let amount = match &receipt.outcome {
             UnclaimedMciOutcome::AwaitingYieldResult { .. } => 5,
@@ -268,7 +284,9 @@ fn retained_pending_receipt(
             worker
                 .completed_producer_quiescence
                 .as_ref()
-                .map(|completed| retained_request_capacity(&completed.request.owners).saturating_add(2))
+                .map(|completed| {
+                    retained_request_capacity(&completed.request.owners).saturating_add(2)
+                })
                 .unwrap_or(0),
         );
     let completed_quiescence_cause_capacity = worker
@@ -288,7 +306,13 @@ fn retained_pending_receipt(
         .deferred_receipts
         .iter()
         .filter(|receipt| {
-            matches!(receipt, DeferredWorkerReceipt::Quiesce { first_cause: Some(_), .. })
+            matches!(
+                receipt,
+                DeferredWorkerReceipt::Quiesce {
+                    first_cause: Some(_),
+                    ..
+                }
+            )
         })
         .count();
     let producer_resolved_capacity = usize::from(
@@ -297,16 +321,24 @@ fn retained_pending_receipt(
             .as_ref()
             .is_some_and(|pending| pending.first_cause.is_some()),
     )
-        .saturating_add(worker.pending_producer_quiescence.as_ref()
-            .map_or(0, |pending| pending.prior_causes.len()))
-        .saturating_add(usize::from(
-            worker
-                .completed_producer_quiescence
-                .as_ref()
-                .is_some_and(|completed| completed.first_cause.is_some()),
-        ))
-        .saturating_add(worker.completed_producer_quiescence.as_ref()
-            .map_or(0, |completed| completed.prior_causes.len()));
+    .saturating_add(
+        worker
+            .pending_producer_quiescence
+            .as_ref()
+            .map_or(0, |pending| pending.prior_causes.len()),
+    )
+    .saturating_add(usize::from(
+        worker
+            .completed_producer_quiescence
+            .as_ref()
+            .is_some_and(|completed| completed.first_cause.is_some()),
+    ))
+    .saturating_add(
+        worker
+            .completed_producer_quiescence
+            .as_ref()
+            .map_or(0, |completed| completed.prior_causes.len()),
+    );
     let in_flight_resume_count = worker
         .pending
         .values()
@@ -332,17 +364,29 @@ fn retained_pending_receipt(
         .saturating_add(worker.deferred_receipts.len().saturating_mul(2))
         .saturating_add(worker.unclaimed.len())
         .saturating_add(completed_quiescence_cause_capacity)
-        .saturating_add(worker.pending_producer_quiescence.as_ref().map_or(0, |pending| {
-            usize::from(pending.first_cause.is_some()).saturating_add(1)
-        }))
-        .saturating_add(worker.completed_producer_quiescence.as_ref().map_or(0, |completed| {
-            completed.result.as_ref().map_or(1, |result| match result {
-                Ok(receipt) => receipt.barrier_causes.len()
-                    .saturating_add(receipt.source_causes.len())
-                    .saturating_add(1),
-                Err(_) => 1,
-            })
-        }))
+        .saturating_add(
+            worker
+                .pending_producer_quiescence
+                .as_ref()
+                .map_or(0, |pending| {
+                    usize::from(pending.first_cause.is_some()).saturating_add(1)
+                }),
+        )
+        .saturating_add(
+            worker
+                .completed_producer_quiescence
+                .as_ref()
+                .map_or(0, |completed| {
+                    completed.result.as_ref().map_or(1, |result| match result {
+                        Ok(receipt) => receipt
+                            .barrier_causes
+                            .len()
+                            .saturating_add(receipt.source_causes.len())
+                            .saturating_add(1),
+                        Err(_) => 1,
+                    })
+                }),
+        )
         .saturating_add(in_flight_resume_count)
         .saturating_add(usize::from(wake_error.is_some()))
         .saturating_add(1);
@@ -354,20 +398,26 @@ fn retained_pending_receipt(
         causes: Vec::new(),
         resolved_causes: Vec::new(),
     };
-    receipt.retained.try_reserve_exact(owner_capacity).map_err(|error| {
-        RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve exact host MCI owners while Begin or Resume reconciliation is pending",
-            error,
-        )
-    })?;
-    receipt.causes.try_reserve_exact(cause_capacity).map_err(|error| {
-        RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve typed causes while Begin or Resume reconciliation is pending",
-            error,
-        )
-    })?;
+    receipt
+        .retained
+        .try_reserve_exact(owner_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve exact host MCI owners while Begin or Resume reconciliation is pending",
+                error,
+            )
+        })?;
+    receipt
+        .causes
+        .try_reserve_exact(cause_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve typed causes while Begin or Resume reconciliation is pending",
+                error,
+            )
+        })?;
     receipt
         .resolved_causes
         .try_reserve_exact(
@@ -392,7 +442,10 @@ fn retained_pending_receipt(
     for completed in &worker.completed_quiescences {
         match &completed.result {
             Ok(cached) => {
-                retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::OwnerThread);
+                retain_owner(
+                    &mut receipt.retained,
+                    Win16HostMciRetainedOwner::OwnerThread,
+                );
                 retain_owner(
                     &mut receipt.retained,
                     Win16HostMciRetainedOwner::NotificationSink,
@@ -420,7 +473,10 @@ fn retained_pending_receipt(
     }
 
     for device in &receipt.request.devices {
-        retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::Device(*device));
+        retain_owner(
+            &mut receipt.retained,
+            Win16HostMciRetainedOwner::Device(*device),
+        );
     }
     for registration in &receipt.request.registrations {
         retain_owner(
@@ -561,31 +617,54 @@ fn retained_pending_receipt(
     }
     if let Some(pending) = &worker.pending_producer_quiescence {
         retain_request_owners(&mut receipt.retained, &pending.request.owners);
-        retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::OwnerThread);
-        retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::NotificationSink);
+        retain_owner(
+            &mut receipt.retained,
+            Win16HostMciRetainedOwner::OwnerThread,
+        );
+        retain_owner(
+            &mut receipt.retained,
+            Win16HostMciRetainedOwner::NotificationSink,
+        );
         receipt.causes.push(Arc::new(RuntimeError::new(
             Kind::CompatibilityGap,
             "MCI producer barrier remains enqueued with its exact response channel retained",
         )));
         if let Some(cause) = pending.first_cause.as_ref()
-            && !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause))
+            && !receipt
+                .resolved_causes
+                .iter()
+                .any(|existing| Arc::ptr_eq(existing, cause))
         {
             receipt.resolved_causes.push(Arc::clone(cause));
         }
         for cause in &pending.prior_causes {
-            if !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause)) {
+            if !receipt
+                .resolved_causes
+                .iter()
+                .any(|existing| Arc::ptr_eq(existing, cause))
+            {
                 receipt.resolved_causes.push(Arc::clone(cause));
             }
         }
     }
     if let Some(completed) = &worker.completed_producer_quiescence {
         retain_request_owners(&mut receipt.retained, &completed.request.owners);
-        retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::OwnerThread);
-        retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::NotificationSink);
+        retain_owner(
+            &mut receipt.retained,
+            Win16HostMciRetainedOwner::OwnerThread,
+        );
+        retain_owner(
+            &mut receipt.retained,
+            Win16HostMciRetainedOwner::NotificationSink,
+        );
         match completed.result.as_ref() {
             Some(Ok(producer_receipt)) => {
-                receipt.causes.extend(producer_receipt.barrier_causes.iter().cloned());
-                receipt.causes.extend(producer_receipt.source_causes.iter().cloned());
+                receipt
+                    .causes
+                    .extend(producer_receipt.barrier_causes.iter().cloned());
+                receipt
+                    .causes
+                    .extend(producer_receipt.source_causes.iter().cloned());
                 receipt.causes.push(Arc::new(RuntimeError::new(
                     Kind::CompatibilityGap,
                     "MCI producer-barrier receipt remains retained for runtime reconciliation",
@@ -598,12 +677,19 @@ fn retained_pending_receipt(
             ))),
         }
         if let Some(cause) = completed.first_cause.as_ref()
-            && !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause))
+            && !receipt
+                .resolved_causes
+                .iter()
+                .any(|existing| Arc::ptr_eq(existing, cause))
         {
             receipt.resolved_causes.push(Arc::clone(cause));
         }
         for cause in &completed.prior_causes {
-            if !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause)) {
+            if !receipt
+                .resolved_causes
+                .iter()
+                .any(|existing| Arc::ptr_eq(existing, cause))
+            {
                 receipt.resolved_causes.push(Arc::clone(cause));
             }
         }
@@ -668,7 +754,11 @@ fn retained_pending_receipt(
                     ),
                 )));
             }
-            UnclaimedMciOutcome::UnexpectedStep { expected, actual, error } => {
+            UnclaimedMciOutcome::UnexpectedStep {
+                expected,
+                actual,
+                error,
+            } => {
                 retain_yield_owner(
                     worker,
                     &mut receipt.retained,
@@ -678,7 +768,11 @@ fn retained_pending_receipt(
                 retain_step_owners(&mut receipt.retained, unclaimed.operation, actual);
                 receipt.causes.push(Arc::clone(error));
             }
-            UnclaimedMciOutcome::Failure { error, frame, submitted_return } => {
+            UnclaimedMciOutcome::Failure {
+                error,
+                frame,
+                submitted_return,
+            } => {
                 retain_owner(
                     &mut receipt.retained,
                     Win16HostMciRetainedOwner::Operation(unclaimed.operation),
@@ -691,13 +785,12 @@ fn retained_pending_receipt(
                     );
                 }
                 if let Some(frame) = frame {
-                    retain_yield_owner(
-                        worker,
-                        &mut receipt.retained,
-                        unclaimed.operation,
-                        *frame,
-                    );
-                } else if receipt.request.pending_begins.contains(&unclaimed.operation) {
+                    retain_yield_owner(worker, &mut receipt.retained, unclaimed.operation, *frame);
+                } else if receipt
+                    .request
+                    .pending_begins
+                    .contains(&unclaimed.operation)
+                {
                     retain_owner(
                         &mut receipt.retained,
                         Win16HostMciRetainedOwner::PendingBegin(unclaimed.operation),
@@ -706,10 +799,7 @@ fn retained_pending_receipt(
                 let detail = match (frame, submitted_return) {
                     (Some(frame), Some(submitted)) => format!(
                         "MCI operation {} frame {} failed while reconciling submitted guest WORD {}; native YIELDPROC return remains unproven: {}",
-                        unclaimed.operation.0,
-                        frame.0,
-                        submitted.guest_return,
-                        error
+                        unclaimed.operation.0, frame.0, submitted.guest_return, error
                     ),
                     (Some(frame), None) => format!(
                         "MCI operation {} frame {} failed while reconciling its native Resume result; YIELDPROC return remains unproven: {}",
@@ -741,8 +831,14 @@ fn retained_pending_receipt(
             )));
         }
     }
-    retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::OwnerThread);
-    retain_owner(&mut receipt.retained, Win16HostMciRetainedOwner::NotificationSink);
+    retain_owner(
+        &mut receipt.retained,
+        Win16HostMciRetainedOwner::OwnerThread,
+    );
+    retain_owner(
+        &mut receipt.retained,
+        Win16HostMciRetainedOwner::NotificationSink,
+    );
     if let Some(error) = wake_error {
         receipt.causes.push(error);
     }

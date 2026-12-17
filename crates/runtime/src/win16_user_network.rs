@@ -4,11 +4,11 @@
 //! reports returned string lengths in guest bytes including the NUL.
 
 use guest_core::memory::Memory;
-use win16_abi::{Access, Win16UserNetworkBuffer, Win16UserNetworkRequest};
 use win16_abi::network_print_abi::{
-    WN_BAD_POINTER, WN_CANCEL, WN_MORE_DATA, WN_NET_ERROR, WN_NOT_CONNECTED,
-    WN_NOT_SUPPORTED, WN_SUCCESS,
+    WN_BAD_POINTER, WN_CANCEL, WN_MORE_DATA, WN_NET_ERROR, WN_NOT_CONNECTED, WN_NOT_SUPPORTED,
+    WN_SUCCESS,
 };
+use win16_abi::{Access, Win16UserNetworkBuffer, Win16UserNetworkRequest};
 
 use super::Win16State;
 use super::network_print_dispatch::is_print_request;

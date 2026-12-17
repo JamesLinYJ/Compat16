@@ -33,25 +33,43 @@ super::super::test_support::reject_dos_host_calls!(QueueHost);
 impl QueueHost {
     fn delivery(&self) -> Win16HostQueuedDelivery {
         let mut scalar = self.message;
-        if let Win16MessageParam::DdeRequest { native_removed, .. } | Win16MessageParam::DdeUnadvise { native_removed, .. } = &mut scalar.l_param {
+        if let Win16MessageParam::DdeRequest { native_removed, .. }
+        | Win16MessageParam::DdeUnadvise { native_removed, .. } = &mut scalar.l_param
+        {
             *native_removed = self.removed;
             return Win16HostQueuedDelivery::message(scalar);
         }
         if let Win16MessageParam::DdePoke { receipt, .. } = self.message.l_param {
-            return Win16HostQueuedDelivery::dde_poke(self.message, crate::Win16HostQueuedDdePoke {
-                receipt, bytes: self.data.clone().unwrap_or_default(), native_removed: self.removed,
-            });
+            return Win16HostQueuedDelivery::dde_poke(
+                self.message,
+                crate::Win16HostQueuedDdePoke {
+                    receipt,
+                    bytes: self.data.clone().unwrap_or_default(),
+                    native_removed: self.removed,
+                },
+            );
         }
         if let Win16MessageParam::DdeData { receipt, .. } = self.message.l_param {
-            return Win16HostQueuedDelivery::dde_data(self.message, crate::Win16HostQueuedDdeData {
-                receipt, request: self.request, bytes: self.data.clone(), native_removed: self.removed,
-                acknowledge_notification: self.acknowledge_notification,
-            });
+            return Win16HostQueuedDelivery::dde_data(
+                self.message,
+                crate::Win16HostQueuedDdeData {
+                    receipt,
+                    request: self.request,
+                    bytes: self.data.clone(),
+                    native_removed: self.removed,
+                    acknowledge_notification: self.acknowledge_notification,
+                },
+            );
         }
         if let Win16MessageParam::DdeAdvise { receipt, .. } = self.message.l_param {
-            return Win16HostQueuedDelivery::dde_advise(self.message, crate::Win16HostQueuedDdeAdvise {
-                receipt, options: vec![0x01, 0x80, 1, 0, 0xa5, 0x5a], native_removed: self.removed,
-            });
+            return Win16HostQueuedDelivery::dde_advise(
+                self.message,
+                crate::Win16HostQueuedDdeAdvise {
+                    receipt,
+                    options: vec![0x01, 0x80, 1, 0, 0xa5, 0x5a],
+                    native_removed: self.removed,
+                },
+            );
         }
         Win16HostQueuedDelivery::message(self.message)
     }
@@ -86,7 +104,10 @@ impl RuntimeHost for QueueHost {
         });
         let result = match operation {
             Win16WindowOperation::PostGuestNotification(notification) => {
-                assert!(matches!(notification.target, crate::Win16GuestNotificationTarget::Task { .. }));
+                assert!(matches!(
+                    notification.target,
+                    crate::Win16GuestNotificationTarget::Task { .. }
+                ));
                 self.message = Win16HostQueuedMessage {
                     source: Win16MessageSource::GuestNotification,
                     window: None,
@@ -117,48 +138,119 @@ impl RuntimeHost for QueueHost {
                 Win16WindowResult::QueuedMessage(self.delivery())
             }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeUnadvise {
-                window, sender, item, format,
+                window,
+                sender,
+                item,
+                format,
             }) => {
-                let Win16MessageParam::DdeUnadviseAck {peer, original_item, transfer, ..} = self.message.l_param
-                    else {panic!("expected cancellation status")};
-                assert_eq!((Some(sender), window, item, format), (self.message.window, peer, original_item, 0xfff0));
-                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeUnadvisePosted(Some(transfer)))
+                let Win16MessageParam::DdeUnadviseAck {
+                    peer,
+                    original_item,
+                    transfer,
+                    ..
+                } = self.message.l_param
+                else {
+                    panic!("expected cancellation status")
+                };
+                assert_eq!(
+                    (Some(sender), window, item, format),
+                    (self.message.window, peer, original_item, 0xfff0)
+                );
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeUnadvisePosted(
+                    Some(transfer),
+                ))
             }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeRequest {
-                window, sender, item, format,
+                window,
+                sender,
+                item,
+                format,
             }) => {
-                let Win16MessageParam::DdeRequestAck {peer, original_item, transfer, ..} = self.message.l_param
-                    else { panic!("expected request reply") };
-                assert_eq!((Some(sender), window, item, format), (self.message.window, peer, original_item, 1));
-                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeRequestPosted(Some(transfer)))
+                let Win16MessageParam::DdeRequestAck {
+                    peer,
+                    original_item,
+                    transfer,
+                    ..
+                } = self.message.l_param
+                else {
+                    panic!("expected request reply")
+                };
+                assert_eq!(
+                    (Some(sender), window, item, format),
+                    (self.message.window, peer, original_item, 1)
+                );
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeRequestPosted(
+                    Some(transfer),
+                ))
             }
-            Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeRequestResponse {
-                window, sender, item, bytes, request,
-            }) => {
-                let Win16MessageParam::DdeRequest { peer, receipt, item: original_item, .. } = self.message.l_param
-                    else { panic!("expected request") };
-                assert_eq!((Some(sender), window, item), (self.message.window, peer, original_item));
-                assert_eq!((request.transfer, request.original_item), (receipt, original_item));
+            Win16WindowOperation::MessageCall(
+                crate::Win16MessageCall::PostDdeRequestResponse {
+                    window,
+                    sender,
+                    item,
+                    bytes,
+                    request,
+                },
+            ) => {
+                let Win16MessageParam::DdeRequest {
+                    peer,
+                    receipt,
+                    item: original_item,
+                    ..
+                } = self.message.l_param
+                else {
+                    panic!("expected request")
+                };
+                assert_eq!(
+                    (Some(sender), window, item),
+                    (self.message.window, peer, original_item)
+                );
+                assert_eq!(
+                    (request.transfer, request.original_item),
+                    (receipt, original_item)
+                );
                 assert_eq!(bytes, [0, 0x30, 1, 0, b'7', 0]);
                 let posted = !std::mem::take(&mut self.fail_next_ack);
                 Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdeDataPosted(
-                    posted.then_some(crate::Win16ClassicDdeTransferId(99))))
+                    posted.then_some(crate::Win16ClassicDdeTransferId(99)),
+                ))
             }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdePoke {
-                window, sender, item, bytes,
+                window,
+                sender,
+                item,
+                bytes,
             }) => {
-                let Win16MessageParam::DdePokeAck { peer, original_item, transfer, .. } = self.message.l_param
-                    else { panic!("expected POKE status") };
-                assert_eq!((Some(sender), window, item), (self.message.window, peer, original_item));
+                let Win16MessageParam::DdePokeAck {
+                    peer,
+                    original_item,
+                    transfer,
+                    ..
+                } = self.message.l_param
+                else {
+                    panic!("expected POKE status")
+                };
+                assert_eq!(
+                    (Some(sender), window, item),
+                    (self.message.window, peer, original_item)
+                );
                 assert_eq!(&bytes[2..], &[1, 0, b'X', 0]);
-                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdePokePosted(Some(transfer)))
+                Win16WindowResult::MessageCall(crate::Win16MessageCallResult::DdePokePosted(Some(
+                    transfer,
+                )))
             }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostDdeData {
-                window, sender, item, bytes,
+                window,
+                sender,
+                item,
+                bytes,
             }) => {
                 let ack = self.message.l_param.dde_item_ack().unwrap();
                 assert_eq!(ack.kind, crate::Win16DdeItemAckKind::Data);
-                assert_eq!((Some(sender), window, item), (self.message.window, ack.peer, ack.item));
+                assert_eq!(
+                    (Some(sender), window, item),
+                    (self.message.window, ack.peer, ack.item)
+                );
                 let result = if let Some(bytes) = bytes {
                     assert_eq!(&bytes[2..], &[1, 0, b'X', 0]);
                     crate::Win16MessageCallResult::DdeDataPosted(Some(ack.transfer))
@@ -172,20 +264,38 @@ impl RuntimeHost for QueueHost {
                 Win16WindowResult::Translated(false)
             }
             Win16WindowOperation::MessageCall(crate::Win16MessageCall::PostMessage {
-                window, message, w_param, l_param, ..
+                window,
+                message,
+                w_param,
+                l_param,
+                ..
             }) => {
                 self.dispatched = Some(Win16HostQueuedMessage {
-                    source: Win16MessageSource::GuestMessage, window: Some(window), message, w_param, l_param, ..self.message
+                    source: Win16MessageSource::GuestMessage,
+                    window: Some(window),
+                    message,
+                    w_param,
+                    l_param,
+                    ..self.message
                 });
                 Win16WindowResult::MessageCall(crate::Win16MessageCallResult::Boolean(
-                    message != crate::WM_DDE_ACK || !std::mem::take(&mut self.fail_next_ack)))
+                    message != crate::WM_DDE_ACK || !std::mem::take(&mut self.fail_next_ack),
+                ))
             }
             Win16WindowOperation::DispatchMessage { message } => {
                 assert!(self.removed);
                 self.dispatched = Some(message);
-                if matches!(message.l_param, Win16MessageParam::DdeRequest {..} | Win16MessageParam::DdeUnadvise {..}
-                    | Win16MessageParam::DdeAdvise {..} | Win16MessageParam::DdeData {..} | Win16MessageParam::DdePoke {..}) {
-                    Win16WindowResult::DdeDispatched((!std::mem::take(&mut self.fail_next_ack)).then_some(0))
+                if matches!(
+                    message.l_param,
+                    Win16MessageParam::DdeRequest { .. }
+                        | Win16MessageParam::DdeUnadvise { .. }
+                        | Win16MessageParam::DdeAdvise { .. }
+                        | Win16MessageParam::DdeData { .. }
+                        | Win16MessageParam::DdePoke { .. }
+                ) {
+                    Win16WindowResult::DdeDispatched(
+                        (!std::mem::take(&mut self.fail_next_ack)).then_some(0),
+                    )
                 } else {
                     Win16WindowResult::Dispatched(17)
                 }
@@ -245,24 +355,43 @@ impl crate::RuntimeNetbiosHost for QueueHost {}
 // Each gate uses the same guest output buffer; fetch and dispatch use its actual bytes.
 fn call(runtime: &mut Runtime, host: &mut QueueHost, name: &[u8], far: u32) -> u16 {
     let mut arguments = Vec::new();
-    if name == b"PeekMessage" { arguments.extend_from_slice(&0u16.to_le_bytes()); }
-    if matches!(name, b"GetMessage" | b"PeekMessage") { arguments.extend_from_slice(&[0; 6]); }
+    if name == b"PeekMessage" {
+        arguments.extend_from_slice(&0u16.to_le_bytes());
+    }
+    if matches!(name, b"GetMessage" | b"PeekMessage") {
+        arguments.extend_from_slice(&[0; 6]);
+    }
     arguments.extend_from_slice(&far.to_le_bytes());
     call_with_args(runtime, host, name, &arguments)
 }
 
 // Win16 Pascal arguments are already in their on-stack order.
-fn call_with_args(runtime: &mut Runtime, host: &mut impl RuntimeHost, name: &[u8], arguments: &[u8]) -> u16 {
-    try_call_with_args(runtime,host,name,arguments).unwrap()
+fn call_with_args(
+    runtime: &mut Runtime,
+    host: &mut impl RuntimeHost,
+    name: &[u8],
+    arguments: &[u8],
+) -> u16 {
+    try_call_with_args(runtime, host, name, arguments).unwrap()
 }
 
-fn try_call_with_args(runtime: &mut Runtime, host: &mut impl RuntimeHost, name: &[u8], arguments: &[u8]) -> Result<u16, RuntimeError> {
+fn try_call_with_args(
+    runtime: &mut Runtime,
+    host: &mut impl RuntimeHost,
+    name: &[u8],
+    arguments: &[u8],
+) -> Result<u16, RuntimeError> {
     let caller_sp = enter_with_args(runtime, host, name, arguments)?;
     assert_eq!(runtime.cpu.regs.sp(), caller_sp);
     Ok(runtime.cpu.regs.ax())
 }
 
-fn enter_with_args(runtime: &mut Runtime, host: &mut impl RuntimeHost, name: &[u8], arguments: &[u8]) -> Result<u16, RuntimeError> {
+fn enter_with_args(
+    runtime: &mut Runtime,
+    host: &mut impl RuntimeHost,
+    name: &[u8],
+    arguments: &[u8],
+) -> Result<u16, RuntimeError> {
     let export = lookup_export(b"USER", ExportLookupTarget::Name(name)).unwrap();
     let Win16ExportStackCleanup::Fixed(cleanup) = export.stack_cleanup else {
         unreachable!()
@@ -288,15 +417,13 @@ fn enter_with_args(runtime: &mut Runtime, host: &mut impl RuntimeHost, name: &[u
     regs.cs = state.gate_selector.0;
     regs.set_ip((slot * 2) as u16);
     assert_eq!(
-        state
-            .dispatch(
-                &mut runtime.cpu,
-                &mut runtime.memory,
-                &mut runtime.dos,
-                host,
-                0
-            )
-            ?,
+        state.dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            host,
+            0
+        )?,
         None
     );
     Ok(stack + bytes.len() as u16)
@@ -320,9 +447,9 @@ fn queued_scroll_peek_get_and_dispatch_preserve_the_thumb_and_control_identity()
         };
         let mut host = QueueHost {
             request: None,
-        acknowledge_notification: false,
-        data: None,
-        fail_next_ack: false,
+            acknowledge_notification: false,
+            data: None,
+            fail_next_ack: false,
             message: Win16HostQueuedMessage {
                 source: Win16MessageSource::NativeQueue,
                 window,
@@ -418,7 +545,12 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
             time: 0,
             point: Win16HostPoint { x: 0, y: 0 },
         };
-        assert_eq!(guest_post.checked_queue_target(&Default::default()).unwrap(), Some(target));
+        assert_eq!(
+            guest_post
+                .checked_queue_target(&Default::default())
+                .unwrap(),
+            Some(target)
+        );
         for l_param in [
             guest_post.l_param,
             Win16MessageParam::GuestBits(0xabcd_8001),
@@ -436,7 +568,10 @@ fn queued_scroll_requires_native_control_identity_or_guest_post_provenance() {
                 ..guest_post
             };
             assert_eq!(
-                native.checked_queue_target(&Default::default()).unwrap_err().kind(),
+                native
+                    .checked_queue_target(&Default::default())
+                    .unwrap_err()
+                    .kind(),
                 crate::DiagnosticKind::InternalInvariant
             );
         }
@@ -472,12 +607,23 @@ fn public_poke_post_app_message_preserves_same_task_bits_without_a_native_block(
     args.extend_from_slice(&0x1555u16.to_le_bytes());
     args.extend_from_slice(&crate::WM_DDE_POKE.to_le_bytes());
     args.extend_from_slice(&task.to_le_bytes());
-    assert_eq!(call_with_args(&mut runtime, &mut host, b"PostAppMessage", &args), 1);
+    assert_eq!(
+        call_with_args(&mut runtime, &mut host, b"PostAppMessage", &args),
+        1
+    );
     let peek = dde_data_receive_tests::read(&mut runtime, &mut host, far, false);
-    assert_eq!((peek.hwnd, peek.message, peek.w_param, peek.l_param),
-        (0, crate::WM_DDE_POKE, 0x1555, raw));
-    assert_eq!(dde_data_receive_tests::read(&mut runtime, &mut host, far, true), peek);
-    assert_eq!(runtime.win16.as_ref().unwrap().global_handles.len(), allocations);
+    assert_eq!(
+        (peek.hwnd, peek.message, peek.w_param, peek.l_param),
+        (0, crate::WM_DDE_POKE, 0x1555, raw)
+    );
+    assert_eq!(
+        dde_data_receive_tests::read(&mut runtime, &mut host, far, true),
+        peek
+    );
+    assert_eq!(
+        runtime.win16.as_ref().unwrap().global_handles.len(),
+        allocations
+    );
 
     let native = Win16HostQueuedMessage {
         source: Win16MessageSource::NativeQueue,

@@ -446,10 +446,12 @@ impl Win16State {
             };
         let client_proxy_allocation = self
             .ole1_client_proxy(client_proxy_id)
-            .ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant,
-                "new OLE1 client proxy disappeared before creation journaling",
-            ))?
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "new OLE1 client proxy disappeared before creation journaling",
+                )
+            })?
             .allocation;
         if let Err(status) = self
             .ole1_client_documents

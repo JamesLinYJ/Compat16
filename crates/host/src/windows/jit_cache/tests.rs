@@ -1,5 +1,7 @@
 use super::*;
-use compat16_jit::{CodeCache, Instruction, IntegerState, Operand, Operation, Register, Statistics};
+use compat16_jit::{
+    CodeCache, Instruction, IntegerState, Operand, Operation, Register, Statistics,
+};
 use std::process::Command;
 
 struct Scratch(PathBuf);

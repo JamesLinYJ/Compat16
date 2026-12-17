@@ -1,7 +1,7 @@
 //! Pointer-free common-control operations owned by the native UI worker.
 
-use crate::{Win16HostRect, Win16HostWindow};
 use crate::{Win16HostDib, Win16HostGdiObject, Win16HostMenu};
+use crate::{Win16HostRect, Win16HostWindow};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Win16HostToolbarButton {
@@ -24,7 +24,12 @@ pub enum Win16HostToolbarBitmap {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostDragListKind { BeginDrag, Dragging, Dropped, CancelDrag }
+pub enum Win16HostDragListKind {
+    BeginDrag,
+    Dragging,
+    Dropped,
+    CancelDrag,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Win16HostDragListNotification {
@@ -40,13 +45,27 @@ pub struct Win16HostDragListNotification {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Win16HostMenuHelpResolution { NoChange, Close, String(u16) }
+pub enum Win16HostMenuHelpResolution {
+    NoChange,
+    Close,
+    String(u16),
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostCommonControlsOperation {
     Init,
-    CreateStatusWindow { style: u32, text: Vec<u8>, parent: Option<Win16HostWindow>, id: u16 },
-    CreateHeaderWindow { style: u32, text: Vec<u8>, parent: Win16HostWindow, id: u16 },
+    CreateStatusWindow {
+        style: u32,
+        text: Vec<u8>,
+        parent: Option<Win16HostWindow>,
+        id: u16,
+    },
+    CreateHeaderWindow {
+        style: u32,
+        text: Vec<u8>,
+        parent: Win16HostWindow,
+        id: u16,
+    },
     CreateToolbar {
         style: u32,
         parent: Win16HostWindow,
@@ -71,11 +90,21 @@ pub enum Win16HostCommonControlsOperation {
         menu_id_offset: u16,
         popup_ids: Vec<(u16, Win16HostMenu)>,
     },
-    MenuHelpApply { status_bar: Win16HostWindow, simple: bool, text: Option<Vec<u8>> },
-    MakeDragList { list_box: Win16HostWindow, guest_list_box: u16 },
+    MenuHelpApply {
+        status_bar: Win16HostWindow,
+        simple: bool,
+        text: Option<Vec<u8>>,
+    },
+    MakeDragList {
+        list_box: Win16HostWindow,
+        guest_list_box: u16,
+    },
     /// Exact Win16 `INT` array, including its zero terminator and the leading
     /// menu pair, after the runtime has checked the complete bounded span.
-    GetEffectiveClientRect { window: Win16HostWindow, layout_info: Vec<i32> },
+    GetEffectiveClientRect {
+        window: Win16HostWindow,
+        layout_info: Vec<i32>,
+    },
     WritePrivateProfileStruct {
         section: Option<Vec<u8>>,
         key: Option<Vec<u8>>,
@@ -84,7 +113,10 @@ pub enum Win16HostCommonControlsOperation {
         file_name: Option<Vec<u8>>,
     },
     GetPrivateProfileStruct {
-        section: Vec<u8>, key: Vec<u8>, capacity: u16, file_name: Vec<u8>,
+        section: Vec<u8>,
+        key: Vec<u8>,
+        capacity: u16,
+        file_name: Vec<u8>,
     },
 }
 
@@ -93,10 +125,16 @@ pub enum Win16HostCommonControlsResult {
     Initialized,
     /// USER's current relationship after synchronous creation callbacks.
     /// The parent is an opaque identity, never the requested guest handle.
-    CreatedWindow { window: Option<Win16HostWindow>, parent: Option<Win16HostWindow> },
+    CreatedWindow {
+        window: Option<Win16HostWindow>,
+        parent: Option<Win16HostWindow>,
+    },
     MenuHelp(Win16HostMenuHelpResolution),
     MenuHelpApplied,
     Rect(Option<Win16HostRect>),
     Bool(bool),
-    ProfileData { succeeded: bool, data: Vec<u8> },
+    ProfileData {
+        succeeded: bool,
+        data: Vec<u8>,
+    },
 }

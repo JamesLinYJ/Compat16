@@ -1,8 +1,8 @@
+use graphics::{HostEvent, MouseButton, WindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
-use graphics::{HostEvent, MouseButton, WindowHandle};
 
 pub(super) fn decode_key(
     window: WindowHandle,

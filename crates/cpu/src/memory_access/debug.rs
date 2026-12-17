@@ -2,19 +2,12 @@
 
 use guest_core::LinearAddr;
 
-use crate::{
-    CpuError, CpuExecutionMode, SegmentResolver, system::CR0_AM,
-};
+use crate::{CpuError, CpuExecutionMode, SegmentResolver, system::CR0_AM};
 
-use super::{
-    AccessKind, AccessOrigin, CpuMemoryAccess, DataAlignment, PreparedAccess,
-};
+use super::{AccessKind, AccessOrigin, CpuMemoryAccess, DataAlignment, PreparedAccess};
 
 impl<M: guest_core::GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
-    pub(super) fn check_prepared_alignment(
-        &self,
-        access: &PreparedAccess,
-    ) -> Result<(), CpuError> {
+    pub(super) fn check_prepared_alignment(&self, access: &PreparedAccess) -> Result<(), CpuError> {
         let Some(origin) = access.origin else {
             return Ok(());
         };
@@ -42,8 +35,7 @@ impl<M: guest_core::GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                 | AccessKind::DataReadWrite
                 | AccessKind::StackRead
                 | AccessKind::StackWrite
-        )
-        {
+        ) {
             return Ok(());
         }
         let Some(linear) = linear_start else {
@@ -75,8 +67,7 @@ impl<M: guest_core::GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                 // During delivery of an event other than a software interrupt,
                 // Intel permits the #AC stack-frame error EXT bit to be set.
                 error_code: u32::from(
-                    origin == AccessOrigin::ProcessorEvent
-                        && self.processor_event_error_ext,
+                    origin == AccessOrigin::ProcessorEvent && self.processor_event_error_ext,
                 ),
                 ip: self.site.ip,
             });
@@ -121,12 +112,7 @@ impl<M: guest_core::GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                 0b11 => address & !3,
                 _ => address,
             };
-            if linear_range_overlaps(
-                linear_start.0,
-                access.len,
-                aligned_address,
-                length,
-            ) {
+            if linear_range_overlaps(linear_start.0, access.len, aligned_address, length) {
                 let mask = 1_u8 << index;
                 self.data_breakpoint_hits.matching |= mask;
                 if enabled {

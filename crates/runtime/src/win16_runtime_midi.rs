@@ -6,11 +6,13 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use guest_core::OwnerId;
 use super::Win16State;
 use super::window_post::WindowPostAttempt;
-use crate::{Win16GuestCallbackToken, Win16HostMidiDevice, Win16HostMidiDirection,
-    Win16HostMidiHeader, Win16HostMidiHeaderState, Win16HostMidiNotificationId};
+use crate::{
+    Win16GuestCallbackToken, Win16HostMidiDevice, Win16HostMidiDirection, Win16HostMidiHeader,
+    Win16HostMidiHeaderState, Win16HostMidiNotificationId,
+};
+use guest_core::OwnerId;
 
 #[path = "win16_runtime_midi_calls.rs"]
 mod calls;
@@ -18,20 +20,20 @@ mod calls;
 mod close;
 #[path = "win16_runtime_midi_notifications.rs"]
 mod notifications;
-#[path = "win16_runtime_midi_posts.rs"]
-mod posts;
 #[path = "win16_runtime_midi_output_id.rs"]
 mod output_id;
 #[path = "win16_runtime_midi_patches.rs"]
 mod patches;
+#[path = "win16_runtime_midi_posts.rs"]
+mod posts;
 #[path = "win16_runtime_midi_ranges.rs"]
 mod ranges;
 #[path = "win16_runtime_midi_shutdown.rs"]
 mod shutdown;
-#[path = "win16_runtime_midi_terminal.rs"]
-mod terminal;
 #[path = "win16_runtime_midi_task.rs"]
 mod task;
+#[path = "win16_runtime_midi_terminal.rs"]
+mod terminal;
 #[path = "win16_runtime_midi_unprepare.rs"]
 mod unprepare;
 
@@ -63,7 +65,11 @@ pub(crate) const MHDR_PREPARED: u32 = 2;
 pub(crate) const MHDR_INQUEUE: u32 = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum MidiDispatch { Idle, Progress, CallbackEntered }
+pub(super) enum MidiDispatch {
+    Idle,
+    Progress,
+    CallbackEntered,
+}
 
 #[derive(Debug)]
 pub(super) struct Win16MidiState {
@@ -110,7 +116,10 @@ pub(super) struct Win16MidiDispatch {
 pub(super) enum MidiCallbackRoute {
     None,
     Function(Win16GuestCallbackToken),
-    Window { host: crate::Win16HostWindow, guest: u16 },
+    Window {
+        host: crate::Win16HostWindow,
+        guest: u16,
+    },
     Task(Win16GuestTaskIdentity),
 }
 
@@ -200,31 +209,34 @@ impl Win16MidiState {
             || !self.pending_cleanup.is_empty()
     }
 
-    pub(super) fn device(&self, guest: u16, direction: Win16HostMidiDirection)
-        -> Option<&MidiDeviceRecord>
-    {
-        self.devices.iter().find(|record| record.guest == guest
-            && record.direction == direction && !record.closing)
+    pub(super) fn device(
+        &self,
+        guest: u16,
+        direction: Win16HostMidiDirection,
+    ) -> Option<&MidiDeviceRecord> {
+        self.devices.iter().find(|record| {
+            record.guest == guest && record.direction == direction && !record.closing
+        })
     }
 
-    pub(super) fn device_for_host(&self, host: Win16HostMidiDevice)
-        -> Option<&MidiDeviceRecord>
-    {
+    pub(super) fn device_for_host(&self, host: Win16HostMidiDevice) -> Option<&MidiDeviceRecord> {
         self.devices.iter().find(|record| record.host == host)
     }
 
-    pub(super) fn header(&self, guest_device: u16, header_far: u32)
-        -> Option<&MidiHeaderRecord>
-    {
-        self.headers.iter().find(|record| record.guest_device == guest_device
-            && record.header_far == header_far)
+    pub(super) fn header(&self, guest_device: u16, header_far: u32) -> Option<&MidiHeaderRecord> {
+        self.headers
+            .iter()
+            .find(|record| record.guest_device == guest_device && record.header_far == header_far)
     }
 
-    pub(super) fn header_mut(&mut self, guest_device: u16, header_far: u32)
-        -> Option<&mut MidiHeaderRecord>
-    {
-        self.headers.iter_mut().find(|record| record.guest_device == guest_device
-            && record.header_far == header_far)
+    pub(super) fn header_mut(
+        &mut self,
+        guest_device: u16,
+        header_far: u32,
+    ) -> Option<&mut MidiHeaderRecord> {
+        self.headers
+            .iter_mut()
+            .find(|record| record.guest_device == guest_device && record.header_far == header_far)
     }
 
     pub(super) fn warned_gap(&mut self, ordinal: u16) -> bool {
@@ -235,6 +247,8 @@ impl Win16MidiState {
         &self,
         identity: Win16HostMidiNotificationId,
     ) -> bool {
-        self.dispatching.as_ref().is_some_and(|pending| pending.identity == identity)
+        self.dispatching
+            .as_ref()
+            .is_some_and(|pending| pending.identity == identity)
     }
 }

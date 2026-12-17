@@ -4,9 +4,9 @@
 //! Far pointers stored here always address that guest RAM; they are never Rust
 //! pointers or host handles.
 
+use super::version::DOS_BOOT_DRIVE;
 use crate::{DosAction, DosError, DosHost};
 use guest_core::{GuestMemory, Registers, real_address};
-use super::version::DOS_BOOT_DRIVE;
 
 // These List-of-Lists field offsets follow the packed DOS_LISTOFLISTS in a
 // read-only legacy reference (`krnl386/dosdev.c`, InitListOfLists) and were
@@ -94,7 +94,12 @@ impl super::state::DosKernel {
         // This makes a normal offset-FFFF chain walk stop without reading IVT
         // bytes as a disk record. Optional non-chain providers stay null.
         write_far_pointer(&mut block, usize::from(LOL_DPB_OFFSET), u16::MAX, u16::MAX);
-        write_far_pointer(&mut block, usize::from(LOL_SFT_OFFSET), SFT_OFFSET, SYSTEM_SEGMENT);
+        write_far_pointer(
+            &mut block,
+            usize::from(LOL_SFT_OFFSET),
+            SFT_OFFSET,
+            SYSTEM_SEGMENT,
+        );
         write_far_pointer(&mut block, usize::from(LOL_CLOCK_OFFSET), 0, 0);
         write_far_pointer(
             &mut block,
@@ -142,10 +147,7 @@ impl super::state::DosKernel {
 
     /// Preflight the guest system-table destination before a DOS call can
     /// consume input, change a host file, or update a guest handle table.
-    pub(super) fn validate_system_tables(
-        &self,
-        memory: &impl GuestMemory,
-    ) -> Result<(), DosError> {
+    pub(super) fn validate_system_tables(&self, memory: &impl GuestMemory) -> Result<(), DosError> {
         self.block_leases.check_storage_state()?;
         let Some(tables) = self.system_tables else {
             return Ok(());
@@ -204,10 +206,7 @@ impl super::state::DosKernel {
             real_address(tables.segment, LOL_DRIVE_LETTER_COUNT_OFFSET),
             drive_count,
         )?;
-        memory.write_u16(
-            real_address(tables.segment, LOL_LAST_EXEC_PSP_OFFSET),
-            0,
-        )?;
+        memory.write_u16(real_address(tables.segment, LOL_LAST_EXEC_PSP_OFFSET), 0)?;
         Ok(())
     }
 

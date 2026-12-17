@@ -27,7 +27,14 @@ pub trait MemoryStorage {
     /// Unobserved RAM with distinct byte identities at distinct storage offsets,
     /// including permission to coalesce writeback of the
     /// unchanged parts of the snapshot. See GuestMemory::read_plain_data.
-    fn read_plain_data(&self, _offset: u32, _output: &mut [u8], _writable: bool) -> Result<bool, MemoryError> { Ok(false) }
+    fn read_plain_data(
+        &self,
+        _offset: u32,
+        _output: &mut [u8],
+        _writable: bool,
+    ) -> Result<bool, MemoryError> {
+        Ok(false)
+    }
 
     /// Read a checked range beginning at `offset` into `output`.
     fn read(&self, offset: u32, output: &mut [u8]) -> Result<(), MemoryError>;
@@ -59,23 +66,38 @@ pub(super) enum MemoryBacking {
 }
 
 impl MemoryBacking {
-    pub(super) fn read_plain_data(&self, offset: u32, output: &mut [u8], writable: bool) -> Result<bool, MemoryError> {
+    pub(super) fn read_plain_data(
+        &self,
+        offset: u32,
+        output: &mut [u8],
+        writable: bool,
+    ) -> Result<bool, MemoryError> {
         match self {
-            Self::Owned(_) => self.read_plain_code(offset,output),
-            Self::External { storage, fixed_length } => {
-                checked_storage_range(offset,output.len(),*fixed_length as usize)?;
-                storage.read_plain_data(offset,output,writable)
+            Self::Owned(_) => self.read_plain_code(offset, output),
+            Self::External {
+                storage,
+                fixed_length,
+            } => {
+                checked_storage_range(offset, output.len(), *fixed_length as usize)?;
+                storage.read_plain_data(offset, output, writable)
             }
         }
     }
-    pub(super) fn read_plain_code(&self, offset: u32, output: &mut [u8]) -> Result<bool, MemoryError> {
+    pub(super) fn read_plain_code(
+        &self,
+        offset: u32,
+        output: &mut [u8],
+    ) -> Result<bool, MemoryError> {
         match self {
             Self::Owned(bytes) => {
                 let range = checked_storage_range(offset, output.len(), bytes.len())?;
                 output.copy_from_slice(&bytes[range]);
                 Ok(true)
             }
-            Self::External { storage, fixed_length } => {
+            Self::External {
+                storage,
+                fixed_length,
+            } => {
                 checked_storage_range(offset, output.len(), *fixed_length as usize)?;
                 storage.read_plain_code(offset, output)
             }
@@ -99,8 +121,8 @@ impl MemoryBacking {
                 storage,
                 fixed_length,
             } => {
-                let fixed_length = usize::try_from(*fixed_length)
-                    .map_err(|_| MemoryError::AddressOverflow)?;
+                let fixed_length =
+                    usize::try_from(*fixed_length).map_err(|_| MemoryError::AddressOverflow)?;
                 checked_storage_range(offset, output.len(), fixed_length)?;
                 storage.read(offset, output)
             }
@@ -118,8 +140,8 @@ impl MemoryBacking {
                 storage,
                 fixed_length,
             } => {
-                let fixed_length = usize::try_from(*fixed_length)
-                    .map_err(|_| MemoryError::AddressOverflow)?;
+                let fixed_length =
+                    usize::try_from(*fixed_length).map_err(|_| MemoryError::AddressOverflow)?;
                 checked_storage_range(offset, input.len(), fixed_length)?;
                 storage.write(offset, input)
             }
@@ -171,8 +193,8 @@ impl MemoryBacking {
                 storage,
                 fixed_length,
             } => {
-                let fixed_length = usize::try_from(*fixed_length)
-                    .map_err(|_| MemoryError::AddressOverflow)?;
+                let fixed_length =
+                    usize::try_from(*fixed_length).map_err(|_| MemoryError::AddressOverflow)?;
                 for range in ranges {
                     checked_storage_range(range.offset, range.length, fixed_length)?;
                 }
@@ -228,13 +250,18 @@ fn checked_storage_range(
 ) -> Result<Range<usize>, MemoryError> {
     let start = u64::from(offset);
     let length_u64 = u64::try_from(length).map_err(|_| MemoryError::AddressOverflow)?;
-    let end = start.checked_add(length_u64).ok_or(MemoryError::AddressOverflow)?;
+    let end = start
+        .checked_add(length_u64)
+        .ok_or(MemoryError::AddressOverflow)?;
     if end > u64::from(u32::MAX) + 1 {
         return Err(MemoryError::AddressOverflow);
     }
     let storage_length = u64::try_from(storage_length).map_err(|_| MemoryError::AddressOverflow)?;
     if end > storage_length {
-        return Err(MemoryError::OutOfBounds { address: offset, length });
+        return Err(MemoryError::OutOfBounds {
+            address: offset,
+            length,
+        });
     }
     let start = usize::try_from(start).map_err(|_| MemoryError::AddressOverflow)?;
     let end = usize::try_from(end).map_err(|_| MemoryError::AddressOverflow)?;

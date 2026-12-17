@@ -199,18 +199,28 @@ fn local_init_explicit_segment_length_matches_the_last_offset() {
 #[test]
 fn local_init_explicit_segment_end_preserves_bounds_and_tail_ownership() {
     let mut bytes = [0; 0x810];
-    prepare_local_heap_init(bytes.len(), 0x10, 0x810).unwrap().apply_to_slice(&mut bytes).unwrap();
+    prepare_local_heap_init(bytes.len(), 0x10, 0x810)
+        .unwrap()
+        .apply_to_slice(&mut bytes)
+        .unwrap();
     let mut heap = LocalHeap::open(&mut bytes).unwrap();
     assert!(heap.owns_segment_tail());
     let fixed = heap.alloc(LMEM_ZEROINIT, 0x100).unwrap();
     assert!(fixed >= 0x10 && usize::from(fixed) + 0x100 <= 0x810);
 
     for (start, end) in [(0x10, 0x811), (0x810, 0x810), (0x111, 0x110)] {
-        assert!(matches!(prepare_local_heap_init(0x810, start, end),
-            Err(LocalHeapInitError::RangeOutsideDgroup { .. })));
+        assert!(matches!(
+            prepare_local_heap_init(0x810, start, end),
+            Err(LocalHeapInitError::RangeOutsideDgroup { .. })
+        ));
     }
-    assert!(matches!(prepare_local_heap_init(0x810, 0, 0x810),
-        Err(LocalHeapInitError::ReserveOutsideDgroup { .. })));
-    prepare_local_heap_init(bytes.len(), 0x10, 0x80e).unwrap().apply_to_slice(&mut bytes).unwrap();
+    assert!(matches!(
+        prepare_local_heap_init(0x810, 0, 0x810),
+        Err(LocalHeapInitError::ReserveOutsideDgroup { .. })
+    ));
+    prepare_local_heap_init(bytes.len(), 0x10, 0x80e)
+        .unwrap()
+        .apply_to_slice(&mut bytes)
+        .unwrap();
     assert!(!LocalHeap::open(&mut bytes).unwrap().owns_segment_tail());
 }

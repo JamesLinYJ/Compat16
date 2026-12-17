@@ -77,7 +77,9 @@ impl Win16State {
         .map_err(crate::runtime_error)?;
         match decoded.request {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::SwitchStackTo {
-                stack_selector, stack_pointer, stack_top,
+                stack_selector,
+                stack_pointer,
+                stack_top,
             }) => {
                 self.switch_stack_to(cpu, memory, dos, stack_selector, stack_pointer, stack_top)?;
                 return Ok(None);
@@ -125,16 +127,27 @@ impl Win16State {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::GlobalMemory(
                 win16_abi::Win16KernelGlobalMemoryRequest::GlobalAlloc { flags, size },
             )) => Some(super::global_notify::GlobalHeapOperation::Allocate {
-                flags: *flags, size: *size, caller: return_selector,
+                flags: *flags,
+                size: *size,
+                caller: return_selector,
             }),
             Win16ApiRequest::KernelGlobalHeap(
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalCompact { minimum_free },
-            ) => Some(super::global_notify::GlobalHeapOperation::Compact { minimum_free: *minimum_free }),
+            ) => Some(super::global_notify::GlobalHeapOperation::Compact {
+                minimum_free: *minimum_free,
+            }),
             Win16ApiRequest::KernelGlobalHeap(
-                win16_abi::Win16KernelGlobalHeapRequest::GlobalReAlloc { handle, size, flags },
+                win16_abi::Win16KernelGlobalHeapRequest::GlobalReAlloc {
+                    handle,
+                    size,
+                    flags,
+                },
             ) => Some(super::global_notify::GlobalHeapOperation::Reallocate {
-                handle: *handle, identity: self.global_handles.get(handle).copied(),
-                size: *size, flags: *flags, caller: return_selector,
+                handle: *handle,
+                identity: self.global_handles.get(handle).copied(),
+                size: *size,
+                flags: *flags,
+                caller: return_selector,
             }),
             _ => None,
         };
@@ -143,7 +156,8 @@ impl Win16State {
         }
         if let Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Runtime(
             win16_abi::Win16KernelRuntimeRequest::WaitEvent { task_handle },
-        )) = &decoded.request {
+        )) = &decoded.request
+        {
             self.begin_task_event_wait(cpu, dos, memory, *task_handle, return_to)?;
             return Ok(None);
         }
@@ -152,20 +166,49 @@ impl Win16State {
                 win16_abi::Win16KernelModulesRequest::GetModuleUsage { module },
             )) => {
                 if let Some(identity) = self.modules.by_handle(*module)
-                    && self.modules.records.get(&identity).is_some_and(|record|
-                        record.state == super::module_registry::ModuleState::Ready)
-                    && let Some(super::external_application::ExternalApplicationState::ProcessStarted { process }) =
-                        self.external_application(identity).map(|record| &record.state)
+                    && self.modules.records.get(&identity).is_some_and(|record| {
+                        record.state == super::module_registry::ModuleState::Ready
+                    })
+                    && let Some(
+                        super::external_application::ExternalApplicationState::ProcessStarted {
+                            process,
+                        },
+                    ) = self
+                        .external_application(identity)
+                        .map(|record| &record.state)
                 {
                     let process = *process;
-                    return self.dispatch_owned_window_call(cpu, dos, memory, host, |state, cpu, memory, host| {
-                        state.begin_external_module_usage(identity, process, &mut cpu.regs, memory, host, return_to)
-                    });
+                    return self.dispatch_owned_window_call(
+                        cpu,
+                        dos,
+                        memory,
+                        host,
+                        |state, cpu, memory, host| {
+                            state.begin_external_module_usage(
+                                identity,
+                                process,
+                                &mut cpu.regs,
+                                memory,
+                                host,
+                                return_to,
+                            )
+                        },
+                    );
                 }
             }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Modules(
                 win16_abi::Win16KernelModulesRequest::LoadModule { module, parameters },
-            )) => return self.begin_load_module(module, *parameters, cpu, dos, memory, host, return_to),
+            )) => {
+                return self.begin_load_module(
+                    module,
+                    *parameters,
+                    cpu,
+                    dos,
+                    memory,
+                    host,
+                    return_to,
+                );
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Modules(
                 win16_abi::Win16KernelModulesRequest::FreeModule { module },
             )) => return self.begin_free_module(*module, cpu, dos, memory, host, return_to),
@@ -177,7 +220,9 @@ impl Win16State {
             )) => return self.begin_free_library(*module, cpu, dos, memory, host, return_to),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::LoadResource { module, info },
-            )) => return self.begin_load_resource(cpu, dos, memory, host, *module, *info, return_to),
+            )) => {
+                return self.begin_load_resource(cpu, dos, memory, host, *module, *info, return_to);
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::LockResource { data },
             )) => return self.begin_lock_resource(cpu, dos, memory, host, *data, return_to),
@@ -185,16 +230,23 @@ impl Win16State {
         }
         let request = match decoded.request {
             Win16ApiRequest::Ole1(request) => {
-                return self.begin_ole1_request(request, cpu, dos, memory, host,
-                    return_to, descriptor.return_kind);
+                return self.begin_ole1_request(
+                    request,
+                    cpu,
+                    dos,
+                    memory,
+                    host,
+                    return_to,
+                    descriptor.return_kind,
+                );
             }
             Win16ApiRequest::KernelDiagnostics(request) => {
-                let breakpoint = matches!(request, win16_abi::Win16KernelDiagnosticRequest::DebugBreak);
+                let breakpoint =
+                    matches!(request, win16_abi::Win16KernelDiagnosticRequest::DebugBreak);
                 let callback_context = cpu.capture_context();
                 let call_owner = self.capture_legacy_cpu_call_frame(cpu, dos, memory)?;
-                let previous_window_context = self
-                    .window_dispatch_context
-                    .replace(callback_context);
+                let previous_window_context =
+                    self.window_dispatch_context.replace(callback_context);
                 let previous_call_owner = self.active_dispatch_call_owner.replace(call_owner);
                 let previous_direct_return = self.active_dispatch_return.take();
                 let result = self.begin_kernel_diagnostic(request, cpu, memory, host, return_to);
@@ -207,7 +259,11 @@ impl Win16State {
                     Ok(value) => {
                         if let Some(owner) = unconsumed_owner {
                             self.finish_unconsumed_dispatch_call(
-                                owner, direct_return, cpu, dos, memory,
+                                owner,
+                                direct_return,
+                                cpu,
+                                dos,
+                                memory,
                             )?;
                         }
                         if breakpoint {
@@ -221,7 +277,12 @@ impl Win16State {
                         Ok(value)
                     }
                     Err(error) => Err(self.rollback_unconsumed_dispatch(
-                        unconsumed_owner, direct_return, cpu, dos, memory, error,
+                        unconsumed_owner,
+                        direct_return,
+                        cpu,
+                        dos,
+                        memory,
+                        error,
                     )),
                 };
             }
@@ -229,7 +290,8 @@ impl Win16State {
                 return self.begin_window_enumeration(cpu, dos, memory, host, request, return_to);
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Hooks(request)) => {
-                return self.dispatch_user_hooks(request, cpu, dos, memory, host, descriptor, return_to);
+                return self
+                    .dispatch_user_hooks(request, cpu, dos, memory, host, descriptor, return_to);
             }
             request => request,
         };
@@ -271,15 +333,19 @@ impl Win16State {
             None
         };
         let previous_window_context = self.window_dispatch_context.replace(callback_context);
-        let previous_call_owner = std::mem::replace(
-            &mut self.active_dispatch_call_owner,
-            call_owner,
-        );
+        let previous_call_owner =
+            std::mem::replace(&mut self.active_dispatch_call_owner, call_owner);
         let previous_direct_return = self.active_dispatch_return.take();
         let result = match dispatch_route {
-            super::dispatch_routes::DispatchRoute::Kernel => {
-                self.dispatch_kernel(request, &mut cpu.regs, memory, dos, host, descriptor, return_to)
-            }
+            super::dispatch_routes::DispatchRoute::Kernel => self.dispatch_kernel(
+                request,
+                &mut cpu.regs,
+                memory,
+                dos,
+                host,
+                descriptor,
+                return_to,
+            ),
             super::dispatch_routes::DispatchRoute::User => {
                 self.dispatch_user(request, &mut cpu.regs, memory, host, descriptor, return_to)
             }
@@ -288,10 +354,21 @@ impl Win16State {
             }
             super::dispatch_routes::DispatchRoute::Libraries => match request {
                 Win16ApiRequest::Multimedia(call) => self.acm_compat_api(
-                    call, cpu, dos, memory, host, return_to, descriptor.return_kind,
+                    call,
+                    cpu,
+                    dos,
+                    memory,
+                    host,
+                    return_to,
+                    descriptor.return_kind,
                 ),
                 request => self.dispatch_libraries(
-                    request, &mut cpu.regs, memory, host, descriptor, return_to,
+                    request,
+                    &mut cpu.regs,
+                    memory,
+                    host,
+                    descriptor,
+                    return_to,
                 ),
             },
         };
@@ -309,7 +386,12 @@ impl Win16State {
                 Ok(value)
             }
             Err(error) => Err(self.rollback_unconsumed_dispatch(
-                unconsumed_owner, direct_return, cpu, dos, memory, error,
+                unconsumed_owner,
+                direct_return,
+                cpu,
+                dos,
+                memory,
+                error,
             )),
         }
     }
@@ -345,7 +427,12 @@ impl Win16State {
                 Ok(value)
             }
             Err(error) => Err(self.rollback_unconsumed_dispatch(
-                unconsumed_owner, direct_return, cpu, dos, memory, error,
+                unconsumed_owner,
+                direct_return,
+                cpu,
+                dos,
+                memory,
+                error,
             )),
         }
     }
@@ -361,7 +448,9 @@ impl Win16State {
     ) -> RuntimeError {
         // A synchronous host failure inside LibMain must not leave a call
         // above the module callback. Leave transferred or staged owners alone.
-        let (Some(owner), None) = (owner, target) else { return primary; };
+        let (Some(owner), None) = (owner, target) else {
+            return primary;
+        };
         if !self.legacy_cpu_frame_is_top(owner)
             || !self.legacy_cpu_frame_matches_context(owner, &cpu.capture_context())
         {

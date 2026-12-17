@@ -1,19 +1,19 @@
 use super::{
-    Cpu, CpuError, CpuEventSource, CpuModel, CpuObservedStepOutcome, RealModeSegments,
-    StepOutcome, CF, OF, SF,
+    CF, Cpu, CpuError, CpuEventSource, CpuModel, CpuObservedStepOutcome, OF, RealModeSegments, SF,
+    StepOutcome,
 };
 use guest_core::io::NoPorts;
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
-mod modes32;
-mod float_vectors;
-mod x87_execution;
-mod transcendental_vectors;
-mod interrupt_shadow;
-mod execution_boundary;
 mod decode_cache;
+mod execution_boundary;
+mod float_vectors;
+mod interrupt_shadow;
 #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod jit;
+mod modes32;
+mod transcendental_vectors;
+mod x87_execution;
 
 struct Ram {
     bytes: Vec<u8>,
@@ -22,7 +22,10 @@ struct Ram {
 
 impl Ram {
     fn new(length: usize) -> Self {
-        Self { bytes: vec![0; length], rejected_write: None }
+        Self {
+            bytes: vec![0; length],
+            rejected_write: None,
+        }
     }
 
     fn put(&mut self, address: usize, bytes: &[u8]) {
@@ -42,10 +45,16 @@ impl GuestMemory for Ram {
     fn validate_write(&self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
         self.validate_read(address, length)?;
         let length = u32::try_from(length).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = address.0.checked_add(length).ok_or(MemoryError::AddressOverflow)?;
+        let end = address
+            .0
+            .checked_add(length)
+            .ok_or(MemoryError::AddressOverflow)?;
         if let Some(rejected) = self.rejected_write {
             if address.0 <= rejected && rejected < end {
-                return Err(MemoryError::ReadOnly { address: rejected, length: 1 });
+                return Err(MemoryError::ReadOnly {
+                    address: rejected,
+                    length: 1,
+                });
             }
         }
         Ok(())
@@ -57,7 +66,10 @@ impl GuestMemory for Ram {
             return Err(MemoryError::AddressOverflow);
         };
         let Some(source) = self.bytes.get(start..end) else {
-            return Err(MemoryError::OutOfBounds { address: address.0, length: bytes.len() });
+            return Err(MemoryError::OutOfBounds {
+                address: address.0,
+                length: bytes.len(),
+            });
         };
         bytes.copy_from_slice(source);
         Ok(())
@@ -70,7 +82,10 @@ impl GuestMemory for Ram {
             return Err(MemoryError::AddressOverflow);
         };
         let Some(target) = self.bytes.get_mut(start..end) else {
-            return Err(MemoryError::OutOfBounds { address: address.0, length: bytes.len() });
+            return Err(MemoryError::OutOfBounds {
+                address: address.0,
+                length: bytes.len(),
+            });
         };
         target.copy_from_slice(bytes);
         Ok(())
@@ -101,7 +116,9 @@ fn arithmetic_updates_width_specific_flags_and_halts() {
 
 #[test]
 fn loop_and_near_call_preserve_wrapping_stack_state() {
-    let code = [0xb9, 0x03, 0x00, 0x49, 0x75, 0xfd, 0xe8, 0x02, 0x00, 0xf4, 0x90, 0xc3];
+    let code = [
+        0xb9, 0x03, 0x00, 0x49, 0x75, 0xfd, 0xe8, 0x02, 0x00, 0xf4, 0x90, 0xc3,
+    ];
     let (mut cpu, mut ram) = cpu_with(&code, 0x20000);
     for _ in 0..9 {
         assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
@@ -149,7 +166,10 @@ fn real_mode_word_data_crossing_segment_limit_faults_without_wrapping() {
 }
 
 fn observe_event(cpu: &mut Cpu, ram: &mut Ram) -> super::CpuEventObservation {
-    match cpu.step_with_context_observing_events(ram, &mut NoPorts, &RealModeSegments).unwrap() {
+    match cpu
+        .step_with_context_observing_events(ram, &mut NoPorts, &RealModeSegments)
+        .unwrap()
+    {
         CpuObservedStepOutcome::EventDeferred(event) => event.observation(),
         other => panic!("expected a processor event, got {other:?}"),
     }
@@ -176,7 +196,10 @@ fn failed_guest_data_read_is_reported_without_committing_ip() {
     let (mut cpu, mut ram) = cpu_with(&[0xa1, 0x00, 0x00], 0x1000);
     cpu.regs.ds = 0x200;
     let error = cpu.step(&mut ram).unwrap_err();
-    assert!(matches!(error, CpuError::Memory(MemoryError::OutOfBounds { .. })));
+    assert!(matches!(
+        error,
+        CpuError::Memory(MemoryError::OutOfBounds { .. })
+    ));
     assert_eq!(cpu.regs.ip(), 0);
 }
 
@@ -186,7 +209,10 @@ fn software_interrupt_saves_ip_after_instruction_and_iret_returns() {
     ram.put(0x21 * 4, &[0x00, 0x02, 0x00, 0x00]);
     ram.put(0x200, &[0xcf]); // iret
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
-    assert_eq!((cpu.regs.cs, cpu.regs.ip(), cpu.regs.sp()), (0, 0x200, 0xfff8));
+    assert_eq!(
+        (cpu.regs.cs, cpu.regs.ip(), cpu.regs.sp()),
+        (0, 0x200, 0xfff8)
+    );
     assert_eq!(&ram.bytes[0x10ff8..0x10ffe], &[2, 0, 0, 0, 2, 0]);
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
     assert_eq!((cpu.regs.cs, cpu.regs.ip(), cpu.regs.sp()), (0, 2, 0xfffe));
@@ -201,8 +227,14 @@ fn fifteen_prefix_bytes_enforce_the_instruction_length_limit() {
     // #GP delivery contract; the fault restarts at the beginning of the prefix run.
     let mut system = crate::system::CpuSystem::reset();
     let mut bus = crate::memory_access::CpuMemoryAccess::new(
-        &mut ram, &RealModeSegments, &mut system,
-        crate::memory_access::AccessSite { opcode: 0, ip: 0, eflags: 2 },
+        &mut ram,
+        &RealModeSegments,
+        &mut system,
+        crate::memory_access::AccessSite {
+            opcode: 0,
+            ip: 0,
+            eflags: 2,
+        },
     );
     assert!(matches!(
         crate::x86_decode::decode(&mut bus, 0, 0),
@@ -266,7 +298,10 @@ fn real_mode_interrupt_pushes_frame_loads_ivt_and_wakes_halted_cpu() {
     assert_eq!((cpu.regs.cs, cpu.regs.ip()), (0x2000, 0x1234));
     assert_eq!(cpu.regs.sp(), 0xfff8);
     assert_eq!(cpu.regs.eflags, 0x0802);
-    assert_eq!(ram.bytes[0x10ff8..0x10ff8 + 6], [0x22, 0x22, 0x11, 0x11, 0x02, 0x0b]);
+    assert_eq!(
+        ram.bytes[0x10ff8..0x10ff8 + 6],
+        [0x22, 0x22, 0x11, 0x11, 0x02, 0x0b]
+    );
 
     ram.put(0x20000 + 0x1234, &[0xf4]);
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Halt);
@@ -283,7 +318,8 @@ fn real_mode_interrupt_stack_pointer_wraps_between_aligned_words() {
     cpu.regs.eflags = 0x0302;
     // Direct interrupt entry consumes CPU-owned hidden caches; unlike step(),
     // it does not initialize them from fixture edits to the visible registers.
-    cpu.reset_real_mode_segments_from_visible_registers().unwrap();
+    cpu.reset_real_mode_segments_from_visible_registers()
+        .unwrap();
     let before = cpu.regs.clone();
     ram.put(0x80 * 4, &[0xbc, 0x9a, 0x78, 0x56]);
     ram.put(0x56780 + 0x9abc, &[0xcf]); // iret
@@ -292,7 +328,10 @@ fn real_mode_interrupt_stack_pointer_wraps_between_aligned_words() {
 
     assert_eq!((cpu.regs.cs, cpu.regs.ip()), (0x5678, 0x9abc));
     assert_eq!(cpu.regs.sp(), 0xfffa);
-    assert_eq!(&ram.bytes[0x1fffa..0x20000], &[0x67, 0x45, 0x34, 0x12, 0x02, 0x03]);
+    assert_eq!(
+        &ram.bytes[0x1fffa..0x20000],
+        &[0x67, 0x45, 0x34, 0x12, 0x02, 0x03]
+    );
     assert_eq!(cpu.regs.eflags, 2);
 
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);
@@ -306,14 +345,18 @@ fn real_mode_interrupt_word_crossing_stack_limit_faults_without_writes() {
     cpu.regs.set_sp(1);
     cpu.regs.set_ip(0x4567);
     cpu.regs.cs = 0x1234;
-    cpu.reset_real_mode_segments_from_visible_registers().unwrap();
+    cpu.reset_real_mode_segments_from_visible_registers()
+        .unwrap();
     ram.put(0x80 * 4, &[0xbc, 0x9a, 0x78, 0x56]);
     ram.put(0x1fffb, &[0xaa; 5]);
     ram.put(0x10000, &[0xbb]);
     let before = cpu.regs.clone();
     assert_eq!(
         cpu.enter_real_mode_interrupt(0x80, &mut ram).unwrap_err(),
-        CpuError::StackSegmentFault { error_code: 0, ip: 0x4567 }
+        CpuError::StackSegmentFault {
+            error_code: 0,
+            ip: 0x4567
+        }
     );
     assert_eq!(cpu.regs, before);
     assert_eq!(&ram.bytes[0x1fffb..0x20000], &[0xaa; 5]);
@@ -334,7 +377,10 @@ fn rejected_interrupt_stack_write_leaves_registers_and_stack_unchanged() {
 
     let error = cpu.enter_real_mode_interrupt(0x80, &mut ram).unwrap_err();
 
-    assert!(matches!(error, CpuError::Memory(MemoryError::ReadOnly { .. })));
+    assert!(matches!(
+        error,
+        CpuError::Memory(MemoryError::ReadOnly { .. })
+    ));
     assert_eq!(cpu.regs, original_registers);
     assert_eq!(&ram.bytes[0x1ffc..0x2002], &[0xaa; 6]);
 }
@@ -374,8 +420,14 @@ fn cpu_error_display_is_readable_and_keeps_nested_sources() {
 
     for error in errors {
         let message = error.to_string();
-        assert!(!message.contains('{'), "debug struct leaked into: {message}");
-        assert!(!message.contains('}'), "debug struct leaked into: {message}");
+        assert!(
+            !message.contains('{'),
+            "debug struct leaked into: {message}"
+        );
+        assert!(
+            !message.contains('}'),
+            "debug struct leaked into: {message}"
+        );
     }
 
     let unsupported = CpuError::UnsupportedOpcode {

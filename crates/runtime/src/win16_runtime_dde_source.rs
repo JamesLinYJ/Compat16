@@ -17,15 +17,19 @@ pub(in crate::win16_runtime) fn consume_source_retirements(
     host: &mut impl RuntimeHost,
 ) -> Result<(), RuntimeError> {
     continuation.validate_source_record_identities()?;
-    if continuation.normal_source_retirements.iter().any(|entry|
-        entry.shutdown.is_some() || (entry.transfer_guard.is_some() && !entry.transfer_settled))
-    {
-        return Err(invariant("DDE normal consumption preceded exact local transfer settlement"));
+    if continuation.normal_source_retirements.iter().any(|entry| {
+        entry.shutdown.is_some() || (entry.transfer_guard.is_some() && !entry.transfer_settled)
+    }) {
+        return Err(invariant(
+            "DDE normal consumption preceded exact local transfer settlement",
+        ));
     }
     for index in 0..continuation.normal_source_retirements().len() {
         let entry = &continuation.normal_source_retirements()[index];
         if entry.shutdown.is_some() {
-            return Err(invariant("normal DDE consumption replayed after terminal settlement began"));
+            return Err(invariant(
+                "normal DDE consumption replayed after terminal settlement began",
+            ));
         }
         if entry.consumed() {
             continue;
@@ -106,7 +110,6 @@ impl Win16DdeSourceRetirementRecord {
     pub(in crate::win16_runtime) fn consumed(&self) -> bool {
         self.consumed
     }
-
 }
 
 impl Win16DdeContinuation {
@@ -119,8 +122,9 @@ impl Win16DdeContinuation {
     ) -> Result<(), RuntimeError> {
         self.bind_host_operation(operation)?;
         match self.cached_normal_completion.as_ref() {
-            Some(existing)
-                if existing.operation == operation && existing.result == result => Ok(()),
+            Some(existing) if existing.operation == operation && existing.result == result => {
+                Ok(())
+            }
             Some(_) => Err(invariant(
                 "DDE normal completion changed its cached operation or result",
             )),
@@ -175,9 +179,10 @@ impl Win16DdeContinuation {
                     ));
                 }
             }
-            completion.pending_source_proof.as_ref().map(|proof| {
-                (Arc::clone(proof), completion.result.clone())
-            })
+            completion
+                .pending_source_proof
+                .as_ref()
+                .map(|proof| (Arc::clone(proof), completion.result.clone()))
         };
         if let Some((proof, result)) = pending {
             self.cache_normal_source_retirement(proof, result)?;
@@ -219,9 +224,11 @@ impl Win16DdeContinuation {
             completion.first_failure = Some(Arc::clone(&primary));
             super::super::callback_lifo::shared_runtime_error(Arc::clone(&primary))
         };
-        if let Some(record) = self.normal_source_retirements.iter_mut().find(|entry| {
-            entry.proof.operation == operation
-        }) {
+        if let Some(record) = self
+            .normal_source_retirements
+            .iter_mut()
+            .find(|entry| entry.proof.operation == operation)
+        {
             if record.first_failure.is_none() {
                 record.first_failure = self
                     .cached_normal_completion
@@ -268,19 +275,22 @@ impl Win16DdeContinuation {
         let operation = self.host_operation.ok_or_else(|| {
             invariant("DDE completion has no operation bound to its source-retirement proof")
         })?;
-        let completion = self.cached_normal_completion.as_ref().filter(|completion| {
-            completion.operation == operation && completion.result == *result
-        }).ok_or_else(|| invariant(
-            "DDE completion result differs from the cached actual native result",
-        ))?;
+        let completion = self
+            .cached_normal_completion
+            .as_ref()
+            .filter(|completion| completion.operation == operation && completion.result == *result)
+            .ok_or_else(|| {
+                invariant("DDE completion result differs from the cached actual native result")
+            })?;
         if completion.phase != Win16DdeNormalCompletionPhase::SourceRetired {
             return Err(invariant(
                 "DDE completion reached projection before exact source retirement",
             ));
         }
-        let mut matches = self.normal_source_retirements.iter().filter(|entry| {
-            entry.proof.operation == operation && entry.result == *result
-        });
+        let mut matches = self
+            .normal_source_retirements
+            .iter()
+            .filter(|entry| entry.proof.operation == operation && entry.result == *result);
         let Some(entry) = matches.next() else {
             return Err(invariant(
                 "DDE completion result has no cached exact source-retirement proof",
@@ -310,27 +320,28 @@ impl Win16DdeContinuation {
             ));
         }
         if self.started_failure.as_ref().is_some_and(|failure| {
-            failure.owner != proof.owner
-                || failure.worker_generation != proof.worker_generation
-        }) || self.operation_retirement_proof.as_ref().is_some_and(|retired| {
-            retired.owner != proof.owner
-                || retired.worker_generation != proof.worker_generation
-        }) || self.normal_source_retirements.iter().any(|entry| {
-            entry.proof.owner != proof.owner
-                || entry.proof.worker_generation != proof.worker_generation
-        }) {
+            failure.owner != proof.owner || failure.worker_generation != proof.worker_generation
+        }) || self
+            .operation_retirement_proof
+            .as_ref()
+            .is_some_and(|retired| {
+                retired.owner != proof.owner || retired.worker_generation != proof.worker_generation
+            })
+            || self.normal_source_retirements.iter().any(|entry| {
+                entry.proof.owner != proof.owner
+                    || entry.proof.worker_generation != proof.worker_generation
+            })
+        {
             return Err(invariant(
                 "DDE normal source proof changed its retained native owner or worker generation",
             ));
         }
-        self.bind_host_operation_identity(
-            proof.operation,
-            proof.owner,
-            proof.worker_generation,
-        )?;
-        if let Some(existing) = self.normal_source_retirements.iter().find(|entry| {
-            entry.proof.operation == proof.operation
-        }) {
+        self.bind_host_operation_identity(proof.operation, proof.owner, proof.worker_generation)?;
+        if let Some(existing) = self
+            .normal_source_retirements
+            .iter()
+            .find(|entry| entry.proof.operation == proof.operation)
+        {
             if existing.proof.as_ref() != proof.as_ref() || existing.result != result {
                 return Err(invariant(
                     "DDE normal source retry changed its proof or cached result",
@@ -338,8 +349,7 @@ impl Win16DdeContinuation {
             }
             match self.cached_normal_completion.as_mut() {
                 Some(completion)
-                    if completion.operation == proof.operation
-                        && completion.result == result =>
+                    if completion.operation == proof.operation && completion.result == result =>
                 {
                     if completion.phase == Win16DdeNormalCompletionPhase::CallbackCleanupPending {
                         return Err(invariant(
@@ -376,23 +386,24 @@ impl Win16DdeContinuation {
         }
         match self.cached_normal_completion.as_ref() {
             Some(completion)
-                if completion.operation == proof.operation && completion.result == result => {
-                    if completion.phase == Win16DdeNormalCompletionPhase::CallbackCleanupPending {
-                        if let Some(existing) = completion.pending_source_proof.as_ref() {
-                            if existing.as_ref() != proof.as_ref() {
-                                return Err(invariant(
-                                    "DDE pending source proof changed before callback cleanup",
-                                ));
-                            }
-                            return Ok(());
+                if completion.operation == proof.operation && completion.result == result =>
+            {
+                if completion.phase == Win16DdeNormalCompletionPhase::CallbackCleanupPending {
+                    if let Some(existing) = completion.pending_source_proof.as_ref() {
+                        if existing.as_ref() != proof.as_ref() {
+                            return Err(invariant(
+                                "DDE pending source proof changed before callback cleanup",
+                            ));
                         }
-                        self.cached_normal_completion
-                            .as_mut()
-                            .expect("normal completion checked")
-                            .pending_source_proof = Some(Arc::clone(&proof));
                         return Ok(());
                     }
+                    self.cached_normal_completion
+                        .as_mut()
+                        .expect("normal completion checked")
+                        .pending_source_proof = Some(Arc::clone(&proof));
+                    return Ok(());
                 }
+            }
             Some(_) => {
                 return Err(invariant(
                     "DDE normal source proof changed the pre-cached operation result",
@@ -418,19 +429,20 @@ impl Win16DdeContinuation {
             completion.phase = Win16DdeNormalCompletionPhase::SourceRetired;
             completion.pending_source_proof = None;
         }
-        self.normal_source_retirements.push(Win16DdeSourceRetirementRecord {
-            native_input_instance: self.native_input_instance,
-            request: self.request.clone(),
-            instance: self.instance,
-            transaction_output: self.outputs.transaction_result.is_some(),
-            transfer_guard: self.data_transfer_guard,
-            transfer_settled: self.transfer_guard_retired,
-            shutdown: None,
-            proof,
-            result,
-            consumed: false,
-            first_failure: inherited_failure,
-        });
+        self.normal_source_retirements
+            .push(Win16DdeSourceRetirementRecord {
+                native_input_instance: self.native_input_instance,
+                request: self.request.clone(),
+                instance: self.instance,
+                transaction_output: self.outputs.transaction_result.is_some(),
+                transfer_guard: self.data_transfer_guard,
+                transfer_settled: self.transfer_guard_retired,
+                shutdown: None,
+                proof,
+                result,
+                consumed: false,
+                first_failure: inherited_failure,
+            });
         Ok(())
     }
 
@@ -440,18 +452,25 @@ impl Win16DdeContinuation {
     ) -> Result<(), RuntimeError> {
         let normal_source = self.has_normal_source_for_current_operation();
         if let win16_abi::Win16DdeRequest::Initialize {
-            initial_instance, callback, ..
-        } = self.request {
-            let candidate = self.callback_candidate.ok_or_else(|| invariant(
-                "DDE initialization lost its staged callback input owner"))?;
+            initial_instance,
+            callback,
+            ..
+        } = self.request
+        {
+            let candidate = self.callback_candidate.ok_or_else(|| {
+                invariant("DDE initialization lost its staged callback input owner")
+            })?;
             if self.guest_instance() != Some(candidate.guest_instance)
                 || candidate.reinitializing != (initial_instance != 0)
                 || (initial_instance != 0 && candidate.guest_instance != initial_instance)
                 || candidate.callback != callback
-                || (!normal_source && (dde.instance_for_route(candidate.route) != Some(candidate.guest_instance)
-                    || dde.callback_for_route(candidate.route) != Some(callback)))
+                || (!normal_source
+                    && (dde.instance_for_route(candidate.route) != Some(candidate.guest_instance)
+                        || dde.callback_for_route(candidate.route) != Some(callback)))
             {
-                return Err(invariant("DDE initialization changed its retained callback input owner"));
+                return Err(invariant(
+                    "DDE initialization changed its retained callback input owner",
+                ));
             }
         }
         let input = match self.native_input_instance {
@@ -460,26 +479,41 @@ impl Win16DdeContinuation {
                     Some(guest) => {
                         let live = dde.host_instance(guest);
                         if live != input && !(normal_source && live.is_none()) {
-                            return Err(invariant("DDE input owner differs from its captured native instance"));
+                            return Err(invariant(
+                                "DDE input owner differs from its captured native instance",
+                            ));
                         }
                     }
-                    None if input.is_some() => return Err(invariant(
-                        "DDE request lost its captured explicit native instance input")),
+                    None if input.is_some() => {
+                        return Err(invariant(
+                            "DDE request lost its captured explicit native instance input",
+                        ));
+                    }
                     None => {}
                 }
                 input
-            },
-            None => {
-                self.native_input_guest_instance().map(|guest| dde.host_instance(guest)
-                    .ok_or_else(|| invariant("DDE input owner lost its original native instance")))
-                    .transpose()?
             }
+            None => self
+                .native_input_guest_instance()
+                .map(|guest| {
+                    dde.host_instance(guest).ok_or_else(|| {
+                        invariant("DDE input owner lost its original native instance")
+                    })
+                })
+                .transpose()?,
         };
-        for entry in self.normal_source_retirements.iter_mut().filter(|entry|
-            Some(entry.proof.operation) == self.host_operation)
+        for entry in self
+            .normal_source_retirements
+            .iter_mut()
+            .filter(|entry| Some(entry.proof.operation) == self.host_operation)
         {
-            if entry.native_input_instance.is_some_and(|saved| saved != input) {
-                return Err(invariant("DDE normal source changed its captured native input"));
+            if entry
+                .native_input_instance
+                .is_some_and(|saved| saved != input)
+            {
+                return Err(invariant(
+                    "DDE normal source changed its captured native input",
+                ));
             }
             entry.native_input_instance = Some(input);
         }
@@ -490,48 +524,75 @@ impl Win16DdeContinuation {
     pub(super) fn validate_source_record_identities(&self) -> Result<(), RuntimeError> {
         for (index, entry) in self.normal_source_retirements.iter().enumerate() {
             if !entry.proof.has_valid_identity()
-                || self.host_owner_identity() != Some((entry.proof.owner, entry.proof.worker_generation))
-                || self.normal_source_retirements[..index].iter().any(|prior|
-                    prior.proof.operation == entry.proof.operation)
-                || (entry.consumed && (entry.shutdown.is_some()
-                    || (entry.transfer_guard.is_some() && !entry.transfer_settled)))
+                || self.host_owner_identity()
+                    != Some((entry.proof.owner, entry.proof.worker_generation))
+                || self.normal_source_retirements[..index]
+                    .iter()
+                    .any(|prior| prior.proof.operation == entry.proof.operation)
+                || (entry.consumed
+                    && (entry.shutdown.is_some()
+                        || (entry.transfer_guard.is_some() && !entry.transfer_settled)))
             {
-                return Err(invariant("DDE normal source records have conflicting or duplicate identities"));
+                return Err(invariant(
+                    "DDE normal source records have conflicting or duplicate identities",
+                ));
             }
         }
-        if let Some(entry) = self.normal_source_retirements.iter().find(|entry|
-            Some(entry.proof.operation) == self.host_operation)
+        if let Some(entry) = self
+            .normal_source_retirements
+            .iter()
+            .find(|entry| Some(entry.proof.operation) == self.host_operation)
         {
-            if entry.request != self.request || entry.instance != self.instance
+            if entry.request != self.request
+                || entry.instance != self.instance
                 || entry.transfer_guard != self.data_transfer_guard
                 || entry.native_input_instance != self.native_input_instance
-                || self.operation_retirement_proof.as_ref().is_some_and(|proof|
-                    entry.shutdown.as_ref().is_none_or(|shutdown| shutdown.proof != *proof))
+                || self
+                    .operation_retirement_proof
+                    .as_ref()
+                    .is_some_and(|proof| {
+                        entry
+                            .shutdown
+                            .as_ref()
+                            .is_none_or(|shutdown| shutdown.proof != *proof)
+                    })
             {
-                return Err(invariant("DDE current normal record changed its continuation ownership"));
+                return Err(invariant(
+                    "DDE current normal record changed its continuation ownership",
+                ));
             }
         }
         Ok(())
     }
 
     pub(super) fn validate_transfer_settlement_record(
-        &self, result: &Win16HostDdeResult,
+        &self,
+        result: &Win16HostDdeResult,
     ) -> Result<(), RuntimeError> {
         self.validate_source_record_identities()?;
-        let entry = self.normal_source_retirements.iter().find(|entry|
-            Some(entry.proof.operation) == self.host_operation)
-            .ok_or_else(|| invariant("DDE transfer settlement has no exact normal source record"))?;
-        if entry.result != *result || entry.transfer_guard != self.data_transfer_guard
-            || entry.transfer_settled != self.transfer_guard_retired || entry.consumed
+        let entry = self
+            .normal_source_retirements
+            .iter()
+            .find(|entry| Some(entry.proof.operation) == self.host_operation)
+            .ok_or_else(|| {
+                invariant("DDE transfer settlement has no exact normal source record")
+            })?;
+        if entry.result != *result
+            || entry.transfer_guard != self.data_transfer_guard
+            || entry.transfer_settled != self.transfer_guard_retired
+            || entry.consumed
             || entry.shutdown.is_some()
         {
-            return Err(invariant("DDE transfer settlement changed its cached result or owner phase"));
+            return Err(invariant(
+                "DDE transfer settlement changed its cached result or owner phase",
+            ));
         }
         Ok(())
     }
 
     pub(super) fn require_transfer_settlement(
-        &self, result: &Win16HostDdeResult,
+        &self,
+        result: &Win16HostDdeResult,
     ) -> Result<(), RuntimeError> {
         self.validate_transfer_settlement_record(result)?;
         if !self.transfer_guard_retired {
@@ -541,8 +602,10 @@ impl Win16DdeContinuation {
     }
 
     pub(super) fn mark_transfer_settled(&mut self, result: &Win16HostDdeResult) {
-        let entry = self.normal_source_retirements.iter_mut().find(|entry|
-            Some(entry.proof.operation) == self.host_operation)
+        let entry = self
+            .normal_source_retirements
+            .iter_mut()
+            .find(|entry| Some(entry.proof.operation) == self.host_operation)
             .expect("prevalidated exact DDE transfer settlement record");
         debug_assert_eq!(entry.result, *result);
         entry.transfer_settled = true;
@@ -550,32 +613,41 @@ impl Win16DdeContinuation {
     }
 
     pub(in crate::win16_runtime) fn normal_source_history_consumed(&self) -> bool {
-        self.normal_source_retirements.iter().all(|entry| entry.consumed)
+        self.normal_source_retirements
+            .iter()
+            .all(|entry| entry.consumed)
             && self.validate_source_record_identities().is_ok()
     }
 
     pub(in crate::win16_runtime) fn all_normal_sources_consumed(&self) -> bool {
-        self.host_operation.is_some_and(|operation| self.normal_source_retirements.iter()
-            .any(|entry| entry.proof.operation == operation && entry.consumed))
-            && self.normal_source_history_consumed()
+        self.host_operation.is_some_and(|operation| {
+            self.normal_source_retirements
+                .iter()
+                .any(|entry| entry.proof.operation == operation && entry.consumed)
+        }) && self.normal_source_history_consumed()
     }
 
     pub(in crate::win16_runtime) fn has_normal_source_for_current_operation(&self) -> bool {
-        self.host_operation.is_some_and(|operation| self.normal_source_retirements.iter()
-            .any(|entry| entry.proof.operation == operation))
+        self.host_operation.is_some_and(|operation| {
+            self.normal_source_retirements
+                .iter()
+                .any(|entry| entry.proof.operation == operation)
+        })
     }
 
     pub(in crate::win16_runtime) fn reserve_source_retirement_record(
         &mut self,
     ) -> Result<(), RuntimeError> {
         if self.normal_source_retirements.len() == self.normal_source_retirements.capacity() {
-            self.normal_source_retirements.try_reserve(1).map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::ResourceExhausted,
-                    "reserve DDE source proof before native operation entry",
-                    error,
-                )
-            })?;
+            self.normal_source_retirements
+                .try_reserve(1)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "reserve DDE source proof before native operation entry",
+                        error,
+                    )
+                })?;
         }
         Ok(())
     }
@@ -622,9 +694,10 @@ impl Win16DdeContinuation {
         &mut self,
         proof: &Win16DdeSourceRetiredProof,
     ) -> Result<(), RuntimeError> {
-        let mut matches = self.normal_source_retirements.iter_mut().filter(|entry| {
-            entry.proof.as_ref() == proof
-        });
+        let mut matches = self
+            .normal_source_retirements
+            .iter_mut()
+            .filter(|entry| entry.proof.as_ref() == proof);
         let Some(entry) = matches.next() else {
             return Err(invariant(
                 "DDE source-consumed receipt does not match a cached normal completion",
@@ -646,9 +719,9 @@ impl Win16DdeContinuation {
         self.cached_normal_completion
             .as_mut()
             .filter(|completion| completion.operation == operation)
-            .ok_or_else(|| invariant(
-                "DDE completion phase does not match the cached exact native operation",
-            ))
+            .ok_or_else(|| {
+                invariant("DDE completion phase does not match the cached exact native operation")
+            })
     }
 }
 
@@ -666,19 +739,23 @@ impl DdeCompletionAccess<'_> {
             let result = continuation
                 .cached_native_completion(operation)
                 .cloned()
-                .ok_or_else(|| invariant(
-                    "DDE source retirement has no cached actual native completion",
-                ))?;
+                .ok_or_else(|| {
+                    invariant("DDE source retirement has no cached actual native completion")
+                })?;
             match continuation.normal_completion_phase(operation) {
                 Some(Win16DdeNormalCompletionPhase::CallbackRetired)
                 | Some(Win16DdeNormalCompletionPhase::SourceRetirementPending) => {}
                 Some(Win16DdeNormalCompletionPhase::SourceRetired) => {
-                    let mut matches = continuation.normal_source_retirements().iter().filter(|entry| {
-                        entry.proof().operation == operation && entry.result() == &result
-                    });
-                    let record = matches.next().ok_or_else(|| invariant(
-                        "retired DDE completion has no exact cached source proof",
-                    ))?;
+                    let mut matches =
+                        continuation
+                            .normal_source_retirements()
+                            .iter()
+                            .filter(|entry| {
+                                entry.proof().operation == operation && entry.result() == &result
+                            });
+                    let record = matches.next().ok_or_else(|| {
+                        invariant("retired DDE completion has no exact cached source proof")
+                    })?;
                     if matches.next().is_some() {
                         return Err(invariant(
                             "retired DDE completion has duplicate source proofs",
@@ -706,10 +783,7 @@ impl DdeCompletionAccess<'_> {
                     "DDE completed-source API did not return its exact retirement proof",
                 ));
             };
-            if !proof.has_valid_identity()
-                || proof.operation != operation
-                || returned != result
-            {
+            if !proof.has_valid_identity() || proof.operation != operation || returned != result {
                 return Err(invariant(
                     "DDE source-retirement proof changed its operation or cached result",
                 ));
@@ -730,9 +804,9 @@ impl super::Win16State {
         operation: crate::Win16HostDdeOperation,
         result: Win16HostDdeResult,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| invariant(
-            "native DDE Complete has no exact top runtime parent continuation",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            invariant("native DDE Complete has no exact top runtime parent continuation")
+        })?;
         let Some(super::WindowReturn::Dde(continuation)) = &mut frame.result else {
             return Err(invariant(
                 "native DDE Complete reached a non-DDE top runtime frame",
@@ -757,9 +831,9 @@ impl super::Win16State {
                 "DDE source-retirement proof changed its exact operation identity",
             ));
         }
-        let frame = self.window_operations.last_mut().ok_or_else(|| invariant(
-            "DDE source-retirement proof has no exact top runtime frame",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            invariant("DDE source-retirement proof has no exact top runtime frame")
+        })?;
         let Some(super::WindowReturn::Dde(continuation)) = &mut frame.result else {
             return Err(invariant(
                 "DDE source-retirement proof reached a non-DDE top runtime frame",
@@ -778,9 +852,9 @@ impl super::Win16State {
         &mut self,
         operation: crate::Win16HostDdeOperation,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| invariant(
-            "retired DDE callback has no exact top runtime parent continuation",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            invariant("retired DDE callback has no exact top runtime parent continuation")
+        })?;
         let Some(super::WindowReturn::Dde(continuation)) = &mut frame.result else {
             return Err(invariant(
                 "retired DDE callback reached a non-DDE top runtime frame",
@@ -803,9 +877,9 @@ impl super::Win16State {
         operation: crate::Win16HostDdeOperation,
         error: RuntimeError,
     ) -> Result<RuntimeError, RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| invariant(
-            "DDE cleanup failure has no exact top runtime parent continuation",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            invariant("DDE cleanup failure has no exact top runtime parent continuation")
+        })?;
         let Some(super::WindowReturn::Dde(continuation)) = &mut frame.result else {
             return Err(invariant(
                 "DDE cleanup failure reached a non-DDE top runtime frame",

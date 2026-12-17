@@ -1,7 +1,7 @@
 //! Fallible worker shutdown with native storage retained through OS thread exit.
 
-use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 use runtime::{DiagnosticKind as Kind, RuntimeError};
@@ -12,7 +12,8 @@ use super::WindowWorker;
 struct RetainedWorker {
     thread: JoinHandle<()>,
     shutdown_storage: Arc<Mutex<Vec<ShutdownStorageGuard>>>,
-    toolbar_bitmap_retention: Arc<Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>>,
+    toolbar_bitmap_retention:
+        Arc<Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>>,
     worker_retirement_id: u64,
     bitmap_retention_slot_reserved: bool,
     terminal_response_slots: Arc<Mutex<Vec<super::PendingTerminalResponse>>>,
@@ -66,7 +67,9 @@ impl WorkerRetention {
         mut self,
         thread: JoinHandle<()>,
         shutdown_storage: Arc<Mutex<Vec<ShutdownStorageGuard>>>,
-        toolbar_bitmap_retention: Arc<Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>>,
+        toolbar_bitmap_retention: Arc<
+            Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>,
+        >,
         worker_retirement_id: u64,
         bitmap_retention_slot_reserved: bool,
         terminal_response_slots: Arc<Mutex<Vec<super::PendingTerminalResponse>>>,
@@ -139,11 +142,18 @@ fn reap_one_worker(shared: Arc<RetentionShared>) {
     drop(command);
     if let RetentionCommand::Retain(worker) = pending {
         let join_failure = worker.thread.join().err().map(super::worker_join_failure);
-        crate::windows::win16_dialog_icon_retention::retire_worker_after_join(worker.worker_retirement_id);
+        crate::windows::win16_dialog_icon_retention::retire_worker_after_join(
+            worker.worker_retirement_id,
+        );
         let mut reservation = worker.bitmap_retention_slot_reserved;
-        let bitmap_failure = super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
-            worker.worker_retirement_id, &worker.toolbar_bitmap_retention, &mut reservation)
-            .err().map(Arc::new);
+        let bitmap_failure =
+            super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
+                worker.worker_retirement_id,
+                &worker.toolbar_bitmap_retention,
+                &mut reservation,
+            )
+            .err()
+            .map(Arc::new);
         if let Some(error) = &bitmap_failure {
             eprintln!("runtime: {error}");
         }
@@ -205,20 +215,21 @@ impl WindowWorker {
             })
         })?;
         if let Err(cause) = self.modal_control.post_terminal_wake(request_id) {
-            let (error, pending) = super::retain_pending_terminal_response(
-                cause, request_id, receive, pending_state,
-            );
+            let (error, pending) =
+                super::retain_pending_terminal_response(cause, request_id, receive, pending_state);
             terminal_response_slots.push(pending);
             return Err(error);
         }
-        if self.send(super::WorkerCommand::TerminalWakePosted { request_id }).is_err() {
+        if self
+            .send(super::WorkerCommand::TerminalWakePosted { request_id })
+            .is_err()
+        {
             let cause = RuntimeError::new(
                 Kind::HostFailure,
                 "publish the posted terminal wake to the Win16 USER worker",
             );
-            let (error, pending) = super::retain_pending_terminal_response(
-                cause, request_id, receive, pending_state,
-            );
+            let (error, pending) =
+                super::retain_pending_terminal_response(cause, request_id, receive, pending_state);
             terminal_response_slots.push(pending);
             return Err(error);
         }
@@ -239,7 +250,8 @@ impl WindowWorker {
     pub(in crate::windows::win16_windows) fn shutdown(
         &mut self,
     ) -> Result<runtime::Win16WindowAbortReceipt, RuntimeError> {
-        self.modal_wake_dispatcher.close_abort_submission_for_shutdown()?;
+        self.modal_wake_dispatcher
+            .close_abort_submission_for_shutdown()?;
         if let Some(receipt) = &self.terminal_receipt {
             return Ok(receipt.clone());
         }
@@ -249,7 +261,8 @@ impl WindowWorker {
                 &self.toolbar_bitmap_retention,
                 &mut self.bitmap_retention_slot_reserved,
             );
-            let retry = super::super::win16_common_controls_bitmap_pins::retry_retained_after_join();
+            let retry =
+                super::super::win16_common_controls_bitmap_pins::retry_retained_after_join();
             return match (own, retry) {
                 (Ok(()), Ok(())) => Err(RuntimeError::new(
                     Kind::HostFailure,
@@ -321,18 +334,33 @@ impl WindowWorker {
         } else {
             None
         };
-        crate::windows::win16_dialog_icon_retention::retire_worker_after_join(self.worker_retirement_id);
-        let bitmap_failure = super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
-            self.worker_retirement_id, &self.toolbar_bitmap_retention,
-            &mut self.bitmap_retention_slot_reserved).err().map(Arc::new);
+        crate::windows::win16_dialog_icon_retention::retire_worker_after_join(
+            self.worker_retirement_id,
+        );
+        let bitmap_failure =
+            super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
+                self.worker_retirement_id,
+                &self.toolbar_bitmap_retention,
+                &mut self.bitmap_retention_slot_reserved,
+            )
+            .err()
+            .map(Arc::new);
         if let Some(failure) = &bitmap_failure {
-            let additional = shared_runtime_error(failure,
-                "retire toolbar bitmap owners after USER worker join");
+            let additional = shared_runtime_error(
+                failure,
+                "retire toolbar bitmap owners after USER worker join",
+            );
             result = match result {
-                Ok(receipt) => Err(preserve_shutdown_receipt(receipt, additional,
-                    "toolbar bitmap retirement failed after preserving the modal receipt")),
-                Err(primary) => Err(combine_shutdown_failures(primary, additional,
-                    "worker shutdown and toolbar bitmap retirement both failed")),
+                Ok(receipt) => Err(preserve_shutdown_receipt(
+                    receipt,
+                    additional,
+                    "toolbar bitmap retirement failed after preserving the modal receipt",
+                )),
+                Err(primary) => Err(combine_shutdown_failures(
+                    primary,
+                    additional,
+                    "worker shutdown and toolbar bitmap retirement both failed",
+                )),
             };
         }
         // join includes thread termination and USER's window cleanup. These
@@ -342,8 +370,10 @@ impl WindowWorker {
             .unwrap_or_else(|poison| poison.into_inner())
             .clear();
         let supervisor_failure = combine_shared_failures(
-            retention.stop_and_join().err().map(Arc::new), bitmap_failure.clone(),
-            "worker retention and toolbar bitmap retirement both failed");
+            retention.stop_and_join().err().map(Arc::new),
+            bitmap_failure.clone(),
+            "worker retention and toolbar bitmap retirement both failed",
+        );
         if let Some(failure) = &supervisor_failure {
             let additional = shared_runtime_error(failure, "join the Win16 USER worker reaper");
             result = match result {
@@ -385,19 +415,28 @@ impl WindowWorker {
             } else {
                 None
             };
-            crate::windows::win16_dialog_icon_retention::retire_worker_after_join(self.worker_retirement_id);
+            crate::windows::win16_dialog_icon_retention::retire_worker_after_join(
+                self.worker_retirement_id,
+            );
             self.shutdown_storage
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .clear();
             let mut bitmap_reservation = self.bitmap_retention_slot_reserved;
-            let bitmap_failure = super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
-                self.worker_retirement_id, &self.toolbar_bitmap_retention,
-                &mut bitmap_reservation).err().map(Arc::new);
+            let bitmap_failure =
+                super::super::win16_common_controls_bitmap_pins::retire_worker_after_join(
+                    self.worker_retirement_id,
+                    &self.toolbar_bitmap_retention,
+                    &mut bitmap_reservation,
+                )
+                .err()
+                .map(Arc::new);
             self.bitmap_retention_slot_reserved = bitmap_reservation;
             let supervisor_failure = combine_shared_failures(
-                retention.stop_and_join().err().map(Arc::new), bitmap_failure,
-                "worker retention and toolbar bitmap retirement both failed");
+                retention.stop_and_join().err().map(Arc::new),
+                bitmap_failure,
+                "worker retention and toolbar bitmap retirement both failed",
+            );
             super::finish_terminal_response_slots(
                 self.take_terminal_response_slots(),
                 join_failure.clone(),
@@ -519,9 +558,11 @@ fn combine_shared_failures(
 fn take_terminal_response_slots(
     slots: &Arc<Mutex<Vec<super::PendingTerminalResponse>>>,
 ) -> Vec<super::PendingTerminalResponse> {
-    std::mem::take(&mut *slots.lock().unwrap_or_else(
-        std::sync::PoisonError::into_inner,
-    ))
+    std::mem::take(
+        &mut *slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 pub(super) type ShutdownResult = Result<runtime::Win16WindowAbortReceipt, Arc<RuntimeError>>;

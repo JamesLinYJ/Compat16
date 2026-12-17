@@ -10,9 +10,7 @@ use super::super::{
 };
 use super::operand::logical_span;
 
-pub(super) fn validate_lock_prefix(
-    instruction: &NormalizedInstruction,
-) -> Result<(), CpuError> {
+pub(super) fn validate_lock_prefix(instruction: &NormalizedInstruction) -> Result<(), CpuError> {
     if !instruction.decoded.instruction.has_lock_prefix() {
         return Ok(());
     }
@@ -74,11 +72,7 @@ pub(super) fn update_span_atomically<T>(
 ) -> Result<T, CpuError> {
     let width = span.len;
     let alignment = atomic_alignment(bus, width)?;
-    let request = AccessRequest::instruction(
-        span,
-        AccessKind::DataReadWrite,
-        alignment,
-    );
+    let request = AccessRequest::instruction(span, AccessKind::DataReadWrite, alignment);
     update_request_atomically(bus, request, width, transform)
 }
 

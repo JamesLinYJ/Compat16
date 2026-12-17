@@ -3,10 +3,12 @@ use super::*;
 pub(in crate::windows::win16_windows) struct NativeQueuedClassicDdeEvent {
     pub(in crate::windows::win16_windows) event: Win16HostClassicDdeEvent,
     pub(in crate::windows::win16_windows) atom_leases: Vec<wire::NativeGlobalAtomLease>,
-    pub(in crate::windows::win16_windows) globals_to_free: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_to_free:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
     /// DDEADVISE/DDEPOKE/DDEDATA handles that this receiver may free only
     /// after it posts a positive protocol ACK for this exact event.
-    pub(in crate::windows::win16_windows) globals_after_positive_ack: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_after_positive_ack:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
 }
 
 impl Drop for NativeQueuedClassicDdeEvent {
@@ -67,8 +69,10 @@ pub(in crate::windows::win16_windows) struct NativeSynchronousClassicDdeFrame {
     pub(in crate::windows::win16_windows) event: Win16HostClassicDdeEvent,
     pub(in crate::windows::win16_windows) callback_step: Arc<Win16HostClassicDdeCallbackStep>,
     pub(in crate::windows::win16_windows) atom_leases: Vec<wire::NativeGlobalAtomLease>,
-    pub(in crate::windows::win16_windows) globals_to_free: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
-    pub(in crate::windows::win16_windows) globals_after_positive_ack: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_to_free:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_after_positive_ack:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
     pub(in crate::windows::win16_windows) raw_w_param: WPARAM,
     pub(in crate::windows::win16_windows) raw_l_param: LPARAM,
     pub(in crate::windows::win16_windows) packed_l_param: Option<(u16, LPARAM)>,
@@ -93,8 +97,10 @@ pub(in crate::windows::win16_windows) struct PendingSynchronousClassicDdeIngress
     pub(in crate::windows::win16_windows) endpoint: Win16HostClassicDdeEndpoint,
     pub(in crate::windows::win16_windows) event: Win16HostClassicDdeEvent,
     pub(in crate::windows::win16_windows) atom_leases: Vec<wire::NativeGlobalAtomLease>,
-    pub(in crate::windows::win16_windows) globals_to_free: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
-    pub(in crate::windows::win16_windows) globals_after_positive_ack: Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_to_free:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
+    pub(in crate::windows::win16_windows) globals_after_positive_ack:
+        Vec<windows_sys::Win32::Foundation::HGLOBAL>,
     pub(in crate::windows::win16_windows) assigned_operation: Option<Win16ClassicDdeOperationId>,
     pub(in crate::windows::win16_windows) callback: Win16HostCallback,
     pub(in crate::windows::win16_windows) frame: Win16HostClassicDdeCallbackFrame,

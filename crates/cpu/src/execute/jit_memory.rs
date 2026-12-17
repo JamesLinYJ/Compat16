@@ -33,7 +33,9 @@ mod translation {
         memory_access::AccessKind,
         x86_decode::{NormalizedInstruction, Operand},
     };
-    use compat16_jit::{Instruction, IntegerState, Operand as IrOperand, Operation as Op, Register};
+    use compat16_jit::{
+        Instruction, IntegerState, Operand as IrOperand, Operation as Op, Register,
+    };
 
     pub(super) fn execute(
         translator: &mut IntegerTranslator,

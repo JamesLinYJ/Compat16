@@ -52,7 +52,9 @@ enum FilterTarget {
     Call(HookNodeId),
     /// The chain has no further filter. `rewrite` stores zero in the slot passed
     /// to this `DefHookProc` call when the saved procedure was removed.
-    End { rewrite: bool },
+    End {
+        rewrite: bool,
+    },
     Unknown,
 }
 
@@ -164,11 +166,7 @@ impl Win16State {
             .map(|entry| entry.procedure)
             .unwrap_or(0);
         let installed = self.install_task_hook(memory, host, hook_type, procedure, task, None)?;
-        if installed == 0 {
-            Ok(0)
-        } else {
-            Ok(previous)
-        }
+        if installed == 0 { Ok(0) } else { Ok(previous) }
     }
 
     /// SetWindowsHookEx has task and module identity arguments. The SDK defines

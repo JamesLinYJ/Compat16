@@ -123,12 +123,10 @@ pub(crate) struct WindowPos16Wire {
 
 const _: () = {
     use crate::user_abi::{
-        createstruct16_offsets as create, msg16_offsets as msg,
-        wndclass16_offsets as wndclass,
+        createstruct16_offsets as create, msg16_offsets as msg, wndclass16_offsets as wndclass,
     };
     use crate::window_geometry::{
-        minmaxinfo16_offsets as minmax, rect16_offsets as rect,
-        windowpos16_offsets as windowpos,
+        minmaxinfo16_offsets as minmax, rect16_offsets as rect, windowpos16_offsets as windowpos,
     };
 
     assert!(core::mem::size_of::<WndClass16Wire>() == wndclass::SIZE);
@@ -156,7 +154,9 @@ const _: () = {
 
     assert!(core::mem::size_of::<CreateStruct16Wire>() == create::SIZE);
     assert!(core::mem::align_of::<CreateStruct16Wire>() == 1);
-    assert!(core::mem::offset_of!(CreateStruct16Wire, lp_create_params) == create::LP_CREATE_PARAMS);
+    assert!(
+        core::mem::offset_of!(CreateStruct16Wire, lp_create_params) == create::LP_CREATE_PARAMS
+    );
     assert!(core::mem::offset_of!(CreateStruct16Wire, h_instance) == create::H_INSTANCE);
     assert!(core::mem::offset_of!(CreateStruct16Wire, h_menu) == create::H_MENU);
     assert!(core::mem::offset_of!(CreateStruct16Wire, hwnd_parent) == create::HWND_PARENT);
@@ -182,17 +182,31 @@ const _: () = {
     assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_reserved_y) == minmax::PT_RESERVED_Y);
     assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_size_x) == minmax::PT_MAX_SIZE_X);
     assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_size_y) == minmax::PT_MAX_SIZE_Y);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_position_x) == minmax::PT_MAX_POSITION_X);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_position_y) == minmax::PT_MAX_POSITION_Y);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_min_track_size_x) == minmax::PT_MIN_TRACK_SIZE_X);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_min_track_size_y) == minmax::PT_MIN_TRACK_SIZE_Y);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_track_size_x) == minmax::PT_MAX_TRACK_SIZE_X);
-    assert!(core::mem::offset_of!(MinMaxInfo16Wire, pt_max_track_size_y) == minmax::PT_MAX_TRACK_SIZE_Y);
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_max_position_x) == minmax::PT_MAX_POSITION_X
+    );
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_max_position_y) == minmax::PT_MAX_POSITION_Y
+    );
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_min_track_size_x) == minmax::PT_MIN_TRACK_SIZE_X
+    );
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_min_track_size_y) == minmax::PT_MIN_TRACK_SIZE_Y
+    );
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_max_track_size_x) == minmax::PT_MAX_TRACK_SIZE_X
+    );
+    assert!(
+        core::mem::offset_of!(MinMaxInfo16Wire, pt_max_track_size_y) == minmax::PT_MAX_TRACK_SIZE_Y
+    );
 
     assert!(core::mem::size_of::<WindowPos16Wire>() == windowpos::SIZE);
     assert!(core::mem::align_of::<WindowPos16Wire>() == 1);
     assert!(core::mem::offset_of!(WindowPos16Wire, hwnd) == windowpos::HWND);
-    assert!(core::mem::offset_of!(WindowPos16Wire, hwnd_insert_after) == windowpos::HWND_INSERT_AFTER);
+    assert!(
+        core::mem::offset_of!(WindowPos16Wire, hwnd_insert_after) == windowpos::HWND_INSERT_AFTER
+    );
     assert!(core::mem::offset_of!(WindowPos16Wire, x) == windowpos::X);
     assert!(core::mem::offset_of!(WindowPos16Wire, y) == windowpos::Y);
     assert!(core::mem::offset_of!(WindowPos16Wire, cx) == windowpos::CX);

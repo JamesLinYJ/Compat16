@@ -4,13 +4,12 @@ use std::sync::Arc;
 
 use guest_core::memory::Memory;
 
+use super::super::super::Win16State;
 use super::super::super::user_services_controls::{
     FamilyCompletion, Win16UserFamilyCompletion, Win16UserFamilyContinuation,
-    Win16WindowCreationObservation,
-    clipboard::ClipboardCompletion,
+    Win16WindowCreationObservation, clipboard::ClipboardCompletion,
 };
 use super::super::operation_frame::{UserFamilyProjection, UserFamilyProjectionPhase};
-use super::super::super::Win16State;
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostUserServiceResult};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,13 +59,17 @@ pub(in crate::win16_runtime::windows) fn finish_user_family_owned_projection(
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<(u32, win16_abi::Win16ReturnKind), RuntimeError> {
-    let family = owned_family(&continuation.completion).ok_or_else(|| RuntimeError::new(
-        Kind::InternalInvariant,
-        "state-owned USER projection received a completion outside its owner families",
-    ))?;
+    let family = owned_family(&continuation.completion).ok_or_else(|| {
+        RuntimeError::new(
+            Kind::InternalInvariant,
+            "state-owned USER projection received a completion outside its owner families",
+        )
+    })?;
     if !result_matches(family, &continuation.completion, result) {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "state-owned USER result does not match its exact retained completion"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "state-owned USER result does not match its exact retained completion",
+        ));
     }
     if owner.owned_projection.is_none() {
         owner.owned_projection = Some(Win16UserOwnedProjection {
@@ -76,13 +79,17 @@ pub(in crate::win16_runtime::windows) fn finish_user_family_owned_projection(
     }
 
     let value = {
-        let projection = owner.owned_projection.as_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "state-owned USER projection lost its one-shot owner journal",
-        ))?;
+        let projection = owner.owned_projection.as_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "state-owned USER projection lost its one-shot owner journal",
+            )
+        })?;
         if projection.family != family {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "state-owned USER owner journal changed completion family"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "state-owned USER owner journal changed completion family",
+            ));
         }
 
         let mut retained_continuation = if matches!(&projection.phase, OwnedPhase::Ready) {
@@ -95,20 +102,19 @@ pub(in crate::win16_runtime::windows) fn finish_user_family_owned_projection(
             let phase = std::mem::replace(&mut projection.phase, OwnedPhase::Attempted);
             match phase {
                 OwnedPhase::Ready => {
-                    let retained = retained_continuation.take().ok_or_else(|| RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "ready USER owner has no exact retained effect input",
-                    ))?;
-                    match state.finish_user_family_service(
-                        retained,
-                        result.clone(),
-                        memory,
-                        host,
-                    ) {
+                    let retained = retained_continuation.take().ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "ready USER owner has no exact retained effect input",
+                        )
+                    })?;
+                    match state.finish_user_family_service(retained, result.clone(), memory, host) {
                         Ok(completion) => {
                             if completion.return_kind != continuation.return_kind {
-                                let cause = Arc::new(RuntimeError::new(Kind::InternalInvariant,
-                                    "USER family completion changed the captured Win16 return ABI"));
+                                let cause = Arc::new(RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "USER family completion changed the captured Win16 return ABI",
+                                ));
                                 projection.phase = OwnedPhase::Failed(Arc::clone(&cause));
                                 return Err(shared_error(cause));
                             }
@@ -130,8 +136,10 @@ pub(in crate::win16_runtime::windows) fn finish_user_family_owned_projection(
                 }
                 OwnedPhase::Attempted => {
                     projection.phase = OwnedPhase::Attempted;
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "state-owned USER completion re-entered an unresolved effect"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "state-owned USER completion re-entered an unresolved effect",
+                    ));
                 }
                 OwnedPhase::Failed(cause) => {
                     projection.phase = OwnedPhase::Failed(Arc::clone(&cause));
@@ -223,14 +231,18 @@ fn clone_owned_continuation(
             class_routes: class_routes.clone(),
             template_reference: template_reference.clone(),
         },
-        FamilyCompletion::Clipboard(completion @ (
-            ClipboardCompletion::Empty { .. }
+        FamilyCompletion::Clipboard(
+            completion @ (ClipboardCompletion::Empty { .. }
             | ClipboardCompletion::FormatAvailable { .. }
             | ClipboardCompletion::SetData { .. }
-            | ClipboardCompletion::GetData { .. }
-        )) => FamilyCompletion::Clipboard(completion.clone()),
-        _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-            "state-owned USER completion cannot retain this family input")),
+            | ClipboardCompletion::GetData { .. }),
+        ) => FamilyCompletion::Clipboard(completion.clone()),
+        _ => {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "state-owned USER completion cannot retain this family input",
+            ));
+        }
     };
     Ok(Win16UserFamilyContinuation {
         return_kind: continuation.return_kind,
@@ -249,10 +261,14 @@ fn publish_dialog_procedure(
     };
     match state.dialog_procedures.get(&window) {
         Some(existing) if *existing == (procedure, instance) => Ok(()),
-        Some(_) => Err(RuntimeError::new(Kind::InternalInvariant,
-            "dialog procedure table conflicts with the exact completed creation")),
+        Some(_) => Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "dialog procedure table conflicts with the exact completed creation",
+        )),
         None => {
-            state.dialog_procedures.insert(window, (procedure, instance));
+            state
+                .dialog_procedures
+                .insert(window, (procedure, instance));
             Ok(())
         }
     }

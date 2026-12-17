@@ -1,14 +1,12 @@
 //! SHELL icon extraction and shared Win16 icon/cursor lifetime handling.
 
-use guest_core::{memory::Memory, Selector};
-use win16_abi::{
-    Win16DestroyImageRequest, Win16GuestImageKind, Win16ShellIconRequest,
-};
+use guest_core::{Selector, memory::Memory};
+use win16_abi::{Win16DestroyImageRequest, Win16GuestImageKind, Win16ShellIconRequest};
 
 use super::Win16State;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostIcon,
-    Win16HostShellIconCall, Win16HostShellIconResult,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostIcon, Win16HostShellIconCall,
+    Win16HostShellIconResult,
 };
 
 #[path = "win16_compat_calls_shell_icons_ne.rs"]
@@ -36,7 +34,9 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         let destroyed = match request.kind {
             Win16GuestImageKind::Icon => self.guest_images.destroy_icon(request.handle, host)?,
-            Win16GuestImageKind::Cursor => self.guest_images.destroy_cursor(request.handle, host)?,
+            Win16GuestImageKind::Cursor => {
+                self.guest_images.destroy_cursor(request.handle, host)?
+            }
         };
         Ok(u32::from(destroyed))
     }
@@ -49,13 +49,11 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         match request {
             Win16ShellIconRequest::ExtractIcon { path, index, .. } => {
-                let result = match ne_icons::extract_icon(
-                    host, &path, &self.module_path, index,
-                )? {
+                let result = match ne_icons::extract_icon(host, &path, &self.module_path, index)? {
                     Some(result) => result,
-                    None => host.win16_shell_icons(Win16HostShellIconCall::ExtractIcon {
-                        path, index,
-                    })?,
+                    None => {
+                        host.win16_shell_icons(Win16HostShellIconCall::ExtractIcon { path, index })?
+                    }
                 };
                 match (index, result) {
                     (-1, Win16HostShellIconResult::IconCount { count }) => {
@@ -63,8 +61,10 @@ impl Win16State {
                     }
                     (-1, Win16HostShellIconResult::Icon { icon: Some(icon) }) => {
                         host.win16_release_icon(icon)?;
-                        Err(RuntimeError::new(Kind::InternalInvariant,
-                            "Win16 ExtractIcon count query returned an icon token"))
+                        Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 ExtractIcon count query returned an icon token",
+                        ))
                     }
                     (index, Win16HostShellIconResult::NonIconFile) if index != -1 => Ok(1),
                     (index, Win16HostShellIconResult::Icon { icon }) if index != -1 => {
@@ -72,19 +72,25 @@ impl Win16State {
                     }
                     (_, unexpected) => {
                         self.release_shell_icon_result(unexpected, host)?;
-                        Err(RuntimeError::new(Kind::InternalInvariant,
-                            "Win16 ExtractIcon host result does not match its request"))
+                        Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 ExtractIcon host result does not match its request",
+                        ))
                     }
                 }
             }
             Win16ShellIconRequest::ExtractAssociatedIcon { path, index, .. } => {
                 self.extract_associated_icon(path, index, memory, host)
             }
-            Win16ShellIconRequest::InternalExtractIcon { path, index, count, .. } => {
-                self.internal_extract_icon(path, index, count, memory, host)
-            }
+            Win16ShellIconRequest::InternalExtractIcon {
+                path, index, count, ..
+            } => self.internal_extract_icon(path, index, count, memory, host),
             Win16ShellIconRequest::ExtractIconEx {
-                path, index, large_output, small_output, count,
+                path,
+                index,
+                large_output,
+                small_output,
+                count,
             } => self.extract_icon_ex(path, index, large_output, small_output, count, memory, host),
         }
     }
@@ -94,7 +100,9 @@ impl Win16State {
         icon: Option<Win16HostIcon>,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let Some(icon) = icon else { return Ok(0); };
+        let Some(icon) = icon else {
+            return Ok(0);
+        };
         if let Some((handle, _)) = self.guest_images.allocate_icon(icon) {
             return Ok(handle);
         }
@@ -112,7 +120,9 @@ impl Win16State {
         let Some((path_pointer, path)) = self.read_associated_icon_path(memory, path_far)? else {
             return Ok(0);
         };
-        let index_pointer = self.selectors.pointer_from_far(index_far)
+        let index_pointer = self
+            .selectors
+            .pointer_from_far(index_far)
             .map_err(crate::runtime_error)?;
         let index_bytes = self.read_text_bytes(memory, index_pointer, 2)?;
         self.preflight_text_write(memory, index_pointer, 2)?;
@@ -122,30 +132,40 @@ impl Win16State {
             index,
         })?;
         let (icon, returned_path, returned_index) = match result {
-            Win16HostShellIconResult::AssociatedIcon { icon, path, index } => {
-                (icon, path, index)
-            }
+            Win16HostShellIconResult::AssociatedIcon { icon, path, index } => (icon, path, index),
             unexpected => {
                 self.release_shell_icon_result(unexpected, host)?;
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 ExtractAssociatedIcon host result does not match its request"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 ExtractAssociatedIcon host result does not match its request",
+                ));
             }
         };
-        let Some(icon) = icon else { return Ok(0); };
+        let Some(icon) = icon else {
+            return Ok(0);
+        };
 
         if returned_path.len() >= SHELL_NATIVE_MAX_PATH || returned_path.contains(&0) {
-            return Err(self.release_icon_after_error(icon, RuntimeError::new(
-                Kind::InternalInvariant,
-                "native ExtractAssociatedIcon returned an invalid MAX_PATH string",
-            ), host));
+            return Err(self.release_icon_after_error(
+                icon,
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native ExtractAssociatedIcon returned an invalid MAX_PATH string",
+                ),
+                host,
+            ));
         }
         let mut output_path = Vec::new();
         if let Err(error) = output_path.try_reserve_exact(returned_path.len() + 1) {
-            return Err(self.release_icon_after_error(icon, RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "could not encode Win16 ExtractAssociatedIcon path output",
-                error,
-            ), host));
+            return Err(self.release_icon_after_error(
+                icon,
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "could not encode Win16 ExtractAssociatedIcon path output",
+                    error,
+                ),
+                host,
+            ));
         }
         output_path.extend_from_slice(&returned_path);
         output_path.push(0);
@@ -173,12 +193,16 @@ impl Win16State {
         if let Err(error) = path_write.commit(memory, &output_path) {
             return Err(self.rollback_associated_icon(adoption, error, host));
         }
-        if let Err(error) = self.write_text_bytes(memory, index_pointer, &returned_index.to_le_bytes()) {
+        if let Err(error) =
+            self.write_text_bytes(memory, index_pointer, &returned_index.to_le_bytes())
+        {
             let error = match self.write_text_bytes(memory, path_pointer, &previous_path) {
                 Ok(()) => error,
                 Err(rollback_error) => RuntimeError::with_source(
                     Kind::InternalInvariant,
-                    format!("Win16 ExtractAssociatedIcon index write failed ({error}) and path rollback failed"),
+                    format!(
+                        "Win16 ExtractAssociatedIcon index write failed ({error}) and path rollback failed"
+                    ),
                     rollback_error,
                 ),
             };
@@ -192,18 +216,31 @@ impl Win16State {
         memory: &Memory,
         path_far: u32,
     ) -> Result<Option<(win16_abi::SegmentedPointer, Vec<u8>)>, RuntimeError> {
-        let pointer = self.selectors.pointer_from_far(path_far)
+        let pointer = self
+            .selectors
+            .pointer_from_far(path_far)
             .map_err(crate::runtime_error)?;
         let mut path = Vec::new();
-        path.try_reserve_exact(SHELL_NATIVE_MAX_PATH - 1).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "could not copy Win16 ExtractAssociatedIcon path", error))?;
+        path.try_reserve_exact(SHELL_NATIVE_MAX_PATH - 1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "could not copy Win16 ExtractAssociatedIcon path",
+                    error,
+                )
+            })?;
         for offset in 0..SHELL_NATIVE_MAX_PATH {
-            let current = self.selectors.add_bytes(pointer, offset as u32)
+            let current = self
+                .selectors
+                .add_bytes(pointer, offset as u32)
                 .map_err(crate::runtime_error)?;
             let byte = self.read_text_bytes(memory, current, 1)?[0];
-            if byte == 0 { return Ok(Some((pointer, path))); }
-            if offset + 1 == SHELL_NATIVE_MAX_PATH { return Ok(None); }
+            if byte == 0 {
+                return Ok(Some((pointer, path)));
+            }
+            if offset + 1 == SHELL_NATIVE_MAX_PATH {
+                return Ok(None);
+            }
             path.push(byte);
         }
         Ok(None)
@@ -219,7 +256,9 @@ impl Win16State {
             Ok(()) => error,
             Err(rollback_error) => RuntimeError::with_source(
                 Kind::InternalInvariant,
-                format!("{error}; releasing the associated icon after failed guest output also failed"),
+                format!(
+                    "{error}; releasing the associated icon after failed guest output also failed"
+                ),
                 rollback_error,
             ),
         }
@@ -235,7 +274,9 @@ impl Win16State {
             Ok(()) => error,
             Err(release_error) => RuntimeError::with_source(
                 Kind::InternalInvariant,
-                format!("{error}; releasing the associated icon after invalid host output also failed"),
+                format!(
+                    "{error}; releasing the associated icon after invalid host output also failed"
+                ),
                 release_error,
             ),
         }
@@ -249,7 +290,9 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        if requested_count == 0 { return Ok(0); }
+        if requested_count == 0 {
+            return Ok(0);
+        }
         let count_query = index == -1;
         let result = match ne_icons::extract_icon_ex(
             host,
@@ -271,33 +314,50 @@ impl Win16State {
             })?,
         };
         let (count, icons) = match result {
-            Win16HostShellIconResult::Extracted { failed: true, large, small, .. } => {
+            Win16HostShellIconResult::Extracted {
+                failed: true,
+                large,
+                small,
+                ..
+            } => {
                 self.release_icon_arrays(&large, &small, host)?;
                 return Ok(0);
             }
-            Win16HostShellIconResult::Extracted { failed: false, count, large, small } => {
+            Win16HostShellIconResult::Extracted {
+                failed: false,
+                count,
+                large,
+                small,
+            } => {
                 if count_query {
                     if !large.is_empty() || !small.is_empty() {
                         self.release_icon_arrays(&large, &small, host)?;
-                        return Err(RuntimeError::new(Kind::InternalInvariant,
-                            "Win16 InternalExtractIcon count query returned icon arrays"));
+                        return Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 InternalExtractIcon count query returned icon arrays",
+                        ));
                     }
                     return self.allocate_icon_count_block(requested_count, count, memory, host);
                 }
-                if !small.is_empty() || large.len() != usize::from(count)
-                    || count > requested_count
+                if !small.is_empty() || large.len() != usize::from(count) || count > requested_count
                 {
                     self.release_icon_arrays(&large, &small, host)?;
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 InternalExtractIcon host result exceeds its declared capacity"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 InternalExtractIcon host result exceeds its declared capacity",
+                    ));
                 }
-                if count == 0 { return Ok(0); }
+                if count == 0 {
+                    return Ok(0);
+                }
                 (count, large)
             }
             unexpected => {
                 self.release_shell_icon_result(unexpected, host)?;
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 InternalExtractIcon host result does not match its request"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 InternalExtractIcon host result does not match its request",
+                ));
             }
         };
         self.allocate_extracted_icon_block(requested_count, count, &icons, memory, host)
@@ -310,11 +370,16 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        let size = u32::from(requested_count).checked_mul(2).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 InternalExtractIcon array size overflow",
-        ))?;
+        let size = u32::from(requested_count).checked_mul(2).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 InternalExtractIcon array size overflow",
+            )
+        })?;
         let block = self.global_alloc(GMEM_FIXED_ZERO_INIT, size, memory, host)?;
-        if block == 0 { return Ok(0); }
+        if block == 0 {
+            return Ok(0);
+        }
         let pointer = match self.selectors.pointer_from_raw(Selector(block), 0) {
             Ok(pointer) => pointer,
             Err(error) => {
@@ -337,14 +402,19 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        let size = u32::from(requested_count).checked_mul(2).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 InternalExtractIcon array size overflow",
-        ))?;
+        let size = u32::from(requested_count).checked_mul(2).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 InternalExtractIcon array size overflow",
+            )
+        })?;
         let mut adoptions = Vec::new();
         if let Err(error) = adoptions.try_reserve_exact(icons.len()) {
             self.release_icon_arrays(icons, &[], host)?;
             return Err(RuntimeError::with_source(
-                Kind::ResourceExhausted, "could not map extracted Win16 icons", error,
+                Kind::ResourceExhausted,
+                "could not map extracted Win16 icons",
+                error,
             ));
         }
         let guest_icons = match self.map_host_icons(icons, &mut adoptions) {
@@ -355,7 +425,10 @@ impl Win16State {
                 return Err(error);
             }
         };
-        if adoptions.iter().any(|adoption| adoption.guest_handle.is_none()) {
+        if adoptions
+            .iter()
+            .any(|adoption| adoption.guest_handle.is_none())
+        {
             self.rollback_icon_adoptions(&adoptions, host)?;
             return Ok(0);
         }
@@ -363,10 +436,14 @@ impl Win16State {
         if let Err(error) = bytes.try_reserve_exact(guest_icons.len().saturating_mul(2)) {
             self.rollback_icon_adoptions(&adoptions, host)?;
             return Err(RuntimeError::with_source(
-                Kind::ResourceExhausted, "could not encode extracted Win16 icon handles", error,
+                Kind::ResourceExhausted,
+                "could not encode extracted Win16 icon handles",
+                error,
             ));
         }
-        for handle in &guest_icons { bytes.extend_from_slice(&handle.to_le_bytes()); }
+        for handle in &guest_icons {
+            bytes.extend_from_slice(&handle.to_le_bytes());
+        }
         let block = match self.global_alloc(GMEM_FIXED_ZERO_INIT, size, memory, host) {
             Ok(0) => {
                 self.rollback_icon_adoptions(&adoptions, host)?;
@@ -394,8 +471,10 @@ impl Win16State {
         if guest_icons.len() != usize::from(count) {
             let _ = self.global_free(block)?;
             self.rollback_icon_adoptions(&adoptions, host)?;
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 InternalExtractIcon result length changed while writing"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 InternalExtractIcon result length changed while writing",
+            ));
         }
         Ok(u32::from(block))
     }
@@ -411,17 +490,26 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         let count_query = index == -1 && large_output == 0 && small_output == 0;
-        if !count_query && requested_count == 0 { return Ok(0); }
-        if !count_query && large_output == 0 && small_output == 0 { return Ok(0); }
-        let output_bytes = usize::from(requested_count).checked_mul(2).ok_or_else(||
-            RuntimeError::new(Kind::GuestFault, "Win16 ExtractIconEx output size overflow"))?;
+        if !count_query && requested_count == 0 {
+            return Ok(0);
+        }
+        if !count_query && large_output == 0 && small_output == 0 {
+            return Ok(0);
+        }
+        let output_bytes = usize::from(requested_count).checked_mul(2).ok_or_else(|| {
+            RuntimeError::new(Kind::GuestFault, "Win16 ExtractIconEx output size overflow")
+        })?;
         let large_write = self.prepare_shell_icon_output(memory, large_output, output_bytes)?;
         let small_write = self.prepare_shell_icon_output(memory, small_output, output_bytes)?;
         let previous_large = if large_output != 0 && output_bytes != 0 {
-            let pointer = self.selectors.pointer_from_far(large_output)
+            let pointer = self
+                .selectors
+                .pointer_from_far(large_output)
                 .map_err(crate::runtime_error)?;
             Some(self.read_text_bytes(memory, pointer, output_bytes)?)
-        } else { None };
+        } else {
+            None
+        };
         let large_requested = large_output != 0;
         let small_requested = small_output != 0;
         let result = match ne_icons::extract_icon_ex(
@@ -444,16 +532,28 @@ impl Win16State {
             })?,
         };
         let (count, large, small) = match result {
-            Win16HostShellIconResult::Extracted { failed: true, large, small, .. } => {
+            Win16HostShellIconResult::Extracted {
+                failed: true,
+                large,
+                small,
+                ..
+            } => {
                 self.release_icon_arrays(&large, &small, host)?;
                 return Ok(0);
             }
-            Win16HostShellIconResult::Extracted { failed: false, count, large, small } => {
+            Win16HostShellIconResult::Extracted {
+                failed: false,
+                count,
+                large,
+                small,
+            } => {
                 if count_query {
                     if !large.is_empty() || !small.is_empty() {
                         self.release_icon_arrays(&large, &small, host)?;
-                        return Err(RuntimeError::new(Kind::InternalInvariant,
-                            "Win16 ExtractIconEx count query returned icon arrays"));
+                        return Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 ExtractIconEx count query returned icon arrays",
+                        ));
                     }
                     return Ok(u32::from(count));
                 }
@@ -466,15 +566,19 @@ impl Win16State {
                     || (small_output == 0 && !small.is_empty())
                 {
                     self.release_icon_arrays(&large, &small, host)?;
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 ExtractIconEx host result exceeds its declared output"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 ExtractIconEx host result exceeds its declared output",
+                    ));
                 }
                 (count, large, small)
             }
             unexpected => {
                 self.release_shell_icon_result(unexpected, host)?;
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 ExtractIconEx host result does not match its request"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 ExtractIconEx host result does not match its request",
+                ));
             }
         };
         if count == 0 {
@@ -487,7 +591,9 @@ impl Win16State {
         if let Err(error) = adoptions.try_reserve_exact(capacity) {
             self.release_icon_arrays(&large, &small, host)?;
             return Err(RuntimeError::with_source(
-                Kind::ResourceExhausted, "could not map extracted Win16 icons", error,
+                Kind::ResourceExhausted,
+                "could not map extracted Win16 icons",
+                error,
             ));
         }
         let guest_large = match self.map_host_icons(&large, &mut adoptions) {
@@ -508,7 +614,10 @@ impl Win16State {
                 return Err(error);
             }
         };
-        if adoptions.iter().any(|adoption| adoption.guest_handle.is_none()) {
+        if adoptions
+            .iter()
+            .any(|adoption| adoption.guest_handle.is_none())
+        {
             self.rollback_icon_adoptions(&adoptions, host)?;
             return Ok(0);
         }
@@ -536,13 +645,17 @@ impl Win16State {
         if let Some(write) = small_write {
             if let Err(error) = write.commit(memory, &small_bytes) {
                 if let Some(previous) = previous_large {
-                    let pointer = self.selectors.pointer_from_far(large_output)
+                    let pointer = self
+                        .selectors
+                        .pointer_from_far(large_output)
                         .map_err(crate::runtime_error)?;
                     if let Err(rollback_error) = self.write_text_bytes(memory, pointer, &previous) {
                         self.rollback_icon_adoptions(&adoptions, host)?;
-                        return Err(RuntimeError::with_source(Kind::InternalInvariant,
+                        return Err(RuntimeError::with_source(
+                            Kind::InternalInvariant,
                             format!("Win16 ExtractIconEx output rollback failed after {error}"),
-                            rollback_error));
+                            rollback_error,
+                        ));
                     }
                 }
                 self.rollback_icon_adoptions(&adoptions, host)?;
@@ -558,8 +671,13 @@ impl Win16State {
         output: u32,
         capacity: usize,
     ) -> Result<Option<super::text_memory::PreparedTextWrite>, RuntimeError> {
-        if output == 0 || capacity == 0 { return Ok(None); }
-        let pointer = self.selectors.pointer_from_far(output).map_err(crate::runtime_error)?;
+        if output == 0 || capacity == 0 {
+            return Ok(None);
+        }
+        let pointer = self
+            .selectors
+            .pointer_from_far(output)
+            .map_err(crate::runtime_error)?;
         self.prepare_text_write(memory, pointer, capacity).map(Some)
     }
 
@@ -569,9 +687,13 @@ impl Win16State {
         adoptions: &mut Vec<GuestIconAdoption>,
     ) -> Result<Vec<u16>, RuntimeError> {
         let mut handles = Vec::new();
-        handles.try_reserve_exact(icons.len()).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "could not encode extracted Win16 icon handles", error,
-        ))?;
+        handles.try_reserve_exact(icons.len()).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "could not encode extracted Win16 icon handles",
+                error,
+            )
+        })?;
         for icon in icons {
             let Some(icon) = *icon else {
                 handles.push(0);
@@ -653,9 +775,9 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         match result {
             Win16HostShellIconResult::Icon { icon: Some(icon) } => host.win16_release_icon(icon),
-            Win16HostShellIconResult::AssociatedIcon { icon: Some(icon), .. } => {
-                host.win16_release_icon(icon)
-            }
+            Win16HostShellIconResult::AssociatedIcon {
+                icon: Some(icon), ..
+            } => host.win16_release_icon(icon),
             Win16HostShellIconResult::Icon { icon: None }
             | Win16HostShellIconResult::AssociatedIcon { icon: None, .. }
             | Win16HostShellIconResult::NonIconFile
@@ -668,13 +790,19 @@ impl Win16State {
 }
 
 fn icon_words_to_bytes(handles: &[u16]) -> Result<Vec<u8>, RuntimeError> {
-    let length = handles.len().checked_mul(2).ok_or_else(|| RuntimeError::new(
-        Kind::ResourceExhausted, "Win16 icon output size overflow",
-    ))?;
+    let length = handles.len().checked_mul(2).ok_or_else(|| {
+        RuntimeError::new(Kind::ResourceExhausted, "Win16 icon output size overflow")
+    })?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "could not encode Win16 icon output handles", error,
-    ))?;
-    for handle in handles { bytes.extend_from_slice(&handle.to_le_bytes()); }
+    bytes.try_reserve_exact(length).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "could not encode Win16 icon output handles",
+            error,
+        )
+    })?;
+    for handle in handles {
+        bytes.extend_from_slice(&handle.to_le_bytes());
+    }
     Ok(bytes)
 }

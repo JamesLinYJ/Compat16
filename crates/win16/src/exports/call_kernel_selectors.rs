@@ -31,13 +31,11 @@ pub(super) fn decode(
                 },
             ))
         }
-        Win16ExportId::KernelAllocAlias => {
-            Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
-                super::Win16KernelSelectorsRequest::AllocAlias {
-                    source_selector: word_argument(arguments, 0)?,
-                },
-            ))
-        }
+        Win16ExportId::KernelAllocAlias => Win16ApiRequest::Kernel(
+            super::Win16KernelRequest::Selectors(super::Win16KernelSelectorsRequest::AllocAlias {
+                source_selector: word_argument(arguments, 0)?,
+            }),
+        ),
         Win16ExportId::KernelFreeSelector => {
             Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
                 super::Win16KernelSelectorsRequest::FreeSelector {
@@ -99,14 +97,12 @@ pub(super) fn decode(
                 },
             ))
         }
-        Win16ExportId::KernelLongPtrAdd => {
-            Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
-                super::Win16KernelSelectorsRequest::LongPtrAdd {
-                    far_pointer: dword_argument(arguments, 0)?,
-                    amount: dword_argument(arguments, 1)?,
-                },
-            ))
-        }
+        Win16ExportId::KernelLongPtrAdd => Win16ApiRequest::Kernel(
+            super::Win16KernelRequest::Selectors(super::Win16KernelSelectorsRequest::LongPtrAdd {
+                far_pointer: dword_argument(arguments, 0)?,
+                amount: dword_argument(arguments, 1)?,
+            }),
+        ),
         Win16ExportId::KernelIsSharedSelector => {
             Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
                 super::Win16KernelSelectorsRequest::IsSharedSelector {
@@ -114,27 +110,21 @@ pub(super) fn decode(
                 },
             ))
         }
-        Win16ExportId::KernelMapSL => {
-            Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
-                super::Win16KernelSelectorsRequest::MapSL {
-                    far_pointer: dword_argument(arguments, 0)?,
-                },
-            ))
-        }
-        Win16ExportId::KernelMapLS => {
-            Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
-                super::Win16KernelSelectorsRequest::MapLS {
-                    guest_linear: dword_argument(arguments, 0)?,
-                },
-            ))
-        }
-        Win16ExportId::KernelUnMapLS => {
-            Win16ApiRequest::Kernel(super::Win16KernelRequest::Selectors(
-                super::Win16KernelSelectorsRequest::UnMapLS {
-                    far_pointer: dword_argument(arguments, 0)?,
-                },
-            ))
-        }
+        Win16ExportId::KernelMapSL => Win16ApiRequest::Kernel(
+            super::Win16KernelRequest::Selectors(super::Win16KernelSelectorsRequest::MapSL {
+                far_pointer: dword_argument(arguments, 0)?,
+            }),
+        ),
+        Win16ExportId::KernelMapLS => Win16ApiRequest::Kernel(
+            super::Win16KernelRequest::Selectors(super::Win16KernelSelectorsRequest::MapLS {
+                guest_linear: dword_argument(arguments, 0)?,
+            }),
+        ),
+        Win16ExportId::KernelUnMapLS => Win16ApiRequest::Kernel(
+            super::Win16KernelRequest::Selectors(super::Win16KernelSelectorsRequest::UnMapLS {
+                far_pointer: dword_argument(arguments, 0)?,
+            }),
+        ),
         _ => return Err(Win16Error::InvalidRange),
     })
 }

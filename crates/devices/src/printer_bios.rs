@@ -29,7 +29,7 @@ pub(crate) fn dispatch(regs: &mut Registers) {
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch, ABSENT_PRINTER_STATUS};
+    use super::{ABSENT_PRINTER_STATUS, dispatch};
     use guest_core::Registers;
 
     fn input_regs(function: u8) -> Registers {

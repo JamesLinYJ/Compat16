@@ -25,7 +25,9 @@ pub(super) fn expose_or_dispatch(
 ) -> Result<Option<Win16HostQueuedDelivery>, RuntimeError> {
     let removed = peek_flags & PM_REMOVE != 0;
     if !filter_is_alive(state, filter) {
-        if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+        if removed {
+            super::super::win16_public_dde_advise_retirement::discard(state, &native);
+        }
         super::drop_files::retire_if_native_drop(state, &native, removed)?;
         return Ok(None);
     }
@@ -116,21 +118,31 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
-    if matches!(u16::try_from(native.message),Ok(runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE)) {
+    if matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE)
+    ) {
         match super::super::win16_public_dde_request::queued(state, &native, removed) {
             Ok(Some(message)) => return Ok(Some(Win16HostQueuedDelivery::message(message))),
             Err(error) => {
-                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                if removed {
+                    super::super::win16_public_dde_advise_retirement::discard(state, &native);
+                }
                 return Err(error);
             }
             Ok(None) => return dispatch_native(state, native, filter, peek_flags, from_deferred),
         }
     }
-    if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)) {
+    if matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)
+    ) {
         match super::super::win16_public_dde_advise::queued(state, &native, removed) {
             Ok(Some(delivery)) => return Ok(Some(delivery)),
             Err(error) => {
-                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                if removed {
+                    super::super::win16_public_dde_advise_retirement::discard(state, &native);
+                }
                 return Err(error);
             }
             Ok(None) => {}
@@ -138,13 +150,17 @@ pub(super) fn expose_or_dispatch(
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
     }
     if native.message == u32::from(runtime::WM_DDE_ACK) {
-        if let Some(message) = super::super::win16_public_dde_advise_ack::queued(state, &native, removed)? {
+        if let Some(message) =
+            super::super::win16_public_dde_advise_ack::queued(state, &native, removed)?
+        {
             return Ok(Some(Win16HostQueuedDelivery::message(message)));
         }
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
     }
     if native.message == super::super::win16_public_dde::TERMINATE {
-        if let Some(message) = super::super::win16_public_dde::queued_terminate(state, &native, removed)? {
+        if let Some(message) =
+            super::super::win16_public_dde::queued_terminate(state, &native, removed)?
+        {
             return Ok(Some(Win16HostQueuedDelivery::message(message)));
         }
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
@@ -725,16 +741,38 @@ fn dispatch_native(
         }
         native = actual;
     }
-    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE));
-    let rejected_public = public_dde && (crate::windows::win32_safe::is_window(native.hwnd) == 0
-        || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(|window| {
-            native.message == u32::from(runtime::WM_DDE_ADVISE)
-                || super::super::win16_public_dde_data::has_guest_receiver(state, window, native.hwnd)
-        }));
+    let public_dde = matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_ADVISE
+            | runtime::WM_DDE_POKE
+            | runtime::WM_DDE_DATA
+            | runtime::WM_DDE_REQUEST
+            | runtime::WM_DDE_UNADVISE)
+    );
+    let rejected_public = public_dde
+        && (crate::windows::win32_safe::is_window(native.hwnd) == 0
+            || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(
+                |window| {
+                    native.message == u32::from(runtime::WM_DDE_ADVISE)
+                        || super::super::win16_public_dde_data::has_guest_receiver(
+                            state,
+                            window,
+                            native.hwnd,
+                        )
+                },
+            ));
     if !filter_is_alive(state, filter) || rejected_public {
-        if rejected_public && matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)) {
-            super::super::win16_window_position::report_diagnostic(state, Kind::CompatibilityGap,
-                "public DDE data could not be projected for this Win16 window");
+        if rejected_public
+            && matches!(
+                u16::try_from(native.message),
+                Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)
+            )
+        {
+            super::super::win16_window_position::report_diagnostic(
+                state,
+                Kind::CompatibilityGap,
+                "public DDE data could not be projected for this Win16 window",
+            );
         }
         super::super::win16_public_dde_advise_retirement::discard(state, &native);
         return Ok(None);

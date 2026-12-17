@@ -13,8 +13,7 @@ use crate::{
     memory_access::{AccessKind, CpuBus, DataAlignment, LogicalSpan},
     memory_values::{read_bytes, write_bytes},
     system::{
-        DescriptorRecord, DescriptorType, SegmentCache, mark_segment_accessed,
-        read_descriptor,
+        DescriptorRecord, DescriptorType, SegmentCache, mark_segment_accessed, read_descriptor,
     },
     x86_decode::{NormalizedInstruction, Operand},
 };
@@ -64,12 +63,22 @@ pub(super) fn execute(
     model: CpuModel,
 ) -> Result<(), CpuError> {
     match instruction.mnemonic {
-        Mnemonic::Call => {
-            execute_far_call(registers, bus, instruction, next_ip, pending_task_debug, model)
-        }
-        Mnemonic::Jmp => {
-            execute_far_jump(registers, bus, instruction, next_ip, pending_task_debug, model)
-        }
+        Mnemonic::Call => execute_far_call(
+            registers,
+            bus,
+            instruction,
+            next_ip,
+            pending_task_debug,
+            model,
+        ),
+        Mnemonic::Jmp => execute_far_jump(
+            registers,
+            bus,
+            instruction,
+            next_ip,
+            pending_task_debug,
+            model,
+        ),
         Mnemonic::Retf => far_return::execute(registers, bus, instruction, next_ip),
         _ => Err(invalid_opcode(instruction)),
     }

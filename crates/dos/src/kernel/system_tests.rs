@@ -1,6 +1,5 @@
 use super::system::{
-    CON_HEADER_OFFSET, LOL_OFFSET, SFT_OFFSET, SYSTEM_BYTES, SYSTEM_SEGMENT,
-    CDS_OFFSET,
+    CDS_OFFSET, CON_HEADER_OFFSET, LOL_OFFSET, SFT_OFFSET, SYSTEM_BYTES, SYSTEM_SEGMENT,
 };
 use super::tests::{TestHost, TestMemory};
 use crate::{DosAction, DosError, DosFileAccess, DosHost, DosKernel};
@@ -8,7 +7,12 @@ use guest_core::{GuestMemory, Registers, real_address};
 
 fn far_pointer(memory: &impl GuestMemory, offset: u16) -> (u16, u16) {
     let address = real_address(SYSTEM_SEGMENT, offset);
-    (memory.read_u16(address).unwrap(), memory.read_u16(real_address(SYSTEM_SEGMENT, offset + 2)).unwrap())
+    (
+        memory.read_u16(address).unwrap(),
+        memory
+            .read_u16(real_address(SYSTEM_SEGMENT, offset + 2))
+            .unwrap(),
+    )
 }
 
 fn install_default_jft(memory: &mut TestMemory, psp: u16) {
@@ -29,12 +33,20 @@ fn initialization_publishes_only_real_guest_pointers() {
     let mut memory = TestMemory::new();
     dos.initialize_system_tables(&mut memory).unwrap();
 
-    let first_mcb = memory.read_u16(real_address(SYSTEM_SEGMENT, LOL_OFFSET - 2)).unwrap();
+    let first_mcb = memory
+        .read_u16(real_address(SYSTEM_SEGMENT, LOL_OFFSET - 2))
+        .unwrap();
     assert_eq!(first_mcb, 0x0fff);
     assert_eq!(far_pointer(&memory, LOL_OFFSET), (u16::MAX, u16::MAX)); // empty DPB chain
-    assert_eq!(far_pointer(&memory, LOL_OFFSET + 4), (SFT_OFFSET, SYSTEM_SEGMENT));
+    assert_eq!(
+        far_pointer(&memory, LOL_OFFSET + 4),
+        (SFT_OFFSET, SYSTEM_SEGMENT)
+    );
     assert_eq!(far_pointer(&memory, LOL_OFFSET + 8), (0, 0)); // no clock device
-    assert_eq!(far_pointer(&memory, LOL_OFFSET + 0x0c), (CON_HEADER_OFFSET, SYSTEM_SEGMENT));
+    assert_eq!(
+        far_pointer(&memory, LOL_OFFSET + 0x0c),
+        (CON_HEADER_OFFSET, SYSTEM_SEGMENT)
+    );
     assert_eq!(far_pointer(&memory, LOL_OFFSET + 0x16), (0, 0)); // no published CDS provider
     assert_eq!(far_pointer(&memory, LOL_OFFSET + 0x1a), (0, 0)); // no FCB table
 
@@ -88,9 +100,16 @@ fn ah52_returns_the_list_pointer_and_preserves_other_registers() {
     expected.es = SYSTEM_SEGMENT;
     expected.set_bx(LOL_OFFSET);
 
-    assert_eq!(dos.list_of_lists(&mut regs, &mut memory, &mut host).unwrap(), DosAction::Continue);
+    assert_eq!(
+        dos.list_of_lists(&mut regs, &mut memory, &mut host)
+            .unwrap(),
+        DosAction::Continue
+    );
     assert_eq!(regs, expected);
-    assert_eq!(far_pointer(&memory, LOL_OFFSET + 4), (SFT_OFFSET, SYSTEM_SEGMENT));
+    assert_eq!(
+        far_pointer(&memory, LOL_OFFSET + 4),
+        (SFT_OFFSET, SYSTEM_SEGMENT)
+    );
 }
 
 #[test]
@@ -106,10 +125,18 @@ fn corrupted_mcb_is_rejected_before_file_create_side_effect() {
     // The initial MCB is at PSP-1. Catch guest corruption before file creation,
     // rather than during the post-call system-table refresh.
     let mut expected_header = [0; 16];
-    memory.read(real_address(psp - 1, 0), &mut expected_header).unwrap();
+    memory
+        .read(real_address(psp - 1, 0), &mut expected_header)
+        .unwrap();
     assert_eq!(expected_header[0], b'Z');
-    assert_eq!(u16::from_le_bytes([expected_header[1], expected_header[2]]), psp);
-    assert_eq!(u16::from_le_bytes([expected_header[3], expected_header[4]]), 0x1000);
+    assert_eq!(
+        u16::from_le_bytes([expected_header[1], expected_header[2]]),
+        psp
+    );
+    assert_eq!(
+        u16::from_le_bytes([expected_header[3], expected_header[4]]),
+        0x1000
+    );
     expected_header[0] = b'X';
     memory.put(real_address(psp - 1, 0).0, b"X");
 
@@ -126,7 +153,8 @@ fn corrupted_mcb_is_rejected_before_file_create_side_effect() {
         psp_segment,
         previous,
         header,
-    }) = result else {
+    }) = result
+    else {
         panic!("expected a typed MCB signature diagnostic");
     };
     assert_eq!(segment, psp - 1);

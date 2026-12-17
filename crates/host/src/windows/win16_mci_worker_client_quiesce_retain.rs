@@ -26,13 +26,19 @@ pub(super) fn retain_request_owners(
     }
     for owner in &request.active_yields {
         retain_owner(retained, Win16HostMciRetainedOwner::ActiveYield(*owner));
-        retain_owner(retained, Win16HostMciRetainedOwner::Operation(owner.operation));
+        retain_owner(
+            retained,
+            Win16HostMciRetainedOwner::Operation(owner.operation),
+        );
     }
     for owner in &request.returned_yields {
         retain_owner(retained, Win16HostMciRetainedOwner::YieldReturn(*owner));
     }
     for owner in &request.completed_operations {
-        retain_owner(retained, Win16HostMciRetainedOwner::CompletedOperation(*owner));
+        retain_owner(
+            retained,
+            Win16HostMciRetainedOwner::CompletedOperation(*owner),
+        );
     }
 }
 
@@ -96,10 +102,9 @@ pub(super) fn retain_step_owners(
                 }),
             );
             match &result.output {
-                runtime::Win16HostMciOutput::Device { device, .. } => retain_owner(
-                    retained,
-                    Win16HostMciRetainedOwner::Device(*device),
-                ),
+                runtime::Win16HostMciOutput::Device { device, .. } => {
+                    retain_owner(retained, Win16HostMciRetainedOwner::Device(*device))
+                }
                 runtime::Win16HostMciOutput::StringCommand { opened, closed, .. } => {
                     if let Some((device, _)) = opened {
                         retain_owner(retained, Win16HostMciRetainedOwner::Device(*device));

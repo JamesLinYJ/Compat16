@@ -27,8 +27,8 @@ pub(super) fn finalize(
             false
         }
     };
-    let all_native_callbacks_returned = context.active_callbacks.borrow().is_empty()
-        && !context.untracked_callback_failure.get();
+    let all_native_callbacks_returned =
+        context.active_callbacks.borrow().is_empty() && !context.untracked_callback_failure.get();
     let all_active_operations_returned = context.active_operations.borrow().is_empty();
     if !reply_report.all_released_or_transferred {
         shutdown_result = super::combine_result(
@@ -63,7 +63,10 @@ pub(super) fn finalize(
                 "DDEML owner shutdown receipt contains this failure",
                 Arc::clone(&shared),
             );
-            match context.event_sender.send(super::WorkerEvent::ShutdownFailure(event_error)) {
+            match context
+                .event_sender
+                .send(super::WorkerEvent::ShutdownFailure(event_error))
+            {
                 Ok(()) => Some(Arc::new(receipt_error)),
                 Err(_) => Some(Arc::new(receipt_error.with_cleanup(
                     "the DDEML shutdown failure notification could not be published",

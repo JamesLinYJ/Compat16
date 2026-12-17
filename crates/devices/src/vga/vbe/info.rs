@@ -1,7 +1,10 @@
 //! VBE 1.2 controller and mode information blocks.
 
+use crate::vga::{
+    SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES,
+    svga::{self, SvgaMode},
+};
 use guest_core::Selector;
-use crate::vga::{svga::{self, SvgaMode}, SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES};
 
 const CONTROLLER_BLOCK_BYTES: usize = 256;
 const MODE_INFO_BLOCK_BYTES: usize = 256;
@@ -18,21 +21,20 @@ const MODE_ATTR_SUPPORTED: u16 = 1 << 0;
 const MODE_ATTR_INFO_AVAILABLE: u16 = 1 << 1;
 const MODE_ATTR_COLOR: u16 = 1 << 3;
 const MODE_ATTR_GRAPHICS: u16 = 1 << 4;
-const MODE_ATTRIBUTES: u16 = MODE_ATTR_SUPPORTED
-    | MODE_ATTR_INFO_AVAILABLE
-    | MODE_ATTR_COLOR
-    | MODE_ATTR_GRAPHICS;
+const MODE_ATTRIBUTES: u16 =
+    MODE_ATTR_SUPPORTED | MODE_ATTR_INFO_AVAILABLE | MODE_ATTR_COLOR | MODE_ATTR_GRAPHICS;
 
 const WINDOW_A_RELOCATABLE: u8 = 1 << 0;
 const WINDOW_A_READABLE: u8 = 1 << 1;
 const WINDOW_A_WRITABLE: u8 = 1 << 2;
-const WINDOW_A_ATTRIBUTES: u8 =
-    WINDOW_A_RELOCATABLE | WINDOW_A_READABLE | WINDOW_A_WRITABLE;
+const WINDOW_A_ATTRIBUTES: u8 = WINDOW_A_RELOCATABLE | WINDOW_A_READABLE | WINDOW_A_WRITABLE;
 
 const MODE_LIST_TERMINATOR: u16 = 0xffff;
 
 pub(super) fn controller_block(buffer_address: u32) -> Option<[u8; CONTROLLER_BLOCK_BYTES]> {
-    build_controller_block(|delta| normalized_far_pointer(buffer_address.checked_add(delta as u32)?))
+    build_controller_block(|delta| {
+        normalized_far_pointer(buffer_address.checked_add(delta as u32)?)
+    })
 }
 
 /// The OEM string and mode list live in the caller's own ES:DI block.
@@ -85,7 +87,11 @@ fn build_mode_info(mode: SvgaMode) -> [u8; MODE_INFO_BLOCK_BYTES] {
     put_u16(&mut block, 4, BANK_WINDOW_KIB);
     put_u16(&mut block, 6, BANK_WINDOW_KIB);
     put_u16(&mut block, 8, WINDOW_A_SEGMENT);
-    put_u16(&mut block, 16, mode.default_stride * u16::from(mode.bytes_per_pixel));
+    put_u16(
+        &mut block,
+        16,
+        mode.default_stride * u16::from(mode.bytes_per_pixel),
+    );
     put_u16(&mut block, 18, mode.width);
     put_u16(&mut block, 20, mode.height);
     block[22] = 8; // Largest supported BIOS character cell width.

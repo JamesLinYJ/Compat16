@@ -1,5 +1,5 @@
 use super::support::*;
-use crate::{A20State, XmsError, XmsService, XMS_VERSION};
+use crate::{A20State, XMS_VERSION, XmsError, XmsService};
 use guest_core::{GuestMemory, OwnerId, PhysAddr};
 
 #[test]

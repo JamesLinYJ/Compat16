@@ -42,15 +42,23 @@ impl super::Win16State {
             // The SDK header confirms WORD, but neither it nor the local SDK
             // provides a verified GetVer return constant for this DLL build.
             1 => {
-                report_ctl3d_gap(host, module, name,
-                    "the CTL3D version value is unverified; returning zero");
+                report_ctl3d_gap(
+                    host,
+                    module,
+                    name,
+                    "the CTL3D version value is unverified; returning zero",
+                );
                 Ok(0)
             }
             // SetStyle is deliberately not typed from the available Microsoft
             // header. If another path supplies it, do not claim it was applied.
             19 => {
-                report_ctl3d_gap(host, module, name,
-                    "the export signature and style semantics are unverified");
+                report_ctl3d_gap(
+                    host,
+                    module,
+                    name,
+                    "the export signature and style semantics are unverified",
+                );
                 Ok(0)
             }
             // The SDK header publishes the LONG result and is silent on its
@@ -61,22 +69,34 @@ impl super::Win16State {
             // sample header predates this export. Preserve AX/DX via the
             // descriptor instead of inventing a return value.
             22 => {
-                report_ctl3d_gap(host, module, name,
-                    "CTL3D color/settings refresh has no active CTL3D state");
+                report_ctl3d_gap(
+                    host,
+                    module,
+                    name,
+                    "CTL3D color/settings refresh has no active CTL3D state",
+                );
                 Ok(0)
             }
             // Subclassing, color-brush creation, and registration all require
             // CTL3D-specific state or native control drawing not present here.
             2..=4 | 6 | 12..=13 | 16 | 18 | 21 | 24..=27 => {
-                report_ctl3d_gap(host, module, name,
-                    "the requested CTL3D subclass, color, or registration effect is unavailable");
+                report_ctl3d_gap(
+                    host,
+                    module,
+                    name,
+                    "the requested CTL3D subclass, color, or registration effect is unavailable",
+                );
                 Ok(0)
             }
             // Procedures without a verified Windows 3.1 header contract must
             // stay ordinary failed exports; this does not guess a return.
             _ => {
-                report_ctl3d_gap(host, module, name,
-                    "no verified CTL3D procedure bridge is available");
+                report_ctl3d_gap(
+                    host,
+                    module,
+                    name,
+                    "no verified CTL3D procedure bridge is available",
+                );
                 Ok(0)
             }
         }
@@ -98,16 +118,24 @@ impl super::Win16State {
         name: &'static str,
     ) -> Result<u32, RuntimeError> {
         let Some((window, message)) = dialog_frame_arguments(&request.arguments) else {
-            report_ctl3d_gap(host, module, name,
-                "CTL3D dialog-frame arguments do not match the LONG painter; returning LONG zero");
+            report_ctl3d_gap(
+                host,
+                module,
+                name,
+                "CTL3D dialog-frame arguments do not match the LONG painter; returning LONG zero",
+            );
             return Ok(0);
         };
         let Some(native) = self.window_handles.get(&window).copied() else {
             return Ok(0);
         };
         let Some(facts) = host.win16_ctl3d_frame(native)? else {
-            report_ctl3d_gap(host, module, name,
-                "CTL3D dialog-frame style is unavailable; returning LONG zero");
+            report_ctl3d_gap(
+                host,
+                module,
+                name,
+                "CTL3D dialog-frame style is unavailable; returning LONG zero",
+            );
             return Ok(0);
         };
         Ok(ctl3d_dialog_frame_result(facts.style, facts.iconic, message).unwrap_or(0))
@@ -145,8 +173,10 @@ fn report_ctl3d_gap(
     name: &'static str,
     reason: &'static str,
 ) {
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-        format!("{module}.{name}: {reason}")));
+    host.report_diagnostic(&Diagnostic::warning(
+        Kind::CompatibilityGap,
+        format!("{module}.{name}: {reason}"),
+    ));
 }
 
 #[cfg(test)]

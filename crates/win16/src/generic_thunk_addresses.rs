@@ -20,7 +20,7 @@
 //! - Local snapshot:
 //!   `../../work/reference/windows-sdk/3.0/manuals/Windows_3.0_SDK_Guide_to_Programming_PCjs.html`
 
-use guest_core::{real_address, PhysAddr, Selector};
+use guest_core::{PhysAddr, Selector, real_address};
 
 use crate::{SelectorTable, Win16Error};
 
@@ -46,10 +46,7 @@ pub enum GetVDMPointer32WAddressError {
     /// `fMode` is outside the two values documented by Microsoft.
     UnsupportedMode { mode: u16 },
     /// The protected-mode selector cannot be resolved in this runtime's table.
-    Selector {
-        selector: u16,
-        error: Win16Error,
-    },
+    Selector { selector: u16, error: Win16Error },
     /// The protected-mode offset lies beyond the selector's available bytes.
     OffsetOutOfRange {
         selector: u16,
@@ -132,18 +129,20 @@ fn resolve_protected(
     selectors: &SelectorTable,
 ) -> Result<ResolvedGuestAddress, GetVDMPointer32WAddressError> {
     let selector = Selector(raw_selector);
-    let reference = selectors.reference(selector).map_err(|error| {
-        GetVDMPointer32WAddressError::Selector {
-            selector: raw_selector,
-            error,
-        }
-    })?;
-    let descriptor = selectors.describe(reference).map_err(|error| {
-        GetVDMPointer32WAddressError::Selector {
-            selector: raw_selector,
-            error,
-        }
-    })?;
+    let reference =
+        selectors
+            .reference(selector)
+            .map_err(|error| GetVDMPointer32WAddressError::Selector {
+                selector: raw_selector,
+                error,
+            })?;
+    let descriptor =
+        selectors
+            .describe(reference)
+            .map_err(|error| GetVDMPointer32WAddressError::Selector {
+                selector: raw_selector,
+                error,
+            })?;
 
     let offset32 = u32::from(offset);
     if offset32 > descriptor.limit {

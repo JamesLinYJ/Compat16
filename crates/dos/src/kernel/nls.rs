@@ -287,9 +287,16 @@ impl DosKernel {
 
     fn requested_profile(regs: &Registers, host: &impl DosHost) -> Option<CountryProfile> {
         let current = CountryProfile::current(host.guest_code_page());
-        let country = if regs.dx() == u16::MAX { current.country } else { regs.dx() };
-        let page = if regs.bx() == u16::MAX { current.page }
-            else { CodePage::try_from(regs.bx()).ok()? };
+        let country = if regs.dx() == u16::MAX {
+            current.country
+        } else {
+            regs.dx()
+        };
+        let page = if regs.bx() == u16::MAX {
+            current.page
+        } else {
+            CodePage::try_from(regs.bx()).ok()?
+        };
         CountryProfile::requested(country, page)
     }
 

@@ -91,7 +91,9 @@ impl Win32GuestModuleResolver for Pe32ThunkDispatcher {
             return Err(invariant("system-path classifier returned a non-BOOL DTO"));
         };
         if system_path {
-            return Ok(GuestModuleLoadProbe::SystemDirectory { resolved_path: file.path });
+            return Ok(GuestModuleLoadProbe::SystemDirectory {
+                resolved_path: file.path,
+            });
         }
         match formats::parse_pe32(&file.image) {
             Ok(image) if image.is_dll() => {
@@ -373,9 +375,9 @@ fn append_default_dll_extension(
         .rposition(|byte| matches!(*byte, b'/' | b'\\' | b':'))
         .map_or(0, |index| index + 1);
     if query_default_extension_needed(&bytes[leaf_start..]) {
-        bytes.try_reserve(4).map_err(|error| {
-            RuntimeError::with_source(Kind::ResourceExhausted, context, error)
-        })?;
+        bytes
+            .try_reserve(4)
+            .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted, context, error))?;
         bytes.extend_from_slice(b".DLL");
     }
     Ok(())

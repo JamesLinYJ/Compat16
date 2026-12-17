@@ -23,29 +23,55 @@ impl Win16State {
             request @ Win16ApiRequest::GdiDrawing(
                 win16_abi::Win16GdiDrawingRequest::BitBlt { .. }
                 | win16_abi::Win16GdiDrawingRequest::PatBlt { .. }
-                | win16_abi::Win16GdiDrawingRequest::StretchBlt { .. }
+                | win16_abi::Win16GdiDrawingRequest::StretchBlt { .. },
             ) => match prepare_bitmap_transfer(request) {
                 None => 0,
                 Some(request) => self.drawing(request, memory, host)?,
             },
-            Win16ApiRequest::GdiObjects(request @ (
-                win16_abi::Win16GdiObjectsRequest::CreateMetaFile { .. }
+            Win16ApiRequest::GdiObjects(
+                request @ (win16_abi::Win16GdiObjectsRequest::CreateMetaFile { .. }
                 | win16_abi::Win16GdiObjectsRequest::CloseMetaFile { .. }
                 | win16_abi::Win16GdiObjectsRequest::GetMetaFile { .. }
                 | win16_abi::Win16GdiObjectsRequest::PlayMetaFile { .. }
                 | win16_abi::Win16GdiObjectsRequest::PlayMetaFileRecord { .. }
                 | win16_abi::Win16GdiObjectsRequest::CopyMetaFile { .. }
-                | win16_abi::Win16GdiObjectsRequest::DeleteMetaFile { .. }
-            )) => self.execute_metafile(request, &mut cpu.regs, memory, host)?,
+                | win16_abi::Win16GdiObjectsRequest::DeleteMetaFile { .. }),
+            ) => self.execute_metafile(request, &mut cpu.regs, memory, host)?,
             Win16ApiRequest::GdiObjects(win16_abi::Win16GdiObjectsRequest::EnumMetaFile {
-                dc, metafile, procedure, parameter,
-            }) => return self.begin_enum_metafile(&mut cpu.regs, memory, host,
-                dc, metafile, procedure, parameter, return_to),
+                dc,
+                metafile,
+                procedure,
+                parameter,
+            }) => {
+                return self.begin_enum_metafile(
+                    &mut cpu.regs,
+                    memory,
+                    host,
+                    dc,
+                    metafile,
+                    procedure,
+                    parameter,
+                    return_to,
+                );
+            }
             Win16ApiRequest::GdiObjects(win16_abi::Win16GdiObjectsRequest::EnumObjects {
-                dc, object_type, callback, parameter,
-            }) => return self.begin_enum_objects(
-                cpu, dos, memory, host, dc, object_type, callback, parameter, return_to,
-            ),
+                dc,
+                object_type,
+                callback,
+                parameter,
+            }) => {
+                return self.begin_enum_objects(
+                    cpu,
+                    dos,
+                    memory,
+                    host,
+                    dc,
+                    object_type,
+                    callback,
+                    parameter,
+                    return_to,
+                );
+            }
             Win16ApiRequest::GdiDevice(request) => {
                 if Self::device_requests_abort(&request)
                     .is_some_and(|dc| self.guest_gdi.abort_proc(dc).is_some())
@@ -72,16 +98,20 @@ impl Win16State {
                     descriptor.return_kind,
                 );
             }
-            Win16ApiRequest::GdiSpool(request) => {
-                self.execute_gdi_spool(request, memory, host)?
+            Win16ApiRequest::GdiSpool(request) => self.execute_gdi_spool(request, memory, host)?,
+            Win16ApiRequest::GdiServices(request) => {
+                self.execute_gdi_services(request, memory, host)?
             }
-            Win16ApiRequest::GdiServices(request) => self.execute_gdi_services(request, memory, host)?,
             Win16ApiRequest::GdiInternal(request) => {
                 // GDI.613 is EnumFontFamiliesEx. The internal table still owns
                 // the gap result; this arm is the guest-visible call.
                 if request.ordinal == 613 {
                     return self.begin_enum_font_families_ex(
-                        cpu, dos, memory, host, request,
+                        cpu,
+                        dos,
+                        memory,
+                        host,
+                        request,
                         (return_selector, return_offset, return_sp),
                     );
                 }
@@ -150,7 +180,9 @@ impl Win16State {
             | Win16ApiRequest::GdiText(win16_abi::Win16GdiTextRequest::GetBkColor {
                 ..
             })
-            | Win16ApiRequest::GdiText(win16_abi::Win16GdiTextRequest::GetNearestColor { .. })
+            | Win16ApiRequest::GdiText(
+                win16_abi::Win16GdiTextRequest::GetNearestColor { .. },
+            )
             | Win16ApiRequest::GdiText(win16_abi::Win16GdiTextRequest::GetBkMode {
                 ..
             })
@@ -586,7 +618,11 @@ impl Win16State {
                 // The WOW16 GDI entry checks GlobalHandle's AX, then returns
                 // the input unchanged. In particular a selector alias is not
                 // replaced by the canonical HGLOBAL from that DWORD query.
-                if self.global_handle_of(metafile) as u16 != 0 { u32::from(metafile) } else { 0 }
+                if self.global_handle_of(metafile) as u16 != 0 {
+                    u32::from(metafile)
+                } else {
+                    0
+                }
             }
             Win16ApiRequest::GdiObjects(win16_abi::Win16GdiObjectsRequest::SetMetaFileBits {
                 bits,
@@ -595,17 +631,24 @@ impl Win16State {
                 // the distinct .196 entry below performs the shared conversion.
                 u32::from(bits)
             }
-            Win16ApiRequest::GdiObjects(win16_abi::Win16GdiObjectsRequest::SetMetaFileBitsBetter {
-                bits,
-            }) => {
+            Win16ApiRequest::GdiObjects(
+                win16_abi::Win16GdiObjectsRequest::SetMetaFileBitsBetter { bits },
+            ) => {
                 use super::global_memory::GlobalMemoryCaller;
                 use win16_abi::global::{GMEM_DDESHARE, GMEM_MODIFY};
                 // This allocation becomes shared on behalf of GDI, whose
                 // builtin module has an identity but no guest code selector.
-                let caller = self.modules.by_name(b"GDI")
+                let caller = self
+                    .modules
+                    .by_name(b"GDI")
                     .map(GlobalMemoryCaller::BuiltinModule);
                 let result = self.kernel_global_realloc_with_caller(
-                    bits, 0, GMEM_MODIFY | GMEM_DDESHARE, caller, memory, host,
+                    bits,
+                    0,
+                    GMEM_MODIFY | GMEM_DDESHARE,
+                    caller,
+                    memory,
+                    host,
                 )?;
                 super::dispatch_kernel::finish_global_heap_call(&mut cpu.regs);
                 u32::from(result)

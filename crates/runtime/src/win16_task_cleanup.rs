@@ -1,9 +1,8 @@
 //! Release resources owned by a completed Win16 task.
 
 use super::Win16State;
+use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16WindowTerminalSourceTop};
 use dos_kernel::DosKernel;
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16WindowTerminalSourceTop};
 use guest_core::memory::Memory;
 
 impl Win16State {
@@ -114,19 +113,28 @@ impl Win16State {
             }
         };
         let wave_quiet = if sound_retired {
-            match self.quiesce_wave_producers(memory, host)
+            match self
+                .quiesce_wave_producers(memory, host)
                 .map_err(|error| error.with_context("Win16 WAVE producer quiescence"))
             {
                 Ok(()) => true,
                 Err(error) => {
-                    remember(&mut failures, "multiple Win16 task cleanup failures", Err(error));
-                    match self.quiesce_wave_producers(memory, host)
+                    remember(
+                        &mut failures,
+                        "multiple Win16 task cleanup failures",
+                        Err(error),
+                    );
+                    match self
+                        .quiesce_wave_producers(memory, host)
                         .map_err(|error| error.with_context("retry Win16 WAVE producer quiescence"))
                     {
                         Ok(()) => true,
                         Err(error) => {
-                            remember(&mut failures,
-                                "multiple Win16 task cleanup failures", Err(error));
+                            remember(
+                                &mut failures,
+                                "multiple Win16 task cleanup failures",
+                                Err(error),
+                            );
                             false
                         }
                     }
@@ -137,16 +145,22 @@ impl Win16State {
         };
         // Reset every actual MIDI host owner now, while retaining callback
         // contexts and prepared storage for the later exact source ACK.
-        let midi_quiet = match self.quiesce_midi_producers(host)
+        let midi_quiet = match self
+            .quiesce_midi_producers(host)
             .map_err(|error| error.with_context("Win16 MIDI producer quiescence"))
         {
             Ok(()) => true,
             Err(error) => {
-                remember(&mut failures, "multiple Win16 task cleanup failures", Err(error));
+                remember(
+                    &mut failures,
+                    "multiple Win16 task cleanup failures",
+                    Err(error),
+                );
                 false
             }
         };
-        let mci_quiescence = self.quiesce_mci_producers(host)
+        let mci_quiescence = self
+            .quiesce_mci_producers(host)
             .map_err(|error| error.with_context("Win16 MCI producer quiescence"));
         let mci_quiet = mci_quiescence.is_ok();
         remember(
@@ -157,7 +171,8 @@ impl Win16State {
         // Network sources share USER's source stack. Stop native publication
         // before Abort, then retain their accepted source owners for exact-top
         // retirement; full network cleanup follows that retirement below.
-        let network_quiescence = self.quiesce_network_producers(host)
+        let network_quiescence = self
+            .quiesce_network_producers(host)
             .map_err(|error| error.with_context("Win16 network producer quiescence"));
         let network_quiet = network_quiescence.is_ok();
         remember(
@@ -165,7 +180,8 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             network_quiescence,
         );
-        let network_print_quiescence = self.quiesce_network_print_producers(host)
+        let network_print_quiescence = self
+            .quiesce_network_print_producers(host)
             .map_err(|error| error.with_context("Win16 network-print producer quiescence"));
         let network_print_quiet = network_print_quiescence.is_ok();
         remember(
@@ -173,7 +189,8 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             network_print_quiescence,
         );
-        let netbios_cleanup = self.close_netbios_runtime(host)
+        let netbios_cleanup = self
+            .close_netbios_runtime(host)
             .map_err(|error| error.with_context("Win16 NetBIOS cleanup"));
         let netbios_retired = netbios_cleanup.is_ok();
         remember(
@@ -181,7 +198,8 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             netbios_cleanup,
         );
-        let acm_cleanup = self.retire_all_acm(host)
+        let acm_cleanup = self
+            .retire_all_acm(host)
             .map_err(|error| error.with_context("Win16 ACM cleanup"));
         let acm_retired = acm_cleanup.is_ok();
         remember(
@@ -189,7 +207,8 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             acm_cleanup,
         );
-        let buffer_cleanup = self.retire_mmio_guest_buffers(memory, host)
+        let buffer_cleanup = self
+            .retire_mmio_guest_buffers(memory, host)
             .map_err(|error| error.with_context("Win16 MMIO buffer cleanup"));
         remember(
             &mut failures,
@@ -205,7 +224,9 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             multimedia_cleanup,
         );
-        let mixer_cleanup = self.mixer.retire_all(host)
+        let mixer_cleanup = self
+            .mixer
+            .retire_all(host)
             .map_err(|error| error.with_context("Win16 mixer cleanup"));
         let mixer_retired = mixer_cleanup.is_ok();
         remember(
@@ -222,7 +243,8 @@ impl Win16State {
             self.retire_comm_ports(host)
                 .map_err(|error| error.with_context("Win16 COMM port cleanup")),
         );
-        let automation_cleanup = self.close_automation(memory, host)
+        let automation_cleanup = self
+            .close_automation(memory, host)
             .map_err(|error| error.with_context("Win16 Automation cleanup"));
         let automation_retired = automation_cleanup.is_ok();
         remember(
@@ -230,7 +252,8 @@ impl Win16State {
             "multiple Win16 task cleanup failures",
             automation_cleanup,
         );
-        let files_cleanup = self.close_files(host)
+        let files_cleanup = self
+            .close_files(host)
             .map_err(|error| error.with_context("Win16 file cleanup"));
         let files_retired = files_cleanup.is_ok();
         remember(
@@ -241,10 +264,18 @@ impl Win16State {
 
         // The USER terminal receipt is acquired only after every producer
         // barrier and shared-lane owner above has supplied its real proof.
-        let producer_barriers_ready = wave_quiet && midi_quiet && mci_quiet && sound_retired
-            && network_quiet && network_print_quiet
-            && netbios_retired && acm_retired && multimedia_retired && mixer_retired
-            && automation_retired && files_retired;
+        let producer_barriers_ready = wave_quiet
+            && midi_quiet
+            && mci_quiet
+            && sound_retired
+            && network_quiet
+            && network_print_quiet
+            && netbios_retired
+            && acm_retired
+            && multimedia_retired
+            && mixer_retired
+            && automation_retired
+            && files_retired;
         let windows_closed = if self.window_teardown_state == super::WindowTeardownState::Closed {
             // Closed is published only after the exact shared-source loop and
             // close_windows complete. A later family cleanup retry must resume
@@ -257,10 +288,14 @@ impl Win16State {
                 || !self.callback_frame_ids.is_empty()
                 || !self.window_handles.is_empty()
             {
-                remember(&mut failures, "multiple Win16 task cleanup failures", Err(
-                    RuntimeError::new(Kind::InternalInvariant,
-                        "closed USER phase retains callback, operation, or window owners"),
-                ));
+                remember(
+                    &mut failures,
+                    "multiple Win16 task cleanup failures",
+                    Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "closed USER phase retains callback, operation, or window owners",
+                    )),
+                );
                 false
             } else {
                 true
@@ -284,44 +319,65 @@ impl Win16State {
                         | super::windows::WindowTerminalRetirementStep::DdeFrameRetired => {}
                         super::windows::WindowTerminalRetirementStep::AllRuntimeFramesRetired => {
                             if !mci_sources_ready {
-                                return Err(RuntimeError::new(Kind::HostFailure,
-                                    "MCI notification still awaits USER source retirement after the terminal source stack drained"));
+                                return Err(RuntimeError::new(
+                                    Kind::HostFailure,
+                                    "MCI notification still awaits USER source retirement after the terminal source stack drained",
+                                ));
                             }
                             break;
                         }
                         super::windows::WindowTerminalRetirementStep::BlockedBySource(top) => {
                             let receipt = self.window_abort_receipt.clone().ok_or_else(|| {
-                                RuntimeError::new(Kind::InternalInvariant,
-                                    "USER source-top step lost its cached abort receipt")
+                                RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "USER source-top step lost its cached abort receipt",
+                                )
                             })?;
                             let wave_owner = self.owns_terminal_wave_post_source(&top)?;
                             let midi_owner = self.owns_terminal_midi_post_source(&top);
                             let network_owner = self.owns_terminal_network_post_source(&top)?;
-                            let network_print_owner = self.owns_terminal_network_print_post_source(&top)?;
+                            let network_print_owner =
+                                self.owns_terminal_network_print_post_source(&top)?;
                             let mci_owner = self.owns_terminal_mci_post_source(&top)?;
-                            match (wave_owner, midi_owner, network_owner, network_print_owner, mci_owner) {
+                            match (
+                                wave_owner,
+                                midi_owner,
+                                network_owner,
+                                network_print_owner,
+                                mci_owner,
+                            ) {
                                 (true, false, false, false, false) => {
-                                    if !self.retire_wave_terminal_post_source(&receipt, &top, host)? {
+                                    if !self
+                                        .retire_wave_terminal_post_source(&receipt, &top, host)?
+                                    {
                                         return Err(terminal_source_blocker(&top));
                                     }
                                 }
                                 (false, true, false, false, false) => {
-                                    if !self.retire_midi_terminal_post_source(&receipt, &top, host)? {
+                                    if !self
+                                        .retire_midi_terminal_post_source(&receipt, &top, host)?
+                                    {
                                         return Err(terminal_source_blocker(&top));
                                     }
                                 }
                                 (false, false, true, false, false) => {
-                                    if !self.retire_network_terminal_post_source(&receipt, &top, host)? {
+                                    if !self
+                                        .retire_network_terminal_post_source(&receipt, &top, host)?
+                                    {
                                         return Err(terminal_source_blocker(&top));
                                     }
                                 }
                                 (false, false, false, true, false) => {
-                                    if !self.retire_network_print_terminal_post_source(&receipt, &top, host)? {
+                                    if !self.retire_network_print_terminal_post_source(
+                                        &receipt, &top, host,
+                                    )? {
                                         return Err(terminal_source_blocker(&top));
                                     }
                                 }
                                 (false, false, false, false, true) => {
-                                    if !self.retire_mci_terminal_post_source(&receipt, &top, host)? {
+                                    if !self
+                                        .retire_mci_terminal_post_source(&receipt, &top, host)?
+                                    {
                                         return Err(terminal_source_blocker(&top));
                                     }
                                 }
@@ -356,10 +412,11 @@ impl Win16State {
             remember(
                 &mut failures,
                 "multiple Win16 task cleanup failures",
-                self.drain_native_drop_retirements(host)
-                    .map_err(|error| error.with_context(
+                self.drain_native_drop_retirements(host).map_err(|error| {
+                    error.with_context(
                         "Win16 native WM_DROPFILES retirement receipts before HGLOBAL cleanup",
-                    )),
+                    )
+                }),
             );
             remember(
                 &mut failures,
@@ -373,10 +430,11 @@ impl Win16State {
             remember(
                 &mut failures,
                 "multiple Win16 task cleanup failures",
-                self.drain_native_drop_retirements(host)
-                    .map_err(|error| error.with_context(
+                self.drain_native_drop_retirements(host).map_err(|error| {
+                    error.with_context(
                         "Win16 native WM_DROPFILES retirement receipts after HGLOBAL cleanup",
-                    )),
+                    )
+                }),
             );
         }
         let mut final_media_retired = false;
@@ -385,21 +443,36 @@ impl Win16State {
         let mut network_print_retired = false;
         let mut mci_retired = false;
         if windows_closed {
-            let dde_cleanup = self.close_dde_runtime(memory, host)
+            let dde_cleanup = self
+                .close_dde_runtime(memory, host)
                 .map_err(|error| error.with_context("Win16 DDE cleanup"));
             dde_retired = dde_cleanup.is_ok();
-            remember(&mut failures, "multiple Win16 task cleanup failures", dde_cleanup);
-            let network_cleanup = self.close_network(memory, host)
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                dde_cleanup,
+            );
+            let network_cleanup = self
+                .close_network(memory, host)
                 .map_err(|error| error.with_context("Win16 network cleanup"));
             network_retired = network_cleanup.is_ok();
-            remember(&mut failures, "multiple Win16 task cleanup failures", network_cleanup);
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                network_cleanup,
+            );
             let network_print_cleanup = if let Some(owner) = self.tasks.current() {
                 self.cleanup_network_print_task(owner, host)
             } else {
                 Ok(())
-            }.map_err(|error| error.with_context("Win16 network-print cleanup"));
+            }
+            .map_err(|error| error.with_context("Win16 network-print cleanup"));
             network_print_retired = network_print_cleanup.is_ok();
-            remember(&mut failures, "multiple Win16 task cleanup failures", network_print_cleanup);
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                network_print_cleanup,
+            );
             let mci_cleanup = self.retire_mci_notifications_after_windows_abort(host)
                 .and_then(|sources_ready| {
                     if !sources_ready {
@@ -410,7 +483,11 @@ impl Win16State {
                 })
                 .map_err(|error| error.with_context("Win16 MCI cleanup"));
             mci_retired = mci_cleanup.is_ok();
-            remember(&mut failures, "multiple Win16 task cleanup failures", mci_cleanup);
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                mci_cleanup,
+            );
             remember(
                 &mut failures,
                 "multiple Win16 task cleanup failures",
@@ -447,30 +524,60 @@ impl Win16State {
                 self.close_images(host)
                     .map_err(|error| error.with_context("Win16 image cleanup")),
             );
-            let wave_cleanup = self.close_wave_runtime(memory, host)
+            let wave_cleanup = self
+                .close_wave_runtime(memory, host)
                 .map_err(|error| error.with_context("Win16 WAVE cleanup"));
-            let midi_cleanup = self.close_all_midi(memory, host)
+            let midi_cleanup = self
+                .close_all_midi(memory, host)
                 .map_err(|error| error.with_context("Win16 MIDI cleanup"));
             final_media_retired = wave_cleanup.is_ok() && midi_cleanup.is_ok();
-            remember(&mut failures, "multiple Win16 task cleanup failures", wave_cleanup);
-            remember(&mut failures, "multiple Win16 task cleanup failures", midi_cleanup);
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                wave_cleanup,
+            );
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                midi_cleanup,
+            );
         }
         // Producers and guest windows have been quiesced before the exact
         // host task queue is retired. Carrier tombstones remain tied to their
         // native queue records until USER removes them or the worker exits.
-        if windows_closed && final_media_retired && dde_retired
-            && network_retired && network_print_retired && mci_retired && failures.is_none()
+        if windows_closed
+            && final_media_retired
+            && dde_retired
+            && network_retired
+            && network_print_retired
+            && mci_retired
+            && failures.is_none()
         {
             if let Some(owner) = self.tasks.current() {
-                let file_system_cleanup = self.kernel_file_system.retire_task(owner, host)
+                let file_system_cleanup = self
+                    .kernel_file_system
+                    .retire_task(owner, host)
                     .map_err(|error| error.with_context("Win16 KERNEL file-system cleanup"));
-                remember(&mut failures, "multiple Win16 task cleanup failures", file_system_cleanup);
+                remember(
+                    &mut failures,
+                    "multiple Win16 task cleanup failures",
+                    file_system_cleanup,
+                );
                 let global_notify_cleanup = self.global_notify.retire_task(owner);
-                remember(&mut failures, "multiple Win16 task cleanup failures", global_notify_cleanup);
+                remember(
+                    &mut failures,
+                    "multiple Win16 task cleanup failures",
+                    global_notify_cleanup,
+                );
             }
         }
-        if windows_closed && final_media_retired && dde_retired
-            && network_retired && network_print_retired && mci_retired && failures.is_none()
+        if windows_closed
+            && final_media_retired
+            && dde_retired
+            && network_retired
+            && network_print_retired
+            && mci_retired
+            && failures.is_none()
         {
             if let Some((owner, task, generation, queue)) = self.user_task_queue {
                 match host.win16_retire_task_queue(owner, task, generation, queue) {
@@ -511,10 +618,15 @@ fn remember(
 
 fn terminal_source_blocker(top: &Win16WindowTerminalSourceTop) -> RuntimeError {
     let source = match top {
-        Win16WindowTerminalSourceTop::User { operation, worker_generation, .. } =>
-            format!("USER operation {} in worker generation {}", operation.0, worker_generation),
-        Win16WindowTerminalSourceTop::Dde { operation } =>
-            format!("DDE operation {}", operation.0),
+        Win16WindowTerminalSourceTop::User {
+            operation,
+            worker_generation,
+            ..
+        } => format!(
+            "USER operation {} in worker generation {}",
+            operation.0, worker_generation
+        ),
+        Win16WindowTerminalSourceTop::Dde { operation } => format!("DDE operation {}", operation.0),
     };
     RuntimeError::new(
         Kind::InternalInvariant,

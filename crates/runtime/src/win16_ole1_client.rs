@@ -72,7 +72,10 @@ impl Win16Ole1ClientDocuments {
             let existing_proxy = self.proxy_for_object(object_far);
             return match (self.client_for_object(object_far), existing_proxy, proxy_id) {
                 (Some(existing), Some(existing_proxy), Some(proxy_id))
-                    if existing == client_far && existing_proxy == proxy_id => Ok(()),
+                    if existing == client_far && existing_proxy == proxy_id =>
+                {
+                    Ok(())
+                }
                 (Some(existing), None, None) if existing == client_far => Ok(()),
                 _ => Err(OLE1_ERROR_OBJECT),
             };
@@ -271,9 +274,9 @@ impl Win16Ole1ClientDocuments {
 
     pub(super) fn finish_operation(&mut self, operation_id: super::Win16Ole1OperationId) {
         for document in self.documents.values_mut() {
-            document.pending_operations.retain(|operation| {
-                pending_operation_id(*operation) != operation_id
-            });
+            document
+                .pending_operations
+                .retain(|operation| pending_operation_id(*operation) != operation_id);
         }
     }
 
@@ -291,10 +294,12 @@ impl Win16Ole1ClientDocuments {
                         } => {
                             *awaiting_release = true;
                             *async_busy = match (*async_busy_command_on_return, *release_object) {
-                                (Some(command), Some(object_far)) => Some(Win16Ole1AsyncBusyOwner {
-                                    object_far,
-                                    command,
-                                }),
+                                (Some(command), Some(object_far)) => {
+                                    Some(Win16Ole1AsyncBusyOwner {
+                                        object_far,
+                                        command,
+                                    })
+                                }
                                 _ => None,
                             };
                         }
@@ -325,9 +330,10 @@ impl Win16Ole1ClientDocuments {
         let aliases = &self.protocol_aliases;
         let canonical = object_far.map(|object| canonical_in(aliases, object));
         let exists = self.documents.values().any(|document| {
-            document.pending_operations.iter().any(|operation| {
-                pending_operation_id(*operation) == operation_id
-            })
+            document
+                .pending_operations
+                .iter()
+                .any(|operation| pending_operation_id(*operation) == operation_id)
         });
         if !exists {
             return Err(OLE1_ERROR_OBJECT);
@@ -526,12 +532,13 @@ impl Win16Ole1ClientDocuments {
                 document
                     .object_clients
                     .retain(|(candidate, _)| *candidate != canonical_object);
-                removed_proxy = document
-                    .object_proxy_bindings
-                    .iter()
-                    .find_map(|(candidate, proxy)| {
-                        (*candidate == canonical_object).then_some(*proxy)
-                    });
+                removed_proxy =
+                    document
+                        .object_proxy_bindings
+                        .iter()
+                        .find_map(|(candidate, proxy)| {
+                            (*candidate == canonical_object).then_some(*proxy)
+                        });
                 document
                     .object_proxy_bindings
                     .retain(|(candidate, _)| *candidate != canonical_object);
@@ -625,15 +632,10 @@ fn pending_source_probe(
     }
 }
 
-fn source_probe_matches(
-    probe: Win16Ole1SourceProbePolicy,
-    command: Win16Ole1AsyncCommand,
-) -> bool {
+fn source_probe_matches(probe: Win16Ole1SourceProbePolicy, command: Win16Ole1AsyncCommand) -> bool {
     match probe {
         Win16Ole1SourceProbePolicy::ProbeAsync => true,
-        Win16Ole1SourceProbePolicy::ProbeCreateAsync => {
-            (16..=21).contains(&command.wire_value())
-        }
+        Win16Ole1SourceProbePolicy::ProbeCreateAsync => (16..=21).contains(&command.wire_value()),
     }
 }
 

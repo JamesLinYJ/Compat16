@@ -238,7 +238,12 @@ pub(super) fn execute(
             let mut translated = 0_i32;
             // SAFETY: `GetDlgItemInt` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
             let value = hwnd(state, dialog).map_or(0, |dialog| unsafe {
-                GetDlgItemInt(dialog, dialog_item_id(id), &mut translated, i32::from(signed))
+                GetDlgItemInt(
+                    dialog,
+                    dialog_item_id(id),
+                    &mut translated,
+                    i32::from(signed),
+                )
             });
             let in_win16_range = translated != 0
                 && if signed {

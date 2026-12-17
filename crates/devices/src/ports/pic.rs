@@ -73,24 +73,43 @@ impl Controller {
             InitStep::Icw2 => {
                 self.vector_base = value & 0xf8;
                 self.init_step = if self.single {
-                    if self.needs_icw4 { InitStep::Icw4 } else { InitStep::None }
+                    if self.needs_icw4 {
+                        InitStep::Icw4
+                    } else {
+                        InitStep::None
+                    }
                 } else {
                     InitStep::Icw3
                 };
             }
             InitStep::Icw3 => {
                 self.icw3 = value;
-                self.init_step = if self.needs_icw4 { InitStep::Icw4 } else { InitStep::None };
+                self.init_step = if self.needs_icw4 {
+                    InitStep::Icw4
+                } else {
+                    InitStep::None
+                };
             }
             InitStep::Icw4 => {
                 if value & 0x01 == 0 {
-                    return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: true });
+                    return Err(PortError::Unsupported {
+                        port,
+                        width: PortWidth::Byte,
+                        write: true,
+                    });
                 }
                 if value & 0x1c != 0 {
-                    return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: true });
+                    return Err(PortError::Unsupported {
+                        port,
+                        width: PortWidth::Byte,
+                        write: true,
+                    });
                 }
                 if value & 0xe0 != 0 {
-                    return Err(PortError::InvalidState { port, detail: "8259 ICW4 reserved bits must be zero" });
+                    return Err(PortError::InvalidState {
+                        port,
+                        detail: "8259 ICW4 reserved bits must be zero",
+                    });
                 }
                 self.auto_eoi = value & 0x02 != 0;
                 self.init_step = InitStep::None;
@@ -103,14 +122,22 @@ impl Controller {
     fn write_command(&mut self, value: u8, port: u16) -> Result<(), PortError> {
         if value & 0x10 != 0 {
             if value & 0x01 == 0 {
-                return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: true });
+                return Err(PortError::Unsupported {
+                    port,
+                    width: PortWidth::Byte,
+                    write: true,
+                });
             }
             self.begin_initialization(value);
             return Ok(());
         }
         if value & 0x08 != 0 {
             if value & 0x04 != 0 {
-                return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: true });
+                return Err(PortError::Unsupported {
+                    port,
+                    width: PortWidth::Byte,
+                    write: true,
+                });
             }
             if value & 0x40 != 0 {
                 self.special_mask = value & 0x20 != 0;
@@ -156,18 +183,28 @@ impl Controller {
     }
 
     fn requests(&self) -> u8 {
-        if self.level_triggered { self.irr | self.level_inputs } else { self.irr }
+        if self.level_triggered {
+            self.irr | self.level_inputs
+        } else {
+            self.irr
+        }
     }
 
     fn highest_pending(&self, irr_override: Option<u8>) -> Option<u8> {
         let requests = irr_override.unwrap_or_else(|| self.requests());
-        let active_isr = if self.special_mask { self.isr & !self.imr } else { self.isr };
+        let active_isr = if self.special_mask {
+            self.isr & !self.imr
+        } else {
+            self.isr
+        };
         let active = self.highest_set_priority(active_isr);
         let candidate = (0..8)
             .map(|offset| (self.priority_base + offset) & 7)
             .find(|line| requests & (1 << line) != 0 && self.imr & (1 << line) == 0)?;
         match active {
-            Some(in_service) if self.priority_rank(candidate) >= self.priority_rank(in_service) => None,
+            Some(in_service) if self.priority_rank(candidate) >= self.priority_rank(in_service) => {
+                None
+            }
             _ => Some(candidate),
         }
     }
@@ -193,7 +230,11 @@ impl Controller {
     }
 
     fn end_of_interrupt(&mut self, requested: Option<u8>, rotate: bool) {
-        let non_specific_candidates = if self.special_mask { self.isr & !self.imr } else { self.isr };
+        let non_specific_candidates = if self.special_mask {
+            self.isr & !self.imr
+        } else {
+            self.isr
+        };
         let line = requested.or_else(|| self.highest_set_priority(non_specific_candidates));
         if let Some(line) = line {
             self.isr &= !(1 << line);
@@ -204,7 +245,11 @@ impl Controller {
     }
 
     fn read_status(&self, irr_override: Option<u8>) -> u8 {
-        if self.read_isr { self.isr } else { irr_override.unwrap_or_else(|| self.requests()) }
+        if self.read_isr {
+            self.isr
+        } else {
+            irr_override.unwrap_or_else(|| self.requests())
+        }
     }
 }
 
@@ -225,12 +270,18 @@ impl Default for Pic8259Pair {
 
 impl Pic8259Pair {
     pub fn new() -> Self {
-        Self { master: Controller::new(0x08, 0x04), slave: Controller::new(0x70, 0x02) }
+        Self {
+            master: Controller::new(0x08, 0x04),
+            slave: Controller::new(0x70, 0x02),
+        }
     }
 
     pub fn request_irq(&mut self, irq: u8) -> Result<(), PortError> {
         let Some((controller, line)) = self.controller_for(irq) else {
-            return Err(PortError::InternalInvariant { port: 0x20, detail: "8259 IRQ index is outside 0 through 15" });
+            return Err(PortError::InternalInvariant {
+                port: 0x20,
+                detail: "8259 IRQ index is outside 0 through 15",
+            });
         };
         controller.request(line);
         Ok(())
@@ -238,7 +289,10 @@ impl Pic8259Pair {
 
     pub fn set_irq_level(&mut self, irq: u8, high: bool) -> Result<(), PortError> {
         let Some((controller, line)) = self.controller_for(irq) else {
-            return Err(PortError::InternalInvariant { port: 0x20, detail: "8259 IRQ index is outside 0 through 15" });
+            return Err(PortError::InternalInvariant {
+                port: 0x20,
+                detail: "8259 IRQ index is outside 0 through 15",
+            });
         };
         controller.set_input_level(line, high);
         Ok(())
@@ -252,7 +306,10 @@ impl Pic8259Pair {
     pub fn acknowledge(&mut self) -> Option<u8> {
         let slave_line = self.best_slave_pending();
         let cascade = self.cascade_connected().then_some(slave_line).flatten();
-        let master_requests = cascade.map_or_else(|| self.master.requests(), |_| self.master.requests() | (1 << 2));
+        let master_requests = cascade.map_or_else(
+            || self.master.requests(),
+            |_| self.master.requests() | (1 << 2),
+        );
         let master_line = self.master.highest_pending(Some(master_requests))?;
         self.master.acknowledge(master_line);
         if master_line == 2 {
@@ -291,14 +348,26 @@ impl Pic8259Pair {
     pub(super) fn read_port(&mut self, port: u16) -> Result<u8, PortError> {
         let data_port = port == 0x21 || port == 0xa1;
         if port == 0x20 || port == 0x21 {
-            Ok(if data_port { self.master.imr } else { self.master.read_status(Some(self.master_requests())) })
+            Ok(if data_port {
+                self.master.imr
+            } else {
+                self.master.read_status(Some(self.master_requests()))
+            })
         } else {
-            Ok(if data_port { self.slave.imr } else { self.slave.read_status(None) })
+            Ok(if data_port {
+                self.slave.imr
+            } else {
+                self.slave.read_status(None)
+            })
         }
     }
 
     pub(super) fn write_port(&mut self, port: u16, value: u8) -> Result<(), PortError> {
-        let controller = if port == 0x20 || port == 0x21 { &mut self.master } else { &mut self.slave };
+        let controller = if port == 0x20 || port == 0x21 {
+            &mut self.master
+        } else {
+            &mut self.slave
+        };
         if port == 0x21 || port == 0xa1 {
             controller.write_data(value, port)
         } else {
@@ -315,11 +384,16 @@ impl Pic8259Pair {
     }
 
     fn cascade_connected(&self) -> bool {
-        !self.master.single && self.master.icw3 & (1 << 2) != 0 && !self.slave.single && self.slave.icw3 & 7 == 2
+        !self.master.single
+            && self.master.icw3 & (1 << 2) != 0
+            && !self.slave.single
+            && self.slave.icw3 & 7 == 2
     }
 
     fn best_slave_pending(&self) -> Option<u8> {
-        self.cascade_connected().then(|| self.slave.highest_pending(None)).flatten()
+        self.cascade_connected()
+            .then(|| self.slave.highest_pending(None))
+            .flatten()
     }
 
     fn master_requests(&self) -> u8 {

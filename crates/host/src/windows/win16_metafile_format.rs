@@ -6,7 +6,9 @@
 pub(super) const HEADER_BYTES: usize = formats::WMF_HEADER_BYTES;
 
 pub(super) fn byte_length(header: &[u8]) -> Option<usize> {
-    formats::parse_wmf_header(header).ok().map(|header| header.byte_length())
+    formats::parse_wmf_header(header)
+        .ok()
+        .map(|header| header.byte_length())
 }
 
 pub(super) struct MetafileBits<'a> {
@@ -16,5 +18,8 @@ pub(super) struct MetafileBits<'a> {
 
 pub(super) fn validate(bytes: &[u8]) -> Option<MetafileBits<'_>> {
     let parsed = formats::parse_wmf(bytes).ok()?;
-    Some(MetafileBits { bytes: parsed.bytes(), has_escape: parsed.has_escape() })
+    Some(MetafileBits {
+        bytes: parsed.bytes(),
+        has_escape: parsed.has_escape(),
+    })
 }

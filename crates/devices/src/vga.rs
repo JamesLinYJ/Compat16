@@ -5,13 +5,13 @@
 //! memory bus all observe the same registers and VRAM.
 
 pub mod bios;
+pub mod frame;
 mod memory;
 pub mod modes;
 pub(crate) mod palette;
 pub mod ports;
-pub mod frame;
-pub mod vbe;
 pub(crate) mod svga;
+pub mod vbe;
 pub(crate) mod vbe_state;
 
 #[cfg(test)]
@@ -23,10 +23,10 @@ mod svga_tests;
 pub use frame::{VgaFrame, VgaFrameDecoder};
 pub use modes::{ModeInfo, ModeKind};
 
+use guest_core::MemoryError;
+use guest_core::memory::MemoryMappedDevice;
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
-use guest_core::memory::MemoryMappedDevice;
-use guest_core::MemoryError;
 
 pub const VGA_VRAM_BYTES: usize = 256 * 1024;
 /// Total process-owned framebuffer storage shared by VGA and VBE modes.
@@ -127,7 +127,9 @@ pub struct VgaDevice {
 
 impl VgaDevice {
     pub fn new() -> Self {
-        Self { inner: Rc::new(RefCell::new(VgaState::new())) }
+        Self {
+            inner: Rc::new(RefCell::new(VgaState::new())),
+        }
     }
 
     pub fn borrow(&self) -> Ref<'_, VgaState> {
@@ -195,7 +197,9 @@ fn validate_aperture_range(offset: u32, length: u32) -> Result<(), MemoryError> 
     let address = VGA_APERTURE_START
         .checked_add(offset)
         .ok_or(MemoryError::AddressOverflow)?;
-    let end = offset.checked_add(length).ok_or(MemoryError::AddressOverflow)?;
+    let end = offset
+        .checked_add(length)
+        .ok_or(MemoryError::AddressOverflow)?;
     if offset > VGA_APERTURE_SIZE || end > VGA_APERTURE_SIZE {
         return Err(MemoryError::OutOfBounds {
             address,

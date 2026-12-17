@@ -1,13 +1,12 @@
 //! Dispatch exact WAVE source receipts at ordinary or parked USER safe points.
 
-use super::*;
+use super::super::CallbackFrameId;
 use super::super::callback_scheduler::{
-    AsynchronousCallbackBeginFailure,
-    Win16AsynchronousCallbackArgument as CallbackArgument,
+    AsynchronousCallbackBeginFailure, Win16AsynchronousCallbackArgument as CallbackArgument,
     Win16AsynchronousCallbackRequest as CallbackRequest,
 };
-use super::super::CallbackFrameId;
 use super::super::window_post::started_failure_error;
+use super::*;
 
 impl Win16State {
     /// Post WINDOW/TASK sidecars or reserve one FUNCTION callback for the
@@ -35,12 +34,7 @@ impl Win16State {
                 match pending.route {
                     WaveCallbackRoute::Window { task, queue, .. }
                     | WaveCallbackRoute::Task { task, queue } => {
-                        self.dispatch_pending_wave_user_notification(
-                            host,
-                            &pending,
-                            task,
-                            queue,
-                        )?;
+                        self.dispatch_pending_wave_user_notification(host, &pending, task, queue)?;
                         continue;
                     }
                     WaveCallbackRoute::Function { .. } => {
@@ -143,20 +137,10 @@ impl Win16State {
                         )?;
                         continue;
                     }
-                    self.dispatch_pending_wave_user_notification(
-                        host,
-                        &pending,
-                        task,
-                        queue,
-                    )?;
+                    self.dispatch_pending_wave_user_notification(host, &pending, task, queue)?;
                 }
                 WaveCallbackRoute::Task { task, queue } => {
-                    self.dispatch_pending_wave_user_notification(
-                        host,
-                        &pending,
-                        task,
-                        queue,
-                    )?;
+                    self.dispatch_pending_wave_user_notification(host, &pending, task, queue)?;
                 }
             }
         }
@@ -168,7 +152,8 @@ impl Win16State {
     /// release this exact reservation or must retain it for rollback cleanup.
     pub(in crate::win16_runtime) fn dispatch_pending_wave_function_callback(
         &mut self,
-        cpu: &mut x86_cpu::Cpu, dos: &mut dos_kernel::DosKernel,
+        cpu: &mut x86_cpu::Cpu,
+        dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
@@ -188,13 +173,13 @@ impl Win16State {
         // within the queue length captured here; one wake can never spin.
         let dispatch_budget = self.wave_audio.pending_callbacks.len();
         for _ in 0..=dispatch_budget {
-            let Some((receipt, request)) = self.dispatch_one_pending_wave_notification(host)? else {
+            let Some((receipt, request)) = self.dispatch_one_pending_wave_notification(host)?
+            else {
                 return Ok(false);
             };
-            match self.begin_asynchronous_guest_callback_request_source(
-                cpu,
-                dos, memory, request, true,
-            ) {
+            match self
+                .begin_asynchronous_guest_callback_request_source(cpu, dos, memory, request, true)
+            {
                 Ok(Some(callback_id)) => {
                     self.bind_pending_wave_callback_frame(receipt, callback_id)?;
                     return Ok(true);
@@ -240,7 +225,9 @@ impl Win16State {
                 }
             }
         }
-        Err(wave_invariant("WAVE callback dispatch exceeded its source-count budget"))
+        Err(wave_invariant(
+            "WAVE callback dispatch exceeded its source-count budget",
+        ))
     }
 
     pub(in crate::win16_runtime) fn owns_terminal_wave_post_source(
@@ -252,7 +239,8 @@ impl Win16State {
             kind,
             state,
             worker_generation,
-        } = top else {
+        } = top
+        else {
             return Ok(false);
         };
         if *kind != crate::Win16NativeWindowOperationKind::PostGuestNotification {
@@ -292,7 +280,8 @@ impl Win16State {
             kind,
             state,
             worker_generation,
-        } = top else {
+        } = top
+        else {
             return Ok(false);
         };
         let mut owner = None;
@@ -305,7 +294,15 @@ impl Win16State {
                 && failure.state == *state
                 && failure.worker_generation == *worker_generation
             {
-                if owner.replace((index, pending.notification_id, pending.source, failure.clone())).is_some() {
+                if owner
+                    .replace((
+                        index,
+                        pending.notification_id,
+                        pending.source,
+                        failure.clone(),
+                    ))
+                    .is_some()
+                {
                     return Err(wave_invariant(
                         "one USER POST operation is retained by multiple WAVE source rows",
                     ));
@@ -328,7 +325,10 @@ impl Win16State {
                     .post_failure
                     .as_ref()
                     .is_some_and(|current| std::sync::Arc::ptr_eq(current, &failure))
-                || pending.terminal_ack.as_ref().is_some_and(|saved| saved != &ack)
+                || pending
+                    .terminal_ack
+                    .as_ref()
+                    .is_some_and(|saved| saved != &ack)
             {
                 return Err(wave_invariant(
                     "WAVE terminal POST ACK changed its exact retained owner",
@@ -373,9 +373,7 @@ impl Win16State {
         receipt: WaveCallbackReceipt,
         retirement: super::super::callback_scheduler::AsynchronousCallbackRetirement,
     ) -> Result<(), RuntimeError> {
-        if !retirement.source_bound
-            || retirement.callback_token != receipt.callback
-        {
+        if !retirement.source_bound || retirement.callback_token != receipt.callback {
             return Err(wave_invariant(
                 "WAVE callback ACK lacks its exact source-bound scheduler retirement",
             ));
@@ -395,17 +393,26 @@ impl Win16State {
                 "WAVE callback completion does not match the pending notification",
             ));
         }
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("WAVE callback disappeared during completion")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| wave_invariant("WAVE callback disappeared during completion"))?;
         pending.dispatch = WaveCallbackDispatchState::CallbackRetired(callback_id);
-        let pending = self.wave_audio.pending_callbacks.pop_front().ok_or_else(|| {
-            wave_invariant("WAVE callback disappeared during exact source ACK")
-        })?;
-        if let Some(device) = self.wave_audio.devices.iter().find(|device| {
-            device.host.0 == pending.source.id
-                && device.generation == pending.source.generation
-        }).map(|device| device.host) {
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .pop_front()
+            .ok_or_else(|| wave_invariant("WAVE callback disappeared during exact source ACK"))?;
+        if let Some(device) = self
+            .wave_audio
+            .devices
+            .iter()
+            .find(|device| {
+                device.host.0 == pending.source.id && device.generation == pending.source.generation
+            })
+            .map(|device| device.host)
+        {
             self.retire_unprepared_wave_header_if_idle(
                 device,
                 pending.source.generation,
@@ -429,13 +436,15 @@ impl Win16State {
             ));
         }
         let receipt = {
-            let pending = self.wave_audio.pending_callbacks.front().ok_or_else(|| {
-                wave_invariant("retired WAVE callback has no exact source row")
-            })?;
+            let pending =
+                self.wave_audio.pending_callbacks.front().ok_or_else(|| {
+                    wave_invariant("retired WAVE callback has no exact source row")
+                })?;
             let WaveCallbackRoute::Function { callback, task } = pending.route else {
                 return Err(wave_invariant("retired WAVE callback source changed route"));
             };
-            if pending.dispatch != WaveCallbackDispatchState::CallbackRunning(retirement.callback_id)
+            if pending.dispatch
+                != WaveCallbackDispatchState::CallbackRunning(retirement.callback_id)
                 || callback != retirement.callback_token
             {
                 return Err(wave_invariant(
@@ -449,10 +458,7 @@ impl Win16State {
                 task,
             }
         };
-        self.finish_pending_wave_notification(
-            receipt,
-            retirement,
-        )
+        self.finish_pending_wave_notification(receipt, retirement)
     }
 
     pub(in crate::win16_runtime) fn prepare_wave_callback_terminal_retirement(
@@ -475,14 +481,19 @@ impl Win16State {
         let proof = self
             .wave_producer_quiescence_receipt(receipt, Some(callback_id))?
             .ok_or_else(|| {
-                wave_invariant(
-                    "terminal WAVE callback lacks real producer-quiescence proof",
-                )
+                wave_invariant("terminal WAVE callback lacks real producer-quiescence proof")
             })?;
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("WAVE source disappeared while caching terminal proof")
-        })?;
-        if pending.terminal_producer_proof.is_some_and(|cached| cached != proof) {
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| {
+                wave_invariant("WAVE source disappeared while caching terminal proof")
+            })?;
+        if pending
+            .terminal_producer_proof
+            .is_some_and(|cached| cached != proof)
+        {
             return Err(wave_invariant(
                 "terminal WAVE source already retains a different quiescence proof",
             ));
@@ -536,9 +547,13 @@ impl Win16State {
         receipt: WaveCallbackReceipt,
         callback_id: CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("WAVE source disappeared before callback frame binding")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| {
+                wave_invariant("WAVE source disappeared before callback frame binding")
+            })?;
         if pending.notification_id != receipt.notification_id
             || pending.source != receipt.source
             || pending.dispatch != WaveCallbackDispatchState::Reserved
@@ -556,9 +571,13 @@ impl Win16State {
         receipt: WaveCallbackReceipt,
         callback_id: CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("WAVE source disappeared before pre-entry rollback retention")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| {
+                wave_invariant("WAVE source disappeared before pre-entry rollback retention")
+            })?;
         if pending.notification_id != receipt.notification_id
             || pending.source != receipt.source
             || pending.dispatch != WaveCallbackDispatchState::Reserved
@@ -575,9 +594,11 @@ impl Win16State {
         &mut self,
         receipt: WaveCallbackReceipt,
     ) -> Result<(), RuntimeError> {
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("unavailable WAVE callback has no source row")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| wave_invariant("unavailable WAVE callback has no source row"))?;
         if pending.notification_id != receipt.notification_id
             || pending.source != receipt.source
             || pending.dispatch != WaveCallbackDispatchState::Reserved
@@ -594,12 +615,16 @@ impl Win16State {
         &mut self,
         notification_id: u64,
     ) -> Result<(), RuntimeError> {
-        let pending = self.wave_audio.pending_callbacks.pop_front().ok_or_else(|| {
-            wave_invariant("WAVE notification disappeared during queue rotation")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .pop_front()
+            .ok_or_else(|| wave_invariant("WAVE notification disappeared during queue rotation"))?;
         if pending.notification_id != notification_id {
             self.wave_audio.pending_callbacks.push_front(pending);
-            return Err(wave_invariant("WAVE queue rotation changed its exact source row"));
+            return Err(wave_invariant(
+                "WAVE queue rotation changed its exact source row",
+            ));
         }
         self.wave_audio.pending_callbacks.push_back(pending);
         Ok(())
@@ -617,9 +642,11 @@ impl Win16State {
                 "WAVE pre-entry cleanup returned an unbound or different callback identity",
             ));
         }
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("pre-entry rollback lost its bound WAVE source row")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| wave_invariant("pre-entry rollback lost its bound WAVE source row"))?;
         if !matches!(pending.route,
             WaveCallbackRoute::Function { callback, .. }
                 if callback == retirement.callback_token)
@@ -633,17 +660,23 @@ impl Win16State {
                 pending.dispatch = WaveCallbackDispatchState::SourceReleasePending(callback_id);
             }
             WaveCallbackDispatchState::SourceReleasePending(id) if id == callback_id => {}
-            _ => return Err(wave_invariant(
-                "pre-entry rollback no longer owns its exact WAVE source reservation",
-            )),
+            _ => {
+                return Err(wave_invariant(
+                    "pre-entry rollback no longer owns its exact WAVE source reservation",
+                ));
+            }
         }
         self.complete_asynchronous_pre_entry_source_release(
             callback_id,
             retirement.callback_token,
         )?;
-        let pending = self.wave_audio.pending_callbacks.front_mut().ok_or_else(|| {
-            wave_invariant("WAVE source disappeared after exact rollback release")
-        })?;
+        let pending = self
+            .wave_audio
+            .pending_callbacks
+            .front_mut()
+            .ok_or_else(|| {
+                wave_invariant("WAVE source disappeared after exact rollback release")
+            })?;
         if pending.dispatch != WaveCallbackDispatchState::SourceReleasePending(callback_id) {
             return Err(wave_invariant("WAVE rollback source-release state changed"));
         }
@@ -676,5 +709,4 @@ impl Win16State {
         pending.dispatch = WaveCallbackDispatchState::Available;
         Ok(())
     }
-
 }

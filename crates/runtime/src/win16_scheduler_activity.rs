@@ -19,7 +19,10 @@ impl Win16State {
             || self.dde.needs_scheduler_progress()
             || self.toolhelp_notify.needs_scheduler_progress()
             || self.callback_scheduler.needs_scheduler_progress()
-            || self.network_print_jobs.values().any(|jobs| jobs.needs_scheduler_progress())
+            || self
+                .network_print_jobs
+                .values()
+                .any(|jobs| jobs.needs_scheduler_progress())
             || self.toolhelp_task_exit.pending_id().is_some()
             || !self.toolhelp_notify_frames.is_empty()
             || !self.ole1_callbacks.is_empty()

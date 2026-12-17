@@ -3,8 +3,8 @@
 use guest_core::memory::Memory;
 
 use super::win16_dde_callback::{combine_dde_errors, invariant};
-use super::{CallbackKind, Win16State};
 use super::windows::WindowReturn;
+use super::{CallbackKind, Win16State};
 use crate::{RuntimeError, RuntimeHost};
 
 impl Win16State {
@@ -65,10 +65,14 @@ impl Win16State {
                 "DDE storage cannot close while callback frames, DDE operation frames, or data-transfer guards remain",
             ));
         }
-        let receipt = self.dde_abort_receipt.as_ref().filter(|receipt| receipt.is_quiesced())
-            .cloned().ok_or_else(|| invariant(
-                "DDE owner quiescence receipt disappeared before storage retirement",
-            ))?;
+        let receipt = self
+            .dde_abort_receipt
+            .as_ref()
+            .filter(|receipt| receipt.is_quiesced())
+            .cloned()
+            .ok_or_else(|| {
+                invariant("DDE owner quiescence receipt disappeared before storage retirement")
+            })?;
         for guest_instance in self.dde.guest_instances() {
             let instance = self.dde.host_instance(guest_instance).ok_or_else(|| {
                 invariant("DDE guest instance lost its exact native owner identity")
@@ -94,11 +98,13 @@ impl Win16State {
         }
         self.dde_retired_callback_tokens
             .try_reserve(self.dde.callback_retirement_count_bound())
-            .map_err(|error| RuntimeError::with_source(
-                crate::DiagnosticKind::ResourceExhausted,
-                "reserve DDE callback-token retirement before draining guest owners",
-                error,
-            ))?;
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    crate::DiagnosticKind::ResourceExhausted,
+                    "reserve DDE callback-token retirement before draining guest owners",
+                    error,
+                )
+            })?;
         self.reserve_dde_guest_block_retirements(self.dde.access_block_count())?;
 
         let mut cleanup_error = None;

@@ -31,26 +31,36 @@ pub fn decode_class_data(
                 index: *index as i16,
             }
         }
-        (130, [Win16Argument::Word(window), Win16Argument::Word(index), Win16Argument::Word(value)]) => {
-            Win16ClassDataRequest::SetClassWord {
-                window: *window,
-                index: *index as i16,
-                value: *value,
-            }
-        }
+        (
+            130,
+            [
+                Win16Argument::Word(window),
+                Win16Argument::Word(index),
+                Win16Argument::Word(value),
+            ],
+        ) => Win16ClassDataRequest::SetClassWord {
+            window: *window,
+            index: *index as i16,
+            value: *value,
+        },
         (131, [Win16Argument::Word(window), Win16Argument::Word(index)]) => {
             Win16ClassDataRequest::GetClassLong {
                 window: *window,
                 index: *index as i16,
             }
         }
-        (132, [Win16Argument::Word(window), Win16Argument::Word(index), Win16Argument::Dword(value)]) => {
-            Win16ClassDataRequest::SetClassLong {
-                window: *window,
-                index: *index as i16,
-                value: *value as i32,
-            }
-        }
+        (
+            132,
+            [
+                Win16Argument::Word(window),
+                Win16Argument::Word(index),
+                Win16Argument::Dword(value),
+            ],
+        ) => Win16ClassDataRequest::SetClassLong {
+            window: *window,
+            index: *index as i16,
+            value: *value as i32,
+        },
         _ => return Err(Win16Error::InvalidRange),
     };
     Ok(request)

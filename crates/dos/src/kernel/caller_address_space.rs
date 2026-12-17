@@ -176,7 +176,8 @@ impl DosKernel {
                 let pointer = pointers[index];
                 let (segment_or_selector, offset) = pointer.pointer().words();
                 let has_search = searches.keys().any(|key| {
-                    key.kind == super::state::SearchKind::Dta && key.caller == caller
+                    key.kind == super::state::SearchKind::Dta
+                        && key.caller == caller
                         && key.dta_segment == segment_or_selector
                         && key.dta_offset == offset
                         && key.dta_lease == pointer.lease()

@@ -4,10 +4,12 @@ use guest_core::memory::Memory;
 use win16_abi::Win16MidiDirection as GuestDirection;
 
 use super::calls::{is_guest_pointer_error, midi_invariant};
-use super::{MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOERROR,
-    MMSYSERR_NOTSUPPORTED, Win16State};
-use crate::{RuntimeError, RuntimeHost, Win16HostMidiCall as HostCall,
-    Win16HostMidiResult as HostResult};
+use super::{
+    MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOERROR, MMSYSERR_NOTSUPPORTED, Win16State,
+};
+use crate::{
+    RuntimeError, RuntimeHost, Win16HostMidiCall as HostCall, Win16HostMidiResult as HostResult,
+};
 
 impl Win16State {
     pub(super) fn midi_get_volume(
@@ -24,7 +26,9 @@ impl Win16State {
         };
         let response = host.win16_midi(HostCall::OutputGetVolumeById { device_id })?;
         let HostResult::Volume { result, value } = response else {
-            return Err(midi_invariant("MIDI output-volume query returned the wrong result shape"));
+            return Err(midi_invariant(
+                "MIDI output-volume query returned the wrong result shape",
+            ));
         };
         if result != MMSYSERR_NOERROR {
             if value.is_some() {
@@ -33,7 +37,9 @@ impl Win16State {
             return Ok(result);
         }
         let Some(value) = value else {
-            return Err(midi_invariant("successful MIDI volume query returned no value"));
+            return Err(midi_invariant(
+                "successful MIDI volume query returned no value",
+            ));
         };
         output.commit(self, memory, &value.to_le_bytes())?;
         Ok(result)
@@ -55,9 +61,13 @@ impl Win16State {
             Err(error) if is_guest_pointer_error(&error) => return Ok(MMSYSERR_INVALPARAM),
             Err(error) => return Err(error),
         };
-        let response = host.win16_midi(HostCall::GetId { device: host_device })?;
+        let response = host.win16_midi(HostCall::GetId {
+            device: host_device,
+        })?;
         let HostResult::DeviceId { result, device_id } = response else {
-            return Err(midi_invariant("MIDI device-ID query returned the wrong result shape"));
+            return Err(midi_invariant(
+                "MIDI device-ID query returned the wrong result shape",
+            ));
         };
         if result != MMSYSERR_NOERROR {
             if device_id.is_some() {
@@ -69,10 +79,14 @@ impl Win16State {
             return Err(midi_invariant("successful MIDI ID query returned no ID"));
         };
         let Ok(device_id) = u16::try_from(device_id) else {
-            self.warn_midi_gap(host, match direction {
-                GuestDirection::Input => 312,
-                GuestDirection::Output => 215,
-            }, "native MIDI device ID does not fit the Win16 output word");
+            self.warn_midi_gap(
+                host,
+                match direction {
+                    GuestDirection::Input => 312,
+                    GuestDirection::Output => 215,
+                },
+                "native MIDI device ID does not fit the Win16 output word",
+            );
             return Ok(MMSYSERR_NOTSUPPORTED);
         };
         output.commit(self, memory, &device_id.to_le_bytes())?;

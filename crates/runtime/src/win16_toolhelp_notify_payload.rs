@@ -2,14 +2,14 @@
 
 use guest_core::memory::Memory;
 use win16_abi::toolhelp_abi::{
-    NfyLoadSeg16Wire, NfyRip16Wire, NfyStartDll16Wire, NFYLOADSEG16_SIZE,
-    NFYRIP16_SIZE, NFYSTARTDLL16_SIZE,
+    NFYLOADSEG16_SIZE, NFYRIP16_SIZE, NFYSTARTDLL16_SIZE, NfyLoadSeg16Wire, NfyRip16Wire,
+    NfyStartDll16Wire,
 };
 use zerocopy::IntoBytes;
 use zerocopy::byteorder::little_endian::{U16, U32};
 
-use super::toolhelp_notify::Win16ToolhelpNotifyData;
 use super::Win16State;
+use super::toolhelp_notify::Win16ToolhelpNotifyData;
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
 impl Win16State {
@@ -30,18 +30,19 @@ impl Win16State {
                 ..
             } => {
                 let mut terminated_name = Vec::new();
-                terminated_name.try_reserve_exact(module_name.len().saturating_add(1)).map_err(
-                    |error| RuntimeError::with_source(
-                        Kind::ResourceExhausted,
-                        "build Win16 ToolHelp module-name payload",
-                        error,
-                    ),
-                )?;
+                terminated_name
+                    .try_reserve_exact(module_name.len().saturating_add(1))
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::ResourceExhausted,
+                            "build Win16 ToolHelp module-name payload",
+                            error,
+                        )
+                    })?;
                 terminated_name.extend_from_slice(module_name);
                 terminated_name.push(0);
-                let name_far = self.allocate_toolhelp_notify_buffer(
-                    memory, &terminated_name, buffers,
-                )?;
+                let name_far =
+                    self.allocate_toolhelp_notify_buffer(memory, &terminated_name, buffers)?;
                 let wire = NfyLoadSeg16Wire {
                     dw_size: U32::new(NFYLOADSEG16_SIZE as u32),
                     selector: U16::new(*selector),
@@ -52,14 +53,15 @@ impl Win16State {
                 };
                 self.allocate_toolhelp_notify_buffer(memory, wire.as_bytes(), buffers)
             }
-            Win16ToolhelpNotifyData::FreeSegment { selector, .. } => {
-                Ok(u32::from(*selector))
-            }
+            Win16ToolhelpNotifyData::FreeSegment { selector, .. } => Ok(u32::from(*selector)),
             Win16ToolhelpNotifyData::DeleteModule { module_handle, .. } => {
                 Ok(u32::from(*module_handle))
             }
             Win16ToolhelpNotifyData::StartDll {
-                module, code_segment, instruction_pointer, ..
+                module,
+                code_segment,
+                instruction_pointer,
+                ..
             } => {
                 let wire = NfyStartDll16Wire {
                     dw_size: U32::new(NFYSTARTDLL16_SIZE as u32),
@@ -101,7 +103,9 @@ impl Win16State {
                 Ok(far)
             }
             Err((error, partial)) => {
-                if let Some(partial) = partial { buffers.push(partial); }
+                if let Some(partial) = partial {
+                    buffers.push(partial);
+                }
                 Err(error)
             }
         }
@@ -120,5 +124,4 @@ impl Win16State {
             ),
         }
     }
-
 }

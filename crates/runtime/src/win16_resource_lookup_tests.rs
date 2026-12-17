@@ -1,7 +1,7 @@
 //! Win16 resource ordinal masking, NULL handler restore, and discarded-slot reload.
 
-use super::*;
 use super::super::test_support::{NoHost, tiny_ne_executable};
+use super::*;
 use crate::Runtime;
 use formats::{NeResource, NeResourceType};
 
@@ -67,33 +67,42 @@ fn ordinal_lookup_and_name_table_match_low_15_bits() {
 
     // Direct ordinal lookup accepts bit-15 tagged ordinals on type and name.
     assert_eq!(
-        state.find_resource(
-            module,
-            &Win16ResourceName::Id(7 | 0x8000),
-            &Win16ResourceName::Id(10 | 0x8000),
-            &mut NoHost,
-        ).unwrap(),
+        state
+            .find_resource(
+                module,
+                &Win16ResourceName::Id(7 | 0x8000),
+                &Win16ResourceName::Id(10 | 0x8000),
+                &mut NoHost,
+            )
+            .unwrap(),
         expected_info
     );
     // RT_NAMETABLE lookup with a bit-15 tagged numeric type resolves string names.
     assert_eq!(
-        state.find_resource(
-            module,
-            &Win16ResourceName::Name(b"custom".to_vec()),
-            &Win16ResourceName::Id(10 | 0x8000),
-            &mut NoHost,
-        ).unwrap(),
+        state
+            .find_resource(
+                module,
+                &Win16ResourceName::Name(b"custom".to_vec()),
+                &Win16ResourceName::Id(10 | 0x8000),
+                &mut NoHost,
+            )
+            .unwrap(),
         expected_info
     );
     // SetResourceHandler also matches low 15 bits of the type ordinal.
-    let default = state.set_resource_handler(
-        module,
-        &Win16ResourceName::Id(10 | 0x8000),
-        0x1234_5678,
-        &mut NoHost,
-    ).unwrap();
+    let default = state
+        .set_resource_handler(
+            module,
+            &Win16ResourceName::Id(10 | 0x8000),
+            0x1234_5678,
+            &mut NoHost,
+        )
+        .unwrap();
     assert_ne!(default, 0);
-    assert_eq!(state.resource_handlers.get(&(module, 1)).copied(), Some(0x1234_5678));
+    assert_eq!(
+        state.resource_handlers.get(&(module, 1)).copied(),
+        Some(0x1234_5678)
+    );
 }
 
 #[test]
@@ -101,30 +110,24 @@ fn set_resource_handler_null_restores_default_loader() {
     let (mut runtime, module, _) = runtime_with_resources();
     let state = runtime.win16.as_mut().unwrap();
 
-    let default = state.set_resource_handler(
-        module,
-        &Win16ResourceName::Id(10),
-        0x2222_0010,
-        &mut NoHost,
-    ).unwrap();
+    let default = state
+        .set_resource_handler(module, &Win16ResourceName::Id(10), 0x2222_0010, &mut NoHost)
+        .unwrap();
     assert_ne!(default, 0);
-    assert_eq!(state.resource_handlers.get(&(module, 1)).copied(), Some(0x2222_0010));
+    assert_eq!(
+        state.resource_handlers.get(&(module, 1)).copied(),
+        Some(0x2222_0010)
+    );
 
-    let previous = state.set_resource_handler(
-        module,
-        &Win16ResourceName::Id(10),
-        0,
-        &mut NoHost,
-    ).unwrap();
+    let previous = state
+        .set_resource_handler(module, &Win16ResourceName::Id(10), 0, &mut NoHost)
+        .unwrap();
     assert_eq!(previous, 0x2222_0010);
     assert!(!state.resource_handlers.contains_key(&(module, 1)));
 
-    let restored = state.set_resource_handler(
-        module,
-        &Win16ResourceName::Id(10),
-        0,
-        &mut NoHost,
-    ).unwrap();
+    let restored = state
+        .set_resource_handler(module, &Win16ResourceName::Id(10), 0, &mut NoHost)
+        .unwrap();
     assert_eq!(restored, default);
 }
 
@@ -134,8 +137,12 @@ fn commit_loaded_resource_replaces_discarded_slot_but_rejects_second_live_handle
     let key = ResourceKey { module, info };
     let state = runtime.win16.as_mut().unwrap();
 
-    let first = state.alloc_resource(module, info, 16, &mut runtime.memory, &mut NoHost).unwrap();
-    let second = state.alloc_resource(module, info, 16, &mut runtime.memory, &mut NoHost).unwrap();
+    let first = state
+        .alloc_resource(module, info, 16, &mut runtime.memory, &mut NoHost)
+        .unwrap();
+    let second = state
+        .alloc_resource(module, info, 16, &mut runtime.memory, &mut NoHost)
+        .unwrap();
     assert_ne!(first, 0);
     assert_ne!(second, 0);
 

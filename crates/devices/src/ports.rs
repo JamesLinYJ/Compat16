@@ -3,8 +3,8 @@
 mod pic;
 mod pit;
 
-use guest_core::io::{PortError, PortIo, PortWidth};
 use crate::vga::VgaDevice;
+use guest_core::io::{PortError, PortIo, PortWidth};
 
 pub use pic::Pic8259Pair;
 pub use pit::Pit8254;
@@ -36,7 +36,11 @@ impl MachinePorts {
     /// Construct the port bus around a VGA handle shared with BIOS and guest
     /// memory, so port writes affect the same adapter state those paths see.
     pub fn with_vga(vga: VgaDevice) -> Self {
-        Self { pit: Pit8254::new(), pic: Pic8259Pair::new(), vga }
+        Self {
+            pit: Pit8254::new(),
+            pic: Pic8259Pair::new(),
+            vga,
+        }
     }
 
     /// Advance the deterministic guest PIT clock and route channel 0 rising
@@ -91,7 +95,11 @@ impl MachinePorts {
 impl PortIo for MachinePorts {
     fn read(&mut self, port: u16, width: PortWidth) -> Result<u32, PortError> {
         if transaction_end(port, width).is_none() {
-            return Err(PortError::Unsupported { port, width, write: false });
+            return Err(PortError::Unsupported {
+                port,
+                width,
+                write: false,
+            });
         }
         if is_vga_transaction(port, width) {
             let mut value = 0;
@@ -104,7 +112,11 @@ impl PortIo for MachinePorts {
         if transaction_overlaps_vga(port, width)
             || (width != PortWidth::Byte && transaction_overlaps_legacy_pc_device(port, width))
         {
-            return Err(PortError::Unsupported { port, width, write: false });
+            return Err(PortError::Unsupported {
+                port,
+                width,
+                write: false,
+            });
         }
         match port {
             0x40..=0x42 => self.pit.read_counter((port - 0x40) as u8).map(u32::from),
@@ -115,7 +127,11 @@ impl PortIo for MachinePorts {
 
     fn write(&mut self, port: u16, width: PortWidth, value: u32) -> Result<(), PortError> {
         if transaction_end(port, width).is_none() {
-            return Err(PortError::Unsupported { port, width, write: true });
+            return Err(PortError::Unsupported {
+                port,
+                width,
+                write: true,
+            });
         }
         if is_vga_transaction(port, width) {
             for byte_offset in 0..width.bytes() {
@@ -129,7 +145,11 @@ impl PortIo for MachinePorts {
         if transaction_overlaps_vga(port, width)
             || (width != PortWidth::Byte && transaction_overlaps_legacy_pc_device(port, width))
         {
-            return Err(PortError::Unsupported { port, width, write: true });
+            return Err(PortError::Unsupported {
+                port,
+                width,
+                write: true,
+            });
         }
         let value = value as u8;
         match port {
@@ -144,15 +164,13 @@ impl PortIo for MachinePorts {
 fn is_vga_transaction(port: u16, width: PortWidth) -> bool {
     const FIRST_VGA_PORT: u16 = 0x03b0;
     const LAST_VGA_PORT: u16 = 0x03df;
-    port >= FIRST_VGA_PORT
-        && transaction_end(port, width).is_some_and(|last| last <= LAST_VGA_PORT)
+    port >= FIRST_VGA_PORT && transaction_end(port, width).is_some_and(|last| last <= LAST_VGA_PORT)
 }
 
 fn transaction_overlaps_vga(port: u16, width: PortWidth) -> bool {
     const FIRST_VGA_PORT: u16 = 0x03b0;
     const LAST_VGA_PORT: u16 = 0x03df;
-    transaction_end(port, width)
-        .is_some_and(|last| port <= LAST_VGA_PORT && last >= FIRST_VGA_PORT)
+    transaction_end(port, width).is_some_and(|last| port <= LAST_VGA_PORT && last >= FIRST_VGA_PORT)
 }
 
 fn transaction_overlaps_legacy_pc_device(port: u16, width: PortWidth) -> bool {

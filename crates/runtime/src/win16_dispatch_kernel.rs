@@ -1,8 +1,8 @@
 //! Runtime request arms owned by the Kernel service group.
 
+use dos_kernel::DosKernel;
 use guest_core::Registers;
 use guest_core::memory::Memory;
-use dos_kernel::DosKernel;
 use win16_abi::{Win16ApiRequest, Win16ExportDescriptor};
 
 use super::COMPAT_DOS_VERSION_WORD;
@@ -23,8 +23,8 @@ impl Win16State {
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
         let (return_selector, return_offset, return_sp) = return_to;
-        let preserve_registers = descriptor.id
-            == win16_abi::Win16ExportId::KernelGlobalChangeLockCount;
+        let preserve_registers =
+            descriptor.id == win16_abi::Win16ExportId::KernelGlobalChangeLockCount;
         let value = match request {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Runtime(
                 win16_abi::Win16KernelRuntimeRequest::Yield,
@@ -36,15 +36,22 @@ impl Win16State {
                 use win16_abi::Win16KernelInstanceRequest;
                 match request {
                     Win16KernelInstanceRequest::GetInstanceData {
-                        previous_instance, buffer_offset, byte_count,
+                        previous_instance,
+                        buffer_offset,
+                        byte_count,
                     } => u32::from(self.kernel_get_instance_data(
-                        previous_instance, buffer_offset, byte_count, registers.ds, memory,
+                        previous_instance,
+                        buffer_offset,
+                        byte_count,
+                        registers.ds,
+                        memory,
                     )?),
                     Win16KernelInstanceRequest::GetCodeHandle { procedure } => {
                         self.kernel_get_code_handle(procedure, memory)
                     }
                     Win16KernelInstanceRequest::GetCodeInfo {
-                        procedure_or_module_segment, output,
+                        procedure_or_module_segment,
+                        output,
                     } => {
                         self.kernel_get_code_info(procedure_or_module_segment, output, memory)?;
                         0
@@ -58,9 +65,9 @@ impl Win16State {
             // the current task and awakens htask when that task has an event.
             // Otherwise the scheduler searches the task queue. This runtime has
             // one guest task, so that search is Yield. The handle is a guest word.
-            Win16ApiRequest::KernelTask(
-                win16_abi::Win16KernelTaskRequest::DirectedYield { .. },
-            ) => return self.begin_kernel_yield(registers, memory, host, return_to),
+            Win16ApiRequest::KernelTask(win16_abi::Win16KernelTaskRequest::DirectedYield {
+                ..
+            }) => return self.begin_kernel_yield(registers, memory, host, return_to),
             request @ (Win16ApiRequest::KernelMemory(_)
             | Win16ApiRequest::KernelTask(_)
             | Win16ApiRequest::KernelModule(_)
@@ -106,8 +113,12 @@ impl Win16State {
             }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Runtime(
                 win16_abi::Win16KernelRuntimeRequest::WaitEvent { .. },
-            )) => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "WaitEvent bypassed its owned CPU suspension boundary")),
+            )) => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "WaitEvent bypassed its owned CPU suspension boundary",
+                ));
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Runtime(
                 win16_abi::Win16KernelRuntimeRequest::PostEvent { task_handle },
             )) => {
@@ -124,8 +135,12 @@ impl Win16State {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::LoadResource { .. }
                 | win16_abi::Win16KernelResourcesRequest::LockResource { .. },
-            )) => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "resource loading requires the CPU-owned KERNEL dispatch route")),
+            )) => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "resource loading requires the CPU-owned KERNEL dispatch route",
+                ));
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::FreeResource { data },
             )) => {
@@ -268,7 +283,9 @@ impl Win16State {
             }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::LocalHeap(
                 win16_abi::Win16KernelLocalHeapRequest::LocalHandleDelta { delta },
-            )) => self.local_operation(registers.ds, LocalOperation::HandleDelta { delta }, memory)?,
+            )) => {
+                self.local_operation(registers.ds, LocalOperation::HandleDelta { delta }, memory)?
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::LocalHeap(
                 win16_abi::Win16KernelLocalHeapRequest::LocalCountFree,
             )) => self.local_operation(registers.ds, LocalOperation::CountFree, memory)?,
@@ -278,9 +295,8 @@ impl Win16State {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::GlobalMemory(
                 win16_abi::Win16KernelGlobalMemoryRequest::GlobalAlloc { flags, size },
             )) => {
-                let handle = self.global_alloc_with_caller(
-                    flags, size, return_selector, memory, host,
-                )?;
+                let handle =
+                    self.global_alloc_with_caller(flags, size, return_selector, memory, host)?;
                 registers.eax = u32::from(handle);
                 registers.ebx = u32::from(handle);
                 registers.ecx = u32::from(handle);
@@ -307,7 +323,11 @@ impl Win16State {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::GlobalMemory(
                 win16_abi::Win16KernelGlobalMemoryRequest::GlobalSize { handle },
             )) => {
-                let block = if handle == u16::MAX { registers.ds } else { handle };
+                let block = if handle == u16::MAX {
+                    registers.ds
+                } else {
+                    handle
+                };
                 self.global_size(block)?
             }
             Win16ApiRequest::KernelGlobalHeap(request) => match request {
@@ -348,7 +368,8 @@ impl Win16State {
                 // implemented by this runtime.
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalMasterHandle => 0,
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalChangeLockCount {
-                    handle, delta,
+                    handle,
+                    delta,
                 } => {
                     self.kernel_global_change_lock_count(handle, delta, memory)?;
                     0
@@ -359,15 +380,24 @@ impl Win16State {
                     flags,
                 } => {
                     let result = u32::from(self.kernel_global_realloc_with_caller(
-                        handle, size, flags,
-                        Some(super::global_memory::GlobalMemoryCaller::GuestCode(return_selector)),
-                        memory, host,
+                        handle,
+                        size,
+                        flags,
+                        Some(super::global_memory::GlobalMemoryCaller::GuestCode(
+                            return_selector,
+                        )),
+                        memory,
+                        host,
                     )?);
                     finish_global_heap_call(registers);
                     result
-                },
+                }
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalFlags { handle } => {
-                    let block = if handle == u16::MAX { registers.ds } else { handle };
+                    let block = if handle == u16::MAX {
+                        registers.ds
+                    } else {
+                        handle
+                    };
                     self.kernel_global_flags(self.global_query_handle(block))
                 }
                 win16_abi::Win16KernelGlobalHeapRequest::GlobalCompact { minimum_free } => {
@@ -389,12 +419,20 @@ impl Win16State {
                 }
                 win16_abi::Win16KernelGlobalHeapRequest::LockSegment { segment } => {
                     // SDK 3.1, Vol. 2, p. 600: WORD(-1) selects caller DS.
-                    let segment = if segment == u16::MAX { registers.ds } else { segment };
+                    let segment = if segment == u16::MAX {
+                        registers.ds
+                    } else {
+                        segment
+                    };
                     u32::from(self.kernel_lock_segment(segment, memory)?)
                 }
                 win16_abi::Win16KernelGlobalHeapRequest::UnlockSegment { segment } => {
                     // SDK 3.1, Vol. 2, pp. 959-960: the same caller-DS sentinel.
-                    let segment = if segment == u16::MAX { registers.ds } else { segment };
+                    let segment = if segment == u16::MAX {
+                        registers.ds
+                    } else {
+                        segment
+                    };
                     let remaining = self.kernel_unlock_segment(segment)?;
                     // The SDK declares this export void; its architectural
                     // result is the remaining segment lock count in CX.
@@ -421,9 +459,7 @@ impl Win16State {
                 // window continuation before this scalar dispatch. An
                 // association or a receipt without a process is not evidence
                 // of a live loaded instance.
-                Some(handle) if self.external_application(handle).is_some() => {
-                    0
-                }
+                Some(handle) if self.external_application(handle).is_some() => 0,
                 Some(handle) => u32::from(self.modules.usage(handle)),
                 None => 0,
             },
@@ -468,8 +504,12 @@ impl Win16State {
                 | win16_abi::Win16KernelModulesRequest::FreeLibrary { .. }
                 | win16_abi::Win16KernelModulesRequest::LoadModule { .. }
                 | win16_abi::Win16KernelModulesRequest::FreeModule { .. },
-            )) => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "DLL loading requires the CPU-owned KERNEL dispatch route")),
+            )) => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DLL loading requires the CPU-owned KERNEL dispatch route",
+                ));
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Strings(
                 win16_abi::Win16KernelStringsRequest::StringLength { byte_count },
             )) => u32::from(byte_count),
@@ -490,67 +530,78 @@ impl Win16State {
             )) => {
                 let result = self.alloc_selector(source_selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "AllocSelector", source: source_selector,
-                    destination: None, result: &result,
+                    operation: "AllocSelector",
+                    source: source_selector,
+                    destination: None,
+                    result: &result,
                 });
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::PrestoChangoSelector {
                     source_selector,
                     destination_selector,
                 },
             )) => {
-                let result = self.presto_chango_selector(
-                    source_selector, destination_selector, dos, memory,
-                );
+                let result =
+                    self.presto_chango_selector(source_selector, destination_selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "PrestoChangoSelector", source: source_selector,
-                    destination: Some(destination_selector), result: &result,
+                    operation: "PrestoChangoSelector",
+                    source: source_selector,
+                    destination: Some(destination_selector),
+                    result: &result,
                 });
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::AllocCStoDSAlias { source_selector },
             )) => {
                 let result = self.alloc_cs_to_ds_alias(source_selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "AllocCStoDSAlias", source: source_selector,
-                    destination: None, result: &result,
+                    operation: "AllocCStoDSAlias",
+                    source: source_selector,
+                    destination: None,
+                    result: &result,
                 });
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::AllocDStoCSAlias { source_selector },
             )) => {
                 let result = self.alloc_ds_to_cs_alias(source_selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "AllocDStoCSAlias", source: source_selector,
-                    destination: None, result: &result,
+                    operation: "AllocDStoCSAlias",
+                    source: source_selector,
+                    destination: None,
+                    result: &result,
                 });
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::AllocAlias { source_selector },
             )) => {
                 let result = self.alloc_cs_to_ds_alias(source_selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "AllocAlias", source: source_selector,
-                    destination: None, result: &result,
+                    operation: "AllocAlias",
+                    source: source_selector,
+                    destination: None,
+                    result: &result,
                 });
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::FreeSelector { selector },
             )) => {
                 let result = self.free_selector(selector, dos, memory);
                 host.observe_win16_io(&crate::Win16IoEvent::SelectorChange {
-                    operation: "FreeSelector", source: selector,
-                    destination: None, result: &result,
+                    operation: "FreeSelector",
+                    source: selector,
+                    destination: None,
+                    result: &result,
                 });
                 registers.es = 0;
                 u32::from(result?)
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::GetSelectorBase { selector },
             )) => self.get_selector_base(selector),
@@ -565,16 +616,19 @@ impl Win16State {
             )) => u32::from(self.set_selector_limit(selector, limit, dos, memory)?),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::SelectorAccessRights {
-                    selector, operation, access,
+                    selector,
+                    operation,
+                    access,
                 },
-            )) => u32::from(self.selector_access_rights(
-                selector, operation, access, dos, memory,
-            )?),
+            )) => u32::from(self.selector_access_rights(selector, operation, access, dos, memory)?),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
                 win16_abi::Win16KernelSelectorsRequest::AllocSelectorArray { count },
             )) => u32::from(self.alloc_selector_array(count, dos, memory)?),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Selectors(
-                win16_abi::Win16KernelSelectorsRequest::LongPtrAdd { far_pointer, amount },
+                win16_abi::Win16KernelSelectorsRequest::LongPtrAdd {
+                    far_pointer,
+                    amount,
+                },
             )) => {
                 let result = self.long_ptr_add(far_pointer, amount, dos, memory)?;
                 registers.es = 0;
@@ -594,7 +648,7 @@ impl Win16State {
             )) => {
                 self.unmap_ls(far_pointer, dos, memory)?;
                 0
-            },
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Files(
                 win16_abi::Win16KernelFilesRequest::CreateFile { path, attributes },
             )) => u32::from(self.open_legacy_file(&path, attributes, true, host)?),
@@ -602,7 +656,11 @@ impl Win16State {
                 win16_abi::Win16KernelFilesRequest::OpenFile { path, mode },
             )) => u32::from(self.open_legacy_file(&path, mode as u16, false, host)?),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Files(
-                win16_abi::Win16KernelFilesRequest::OpenStructuredFile { path, ofstruct, style },
+                win16_abi::Win16KernelFilesRequest::OpenStructuredFile {
+                    path,
+                    ofstruct,
+                    style,
+                },
             )) => u32::from(self.open_structured_file(&path, ofstruct, style, memory, host)?),
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Files(
                 win16_abi::Win16KernelFilesRequest::ReadFile {
@@ -626,9 +684,9 @@ impl Win16State {
                     count,
                     segment_bounded,
                 },
-            )) => self.write_file_bounded(
-                file_handle, buffer, count, segment_bounded, memory, host,
-            )?,
+            )) => {
+                self.write_file_bounded(file_handle, buffer, count, segment_bounded, memory, host)?
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Files(
                 win16_abi::Win16KernelFilesRequest::HugeMemoryCopy {
                     destination,
@@ -718,13 +776,9 @@ impl Win16State {
                     output_buffer,
                     filename,
                 },
-            )) => self.profile_section_names(
-                filename.as_deref(),
-                output_buffer,
-                memory,
-                host,
-                false,
-            )?,
+            )) => {
+                self.profile_section_names(filename.as_deref(), output_buffer, memory, host, false)?
+            }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Profiles(
                 win16_abi::Win16KernelProfilesRequest::WritePrivateProfileString {
                     section,

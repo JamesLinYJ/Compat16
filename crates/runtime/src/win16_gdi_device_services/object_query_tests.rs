@@ -34,35 +34,114 @@ struct Host {
 }
 
 impl DosHost for Host {
-    fn read_stdin(&mut self, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn try_read_stdin(&mut self) -> Result<Option<u8>, DosHostError> { panic!("unexpected host call") }
-    fn write_stdout(&mut self, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn write_stderr(&mut self, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn flush_stdin(&mut self) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_create(&mut self, _path: &[u8], _attributes: u8) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_open(&mut self, _path: &[u8], _access: DosFileAccess) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_open_with_sharing(&mut self, _path: &[u8], _access: DosFileAccess, _sharing: DosFileSharing) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_duplicate(&mut self, _file: DosHostFile) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_close(&mut self, _file: DosHostFile) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_read(&mut self, _file: DosHostFile, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_write(&mut self, _file: DosHostFile, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_seek(&mut self, _file: DosHostFile, _offset: i32, _origin: DosSeekOrigin) -> Result<u32, DosHostError> { panic!("unexpected host call") }
-    fn file_set_len(&mut self, _file: DosHostFile, _length: u32) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_delete(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_create(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_remove(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_set_current(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_get_current(&mut self, _drive: u8, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_rename(&mut self, _old_path: &[u8], _new_path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_get_attributes(&mut self, _path: &[u8]) -> Result<u8, DosHostError> { panic!("unexpected host call") }
-    fn file_set_attributes(&mut self, _path: &[u8], _attributes: u8) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_search_open(&mut self, _directory: &[u8]) -> Result<DosHostSearch, DosHostError> { panic!("unexpected host call") }
-    fn directory_search_next(&mut self, _search: DosHostSearch) -> Result<Option<DosDirectoryEntry>, DosHostError> { panic!("unexpected host call") }
-    fn directory_search_close(&mut self, _search: DosHostSearch) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn guest_code_page(&self) -> text_codec::CodePage { panic!("unexpected host call") }
-    fn current_drive(&self) -> u8 { panic!("unexpected host call") }
-    fn select_drive(&mut self, _drive: u8) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn logical_drive_count(&self) -> u8 { panic!("unexpected host call") }
+    fn read_stdin(&mut self, _output: &mut [u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn try_read_stdin(&mut self) -> Result<Option<u8>, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn write_stdout(&mut self, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn write_stderr(&mut self, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn flush_stdin(&mut self) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_create(&mut self, _path: &[u8], _attributes: u8) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_open(
+        &mut self,
+        _path: &[u8],
+        _access: DosFileAccess,
+    ) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_open_with_sharing(
+        &mut self,
+        _path: &[u8],
+        _access: DosFileAccess,
+        _sharing: DosFileSharing,
+    ) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_duplicate(&mut self, _file: DosHostFile) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_close(&mut self, _file: DosHostFile) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_read(&mut self, _file: DosHostFile, _output: &mut [u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_write(&mut self, _file: DosHostFile, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_seek(
+        &mut self,
+        _file: DosHostFile,
+        _offset: i32,
+        _origin: DosSeekOrigin,
+    ) -> Result<u32, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_set_len(&mut self, _file: DosHostFile, _length: u32) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_delete(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_create(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_remove(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_set_current(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_get_current(
+        &mut self,
+        _drive: u8,
+        _output: &mut [u8],
+    ) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_rename(&mut self, _old_path: &[u8], _new_path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_get_attributes(&mut self, _path: &[u8]) -> Result<u8, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_set_attributes(&mut self, _path: &[u8], _attributes: u8) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_open(&mut self, _directory: &[u8]) -> Result<DosHostSearch, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_next(
+        &mut self,
+        _search: DosHostSearch,
+    ) -> Result<Option<DosDirectoryEntry>, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_close(&mut self, _search: DosHostSearch) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn guest_code_page(&self) -> text_codec::CodePage {
+        panic!("unexpected host call")
+    }
+    fn current_drive(&self) -> u8 {
+        panic!("unexpected host call")
+    }
+    fn select_drive(&mut self, _drive: u8) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn logical_drive_count(&self) -> u8 {
+        panic!("unexpected host call")
+    }
 }
 
 impl RuntimeHost for Host {
@@ -81,13 +160,21 @@ impl RuntimeHost for Host {
         self.diagnostics.push(diagnostic.kind());
     }
 
-    fn epoch_seconds(&self) -> i64 { panic!("unexpected host call") }
-    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> { panic!("unexpected host call") }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { panic!("unexpected host call") }
+    fn epoch_seconds(&self) -> i64 {
+        panic!("unexpected host call")
+    }
+    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
+        panic!("unexpected host call")
+    }
+    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        panic!("unexpected host call")
+    }
 }
 
 impl crate::RuntimeDdeHost for Host {
-    fn win16_dde_abort(&mut self) -> crate::Win16DdeAbortReceipt { panic!("unexpected host call") }
+    fn win16_dde_abort(&mut self) -> crate::Win16DdeAbortReceipt {
+        panic!("unexpected host call")
+    }
 }
 impl crate::RuntimeMciHost for Host {}
 impl crate::RuntimeMidiHost for Host {}
@@ -109,7 +196,10 @@ fn write_bytes(runtime: &mut Runtime, offset: u16, bytes: &[u8]) {
     let far = far(runtime, offset);
     let state = runtime.win16.as_ref().unwrap();
     let pointer = state.selectors.pointer_from_far(far).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, bytes).unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, bytes)
+        .unwrap();
 }
 
 fn read_bytes(runtime: &Runtime, offset: u16, len: usize) -> Vec<u8> {
@@ -117,7 +207,10 @@ fn read_bytes(runtime: &Runtime, offset: u16, len: usize) -> Vec<u8> {
     let state = runtime.win16.as_ref().unwrap();
     let pointer = state.selectors.pointer_from_far(far).unwrap();
     let mut bytes = vec![0; len];
-    state.selectors.read(&runtime.memory, pointer, &mut bytes).unwrap();
+    state
+        .selectors
+        .read(&runtime.memory, pointer, &mut bytes)
+        .unwrap();
     bytes
 }
 
@@ -131,26 +224,56 @@ fn logical_pen() -> Win16GdiObjectInfo {
     })
 }
 
-fn logical_brush(style: u16, hatch: u32, pattern: Option<Win16HostGdiObject>) -> Win16GdiObjectInfo {
+fn logical_brush(
+    style: u16,
+    hatch: u32,
+    pattern: Option<Win16HostGdiObject>,
+) -> Win16GdiObjectInfo {
     Win16GdiObjectInfo::Brush {
-        brush: Win16HostLogBrush { style, color: 0x00ab_cdef, hatch },
+        brush: Win16HostLogBrush {
+            style,
+            color: 0x00ab_cdef,
+            hatch,
+        },
         pattern,
     }
 }
 
 fn query(info: Option<Win16GdiObjectInfo>, count: i16, use_buffer: bool) -> Outcome {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\OBJECT.NE").unwrap();
-    let pattern = if let Some(Win16GdiObjectInfo::Brush { pattern: Some(token), .. }) = &info {
-        Some(runtime.win16.as_mut().unwrap().guest_gdi.allocate_object(*token).unwrap())
+    let pattern = if let Some(Win16GdiObjectInfo::Brush {
+        pattern: Some(token),
+        ..
+    }) = &info
+    {
+        Some(
+            runtime
+                .win16
+                .as_mut()
+                .unwrap()
+                .guest_gdi
+                .allocate_object(*token)
+                .unwrap(),
+        )
     } else {
         None
     };
-    let handle = runtime.win16.as_mut().unwrap().guest_gdi.allocate_object(OBJECT).unwrap();
+    let handle = runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .guest_gdi
+        .allocate_object(OBJECT)
+        .unwrap();
     assert_ne!(handle, 0);
     let sentinel = vec![SENTINEL; 16];
     write_bytes(&mut runtime, BUFFER, &sentinel);
     let output = if use_buffer { far(&runtime, BUFFER) } else { 0 };
-    let mut host = Host { info, queried: Vec::new(), diagnostics: Vec::new() };
+    let mut host = Host {
+        info,
+        queried: Vec::new(),
+        diagnostics: Vec::new(),
+    };
     let mut physical = output.to_le_bytes().to_vec();
     physical.extend_from_slice(&count.to_le_bytes());
     physical.extend_from_slice(&handle.to_le_bytes());
@@ -166,7 +289,12 @@ fn query(info: Option<Win16GdiObjectInfo>, count: i16, use_buffer: bool) -> Outc
 
 fn call(runtime: &mut Runtime, host: &mut Host, physical_args: &[u8]) {
     let descriptor = lookup_export(b"GDI", ExportLookupTarget::Ordinal(82)).unwrap();
-    assert_eq!(descriptor.id, lookup_export(b"GDI", ExportLookupTarget::Name(b"GetObject")).unwrap().id);
+    assert_eq!(
+        descriptor.id,
+        lookup_export(b"GDI", ExportLookupTarget::Name(b"GetObject"))
+            .unwrap()
+            .id
+    );
     assert_eq!(descriptor.return_kind, Win16ReturnKind::Word);
     let Win16ExportStackCleanup::Fixed(cleanup) = descriptor.stack_cleanup else {
         panic!("GetObject requires a fixed Pascal frame");
@@ -180,18 +308,39 @@ fn call(runtime: &mut Runtime, host: &mut Host, physical_args: &[u8]) {
     let mut bytes = Vec::from(return_ip.to_le_bytes());
     bytes.extend_from_slice(&return_cs.to_le_bytes());
     bytes.extend_from_slice(physical_args);
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(AX);
     runtime.cpu.regs.set_dx(DX);
-    assert_eq!(state.dispatch(&mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, host, 0).unwrap(), None);
+    assert_eq!(
+        state
+            .dispatch(
+                &mut runtime.cpu,
+                &mut runtime.memory,
+                &mut runtime.dos,
+                host,
+                0
+            )
+            .unwrap(),
+        None
+    );
     assert_eq!(runtime.cpu.regs.dx(), DX);
     assert_eq!(
-        (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()),
+        (
+            runtime.cpu.regs.cs,
+            runtime.cpu.regs.ip(),
+            runtime.cpu.regs.sp()
+        ),
         (return_cs, return_ip, stack + bytes.len() as u16),
     );
 }
@@ -203,14 +352,24 @@ fn assert_unchanged(outcome: &Outcome) {
 fn assert_copied(outcome: &Outcome, bytes: &[u8]) {
     assert_eq!(outcome.ax, bytes.len() as u16);
     assert_eq!(&outcome.buffer[..bytes.len()], bytes);
-    assert!(outcome.buffer[bytes.len()..].iter().all(|byte| *byte == SENTINEL));
+    assert!(
+        outcome.buffer[bytes.len()..]
+            .iter()
+            .all(|byte| *byte == SENTINEL)
+    );
     assert_eq!(outcome.queried, vec![OBJECT]);
     assert!(outcome.diagnostics.is_empty());
 }
 
 #[test]
 fn get_object_copies_a_logical_pen_only_into_a_fitting_buffer() {
-    let pen = LogPen16 { style: 1, width_x: 4, width_y: 0, color: 0x00aa_bbcc }.encode();
+    let pen = LogPen16 {
+        style: 1,
+        width_x: 4,
+        width_y: 0,
+        color: 0x00aa_bbcc,
+    }
+    .encode();
     assert_eq!(pen.len(), LogPen16::SIZE);
     let info = Some(logical_pen());
 
@@ -238,7 +397,12 @@ fn get_object_copies_a_logical_pen_only_into_a_fitting_buffer() {
 #[test]
 fn get_object_copies_a_logical_brush_only_into_a_fitting_buffer() {
     // BS_HATCHED and HS_DIAGCROSS. Both fields fit the 8-byte LOGBRUSH.
-    let brush = LogBrush16 { style: 2, color: 0x00ab_cdef, hatch: 5 }.encode();
+    let brush = LogBrush16 {
+        style: 2,
+        color: 0x00ab_cdef,
+        hatch: 5,
+    }
+    .encode();
     assert_eq!(brush.len(), LogBrush16::SIZE);
     let info = Some(logical_brush(2, 5, None));
 
@@ -257,7 +421,12 @@ fn get_object_copies_a_logical_brush_only_into_a_fitting_buffer() {
     // BS_PATTERN stores the guest bitmap WORD in the signed lbHatch field.
     let pattern = query(Some(logical_brush(3, 0, Some(PATTERN))), 8, true);
     let handle = pattern.pattern.unwrap();
-    let stored = LogBrush16 { style: 3, color: 0x00ab_cdef, hatch: handle as i16 }.encode();
+    let stored = LogBrush16 {
+        style: 3,
+        color: 0x00ab_cdef,
+        hatch: handle as i16,
+    }
+    .encode();
     assert_copied(&pattern, &stored);
 
     let short_pattern = query(Some(logical_brush(3, 0, Some(PATTERN))), 7, true);
@@ -286,7 +455,10 @@ fn get_object_leaves_the_buffer_when_a_brush_field_does_not_fit() {
     assert_eq!(style.diagnostics, vec![DiagnosticKind::CompatibilityGap]);
     let style_size = query(Some(Win16GdiObjectInfo::UnsupportedBrush), 0, false);
     assert_eq!(style_size.ax, 0);
-    assert_eq!(style_size.diagnostics, vec![DiagnosticKind::CompatibilityGap]);
+    assert_eq!(
+        style_size.diagnostics,
+        vec![DiagnosticKind::CompatibilityGap]
+    );
 
     let missing = query(None, 16, true);
     assert_eq!(missing.ax, 0);

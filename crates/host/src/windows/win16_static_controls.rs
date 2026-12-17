@@ -4,19 +4,25 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError,
-    Win16HostStaticIconOperation, Win16HostStaticIconResult, Win16HostWindow,
+    DiagnosticKind as Kind, RuntimeError, Win16HostStaticIconOperation, Win16HostStaticIconResult,
+    Win16HostWindow,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowLongPtrW, HICON, SendMessageW, GWL_STYLE, STM_GETICON, STM_SETICON,
+    GWL_STYLE, GetClassNameW, GetWindowLongPtrW, HICON, STM_GETICON, STM_SETICON, SendMessageW,
 };
 
 use super::super::win16_images::Win16Images;
 use super::win16_window_worker::WorkerState;
 
-const STATIC_CLASS: &[u16] = &[b'S' as u16, b'T' as u16, b'A' as u16, b'T' as u16,
-    b'I' as u16, b'C' as u16];
+const STATIC_CLASS: &[u16] = &[
+    b'S' as u16,
+    b'T' as u16,
+    b'A' as u16,
+    b'T' as u16,
+    b'I' as u16,
+    b'C' as u16,
+];
 // windows-sys 0.61.2 Win32::System::SystemServices::SS_TYPEMASK is 0x1f;
 // that optional feature is not enabled by this host crate.
 const STATIC_TYPE_MASK: u32 = 0x001f;
@@ -48,8 +54,10 @@ pub(super) fn icon(
         return Ok(Win16HostStaticIconResult::Icon(None));
     };
     if hwnd != mapped_hwnd {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 static icon window mapping changed during identity resolution"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 static icon window mapping changed during identity resolution",
+        ));
     }
 
     match native_static_control_kind(state, hwnd) {
@@ -64,18 +72,17 @@ pub(super) fn icon(
     // held while USER dispatches the synchronous message.
     let images: Win16Images = { state.borrow().images.clone() };
     let icon_use = match operation {
-        Win16HostStaticIconOperation::Set { icon: Some(icon) } => {
-            match images.lease_icon(icon)? {
-                Some(lease) => Some(lease),
-                None => return Ok(Win16HostStaticIconResult::Icon(None)),
-            }
-        }
+        Win16HostStaticIconOperation::Set { icon: Some(icon) } => match images.lease_icon(icon)? {
+            Some(lease) => Some(lease),
+            None => return Ok(Win16HostStaticIconResult::Icon(None)),
+        },
         _ => None,
     };
     let (message, w_param) = match operation {
         Win16HostStaticIconOperation::Get => (STM_GETICON, 0),
         Win16HostStaticIconOperation::Set { .. } => {
-            let native = icon_use.as_ref()
+            let native = icon_use
+                .as_ref()
                 .map_or(std::ptr::null_mut(), |lease| lease.native());
             (STM_SETICON, native as usize)
         }
@@ -108,7 +115,8 @@ pub(super) fn icon(
     // records an unknown handle as borrowed; a known token keeps its existing
     // ownership flag. Observing this result does not transfer ownership from
     // the control or track how long the control continues to reference it.
-    images.adopt_borrowed_icon(result as HICON)
+    images
+        .adopt_borrowed_icon(result as HICON)
         .map(Win16HostStaticIconResult::Icon)
 }
 
@@ -123,10 +131,16 @@ pub(super) fn native_static_control_kind(
         == Some(runtime::Win16HostSystemClass::Static);
     let is_native_alias = {
         let state = state.borrow();
-        state.windows_by_native.get(&(hwnd as usize))
-            .is_some_and(|identity| identity.class.is_none()
-                || identity.class.and_then(|class| state.classes.get(&class))
-                    .is_some_and(|class| class.system_class))
+        state
+            .windows_by_native
+            .get(&(hwnd as usize))
+            .is_some_and(|identity| {
+                identity.class.is_none()
+                    || identity
+                        .class
+                        .and_then(|class| state.classes.get(&class))
+                        .is_some_and(|class| class.system_class)
+            })
     };
     if !bound_static && !is_native_alias {
         return None;
@@ -135,15 +149,16 @@ pub(super) fn native_static_control_kind(
     let mut class_name = [0_u16; 16];
     // SAFETY: hwnd was resolved from this worker's USER mapping and the local
     // output buffer remains writable for the full class-name query.
-    let class_length = unsafe {
-        GetClassNameW(hwnd, class_name.as_mut_ptr(), class_name.len() as i32)
-    };
-    if !bound_static && (class_length <= 0
-        || class_length as usize != STATIC_CLASS.len()
-        || class_length as usize > class_name.len()
-        || !class_name[..class_length as usize].iter().zip(STATIC_CLASS).all(
-            |(actual, expected)| ascii_fold(*actual) == ascii_fold(*expected),
-        ))
+    let class_length =
+        unsafe { GetClassNameW(hwnd, class_name.as_mut_ptr(), class_name.len() as i32) };
+    if !bound_static
+        && (class_length <= 0
+            || class_length as usize != STATIC_CLASS.len()
+            || class_length as usize > class_name.len()
+            || !class_name[..class_length as usize]
+                .iter()
+                .zip(STATIC_CLASS)
+                .all(|(actual, expected)| ascii_fold(*actual) == ascii_fold(*expected)))
     {
         return None;
     }
@@ -173,18 +188,29 @@ fn mapped_window_identity(
     window: Win16HostWindow,
 ) -> Result<Option<HWND>, RuntimeError> {
     let state = state.borrow();
-    let Some(hwnd) = state.windows.get(&window).copied() else { return Ok(None); };
+    let Some(hwnd) = state.windows.get(&window).copied() else {
+        return Ok(None);
+    };
     if hwnd.is_null() {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 window token maps to a null native HWND"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 window token maps to a null native HWND",
+        ));
     }
-    let identity = state.windows_by_native.get(&(hwnd as usize)).ok_or_else(|| {
-        RuntimeError::new(Kind::InternalInvariant,
-            "mapped Win16 window has no reverse native identity")
-    })?;
+    let identity = state
+        .windows_by_native
+        .get(&(hwnd as usize))
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "mapped Win16 window has no reverse native identity",
+            )
+        })?;
     if identity.window != window {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "mapped Win16 window reverse identity refers to another token"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "mapped Win16 window reverse identity refers to another token",
+        ));
     }
     Ok(Some(hwnd))
 }

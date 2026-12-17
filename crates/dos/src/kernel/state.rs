@@ -299,7 +299,9 @@ impl DosKernel {
     /// A duplicate owns a new closeable identity, not merely a shared cursor.
     /// Include failed-close resources, which still belong to this process.
     pub(super) fn owns_file_token(&self, file: DosHostFile) -> bool {
-        self.handles.values().any(|handle| *handle == Handle::File(file))
+        self.handles
+            .values()
+            .any(|handle| *handle == Handle::File(file))
             || self.orphan_file_handles.contains(&file)
     }
 
@@ -332,7 +334,8 @@ impl DosKernel {
         let mut duplicated = Vec::new();
         for (&guest, &handle) in &parent.handles {
             if guest >= super::sft::DEFAULT_JFT_LEN
-                || !parent.file_table.is_handle_inheritable(guest) {
+                || !parent.file_table.is_handle_inheritable(guest)
+            {
                 continue;
             }
             let target = match handle {
@@ -511,9 +514,9 @@ impl DosKernel {
         &mut self,
         host: &mut impl DosHost,
     ) -> Result<(), DosHostError> {
-        self.block_leases.check_storage_state().map_err(|error| {
-            DosHostError::with_source(DosErrorCode::GeneralFailure, error)
-        })?;
+        self.block_leases
+            .check_storage_state()
+            .map_err(|error| DosHostError::with_source(DosErrorCode::GeneralFailure, error))?;
         loop {
             let next_file = self
                 .handles
@@ -542,7 +545,9 @@ impl DosKernel {
 
     /// Close every active directory search owned by `psp_segment`.
     pub fn close_searches_for_psp(&mut self, psp_segment: u16, host: &mut impl DosHost) {
-        if self.block_leases.check_storage_state().is_err() { return; }
+        if self.block_leases.check_storage_state().is_err() {
+            return;
+        }
         let keys: Vec<_> = self
             .searches
             .keys()
@@ -566,9 +571,9 @@ impl DosKernel {
         psp_segment: u16,
         host: &mut impl DosHost,
     ) -> Result<(), DosHostError> {
-        self.block_leases.check_storage_state().map_err(|error| {
-            DosHostError::with_source(DosErrorCode::GeneralFailure, error)
-        })?;
+        self.block_leases
+            .check_storage_state()
+            .map_err(|error| DosHostError::with_source(DosErrorCode::GeneralFailure, error))?;
         loop {
             let key = self
                 .searches
@@ -594,9 +599,9 @@ impl DosKernel {
         &mut self,
         host: &mut impl DosHost,
     ) -> Result<(), DosHostError> {
-        self.block_leases.check_storage_state().map_err(|error| {
-            DosHostError::with_source(DosErrorCode::GeneralFailure, error)
-        })?;
+        self.block_leases
+            .check_storage_state()
+            .map_err(|error| DosHostError::with_source(DosErrorCode::GeneralFailure, error))?;
         loop {
             let Some((key, state)) = self
                 .searches
@@ -677,7 +682,9 @@ impl DosKernel {
         parent
             .case_map_addresses
             .clone_from(&self.case_map_addresses);
-        parent.dbcs_table_addresses.clone_from(&self.dbcs_table_addresses);
+        parent
+            .dbcs_table_addresses
+            .clone_from(&self.dbcs_table_addresses);
         parent.next_search_identity = self.next_search_identity;
         parent.break_check_enabled = self.break_check_enabled;
         if parent.pending_input.is_none() {

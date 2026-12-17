@@ -9,17 +9,19 @@ use guest_core::{Registers, memory::Memory};
 use win16_abi::{
     Win16ReturnKind, Win16WindowDataRequest,
     exports::window_data::{
-        DWL_DLGPROC, DWL_MSGRESULT, DWL_USER, GWL_EXSTYLE, GWL_STYLE,
-        GWL_WNDPROC, GWW_HINSTANCE, GWW_HWNDPARENT, GWW_ID,
+        DWL_DLGPROC, DWL_MSGRESULT, DWL_USER, GWL_EXSTYLE, GWL_STYLE, GWL_WNDPROC, GWW_HINSTANCE,
+        GWW_HWNDPARENT, GWW_ID,
     },
 };
 
-use super::{Win16State, windows::{WindowClassRoot, WindowReturn}};
+use super::{
+    Win16State,
+    windows::{WindowClassRoot, WindowReturn},
+};
 use crate::{
-    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostClass, Win16WindowCall, Win16WindowDataCall,
-    Win16WindowDataField, Win16WindowOperation,
-    Win16WindowTarget, Win16HostWindow,
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostClass, Win16HostWindow,
+    Win16WindowCall, Win16WindowDataCall, Win16WindowDataField, Win16WindowOperation,
+    Win16WindowTarget,
 };
 
 // The Win16 SDK DLGWINDOWEXTRA is 30 bytes. It documents three DWORD slots:
@@ -28,10 +30,8 @@ use crate::{
 use win16_abi::user_abi::DLGWINDOWEXTRA as DLGWINDOWEXTRA_BYTES;
 const DIALOG_RESULT_RANGE: std::ops::Range<usize> =
     DWL_MSGRESULT as usize..DWL_MSGRESULT as usize + 4;
-const DIALOG_PROC_RANGE: std::ops::Range<usize> =
-    DWL_DLGPROC as usize..DWL_DLGPROC as usize + 4;
-const DIALOG_USER_RANGE: std::ops::Range<usize> =
-    DWL_USER as usize..DWL_USER as usize + 4;
+const DIALOG_PROC_RANGE: std::ops::Range<usize> = DWL_DLGPROC as usize..DWL_DLGPROC as usize + 4;
+const DIALOG_USER_RANGE: std::ops::Range<usize> = DWL_USER as usize..DWL_USER as usize + 4;
 
 #[derive(Debug)]
 pub(super) struct Win16WindowDataState {
@@ -63,7 +63,8 @@ impl Win16WindowDataState {
     ) -> Option<&mut Vec<u32>> {
         (self.native_window == native
             && self.class_root == WindowClassRoot::Class(class)
-            && self.instance == instance).then_some(&mut self.procedure_roots)
+            && self.instance == instance)
+            .then_some(&mut self.procedure_roots)
     }
 
     fn new(
@@ -158,25 +159,40 @@ impl Win16State {
     /// Refine unknown provenance only from an exact native callback or the
     /// root route of the exact dialog creation. Child routes are not proof.
     pub(super) fn record_window_class_root(
-        &mut self, window: u16, native: Win16HostWindow, root: WindowClassRoot,
+        &mut self,
+        window: u16,
+        native: Win16HostWindow,
+        root: WindowClassRoot,
     ) -> Result<(), RuntimeError> {
-        let state = self.window_data.get_mut(&window).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 class provenance has no window data owner"))?;
+        let state = self.window_data.get_mut(&window).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 class provenance has no window data owner",
+            )
+        })?;
         if state.native_window != native || self.window_handles.get(&window) != Some(&native) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 class provenance belongs to a different native HWND generation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 class provenance belongs to a different native HWND generation",
+            ));
         }
-        if root == WindowClassRoot::Unresolved { return Ok(()); }
+        if root == WindowClassRoot::Unresolved {
+            return Ok(());
+        }
         if state.class_root != WindowClassRoot::Unresolved && state.class_root != root {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 window data was assigned to a different class registration"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 window data was assigned to a different class registration",
+            ));
         }
         state.class_root = root;
         Ok(())
     }
 
     pub(super) fn window_is_dialog(&self, window: u16) -> bool {
-        self.window_data.get(&window).is_some_and(|state| state.is_dialog)
+        self.window_data
+            .get(&window)
+            .is_some_and(|state| state.is_dialog)
     }
 
     /// Install the guest window's extra-data contract before its first guest
@@ -190,22 +206,33 @@ impl Win16State {
         dialog: bool,
         extra_len: Option<usize>,
     ) -> Result<(), RuntimeError> {
-        let native_window = self.window_handles.get(&window).copied().filter(|_| window != 0);
+        let native_window = self
+            .window_handles
+            .get(&window)
+            .copied()
+            .filter(|_| window != 0);
         let Some(native_window) = native_window else {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 window data was initialized before its guest HWND mapping"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 window data was initialized before its guest HWND mapping",
+            ));
         };
         let class_root = class.map_or(WindowClassRoot::Unresolved, WindowClassRoot::Class);
         if let Some(existing) = self.window_data.get_mut(&window) {
             if existing.native_window != native_window {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 window data belongs to a different native HWND generation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 window data belongs to a different native HWND generation",
+                ));
             }
             if existing.class_root == WindowClassRoot::Unresolved {
                 existing.class_root = class_root;
-            } else if class_root != WindowClassRoot::Unresolved && existing.class_root != class_root {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 window data was assigned to a different guest class"));
+            } else if class_root != WindowClassRoot::Unresolved && existing.class_root != class_root
+            {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 window data was assigned to a different guest class",
+                ));
             }
             if dialog {
                 existing.is_dialog = true;
@@ -215,9 +242,12 @@ impl Win16State {
                 } else if let Some(bytes) = existing.extra_bytes.as_mut() {
                     if bytes.len() < required {
                         let previous = bytes.len();
-                        bytes.try_reserve_exact(required - previous)
-                            .map_err(|_| RuntimeError::new(Kind::ResourceExhausted,
-                                "Win16 dialog extra-data storage cannot grow"))?;
+                        bytes.try_reserve_exact(required - previous).map_err(|_| {
+                            RuntimeError::new(
+                                Kind::ResourceExhausted,
+                                "Win16 dialog extra-data storage cannot grow",
+                            )
+                        })?;
                         bytes.resize(required, 0);
                     }
                 }
@@ -227,9 +257,10 @@ impl Win16State {
             return Ok(());
         }
 
-        self.window_data.insert(window, Win16WindowDataState::new(
-            native_window, class_root, instance, dialog, extra_len,
-        )?);
+        self.window_data.insert(
+            window,
+            Win16WindowDataState::new(native_window, class_root, instance, dialog, extra_len)?,
+        );
         Ok(())
     }
 
@@ -240,8 +271,7 @@ impl Win16State {
         window: u16,
         instance: u16,
     ) -> Result<(), RuntimeError> {
-        self.initialize_window_data(window, None, instance, true,
-            Some(DLGWINDOWEXTRA_BYTES))
+        self.initialize_window_data(window, None, instance, true, Some(DLGWINDOWEXTRA_BYTES))
     }
 
     /// Clear the dialog manager's per-message result immediately before
@@ -261,7 +291,9 @@ impl Win16State {
     /// Read the guest DWL_MSGRESULT bit pattern after a DLGPROC returns.
     pub(super) fn dialog_message_result(&self, window: u16) -> Option<u32> {
         let state = self.window_data.get(&window)?;
-        if !state.is_dialog { return None; }
+        if !state.is_dialog {
+            return None;
+        }
         let bytes = state.extra_bytes.as_ref()?.get(DIALOG_RESULT_RANGE)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     }
@@ -269,9 +301,13 @@ impl Win16State {
     /// Keep prior window/dialog procedures alive while guest code may still
     /// pass their FAR value to CallWindowProc.
     pub(super) fn window_procedure_roots(&self) -> impl Iterator<Item = u32> + '_ {
-        self.window_data.values()
-            .flat_map(|state| state.procedure_roots.iter().copied()
-                .chain(state.native_subclass))
+        self.window_data.values().flat_map(|state| {
+            state
+                .procedure_roots
+                .iter()
+                .copied()
+                .chain(state.native_subclass)
+        })
     }
 
     /// Handle USER.133–136. Positive indexes are byte offsets into checked,
@@ -288,33 +324,63 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         if let Win16WindowDataRequest::SetParent { window, parent } = request {
             let Some(native_window) = self.window_handles.get(&window).copied() else {
-                return self.complete_return(registers, return_to.0, return_to.1,
-                    return_to.2, 0, Win16ReturnKind::Word);
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Word,
+                );
             };
-            return self.submit_data_call(registers, memory, host,
+            return self.submit_data_call(
+                registers,
+                memory,
+                host,
                 Win16WindowDataCall::Reparent {
-                    window: self.window_target(window), parent: self.window_target(parent),
+                    window: self.window_target(window),
+                    parent: self.window_target(parent),
                 },
                 Win16WindowDataContinuation {
-                    window, native_window, return_kind: Win16ReturnKind::Word,
-                    return_mask: u32::from(u16::MAX), parent_result: true, parent_mutation: true,
-                }, return_to);
+                    window,
+                    native_window,
+                    return_kind: Win16ReturnKind::Word,
+                    return_mask: u32::from(u16::MAX),
+                    parent_result: true,
+                    parent_mutation: true,
+                },
+                return_to,
+            );
         }
         let (window, index, width, replacement) = match request {
             Win16WindowDataRequest::SetParent { .. } => unreachable!("handled public SetParent"),
-            Win16WindowDataRequest::GetWindowWord { window, index } =>
-                (window, index, DataWidth::Word, None),
-            Win16WindowDataRequest::SetWindowWord { window, index, value } =>
-                (window, index, DataWidth::Word, Some(u32::from(value))),
-            Win16WindowDataRequest::GetWindowLong { window, index } =>
-                (window, index, DataWidth::Long, None),
-            Win16WindowDataRequest::SetWindowLong { window, index, value } =>
-                (window, index, DataWidth::Long, Some(value as u32)),
+            Win16WindowDataRequest::GetWindowWord { window, index } => {
+                (window, index, DataWidth::Word, None)
+            }
+            Win16WindowDataRequest::SetWindowWord {
+                window,
+                index,
+                value,
+            } => (window, index, DataWidth::Word, Some(u32::from(value))),
+            Win16WindowDataRequest::GetWindowLong { window, index } => {
+                (window, index, DataWidth::Long, None)
+            }
+            Win16WindowDataRequest::SetWindowLong {
+                window,
+                index,
+                value,
+            } => (window, index, DataWidth::Long, Some(value as u32)),
         };
         let return_kind = width.return_kind();
         let zero = |this: &mut Self, registers: &mut Registers| {
-            this.complete_return(registers, return_to.0, return_to.1,
-                return_to.2, 0, return_kind)
+            this.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                return_kind,
+            )
         };
 
         if window == 0 || !self.window_handles.contains_key(&window) {
@@ -322,13 +388,19 @@ impl Win16State {
         }
 
         if index >= 0 {
-            let Some(value) = self.access_guest_extra(
-                window, index as usize, width, replacement, host,
-            )? else {
+            let Some(value) =
+                self.access_guest_extra(window, index as usize, width, replacement, host)?
+            else {
                 return zero(self, registers);
             };
-            return self.complete_return(registers, return_to.0, return_to.1,
-                return_to.2, value & width.mask(), return_kind);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                value & width.mask(),
+                return_kind,
+            );
         }
 
         // The Win16 structure exposes HINSTANCE as a WORD. Long access at the
@@ -351,8 +423,14 @@ impl Win16State {
                     *instance = new_instance;
                 }
             }
-            return self.complete_return(registers, return_to.0, return_to.1,
-                return_to.2, u32::from(old), return_kind);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                u32::from(old),
+                return_kind,
+            );
         }
 
         if index == GWL_WNDPROC {
@@ -361,7 +439,12 @@ impl Win16State {
             }
             let Some(procedure) = self.window_procedures.get(&window).copied() else {
                 return self.begin_native_subclass_data(
-                    registers, memory, host, window, replacement, return_to,
+                    registers,
+                    memory,
+                    host,
+                    window,
+                    replacement,
+                    return_to,
                 );
             };
             let old = procedure.address;
@@ -371,8 +454,14 @@ impl Win16State {
                     procedure.address = value;
                 }
             }
-            return self.complete_return(registers, return_to.0, return_to.1,
-                return_to.2, old, return_kind);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                old,
+                return_kind,
+            );
         }
 
         if index == GWW_HWNDPARENT {
@@ -387,13 +476,21 @@ impl Win16State {
                 },
                 None => Win16WindowDataCall::GetParent { window: target },
             };
-            return self.submit_data_call(registers, memory, host, call,
+            return self.submit_data_call(
+                registers,
+                memory,
+                host,
+                call,
                 Win16WindowDataContinuation {
-                    window, native_window, return_kind,
+                    window,
+                    native_window,
+                    return_kind,
                     return_mask: u32::from(u16::MAX),
                     parent_result: true,
                     parent_mutation: replacement.is_some(),
-                }, return_to);
+                },
+                return_to,
+            );
         }
 
         let native_field = match index {
@@ -414,14 +511,26 @@ impl Win16State {
                     value: value & field_mask,
                     mask: field_mask,
                 },
-                None => Win16WindowDataCall::Get { window: target, field },
+                None => Win16WindowDataCall::Get {
+                    window: target,
+                    field,
+                },
             };
-            return self.submit_data_call(registers, memory, host, call,
+            return self.submit_data_call(
+                registers,
+                memory,
+                host,
+                call,
                 Win16WindowDataContinuation {
-                    window, native_window, return_kind, return_mask: field_mask,
+                    window,
+                    native_window,
+                    return_kind,
+                    return_mask: field_mask,
                     parent_result: false,
                     parent_mutation: false,
-                }, return_to);
+                },
+                return_to,
+            );
         }
 
         // Unknown negative indexes are ordinary USER failures (zero), not a
@@ -453,7 +562,9 @@ impl Win16State {
         if guest == 0 {
             Win16WindowTarget::Null
         } else {
-            self.window_handles.get(&guest).copied()
+            self.window_handles
+                .get(&guest)
+                .copied()
                 .map(Win16WindowTarget::Mapped)
                 .unwrap_or(Win16WindowTarget::Invalid)
         }
@@ -471,18 +582,18 @@ impl Win16State {
             Some(state) => match state.extra_bytes.as_ref() {
                 Some(bytes) => (bytes.len(), state.is_dialog),
                 None => {
-                    self.report_missing_contract(host, window, offset as i16,
-                        replacement, width)?;
+                    self.report_missing_contract(host, window, offset as i16, replacement, width)?;
                     return Ok(None);
                 }
             },
             None => {
-                self.report_missing_contract(host, window, offset as i16,
-                    replacement, width)?;
+                self.report_missing_contract(host, window, offset as i16, replacement, width)?;
                 return Ok(None);
             }
         };
-        let Some(end) = offset.checked_add(width.bytes()) else { return Ok(None) };
+        let Some(end) = offset.checked_add(width.bytes()) else {
+            return Ok(None);
+        };
         // Bytes 0..11 contain the documented dialog fields, including the
         // application DWORD at DWL_USER. The manager owns [12,30); classes
         // with a larger cbWndExtra expose their remaining bytes to the guest.
@@ -498,38 +609,65 @@ impl Win16State {
             )));
             return Ok(None);
         }
-        if end > length { return Ok(None); }
+        if end > length {
+            return Ok(None);
+        }
 
-        let old = self.read_extra_value(window, offset, width)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "Win16 guest extra-data range changed after validation"))?;
+        let old = self
+            .read_extra_value(window, offset, width)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 guest extra-data range changed after validation",
+                )
+            })?;
         if let Some(value) = replacement {
             let encoded = value.to_le_bytes();
-            let proc_before = self.dialog_procedures.get(&window).map(|(address, _)| *address);
-            let dialog = self.window_data.get(&window)
+            let proc_before = self
+                .dialog_procedures
+                .get(&window)
+                .map(|(address, _)| *address);
+            let dialog = self
+                .window_data
+                .get(&window)
                 .is_some_and(|state| state.is_dialog);
             {
-                let bytes = self.window_data.get_mut(&window)
+                let bytes = self
+                    .window_data
+                    .get_mut(&window)
                     .and_then(|state| state.extra_bytes.as_mut())
-                    .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 guest extra-data storage disappeared during write"))?;
-                bytes.get_mut(offset..end).ok_or_else(|| RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "Win16 guest extra-data range changed during write"))?
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 guest extra-data storage disappeared during write",
+                        )
+                    })?;
+                bytes
+                    .get_mut(offset..end)
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 guest extra-data range changed during write",
+                        )
+                    })?
                     .copy_from_slice(&encoded[..width.bytes()]);
             }
             if dialog && ranges_overlap(offset..end, DIALOG_PROC_RANGE.clone()) {
-                let mut proc_bytes = proc_before.unwrap_or_else(|| {
-                    let mut bytes = [0_u8; 4];
-                    if let Some(area) = self.window_data.get(&window)
-                        .and_then(|state| state.extra_bytes.as_ref())
-                    {
-                        if let Some(source) = area.get(DIALOG_PROC_RANGE.clone()) {
-                            bytes.copy_from_slice(source);
+                let mut proc_bytes = proc_before
+                    .unwrap_or_else(|| {
+                        let mut bytes = [0_u8; 4];
+                        if let Some(area) = self
+                            .window_data
+                            .get(&window)
+                            .and_then(|state| state.extra_bytes.as_ref())
+                        {
+                            if let Some(source) = area.get(DIALOG_PROC_RANGE.clone()) {
+                                bytes.copy_from_slice(source);
+                            }
                         }
-                    }
-                    u32::from_le_bytes(bytes)
-                }).to_le_bytes();
+                        u32::from_le_bytes(bytes)
+                    })
+                    .to_le_bytes();
                 for (source_index, destination) in (offset..end).enumerate() {
                     if DIALOG_PROC_RANGE.contains(&destination) {
                         proc_bytes[destination - DIALOG_PROC_RANGE.start] = encoded[source_index];
@@ -540,45 +678,73 @@ impl Win16State {
                     if let Some(old_procedure) = proc_before {
                         self.retain_procedure_root(window, old_procedure)?;
                     }
-                    let instance = self.window_data.get(&window)
+                    let instance = self
+                        .window_data
+                        .get(&window)
                         .map_or(0, |state| state.instance);
-                    self.dialog_procedures.insert(window, (new_procedure, instance));
+                    self.dialog_procedures
+                        .insert(window, (new_procedure, instance));
                 }
             }
         }
         Ok(Some(old))
     }
 
-    fn read_extra_value(&mut self, window: u16, offset: usize, width: DataWidth)
-        -> Option<u32> {
-        let dialog_procedure = self.window_data.get(&window)
+    fn read_extra_value(&mut self, window: u16, offset: usize, width: DataWidth) -> Option<u32> {
+        let dialog_procedure = self
+            .window_data
+            .get(&window)
             .filter(|state| state.is_dialog)
-            .and_then(|_| self.dialog_procedures.get(&window).map(|(address, _)| *address));
+            .and_then(|_| {
+                self.dialog_procedures
+                    .get(&window)
+                    .map(|(address, _)| *address)
+            });
         if let Some(procedure) = dialog_procedure {
             let encoded = procedure.to_le_bytes();
-            if let Some(bytes) = self.window_data.get_mut(&window)
+            if let Some(bytes) = self
+                .window_data
+                .get_mut(&window)
                 .and_then(|state| state.extra_bytes.as_mut())
             {
-                bytes.get_mut(DIALOG_PROC_RANGE.clone())?.copy_from_slice(&encoded);
+                bytes
+                    .get_mut(DIALOG_PROC_RANGE.clone())?
+                    .copy_from_slice(&encoded);
             }
         }
-        let bytes = self.window_data.get(&window)?.extra_bytes.as_ref()?.get(
-            offset..offset.checked_add(width.bytes())?,
-        )?;
+        let bytes = self
+            .window_data
+            .get(&window)?
+            .extra_bytes
+            .as_ref()?
+            .get(offset..offset.checked_add(width.bytes())?)?;
         match width {
             DataWidth::Word => Some(u32::from(u16::from_le_bytes(bytes.try_into().ok()?))),
             DataWidth::Long => Some(u32::from_le_bytes(bytes.try_into().ok()?)),
         }
     }
 
-    pub(super) fn retain_procedure_root(&mut self, window: u16, address: u32)
-        -> Result<(), RuntimeError> {
-        if address == 0 { return Ok(()); }
-        let state = self.window_data.get_mut(&window).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "Win16 callback root has no guest window-data state"))?;
+    pub(super) fn retain_procedure_root(
+        &mut self,
+        window: u16,
+        address: u32,
+    ) -> Result<(), RuntimeError> {
+        if address == 0 {
+            return Ok(());
+        }
+        let state = self.window_data.get_mut(&window).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 callback root has no guest window-data state",
+            )
+        })?;
         if !state.procedure_roots.contains(&address) {
-            state.procedure_roots.try_reserve(1).map_err(|_| RuntimeError::new(
-                Kind::ResourceExhausted, "Win16 callback identity roots cannot grow"))?;
+            state.procedure_roots.try_reserve(1).map_err(|_| {
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "Win16 callback identity roots cannot grow",
+                )
+            })?;
             state.procedure_roots.push(address);
         }
         Ok(())
@@ -593,7 +759,9 @@ impl Win16State {
         width: DataWidth,
     ) -> Result<(), RuntimeError> {
         if let Some(state) = self.window_data.get_mut(&window) {
-            if state.reported_missing_contract { return Ok(()); }
+            if state.reported_missing_contract {
+                return Ok(());
+            }
             state.reported_missing_contract = true;
         }
         let api = match (replacement.is_some(), width) {
@@ -607,17 +775,22 @@ impl Win16State {
         )));
         Ok(())
     }
-
 }
 
 fn zeroed_bytes(length: usize) -> Result<Vec<u8>, RuntimeError> {
     if length > i16::MAX as usize {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 window extra-data length exceeds its signed class field"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 window extra-data length exceeds its signed class field",
+        ));
     }
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|_| RuntimeError::new(
-        Kind::ResourceExhausted, "Win16 window extra-data storage cannot grow"))?;
+    bytes.try_reserve_exact(length).map_err(|_| {
+        RuntimeError::new(
+            Kind::ResourceExhausted,
+            "Win16 window extra-data storage cannot grow",
+        )
+    })?;
     bytes.resize(length, 0);
     Ok(bytes)
 }

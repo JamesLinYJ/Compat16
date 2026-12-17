@@ -1,4 +1,4 @@
-use crate::probe::{build_error, CodeBuilder, ProbeBuildError};
+use crate::probe::{CodeBuilder, ProbeBuildError, build_error};
 
 pub const VGA_PROBE_FILE_NAME: &str = "VGAPROOF.TXT";
 pub const VGA_PROBE_FILE_CONTENTS: &[u8] = b"vga-probe:v3\r\n";
@@ -108,7 +108,13 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     check_word_at_si(&mut code, 4, 0x0102, "vbe_version_102_ok", 23);
     check_word_at_si(&mut code, 18, 64, "vbe_memory_size_ok", 91); // 64 x 64 KiB = 4 MiB
 
-    emit_vbe_mode_info(&mut code, 0x0101, "mode101_info_buffer", "mode101_info_call_ok", 24)?;
+    emit_vbe_mode_info(
+        &mut code,
+        0x0101,
+        "mode101_info_buffer",
+        "mode101_info_call_ok",
+        24,
+    )?;
     emit_si(&mut code, "mode101_info_buffer")?;
     check_word_at_si(&mut code, 0, 0x001b, "mode101_attributes_ok", 25);
     check_byte_at_si(&mut code, 2, 0x07, "mode101_window_a_ok", 26);
@@ -127,7 +133,14 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     check_byte_at_si(&mut code, 29, 12, "mode101_image_pages_ok", 89);
 
     emit_vbe_mode_set(&mut code, 0x0101, "mode101_set_ok", 37);
-    emit_vbe_mode_query(&mut code, 0x0101, "mode101_query_ax_ok", "mode101_query_bx_ok", 38, 39);
+    emit_vbe_mode_query(
+        &mut code,
+        0x0101,
+        "mode101_query_ax_ok",
+        "mode101_query_bx_ok",
+        38,
+        39,
+    );
 
     // VBE 4F05 set/get bank uses 64 KiB granularity. Readbacks across banks
     // prove that bank 4 addresses memory beyond the first 256 KiB of VRAM.
@@ -150,7 +163,13 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     // Leave mode 101 visible long enough for multiple render intervals.
     emit_render_delay(&mut code, "mode101_render_delay");
 
-    emit_vbe_mode_info(&mut code, 0x0111, "mode111_info_buffer", "mode111_info_call_ok", 56)?;
+    emit_vbe_mode_info(
+        &mut code,
+        0x0111,
+        "mode111_info_buffer",
+        "mode111_info_call_ok",
+        56,
+    )?;
     emit_si(&mut code, "mode111_info_buffer")?;
     check_word_at_si(&mut code, 0, 0x001b, "mode111_attributes_ok", 57);
     check_word_at_si(&mut code, 4, 64, "mode111_granularity_ok", 58);
@@ -174,9 +193,23 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     check_byte_at_si(&mut code, 36, 0, "mode111_blue_position_ok", 72);
 
     emit_vbe_mode_set(&mut code, 0x0111, "mode111_set_ok", 73);
-    emit_vbe_mode_query(&mut code, 0x0111, "mode111_query_ax_ok", "mode111_query_bx_ok", 74, 75);
+    emit_vbe_mode_query(
+        &mut code,
+        0x0111,
+        "mode111_query_ax_ok",
+        "mode111_query_bx_ok",
+        74,
+        75,
+    );
     emit_vbe_bank_set(&mut code, 0, "mode111_bank0_set_ok", 76);
-    emit_vbe_bank_query(&mut code, 0, "mode111_bank0_get_ax_ok", "mode111_bank0_get_dx_ok", 77, 78);
+    emit_vbe_bank_query(
+        &mut code,
+        0,
+        "mode111_bank0_get_ax_ok",
+        "mode111_bank0_get_dx_ok",
+        77,
+        78,
+    );
 
     // A red RGB565 band makes the direct-color mode visible and reads the
     // first and last words in its mapped 64 KiB window back through ES:A000.
@@ -189,7 +222,14 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     emit_render_delay(&mut code, "mode111_render_delay");
 
     emit_vbe_mode_set(&mut code, 0x0003, "vbe_text_mode_set_ok", 81);
-    emit_vbe_mode_query(&mut code, 0x0003, "vbe_text_mode_query_ax_ok", "vbe_text_mode_query_bx_ok", 82, 83);
+    emit_vbe_mode_query(
+        &mut code,
+        0x0003,
+        "vbe_text_mode_query_ax_ok",
+        "vbe_text_mode_query_bx_ok",
+        82,
+        83,
+    );
 
     // Restore text mode before reporting success through DOS file services.
     code.emit(&[0xb8, 0x03, 0x00, 0xcd, 0x10]); // mov ax,0003h; int 10h
@@ -201,9 +241,10 @@ pub fn vga_probe_bytes() -> Result<Vec<u8>, ProbeBuildError> {
     code.emit(&[0x89, 0xc3]); // mov bx,ax (file handle)
     code.emit_address(ORIGIN, "proof_contents")?;
     code.emit(&[0xb9]);
-    code.emit_word(u16::try_from(VGA_PROBE_FILE_CONTENTS.len()).map_err(|_| {
-        build_error("VGA proof contents do not fit the DOS write byte count")
-    })?);
+    code.emit_word(
+        u16::try_from(VGA_PROBE_FILE_CONTENTS.len())
+            .map_err(|_| build_error("VGA proof contents do not fit the DOS write byte count"))?,
+    );
     code.emit(&[0xb4, 0x40, 0xcd, 0x21]); // write BX/CX bytes from DS:DX
     branch_or_fail(&mut code, 0x73, "proof_written", 11); // jnc proof_written
     code.mark("proof_written");
@@ -306,12 +347,7 @@ fn emit_vbe_mode_info(
     Ok(())
 }
 
-fn emit_vbe_mode_set(
-    code: &mut CodeBuilder,
-    mode: u16,
-    passed: &'static str,
-    failure_status: u8,
-) {
+fn emit_vbe_mode_set(code: &mut CodeBuilder, mode: u16, passed: &'static str, failure_status: u8) {
     code.emit(&[0xb8, 0x02, 0x4f, 0xbb]); // AX=4F02h, BX=mode
     code.emit_word(mode);
     code.emit(&[0xcd, 0x10]);
@@ -333,12 +369,7 @@ fn emit_vbe_mode_query(
     check_equal(code, bx_passed, bx_failure);
 }
 
-fn emit_vbe_bank_set(
-    code: &mut CodeBuilder,
-    bank: u16,
-    passed: &'static str,
-    failure_status: u8,
-) {
+fn emit_vbe_bank_set(code: &mut CodeBuilder, bank: u16, passed: &'static str, failure_status: u8) {
     code.emit(&[0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x00, 0xba]); // set window A bank
     code.emit_word(bank);
     code.emit(&[0xcd, 0x10]);

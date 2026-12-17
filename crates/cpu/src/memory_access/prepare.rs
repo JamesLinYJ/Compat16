@@ -5,8 +5,7 @@ use std::sync::Arc;
 use guest_core::{GuestMemory, MemoryError};
 
 use crate::{
-    CpuCompatibilityGap, CpuError, CpuExecutionMode, SegmentResolver,
-    registers::SegmentRegister,
+    CpuCompatibilityGap, CpuError, CpuExecutionMode, SegmentResolver, registers::SegmentRegister,
     system::CR0_PG,
 };
 
@@ -101,7 +100,12 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
             return Err(self.real_mode_limit_fault(span));
         }
         if end > u64::from(u32::MAX) + 1 {
-            return Err(super::segment_faults::limit_fault(span, offset, kind, self.site.ip));
+            return Err(super::segment_faults::limit_fault(
+                span,
+                offset,
+                kind,
+                self.site.ip,
+            ));
         }
 
         let mut read_addresses = Vec::new();

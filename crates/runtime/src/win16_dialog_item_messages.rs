@@ -7,13 +7,10 @@
 use guest_core::{Registers, memory::Memory};
 use win16_abi::Win16ReturnKind;
 
-use super::{
-    SendMessagePreparation, Win16State, WindowReturn, prepare_send_message,
-};
+use super::{SendMessagePreparation, Win16State, WindowReturn, prepare_send_message};
 use crate::{
-    RuntimeError, RuntimeHost,
-    Win16HostDialogControlOperation as ControlOperation, Win16HostUserServiceOperation,
-    Win16WindowOperation,
+    RuntimeError, RuntimeHost, Win16HostDialogControlOperation as ControlOperation,
+    Win16HostUserServiceOperation, Win16WindowOperation,
 };
 
 pub(super) fn begin(

@@ -11,7 +11,10 @@ pub(super) fn decode(
     memory: &impl GuestMemory,
 ) -> Result<Win16ApiRequest, Win16Error> {
     super::super::request::window_properties::decode_window_properties(
-        id.ordinal(), arguments, selectors, memory,
+        id.ordinal(),
+        arguments,
+        selectors,
+        memory,
     )
     .map(Win16ApiRequest::WindowProperties)
 }

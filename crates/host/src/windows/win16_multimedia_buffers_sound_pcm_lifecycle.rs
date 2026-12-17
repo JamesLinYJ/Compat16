@@ -2,30 +2,42 @@
 
 use std::time::Duration;
 
-use super::{
-    poll_preserving_sound_event, refresh_playback_position,
-    refresh_session_positions_before_reset, update_playback_completion,
-};
 use super::super::{
-    wave_invariant, ResultValue, RuntimeError, Win16HostWaveControl, Win16HostWaveResult,
-    Win16SoundPlayback, Win16SoundStopStatus, Win16SoundWaitTarget, Win16WaveHost,
-    MM_INVALHANDLE, MM_NOERROR, WAVERR_STILLPLAYING,
+    MM_INVALHANDLE, MM_NOERROR, ResultValue, RuntimeError, WAVERR_STILLPLAYING,
+    Win16HostWaveControl, Win16HostWaveResult, Win16SoundPlayback, Win16SoundStopStatus,
+    Win16SoundWaitTarget, Win16WaveHost, wave_invariant,
+};
+use super::{
+    poll_preserving_sound_event, refresh_playback_position, refresh_session_positions_before_reset,
+    update_playback_completion,
 };
 
 pub(in crate::windows::win16_multimedia_buffers::sound) fn retire_playback(
     host: &mut Win16WaveHost,
     token: Win16SoundPlayback,
 ) -> Result<ResultValue, RuntimeError> {
-    if !host.sound.playbacks.iter().any(|record| record.token == token) {
+    if !host
+        .sound
+        .playbacks
+        .iter()
+        .any(|record| record.token == token)
+    {
         return Ok(ResultValue::PlaybackRetired { result: MM_NOERROR });
     }
     poll_preserving_sound_event(host)?;
-    let Some(index) = host.sound.playbacks.iter().position(|record| record.token == token) else {
+    let Some(index) = host
+        .sound
+        .playbacks
+        .iter()
+        .position(|record| record.token == token)
+    else {
         return Ok(ResultValue::PlaybackRetired { result: MM_NOERROR });
     };
     let playback = &host.sound.playbacks[index];
     if !playback.complete {
-        return Ok(ResultValue::PlaybackRetired { result: WAVERR_STILLPLAYING });
+        return Ok(ResultValue::PlaybackRetired {
+            result: WAVERR_STILLPLAYING,
+        });
     }
     if playback.chunks.iter().any(|chunk| !chunk.retired) {
         return Err(wave_invariant(
@@ -35,13 +47,12 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn retire_playback(
     let has_retained_completion = host.pending_wave_events.iter().any(|event| {
         event.device == playback.device
             && match &event.kind {
-                super::super::super::Win16HostWaveEventKind::Completed(completion) => playback
-                    .chunks
-                    .iter()
-                    .any(|chunk| {
+                super::super::super::Win16HostWaveEventKind::Completed(completion) => {
+                    playback.chunks.iter().any(|chunk| {
                         chunk.buffer == completion.buffer
                             && chunk.submission == completion.submission
-                    }),
+                    })
+                }
                 _ => false,
             }
     });
@@ -60,7 +71,12 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn wait_playback(
     token: Win16SoundPlayback,
     target: Win16SoundWaitTarget,
 ) -> Result<ResultValue, RuntimeError> {
-    let Some(index) = host.sound.playbacks.iter().position(|record| record.token == token) else {
+    let Some(index) = host
+        .sound
+        .playbacks
+        .iter()
+        .position(|record| record.token == token)
+    else {
         return Ok(ResultValue::PlaybackWait {
             result: MM_INVALHANDLE,
             frames_played: 0,
@@ -105,7 +121,8 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn wait_playback(
             });
         }
         let observed = host.callback_wake.generation();
-        host.callback_wake.wait_for_change(observed, Duration::from_millis(25));
+        host.callback_wake
+            .wait_for_change(observed, Duration::from_millis(25));
     }
 }
 
@@ -113,7 +130,12 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn stop_playback(
     host: &mut Win16WaveHost,
     token: Win16SoundPlayback,
 ) -> Result<ResultValue, RuntimeError> {
-    let Some(index) = host.sound.playbacks.iter().position(|record| record.token == token) else {
+    let Some(index) = host
+        .sound
+        .playbacks
+        .iter()
+        .position(|record| record.token == token)
+    else {
         return Ok(ResultValue::PlaybackStopped {
             result: MM_INVALHANDLE,
             status: Win16SoundStopStatus::NotOwned,
@@ -126,7 +148,10 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn stop_playback(
         });
     }
     let session_token = host.sound.playbacks[index].session;
-    let Some(session_index) = host.sound.sessions.iter()
+    let Some(session_index) = host
+        .sound
+        .sessions
+        .iter()
         .position(|session| session.token == session_token)
     else {
         return Ok(ResultValue::PlaybackStopped {
@@ -146,7 +171,9 @@ pub(in crate::windows::win16_multimedia_buffers::sound) fn stop_playback(
         Win16HostWaveControl::Reset,
     )?;
     let Win16HostWaveResult::Scalar(result) = reset else {
-        return Err(wave_invariant("SOUND playback reset returned the wrong result"));
+        return Err(wave_invariant(
+            "SOUND playback reset returned the wrong result",
+        ));
     };
     if result != MM_NOERROR {
         return Ok(ResultValue::PlaybackStopped {

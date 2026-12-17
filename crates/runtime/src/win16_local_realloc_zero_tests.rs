@@ -1,7 +1,10 @@
 //! KERNEL.6 zero-size reallocation through the real Pascal service gate.
 
+use super::super::{
+    ImportBinding,
+    test_support::{NoHost, tiny_ne_executable},
+};
 use super::LocalOperation;
-use super::super::{ImportBinding, test_support::{NoHost, tiny_ne_executable}};
 use crate::Runtime;
 use guest_core::{PhysAddr, Selector};
 use win16_abi::{AccessRights, ExportLookupTarget, lookup_export};
@@ -11,32 +14,72 @@ const LMEM_DISCARDABLE: u16 = 0x0f00;
 const SENTINEL: &[u8] = b"caller DS payload";
 
 fn heap_segment(runtime: &mut Runtime, base: u32) -> u16 {
-    let ds = runtime.win16.as_mut().unwrap().selectors
-        .alloc_block(PhysAddr(base), 4096, AccessRights::read_write(), &runtime.memory)
-        .unwrap().raw().0;
-    assert_eq!(runtime.win16.as_mut().unwrap()
-        .local_init(ds, ds, 0x10, 4095, &mut runtime.memory).unwrap(), 1);
+    let ds = runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .selectors
+        .alloc_block(
+            PhysAddr(base),
+            4096,
+            AccessRights::read_write(),
+            &runtime.memory,
+        )
+        .unwrap()
+        .raw()
+        .0;
+    assert_eq!(
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .local_init(ds, ds, 0x10, 4095, &mut runtime.memory)
+            .unwrap(),
+        1
+    );
     ds
 }
 
 fn operation(runtime: &mut Runtime, ds: u16, operation: LocalOperation) -> u32 {
-    runtime.win16.as_mut().unwrap()
-        .local_operation(ds, operation, &mut runtime.memory).unwrap()
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .local_operation(ds, operation, &mut runtime.memory)
+        .unwrap()
 }
 
 fn snapshot(runtime: &Runtime, ds: u16) -> Vec<u8> {
-    runtime.win16.as_ref().unwrap().local_segment(ds, false, &runtime.memory).unwrap().1
+    runtime
+        .win16
+        .as_ref()
+        .unwrap()
+        .local_segment(ds, false, &runtime.memory)
+        .unwrap()
+        .1
 }
 
 fn live_block(runtime: &mut Runtime, ds: u16, attributes: u16) -> (u16, u16) {
-    let handle = operation(runtime, ds,
-        LocalOperation::Alloc { flags: LMEM_MOVEABLE | attributes, size: 32 }) as u16;
+    let handle = operation(
+        runtime,
+        ds,
+        LocalOperation::Alloc {
+            flags: LMEM_MOVEABLE | attributes,
+            size: 32,
+        },
+    ) as u16;
     assert_ne!(handle, 0);
     let address = operation(runtime, ds, LocalOperation::Lock { handle }) as u16;
     assert_ne!(address, 0);
     let state = runtime.win16.as_ref().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(ds), address).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, SENTINEL).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(ds), address)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, SENTINEL)
+        .unwrap();
     assert_eq!(operation(runtime, ds, LocalOperation::Unlock { handle }), 0);
     (handle, address)
 }
@@ -54,18 +97,40 @@ fn gate(runtime: &mut Runtime, handle: u16, flags: u16) -> u16 {
     bytes.extend_from_slice(&0_u16.to_le_bytes());
     bytes.extend_from_slice(&handle.to_le_bytes());
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(0xa55a);
-    assert_eq!(state.dispatch(&mut runtime.cpu, &mut runtime.memory,
-        &mut runtime.dos, &mut NoHost, 0).unwrap(), None);
+    assert_eq!(
+        state
+            .dispatch(
+                &mut runtime.cpu,
+                &mut runtime.memory,
+                &mut runtime.dos,
+                &mut NoHost,
+                0
+            )
+            .unwrap(),
+        None
+    );
     // Four return-address bytes plus all six parameter bytes are consumed.
-    assert_eq!((runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()),
-        (return_cs, return_ip, stack + 10));
+    assert_eq!(
+        (
+            runtime.cpu.regs.cs,
+            runtime.cpu.regs.ip(),
+            runtime.cpu.regs.sp()
+        ),
+        (return_cs, return_ip, stack + 10)
+    );
     assert_eq!(runtime.cpu.regs.ds, caller_ds);
     runtime.cpu.regs.ax()
 }
@@ -87,18 +152,37 @@ fn local_realloc_zero_service_gate_preserves_unlocked_caller_ds_allocation() {
         assert_eq!(gate(&mut runtime, handle, 0), 0);
         assert_eq!(snapshot(&runtime, ds), before);
         assert_eq!(snapshot(&runtime, other_ds), other_before);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Size { handle }), size);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Flags { handle }),
-            u32::from(attributes));
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Handle { offset: address }),
-            u32::from(handle));
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Lock { handle }) as u16, address);
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Size { handle }),
+            size
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Flags { handle }),
+            u32::from(attributes)
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Handle { offset: address }),
+            u32::from(handle)
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Lock { handle }) as u16,
+            address
+        );
         let bytes = snapshot(&runtime, ds);
         let start = usize::from(address);
         assert_eq!(&bytes[start..start + SENTINEL.len()], SENTINEL);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Unlock { handle }), 0);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Free { handle }), 0);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Flags { handle }), 0x8000);
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Unlock { handle }),
+            0
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Free { handle }),
+            0
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Flags { handle }),
+            0x8000
+        );
         assert_eq!(snapshot(&runtime, other_ds), other_before);
     }
 }
@@ -110,21 +194,42 @@ fn local_realloc_zero_service_gate_rejects_locked_blocks_and_allows_explicit_dis
         let ds = heap_segment(&mut runtime, 0x80000);
         let (handle, address) = live_block(&mut runtime, ds, attributes);
         runtime.cpu.regs.ds = ds;
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Lock { handle }) as u16, address);
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Lock { handle }) as u16,
+            address
+        );
         let before = snapshot(&runtime, ds);
         for flags in [0, LMEM_MOVEABLE] {
             assert_eq!(gate(&mut runtime, handle, flags), 0);
             assert_eq!(snapshot(&runtime, ds), before);
         }
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Unlock { handle }), 0);
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Unlock { handle }),
+            0
+        );
         // Vol. 2, p. 596 discards every unlocked movable object, including one
         // that was not allocated discardable. The handle stays valid.
         assert_eq!(gate(&mut runtime, handle, LMEM_MOVEABLE), handle);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Size { handle }), 0);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Flags { handle }), 0x4000);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Lock { handle }), 0);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Free { handle }), 0);
-        assert_eq!(operation(&mut runtime, ds, LocalOperation::Flags { handle }), 0x8000);
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Size { handle }),
+            0
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Flags { handle }),
+            0x4000
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Lock { handle }),
+            0
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Free { handle }),
+            0
+        );
+        assert_eq!(
+            operation(&mut runtime, ds, LocalOperation::Flags { handle }),
+            0x8000
+        );
     }
 }
 
@@ -132,7 +237,11 @@ fn local_realloc_zero_service_gate_rejects_locked_blocks_and_allows_explicit_dis
 fn local_realloc_zero_service_gate_frees_fixed_block() {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\REALLOC.NE").unwrap();
     let ds = heap_segment(&mut runtime, 0x80000);
-    let fixed = operation(&mut runtime, ds, LocalOperation::Alloc { flags: 0, size: 32 }) as u16;
+    let fixed = operation(
+        &mut runtime,
+        ds,
+        LocalOperation::Alloc { flags: 0, size: 32 },
+    ) as u16;
     assert_ne!(fixed, 0);
     runtime.cpu.regs.ds = ds;
     let before = snapshot(&runtime, ds);
@@ -141,7 +250,16 @@ fn local_realloc_zero_service_gate_frees_fixed_block() {
     assert!(operation(&mut runtime, ds, LocalOperation::Size { handle: fixed }) >= 32);
     assert_eq!(gate(&mut runtime, fixed, LMEM_MOVEABLE), 0);
     assert_ne!(snapshot(&runtime, ds), before);
-    assert_eq!(operation(&mut runtime, ds, LocalOperation::Flags { handle: fixed }), 0x8000);
-    assert_eq!(operation(&mut runtime, ds, LocalOperation::Size { handle: fixed }), 0);
-    assert_eq!(operation(&mut runtime, ds, LocalOperation::Free { handle: fixed }), u32::from(fixed));
+    assert_eq!(
+        operation(&mut runtime, ds, LocalOperation::Flags { handle: fixed }),
+        0x8000
+    );
+    assert_eq!(
+        operation(&mut runtime, ds, LocalOperation::Size { handle: fixed }),
+        0
+    );
+    assert_eq!(
+        operation(&mut runtime, ds, LocalOperation::Free { handle: fixed }),
+        u32::from(fixed)
+    );
 }

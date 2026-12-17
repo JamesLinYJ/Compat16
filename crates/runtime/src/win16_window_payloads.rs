@@ -9,11 +9,11 @@ use win16_abi::{AllocationFlags, GlobalHandle, SegmentedPointer};
 
 use super::Win16State;
 use super::geometry::{WM_GETMINMAXINFO, callback_minmax_info};
-use win16_abi::window_geometry::MinMaxInfo16;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMessageResult,
-    Win16HostMessageOutput, Win16HostDc, Win16HostMinMaxInfo, Win16HostWindow,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDc, Win16HostMessageOutput,
+    Win16HostMessageResult, Win16HostMinMaxInfo, Win16HostWindow,
 };
+use win16_abi::window_geometry::MinMaxInfo16;
 
 #[path = "win16_window_queued_messages.rs"]
 mod queued_messages;
@@ -31,7 +31,10 @@ const WINDOW_PAYLOAD_OWNER: OwnerId = OwnerId(1);
 #[derive(Clone, Copy)]
 pub(super) enum CallbackOutput {
     Buffer(SegmentedPointer, u16),
-    MinMaxInfo { pointer: SegmentedPointer, original: Win16HostMinMaxInfo },
+    MinMaxInfo {
+        pointer: SegmentedPointer,
+        original: Win16HostMinMaxInfo,
+    },
 }
 
 /// Win16 callback arguments plus ownership metadata for any temporary buffer.
@@ -86,7 +89,11 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<Win16HostMessageResult, RuntimeError> {
         let WindowPayloadProjection {
-            message, w_param, l_param, output, common_dialog_request,
+            message,
+            w_param,
+            l_param,
+            output,
+            common_dialog_request,
         } = projection;
         let buffer = match output {
             Some(CallbackOutput::Buffer(pointer, length)) => Some((pointer, length)),
@@ -94,7 +101,8 @@ impl Win16State {
         };
         let result: Result<Win16HostMessageResult, RuntimeError> = (|| {
             let output = if let Some(request_id) = common_dialog_request {
-                Win16HostMessageOutput::FindReplace { request_id,
+                Win16HostMessageOutput::FindReplace {
+                    request_id,
                     update: self.finish_find_replace_guest_callback(memory, request_id, host)?,
                 }
             } else if message == WM_GETTEXT {
@@ -116,10 +124,12 @@ impl Win16State {
                     // guest API output pointers are preflighted separately.
                     Win16HostMessageOutput::Text(Vec::new())
                 } else if dialog_proc {
-                    let count = dialog_result.ok_or_else(|| RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 DLGPROC WM_GETTEXT has no DWL_MSGRESULT value",
-                    ))?;
+                    let count = dialog_result.ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 DLGPROC WM_GETTEXT has no DWL_MSGRESULT value",
+                        )
+                    })?;
                     if count == u32::MAX {
                         Win16HostMessageOutput::None
                     } else {
@@ -136,38 +146,64 @@ impl Win16State {
                 if dialog_proc && value == 0 {
                     Win16HostMessageOutput::None
                 } else {
-                    let (pointer, _) = buffer.ok_or_else(|| RuntimeError::new(
-                        Kind::InternalInvariant, "Win16 MEASUREITEM has no owned output record"))?;
+                    let (pointer, _) = buffer.ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 MEASUREITEM has no owned output record",
+                        )
+                    })?;
                     let mut bytes = [0; win16_abi::owner_draw::MeasureItemStruct16::SIZE];
-                    self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+                    self.selectors
+                        .read(memory, pointer, &mut bytes)
+                        .map_err(crate::runtime_error)?;
                     let data = win16_abi::owner_draw::MeasureItemStruct16::decode(&bytes)
                         .map_err(crate::runtime_error)?;
                     Win16HostMessageOutput::OwnerDrawMeasure {
-                        width: data.item_width, height: data.item_height,
+                        width: data.item_width,
+                        height: data.item_height,
                     }
                 }
             } else if message == WM_GETMINMAXINFO {
                 if dialog_proc && value == 0 {
-                    return Ok(Win16HostMessageResult { dialog_result,
-                        value, output: Win16HostMessageOutput::None,
+                    return Ok(Win16HostMessageResult {
+                        dialog_result,
+                        value,
+                        output: Win16HostMessageOutput::None,
                     });
                 }
                 let Some(CallbackOutput::MinMaxInfo { pointer, original }) = output else {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 WM_GETMINMAXINFO has no owned geometry buffer"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 WM_GETMINMAXINFO has no owned geometry buffer",
+                    ));
                 };
                 let mut bytes = [0_u8; MinMaxInfo16::SIZE];
-                self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+                self.selectors
+                    .read(memory, pointer, &mut bytes)
+                    .map_err(crate::runtime_error)?;
                 Win16HostMessageOutput::MinMaxInfo(callback_minmax_info(
-                    original, MinMaxInfo16::decode(&bytes),
+                    original,
+                    MinMaxInfo16::decode(&bytes),
                 ))
             } else if message == nonclient_payloads::WM_NCCALCSIZE {
                 nonclient_payloads::finish_callback_payload(
-                    self, w_param, l_param, buffer, value, dialog_proc, memory,
+                    self,
+                    w_param,
+                    l_param,
+                    buffer,
+                    value,
+                    dialog_proc,
+                    memory,
                 )?
             } else if message == window_position_payloads::WM_WINDOWPOSCHANGING {
                 window_position_payloads::finish_callback_payload(
-                    self, true, l_param, buffer, value, dialog_proc, memory,
+                    self,
+                    true,
+                    l_param,
+                    buffer,
+                    value,
+                    dialog_proc,
+                    memory,
                 )?
             } else if message == window_position_payloads::WM_WINDOWPOSCHANGED && output.is_none() {
                 Win16HostMessageOutput::None
@@ -188,30 +224,32 @@ impl Win16State {
             } else {
                 value
             };
-            Ok(Win16HostMessageResult { dialog_result, value, output })
+            Ok(Win16HostMessageResult {
+                dialog_result,
+                value,
+                output,
+            })
         })();
 
         result
     }
 
-    fn control_color_brush(&self, guest_handle: u16)
-        -> crate::Win16HostControlColorBrush
-    {
+    fn control_color_brush(&self, guest_handle: u16) -> crate::Win16HostControlColorBrush {
         match guest_handle {
             0 => crate::Win16HostControlColorBrush::Null,
             handle if (1..=WIN16_COLOR_ENDCOLORS + 1).contains(&handle) => {
                 // Windows 3.1 WINDOWS.H defines COLOR_* as 0..=20; WM_CTLCOLOR
                 // returns those system-color brushes as COLOR_* + 1. Keep this
                 // pseudo-handle meaning local to the callback result.
-                crate::Win16HostControlColorBrush::Brush(
-                    crate::Win16HostBrush::SystemColor(handle - 1),
-                )
+                crate::Win16HostControlColorBrush::Brush(crate::Win16HostBrush::SystemColor(
+                    handle - 1,
+                ))
             }
             handle => self.guest_gdi.object(handle).map_or(
                 crate::Win16HostControlColorBrush::Invalid(handle),
-                |object| crate::Win16HostControlColorBrush::Brush(
-                    crate::Win16HostBrush::Object(object),
-                ),
+                |object| {
+                    crate::Win16HostControlColorBrush::Brush(crate::Win16HostBrush::Object(object))
+                },
             ),
         }
     }
@@ -225,8 +263,10 @@ impl Win16State {
     ) -> Result<super::global_memory::GlobalTeardownResult, RuntimeError> {
         if let Some((guest, native)) = payload.callback_dc {
             if !guest_gdi.forget_dc(guest, native) {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "callback-scoped Win16 HDC changed before its owner retired"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "callback-scoped Win16 HDC changed before its owner retired",
+                ));
             }
             payload.callback_dc = None;
         }
@@ -243,7 +283,8 @@ impl Win16State {
         let payload_result = if let Some(allocation) = payload.allocation {
             if *allocation_locked {
                 let (heap, selectors) = access.heap_and_selectors_mut();
-                heap.unlock(allocation, selectors).map_err(crate::runtime_error)?;
+                heap.unlock(allocation, selectors)
+                    .map_err(crate::runtime_error)?;
                 *allocation_locked = false;
             }
             let result = access.free_runtime_global_on_teardown(allocation)?;
@@ -257,20 +298,35 @@ impl Win16State {
         match (drop_result, payload_result) {
             (Teardown::Freed, result) | (result, Teardown::Freed) => Ok(result),
             (
-                Teardown::Retained { selector_aliases: left_aliases, page_locks: left_locks,
-                    internal_pins: left_pins },
-                Teardown::Retained { selector_aliases: right_aliases, page_locks: right_locks,
-                    internal_pins: right_pins },
+                Teardown::Retained {
+                    selector_aliases: left_aliases,
+                    page_locks: left_locks,
+                    internal_pins: left_pins,
+                },
+                Teardown::Retained {
+                    selector_aliases: right_aliases,
+                    page_locks: right_locks,
+                    internal_pins: right_pins,
+                },
             ) => Ok(Teardown::Retained {
-                selector_aliases: left_aliases.checked_add(right_aliases).ok_or_else(||
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "aggregate Win16 callback selector ownership overflow"))?,
-                page_locks: left_locks.checked_add(right_locks).ok_or_else(||
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "aggregate Win16 callback page-lock ownership overflow"))?,
-                internal_pins: left_pins.checked_add(right_pins).ok_or_else(||
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "aggregate Win16 callback allocator-pin ownership overflow"))?,
+                selector_aliases: left_aliases.checked_add(right_aliases).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "aggregate Win16 callback selector ownership overflow",
+                    )
+                })?,
+                page_locks: left_locks.checked_add(right_locks).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "aggregate Win16 callback page-lock ownership overflow",
+                    )
+                })?,
+                internal_pins: left_pins.checked_add(right_pins).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "aggregate Win16 callback allocator-pin ownership overflow",
+                    )
+                })?,
             }),
         }
     }
@@ -315,9 +371,9 @@ impl Win16State {
 
         let count = usize::try_from(value)
             .map_err(|_| RuntimeError::new(Kind::GuestFault, "invalid Win16 WM_GETTEXT count"))?;
-        let length = count
-            .checked_add(1)
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault, "Win16 WM_GETTEXT count overflow"))?;
+        let length = count.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(Kind::GuestFault, "Win16 WM_GETTEXT count overflow")
+        })?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(length).map_err(|error| {
             RuntimeError::with_source(
@@ -355,11 +411,16 @@ impl Win16State {
         let size = u32::try_from(size)
             .map_err(|_| payload_size_error("Win16 temporary payload size is not representable"))?;
         let callback_id = self.preparing_window_callback_id();
-        if callback_id.is_some() && self.window_callbacks.last()
-            .is_some_and(|frame| frame.payload.allocation.is_some())
+        if callback_id.is_some()
+            && self
+                .window_callbacks
+                .last()
+                .is_some_and(|frame| frame.payload.allocation.is_some())
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "callback payload allocation would replace its retained owner"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "callback payload allocation would replace its retained owner",
+            ));
         }
         let allocation = self
             .heap
@@ -377,7 +438,10 @@ impl Win16State {
             Ok(pointer) => {
                 if let Some(id) = callback_id {
                     self.retain_preparing_window_payload_allocation(
-                        id, allocation, true, Some(pointer.selector()),
+                        id,
+                        allocation,
+                        true,
+                        Some(pointer.selector()),
                     );
                 }
                 Ok((allocation, pointer))
@@ -411,9 +475,7 @@ impl Win16State {
         match (unlock, free) {
             (Ok(_), Ok(())) => Ok(()),
             (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-            (Err(error), Err(cleanup_error)) => {
-                Err(combine_cleanup_failure(error, cleanup_error))
-            }
+            (Err(error), Err(cleanup_error)) => Err(combine_cleanup_failure(error, cleanup_error)),
         }
     }
 
@@ -423,7 +485,9 @@ impl Win16State {
         error: RuntimeError,
     ) -> RuntimeError {
         if let Some(id) = self.preparing_window_callback_id()
-            && self.window_callbacks.last()
+            && self
+                .window_callbacks
+                .last()
                 .is_some_and(|frame| frame.payload.allocation == Some(allocation))
         {
             return self.retain_preparing_window_callback_error(id, error);
@@ -449,14 +513,16 @@ fn combine_cleanup_failure(primary: RuntimeError, cleanup: RuntimeError) -> Runt
 pub(in crate::win16_runtime) fn repeat_callback_payload_failure(
     error: std::sync::Arc<RuntimeError>,
 ) -> RuntimeError {
-    RuntimeError::with_source(error.kind(),
-        "Win16 callback payload retains its original failure", error)
+    RuntimeError::with_source(
+        error.kind(),
+        "Win16 callback payload retains its original failure",
+        error,
+    )
 }
 
 pub(in crate::win16_runtime) fn combine_callback_payload_failure(
     primary: std::sync::Arc<RuntimeError>,
     cleanup: RuntimeError,
 ) -> RuntimeError {
-    repeat_callback_payload_failure(primary)
-        .with_cleanup("retire Win16 callback payload", cleanup)
+    repeat_callback_payload_failure(primary).with_cleanup("retire Win16 callback payload", cleanup)
 }

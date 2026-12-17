@@ -2,8 +2,8 @@
 //! range. The 256-bit constant is floor((2/pi) * 2^256); retaining the low
 //! product bits matters because an in-range argument can be almost 2^63.
 
-use rustc_apfloat::ieee::Quad;
 use rustc_apfloat::Float;
+use rustc_apfloat::ieee::Quad;
 
 use crate::x87_state::Ext80;
 
@@ -54,7 +54,9 @@ fn multiply_significand(significand: u64) -> [u64; 5] {
 }
 
 fn bit(words: &[u64], index: usize) -> bool {
-    words.get(index / 64).is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
+    words
+        .get(index / 64)
+        .is_some_and(|word| word & (1_u64 << (index % 64)) != 0)
 }
 
 fn any_low_bits(words: &[u64], count: usize) -> bool {
@@ -114,7 +116,10 @@ fn mask_bits(words: &mut [u64; 6], bit_count: usize) {
 /// bits. This preserves very small remainders instead of cancelling `1-f` in
 /// Quad after an almost-integer quotient.
 fn fraction_to_quad(numerator: &[u64; 6], denominator_bits: usize) -> Quad {
-    let Some(highest) = (0..denominator_bits).rev().find(|index| bit(numerator, *index)) else {
+    let Some(highest) = (0..denominator_bits)
+        .rev()
+        .find(|index| bit(numerator, *index))
+    else {
         return Quad::ZERO;
     };
     let significant_bits = highest + 1;

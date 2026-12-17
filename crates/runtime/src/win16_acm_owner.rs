@@ -13,7 +13,10 @@ pub(super) struct OrphanAcmAllocation {
 
 impl OrphanAcmAllocation {
     pub(super) fn new(identity: GlobalHandle) -> Self {
-        Self { identity, first_failure: None }
+        Self {
+            identity,
+            first_failure: None,
+        }
     }
 
     pub(super) fn remember_failure(&mut self, error: RuntimeError) -> RuntimeError {
@@ -22,7 +25,8 @@ impl OrphanAcmAllocation {
                 cause.kind().with_cleanup(error.kind()),
                 "MSACM callback allocation retry retained its first typed cleanup cause",
                 Arc::clone(cause),
-            ).with_cleanup("retrying MSACM callback allocation retirement", error);
+            )
+            .with_cleanup("retrying MSACM callback allocation retirement", error);
         }
         let cause = Arc::new(error);
         let report = RuntimeError::with_source(

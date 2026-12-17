@@ -101,8 +101,10 @@ impl Cpu {
             return Err(CpuArchitecturalStateError::InvalidControlRegister);
         }
         for (register, value) in [
-            (SegmentRegister::Ds, outputs.ds), (SegmentRegister::Es, outputs.es),
-            (SegmentRegister::Fs, outputs.fs), (SegmentRegister::Gs, outputs.gs),
+            (SegmentRegister::Ds, outputs.ds),
+            (SegmentRegister::Es, outputs.es),
+            (SegmentRegister::Fs, outputs.fs),
+            (SegmentRegister::Gs, outputs.gs),
         ] {
             if let Some(value) = value {
                 match register {
@@ -185,10 +187,7 @@ impl Cpu {
         }
     }
 
-    pub fn restore_context(
-        &mut self,
-        context: &CpuContext,
-    ) -> Result<(), CpuContextRestoreError> {
+    pub fn restore_context(&mut self, context: &CpuContext) -> Result<(), CpuContextRestoreError> {
         self.check_context(context)?;
         let next_sequence = self
             .next_call_boundary_sequence()
@@ -197,13 +196,14 @@ impl Cpu {
                 context_model: context.model,
                 boundary_sequence_exhausted: true,
             })?;
-        let next_generation = self.call_continuation_generation.checked_add(1).ok_or(
-            CpuContextRestoreError {
-                destination_model: self.model,
-                context_model: context.model,
-                boundary_sequence_exhausted: true,
-            },
-        )?;
+        let next_generation =
+            self.call_continuation_generation
+                .checked_add(1)
+                .ok_or(CpuContextRestoreError {
+                    destination_model: self.model,
+                    context_model: context.model,
+                    boundary_sequence_exhausted: true,
+                })?;
         self.call_boundary_sequence = next_sequence;
         self.call_continuation_generation = next_generation;
         self.control_transfer_sequence = None;

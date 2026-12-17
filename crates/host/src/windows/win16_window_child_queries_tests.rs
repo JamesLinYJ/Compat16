@@ -10,20 +10,18 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use runtime::{
-    Win16CreationId, Win16HostClass, Win16HostClassName, Win16HostClassSpec,
-    Win16HostCreationData, Win16HostPoint, Win16HostSystemClass, Win16HostWindow,
-    Win16WindowCall, Win16WindowCallResult, Win16WindowInsertAfter, Win16WindowOperation,
-    Win16WindowResult, Win16WindowStep, Win16WindowTarget,
+    Win16CreationId, Win16HostClass, Win16HostClassName, Win16HostClassSpec, Win16HostCreationData,
+    Win16HostPoint, Win16HostSystemClass, Win16HostWindow, Win16WindowCall, Win16WindowCallResult,
+    Win16WindowInsertAfter, Win16WindowOperation, Win16WindowResult, Win16WindowStep,
+    Win16WindowTarget,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_CHILD, WS_DISABLED, WS_EX_TRANSPARENT,
-    WS_POPUP, WS_VISIBLE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_CHILD, WS_DISABLED, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_VISIBLE,
 };
 
 use super::super::win16_window_worker::{NativeDropRetirementQueue, WindowWorker, WorkerCommand};
-use crate::windows::{
-    guest_text::GuestTextCodec, win16_gdi::Win16Dcs, win16_images::Win16Images,
-};
+use crate::windows::{guest_text::GuestTextCodec, win16_gdi::Win16Dcs, win16_images::Win16Images};
 
 const CLASS: Win16HostClass = Win16HostClass(1);
 const SKIP_INVISIBLE: u16 = 1;
@@ -45,27 +43,34 @@ impl NativeQueries {
             Arc::clone(&identities),
             codec,
             NativeDropRetirementQueue::shared(),
-        ).expect("start native USER test worker");
+        )
+        .expect("start native USER test worker");
         let (response, receive) = mpsc::channel();
-        worker.send(WorkerCommand::RegisterClass {
-            class: CLASS,
-            spec: Win16HostClassSpec {
-                style: 0,
-                class_extra: 0,
-                window_extra: 0,
-                icon: None,
-                cursor: None,
-                background: None,
-                system_class: Some(Win16HostSystemClass::Static),
-            },
-            icon: 0,
-            cursor: 0,
-            background: Default::default(),
-            response,
-        }).unwrap_or_else(|_| panic!("send predefined class registration"));
-        assert!(receive.recv_timeout(Duration::from_secs(10))
-            .expect("receive predefined class registration")
-            .expect("register predefined class").is_some());
+        worker
+            .send(WorkerCommand::RegisterClass {
+                class: CLASS,
+                spec: Win16HostClassSpec {
+                    style: 0,
+                    class_extra: 0,
+                    window_extra: 0,
+                    icon: None,
+                    cursor: None,
+                    background: None,
+                    system_class: Some(Win16HostSystemClass::Static),
+                },
+                icon: 0,
+                cursor: 0,
+                background: Default::default(),
+                response,
+            })
+            .unwrap_or_else(|_| panic!("send predefined class registration"));
+        assert!(
+            receive
+                .recv_timeout(Duration::from_secs(10))
+                .expect("receive predefined class registration")
+                .expect("register predefined class")
+                .is_some()
+        );
         Self { worker, identities }
     }
 
@@ -75,20 +80,23 @@ impl NativeQueries {
 
     fn operation(&self, operation: Win16WindowOperation) -> Win16WindowResult {
         let (response, receive) = mpsc::channel();
-        self.worker.send(WorkerCommand::Begin {
-            id: self.next_id(),
-            operation,
-            win_exec: None,
-            control_color_return: None,
-            native_bitmaps: BTreeMap::new(),
-            native_font: None,
-            toolbar_bitmap_leases: BTreeMap::new(),
-            native_regions: BTreeMap::new(),
-            gray_string_brush: None,
+        self.worker
+            .send(WorkerCommand::Begin {
+                id: self.next_id(),
+                operation,
+                win_exec: None,
+                control_color_return: None,
+                native_bitmaps: BTreeMap::new(),
+                native_font: None,
+                toolbar_bitmap_leases: BTreeMap::new(),
+                native_regions: BTreeMap::new(),
+                gray_string_brush: None,
                 metafile: None,
-            response,
-        }).unwrap_or_else(|_| panic!("send native USER query operation"));
-        match receive.recv_timeout(Duration::from_secs(10))
+                response,
+            })
+            .unwrap_or_else(|_| panic!("send native USER query operation"));
+        match receive
+            .recv_timeout(Duration::from_secs(10))
             .expect("receive native USER query operation")
             .expect("execute native USER query operation")
         {
@@ -128,12 +136,16 @@ impl NativeQueries {
                 title: Some(b"Child window query test".to_vec()),
                 style,
                 ex_style,
-                x, y, width, height,
+                x,
+                y,
+                width,
+                height,
                 parent,
                 child_id: (style & WS_CHILD != 0).then_some(0),
             },
         }) {
-            Win16WindowResult::Created(result) => result.live_window
+            Win16WindowResult::Created(result) => result
+                .live_window
                 .expect("create a live predefined native test window"),
             result => panic!("unexpected native creation result: {result:?}"),
         }
@@ -146,12 +158,18 @@ impl NativeQueries {
     }
 
     fn top(&self, window: Win16HostWindow) {
-        assert!(matches!(self.call(Win16WindowCall::SetWindowPos {
-            window: Win16WindowTarget::Mapped(window),
-            insert_after: Win16WindowInsertAfter::Top,
-            x: 0, y: 0, width: 0, height: 0,
-            flags: (SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) as u16,
-        }), Win16WindowCallResult::Boolean(true)));
+        assert!(matches!(
+            self.call(Win16WindowCall::SetWindowPos {
+                window: Win16WindowTarget::Mapped(window),
+                insert_after: Win16WindowInsertAfter::Top,
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+                flags: (SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) as u16,
+            }),
+            Win16WindowCallResult::Boolean(true)
+        ));
     }
 
     fn hit(
@@ -160,10 +178,17 @@ impl NativeQueries {
         point: [i32; 2],
         flags: Option<u16>,
     ) -> Option<Win16HostWindow> {
-        let point = Win16HostPoint { x: point[0], y: point[1] };
+        let point = Win16HostPoint {
+            x: point[0],
+            y: point[1],
+        };
         let call = match flags {
             None => Win16WindowCall::ChildWindowFromPoint { parent, point },
-            Some(flags) => Win16WindowCall::ChildWindowFromPointEx { parent, point, flags },
+            Some(flags) => Win16WindowCall::ChildWindowFromPointEx {
+                parent,
+                point,
+                flags,
+            },
         };
         match self.call(call) {
             Win16WindowCallResult::Window(result) => result,
@@ -179,13 +204,21 @@ impl NativeQueries {
     }
 
     fn destroy(&self, window: Win16HostWindow) {
-        assert!(matches!(self.call(Win16WindowCall::DestroyWindow {
-            window: Win16WindowTarget::Mapped(window),
-        }), Win16WindowCallResult::Destroyed { succeeded: true, .. }));
+        assert!(matches!(
+            self.call(Win16WindowCall::DestroyWindow {
+                window: Win16WindowTarget::Mapped(window),
+            }),
+            Win16WindowCallResult::Destroyed {
+                succeeded: true,
+                ..
+            }
+        ));
     }
 
     fn finish(mut self) {
-        self.worker.shutdown().expect("retire all native query-test windows");
+        self.worker
+            .shutdown()
+            .expect("retire all native query-test windows");
     }
 }
 
@@ -227,8 +260,11 @@ fn child_point_ex_filters_only_requested_child_styles() {
         (WS_CHILD, 0, SKIP_INVISIBLE),
         (WS_CHILD | WS_VISIBLE | WS_DISABLED, 0, SKIP_DISABLED),
         (WS_CHILD | WS_VISIBLE, WS_EX_TRANSPARENT, SKIP_TRANSPARENT),
-        (WS_CHILD | WS_DISABLED, WS_EX_TRANSPARENT,
-            SKIP_INVISIBLE | SKIP_DISABLED | SKIP_TRANSPARENT),
+        (
+            WS_CHILD | WS_DISABLED,
+            WS_EX_TRANSPARENT,
+            SKIP_INVISIBLE | SKIP_DISABLED | SKIP_TRANSPARENT,
+        ),
     ] {
         let parent = host.root();
         let bottom = host.window(Some(parent), [20, 30, 80, 60], WS_CHILD | WS_VISIBLE, 0);
@@ -238,11 +274,17 @@ fn child_point_ex_filters_only_requested_child_styles() {
         assert_eq!(host.hit(parent_target, [35, 45], None), Some(top));
         for flags in 0..=7 {
             let expected = if flags & skipped_by == 0 { top } else { bottom };
-            assert_eq!(host.hit(parent_target, [35, 45], Some(flags)), Some(expected),
-                "style={style:#x}, ex_style={ex_style:#x}, flags={flags}");
+            assert_eq!(
+                host.hit(parent_target, [35, 45], Some(flags)),
+                Some(expected),
+                "style={style:#x}, ex_style={ex_style:#x}, flags={flags}"
+            );
         }
         host.destroy(bottom);
-        assert_eq!(host.hit(parent_target, [35, 45], Some(skipped_by)), Some(parent));
+        assert_eq!(
+            host.hit(parent_target, [35, 45], Some(skipped_by)),
+            Some(parent)
+        );
     }
     host.finish();
 }
@@ -258,15 +300,24 @@ fn is_child_distinguishes_descendants_from_self_siblings_and_owners() {
     let owned_popup = host.window(Some(parent), [400, 300, 80, 60], WS_POPUP, 0);
     let unrelated = host.root();
     for (ancestor, descendant) in [(parent, child), (parent, grandchild), (child, grandchild)] {
-        assert!(host.is_child(Win16WindowTarget::Mapped(ancestor),
-            Win16WindowTarget::Mapped(descendant)));
+        assert!(host.is_child(
+            Win16WindowTarget::Mapped(ancestor),
+            Win16WindowTarget::Mapped(descendant)
+        ));
     }
     for (ancestor, descendant) in [
-        (parent, parent), (child, parent), (child, sibling), (sibling, child),
-        (parent, owned_popup), (owned_popup, parent), (unrelated, child),
+        (parent, parent),
+        (child, parent),
+        (child, sibling),
+        (sibling, child),
+        (parent, owned_popup),
+        (owned_popup, parent),
+        (unrelated, child),
     ] {
-        assert!(!host.is_child(Win16WindowTarget::Mapped(ancestor),
-            Win16WindowTarget::Mapped(descendant)));
+        assert!(!host.is_child(
+            Win16WindowTarget::Mapped(ancestor),
+            Win16WindowTarget::Mapped(descendant)
+        ));
     }
     host.finish();
 }
@@ -295,17 +346,24 @@ fn child_queries_reject_null_invalid_unknown_and_retired_window_tokens() {
         }
     }
     for flags in [None, Some(0)] {
-        assert_eq!(host.hit(Win16WindowTarget::Mapped(parent), [35, 45], flags),
-            Some(replacement));
+        assert_eq!(
+            host.hit(Win16WindowTarget::Mapped(parent), [35, 45], flags),
+            Some(replacement)
+        );
     }
     host.destroy(parent);
     for token in [parent, replacement] {
         for flags in [None, Some(0)] {
-            assert_eq!(host.hit(Win16WindowTarget::Mapped(token), [35, 45], flags), None);
+            assert_eq!(
+                host.hit(Win16WindowTarget::Mapped(token), [35, 45], flags),
+                None
+            );
         }
     }
-    assert!(!host.is_child(Win16WindowTarget::Mapped(parent),
-        Win16WindowTarget::Mapped(replacement)));
+    assert!(!host.is_child(
+        Win16WindowTarget::Mapped(parent),
+        Win16WindowTarget::Mapped(replacement)
+    ));
     host.finish();
 }
 
@@ -318,25 +376,42 @@ fn destroy_receipts_include_callback_free_owned_popups_and_children() {
     let popup = host.window(Some(parent), [400, 300, 40, 30], WS_POPUP, 0);
     let survivor = host.root();
     // Ownership is a native destruction relationship, not a child-parent edge.
-    assert!(!host.is_child(Win16WindowTarget::Mapped(parent),
-        Win16WindowTarget::Mapped(popup)));
-    let Win16WindowCallResult::Destroyed { succeeded, retirements } =
-        host.call(Win16WindowCall::DestroyWindow {
-            window: Win16WindowTarget::Mapped(parent),
-        }) else { panic!("DestroyWindow must return exact retirement receipts"); };
+    assert!(!host.is_child(
+        Win16WindowTarget::Mapped(parent),
+        Win16WindowTarget::Mapped(popup)
+    ));
+    let Win16WindowCallResult::Destroyed {
+        succeeded,
+        retirements,
+    } = host.call(Win16WindowCall::DestroyWindow {
+        window: Win16WindowTarget::Mapped(parent),
+    })
+    else {
+        panic!("DestroyWindow must return exact retirement receipts");
+    };
     assert!(succeeded);
-    let mut actual: Vec<_> = retirements.receipts.iter().map(|receipt| receipt.window).collect();
+    let mut actual: Vec<_> = retirements
+        .receipts
+        .iter()
+        .map(|receipt| receipt.window)
+        .collect();
     actual.sort_unstable();
     let mut expected = vec![parent, child, popup];
     expected.sort_unstable();
     assert_eq!(actual, expected);
     for window in expected {
-        assert!(matches!(host.call(Win16WindowCall::IsWindow {
-            window: Win16WindowTarget::Mapped(window),
-        }), Win16WindowCallResult::Boolean(false)));
+        assert!(matches!(
+            host.call(Win16WindowCall::IsWindow {
+                window: Win16WindowTarget::Mapped(window),
+            }),
+            Win16WindowCallResult::Boolean(false)
+        ));
     }
-    assert!(matches!(host.call(Win16WindowCall::IsWindow {
-        window: Win16WindowTarget::Mapped(survivor),
-    }), Win16WindowCallResult::Boolean(true)));
+    assert!(matches!(
+        host.call(Win16WindowCall::IsWindow {
+            window: Win16WindowTarget::Mapped(survivor),
+        }),
+        Win16WindowCallResult::Boolean(true)
+    ));
     host.finish();
 }

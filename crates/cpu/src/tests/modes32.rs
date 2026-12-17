@@ -1,32 +1,46 @@
 //! Execution-context tests; a flat resolver exercises sizes without claiming
 //! that GDT loading, privilege transitions or paging are integrated yet.
 
-use super::{cpu_with, Ram};
+use super::{Ram, cpu_with};
 use crate::memory_access::{AccessSite, CpuMemoryAccess};
 use crate::system::CpuSystem;
 use crate::{Cpu, CpuError, RealModeSegments, SegmentResolver, StepOutcome};
-use guest_core::io::NoPorts;
 use guest_core::PhysAddr;
+use guest_core::io::NoPorts;
 
-struct FlatSegments { stack32: bool }
+struct FlatSegments {
+    stack32: bool,
+}
 
 impl SegmentResolver for FlatSegments {
-    fn code_bits(&self) -> u32 { 32 }
-    fn stack32(&self) -> bool { self.stack32 }
+    fn code_bits(&self) -> u32 {
+        32
+    }
+    fn stack32(&self) -> bool {
+        self.stack32
+    }
     fn resolve(&self, _segment: u16, offset: u32, address32: bool) -> Result<PhysAddr, CpuError> {
-        Ok(PhysAddr(if address32 { offset } else { u32::from(offset as u16) }))
+        Ok(PhysAddr(if address32 {
+            offset
+        } else {
+            u32::from(offset as u16)
+        }))
     }
 }
 
 fn step(cpu: &mut Cpu, ram: &mut Ram, stack32: bool) -> StepOutcome {
-    cpu.step_with_context(ram, &mut NoPorts, &FlatSegments { stack32 }).unwrap()
+    cpu.step_with_context(ram, &mut NoPorts, &FlatSegments { stack32 })
+        .unwrap()
 }
 
 #[test]
 fn default_32_bit_fetch_and_register_width_cross_64k() {
     let (mut cpu, mut ram) = cpu_with(&[], 0x30000);
     cpu.regs.eip = 0xfffe;
-    ram.put(0xfffe, &[0xb8, 0x78, 0x56, 0x34, 0x12, 0x66, 0x05, 0x01, 0x00]);
+    ram.put(
+        0xfffe,
+        &[0xb8, 0x78, 0x56, 0x34, 0x12, 0x66, 0x05, 0x01, 0x00],
+    );
     assert_eq!(step(&mut cpu, &mut ram, true), StepOutcome::Continue);
     assert_eq!(cpu.regs.eax, 0x1234_5678);
     assert_eq!(cpu.regs.eip, 0x10003);
@@ -99,7 +113,10 @@ fn rep_in_32_bit_code_updates_full_count_and_indices() {
     cpu.regs.ecx = 2;
     ram.put(0x10000, &[1, 2, 3, 4, 5, 6, 7, 8]);
     step(&mut cpu, &mut ram, true);
-    assert_eq!((cpu.regs.esi, cpu.regs.edi, cpu.regs.ecx), (0x10008, 0x20008, 0));
+    assert_eq!(
+        (cpu.regs.esi, cpu.regs.edi, cpu.regs.ecx),
+        (0x10008, 0x20008, 0)
+    );
     assert_eq!(&ram.bytes[0x20000..0x20008], &[1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
@@ -112,7 +129,11 @@ fn decoder_keeps_x87_fop_separate_from_prefixes() {
         &mut ram,
         &resolver,
         &mut system,
-        AccessSite { opcode: 0, ip: 0, eflags: 2 },
+        AccessSite {
+            opcode: 0,
+            ip: 0,
+            eflags: 2,
+        },
     );
     let decoded = crate::x86_decode::decode(&mut bus, 0, 0).unwrap();
     assert_eq!(decoded.x87_opcode, Some(0x1c3));
@@ -126,7 +147,10 @@ fn pop_memory_uses_incremented_esp_and_rejected_write_does_not_commit_it() {
     ram.put(0x20000, &[0x78, 0x56, 0x34, 0x12]);
     let before = cpu.regs.clone();
     ram.reject_write_at(0x20007);
-    assert!(matches!(cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }), Err(CpuError::Memory(_))));
+    assert!(matches!(
+        cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }),
+        Err(CpuError::Memory(_))
+    ));
     assert_eq!(cpu.regs, before);
     assert_eq!(&ram.bytes[0x20004..0x20008], &[0; 4]);
     ram.rejected_write = None;
@@ -142,7 +166,10 @@ fn incomplete_far_return_or_iret_frame_preserves_all_registers() {
         cpu.regs.esp = 0x2fffc;
         ram.put(0x2fffc, &0x12345u32.to_le_bytes());
         let before = cpu.regs.clone();
-        assert!(matches!(cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }), Err(CpuError::Memory(_))));
+        assert!(matches!(
+            cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }),
+            Err(CpuError::Memory(_))
+        ));
         assert_eq!(cpu.regs, before);
     }
 }
@@ -153,6 +180,9 @@ fn failed_leave_read_keeps_original_stack_and_frame_pointers() {
     cpu.regs.esp = 0x20000;
     cpu.regs.ebp = 0x30000;
     let before = cpu.regs.clone();
-    assert!(matches!(cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }), Err(CpuError::Memory(_))));
+    assert!(matches!(
+        cpu.step_with_context(&mut ram, &mut NoPorts, &FlatSegments { stack32: true }),
+        Err(CpuError::Memory(_))
+    ));
     assert_eq!(cpu.regs, before);
 }

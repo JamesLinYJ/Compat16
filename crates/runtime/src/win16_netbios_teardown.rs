@@ -4,9 +4,8 @@ use std::sync::Arc;
 use std::{error::Error, fmt};
 
 use crate::{
-    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostNetbiosFailureTally, Win16HostNetbiosTeardownPhase,
-    Win16HostNetbiosTeardownReceipt,
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostNetbiosFailureTally,
+    Win16HostNetbiosTeardownPhase, Win16HostNetbiosTeardownReceipt,
 };
 
 use super::PendingNcb;
@@ -38,9 +37,11 @@ pub(super) fn teardown_receipt_did_not_regress(
         && (!previous.event_closed || current.event_closed)
         && (!previous.worker_joined || current.worker_joined)
         && teardown_phase_rank(current.phase) >= teardown_phase_rank(previous.phase)
-        && previous.completion_publication
+        && previous
+            .completion_publication
             .did_not_regress_to(current.completion_publication)
-        && previous.failure_diagnostics
+        && previous
+            .failure_diagnostics
             .did_not_regress_to(&current.failure_diagnostics)
         && (!previous.native_owner_retired() || previous.same_cached_receipt(current))
 }
@@ -64,14 +65,17 @@ pub(super) fn retained_teardown_error(pending: &PendingNcb) -> RuntimeError {
     let message = if pending.callback_id.is_some() {
         "NetBIOS callback frame still owns its exact source during teardown"
     } else if let Some(receipt) = pending.teardown.as_ref() {
-        return teardown_cause_error(pending, RuntimeError::new(
-            Kind::HostFailure,
-            format!(
-                "NetBIOS source {} remains retained in teardown phase {}",
-                pending.host_id.0,
-                teardown_phase_label(receipt.phase),
+        return teardown_cause_error(
+            pending,
+            RuntimeError::new(
+                Kind::HostFailure,
+                format!(
+                    "NetBIOS source {} remains retained in teardown phase {}",
+                    pending.host_id.0,
+                    teardown_phase_label(receipt.phase),
+                ),
             ),
-        ));
+        );
     } else {
         "host has not accepted teardown for the exact NetBIOS source"
     };
@@ -80,16 +84,25 @@ pub(super) fn retained_teardown_error(pending: &PendingNcb) -> RuntimeError {
 
 fn teardown_cause_error(pending: &PendingNcb, retained: RuntimeError) -> RuntimeError {
     let original = pending.source_cause.as_ref().or_else(|| {
-        pending.teardown.as_ref().and_then(|receipt| receipt.cause.as_ref())
+        pending
+            .teardown
+            .as_ref()
+            .and_then(|receipt| receipt.cause.as_ref())
     });
     let mut report = match original {
         Some(cause) => shared_netbios_error(
             Arc::clone(cause),
             "original typed NetBIOS source failure remains retained",
-        ).with_cleanup("NetBIOS teardown has not retired the exact source", retained),
+        )
+        .with_cleanup(
+            "NetBIOS teardown has not retired the exact source",
+            retained,
+        ),
         None => retained,
     };
-    if let Some(cleanup) = pending.teardown.as_ref()
+    if let Some(cleanup) = pending
+        .teardown
+        .as_ref()
         .and_then(|receipt| receipt.cleanup_error.as_ref())
     {
         report = report.with_cleanup(
@@ -114,7 +127,9 @@ fn teardown_cause_error(pending: &PendingNcb, retained: RuntimeError) -> Runtime
             if tally.count == 0 {
                 continue;
             }
-            let Some(cause) = tally.first.as_ref() else { continue };
+            let Some(cause) = tally.first.as_ref() else {
+                continue;
+            };
             report = report.with_cleanup(
                 "a retained NetBIOS teardown phase reported a typed failure",
                 RuntimeError::with_source(
@@ -144,19 +159,24 @@ pub(super) fn report_retirement_failure_warnings(
         if tally.count == 0 {
             continue;
         }
-        let Some(cause) = tally.first.as_ref() else { continue };
-        host.report_diagnostic(&Diagnostic::warning(
-            Kind::HostFailure,
-            format!(
-                "Native NetBIOS teardown recovered after {} {} in phase {phase}",
-                tally.count,
-                failure_word(tally.count),
-            ),
-        ).with_cause(CountedNetbiosPhaseError {
-            phase,
-            count: tally.count,
-            cause: Arc::clone(cause),
-        }));
+        let Some(cause) = tally.first.as_ref() else {
+            continue;
+        };
+        host.report_diagnostic(
+            &Diagnostic::warning(
+                Kind::HostFailure,
+                format!(
+                    "Native NetBIOS teardown recovered after {} {} in phase {phase}",
+                    tally.count,
+                    failure_word(tally.count),
+                ),
+            )
+            .with_cause(CountedNetbiosPhaseError {
+                phase,
+                count: tally.count,
+                cause: Arc::clone(cause),
+            }),
+        );
     }
 }
 

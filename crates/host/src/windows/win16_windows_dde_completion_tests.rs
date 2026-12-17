@@ -229,7 +229,11 @@ fn dde_completion_retirement_failure_keeps_first_owner_until_exact_shutdown_ack(
         status: Win16DdeOperationCancellationStatus::NativeCompleteReturned,
         failure: None,
     };
-    let receipt = shutdown_receipt(failure.owner, failure.worker_generation, cancellation.clone());
+    let receipt = shutdown_receipt(
+        failure.owner,
+        failure.worker_generation,
+        cancellation.clone(),
+    );
     let proof = Win16DdeOperationRetirementProof {
         owner: failure.owner,
         worker_generation: failure.worker_generation,
@@ -308,7 +312,9 @@ fn normal_shutdown_fixture() -> (
     let (mut host, step) = fixture();
     let Win16WindowStep::DdeSourceRetired { proof: normal, .. } =
         host.dde_window_step(OPERATION, step).unwrap()
-    else { panic!("normal completion must retire its exact source") };
+    else {
+        panic!("normal completion must retire its exact source")
+    };
     let cancellation = Win16DdeOperationCancellation {
         operation: OPERATION,
         instance: None,
@@ -324,7 +330,10 @@ fn normal_shutdown_fixture() -> (
         callback_receipts: Vec::new(),
         transfer_guard: None,
     };
-    host.dde.as_mut().unwrap().cache_abort_receipt_fixture(receipt.clone());
+    host.dde
+        .as_mut()
+        .unwrap()
+        .cache_abort_receipt_fixture(receipt.clone());
     (host, normal, receipt, proof)
 }
 
@@ -337,10 +346,19 @@ fn dde_normal_tombstone_shutdown_ack_replaces_same_slot_without_popping_unrelate
     host.dde_operation_retired_inner(&proof, &receipt).unwrap();
     assert_eq!(host.dde_sources.pending, [unrelated]);
     assert_eq!(host.dde_sources.retired_operations.len(), 1);
-    assert_eq!(host.dde_sources.retired_operations.capacity(), original_capacity);
+    assert_eq!(
+        host.dde_sources.retired_operations.capacity(),
+        original_capacity
+    );
     assert!(matches!(&host.dde_sources.retired_operations[0],
         RetiredDdeOperationSource::Shutdown(cached) if cached == &proof));
-    assert!(host.dde.as_ref().unwrap().normal_completion_result(OPERATION).is_none());
+    assert!(
+        host.dde
+            .as_ref()
+            .unwrap()
+            .normal_completion_result(OPERATION)
+            .is_none()
+    );
     assert!(host.dde_source_retirement_inner(&normal).is_err());
     assert!(host.consume_dde_source_retirement_inner(&normal).is_err());
     host.dde_operation_retired_inner(&proof, &receipt).unwrap();
@@ -361,8 +379,17 @@ fn dde_normal_tombstone_shutdown_rejects_foreign_duplicate_and_live_identities()
             2 => foreign.request_id += 1,
             _ => foreign.cancellation.operation.0 += 1,
         }
-        assert!(host.dde_operation_retired_inner(&foreign, &receipt).is_err());
-        assert!(host.dde.as_ref().unwrap().normal_completion_result(OPERATION).is_some());
+        assert!(
+            host.dde_operation_retired_inner(&foreign, &receipt)
+                .is_err()
+        );
+        assert!(
+            host.dde
+                .as_ref()
+                .unwrap()
+                .normal_completion_result(OPERATION)
+                .is_some()
+        );
         assert!(matches!(&host.dde_sources.retired_operations[0],
             RetiredDdeOperationSource::Normal(cached) if cached == &normal));
     }
@@ -386,27 +413,35 @@ fn dde_normal_tombstone_shutdown_rejects_foreign_duplicate_and_live_identities()
         },
     });
     host.dde_sources.callbacks.push(PendingDdeCallbackSource {
-        step: Arc::clone(&child), runtime_published: true,
+        step: Arc::clone(&child),
+        runtime_published: true,
     });
     assert!(host.dde_operation_retired_inner(&proof, &receipt).is_err());
     assert_eq!(host.dde_sources.callbacks.len(), 1);
     host.dde_sources.callbacks.pop();
-    host.dde_sources.retired_operations.push(RetiredDdeOperationSource::Normal(Arc::clone(&normal)));
+    host.dde_sources
+        .retired_operations
+        .push(RetiredDdeOperationSource::Normal(Arc::clone(&normal)));
     assert!(host.dde_operation_retired_inner(&proof, &receipt).is_err());
     assert_eq!(host.dde_sources.retired_operations.len(), 2);
     host.dde_sources.retired_operations.pop();
-    let duplicate = PendingSource::Dde { operation: OPERATION };
+    let duplicate = PendingSource::Dde {
+        operation: OPERATION,
+    };
     host.dde_sources.pending.push(duplicate);
     assert!(host.dde_operation_retired_inner(&proof, &receipt).is_err());
     assert_eq!(host.dde_sources.pending.pop(), Some(duplicate));
     host.dde_operation_retired_inner(&proof, &receipt).unwrap();
     host.dde_sources.callbacks.push(PendingDdeCallbackSource {
-        step: child, runtime_published: true,
+        step: child,
+        runtime_published: true,
     });
     assert!(host.dde_operation_retired_inner(&proof, &receipt).is_err());
     assert_eq!(host.dde_sources.callbacks.len(), 1);
     host.dde_sources.callbacks.pop();
-    host.dde_sources.retired_operations.push(RetiredDdeOperationSource::Shutdown(proof.clone()));
+    host.dde_sources
+        .retired_operations
+        .push(RetiredDdeOperationSource::Shutdown(proof.clone()));
     assert!(host.dde_operation_retired_inner(&proof, &receipt).is_err());
     assert_eq!(host.dde_sources.retired_operations.len(), 2);
     host.dde_sources.retired_operations.pop();

@@ -132,7 +132,12 @@ pub(super) fn decode(
             let data = if key.is_none() || data_far == 0 {
                 None
             } else {
-                Some(read_far_bytes(data_far, usize::from(data_size), selectors, memory)?)
+                Some(read_far_bytes(
+                    data_far,
+                    usize::from(data_size),
+                    selectors,
+                    memory,
+                )?)
             };
             Win16ApiRequest::Kernel(super::Win16KernelRequest::Profiles(
                 super::Win16KernelProfilesRequest::WritePrivateProfileStruct {

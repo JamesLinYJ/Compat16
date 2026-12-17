@@ -137,8 +137,7 @@ pub(super) fn deliver_protected<M: GuestMemory, S: SegmentResolver>(
         drop(task_bus);
         if result.is_ok() {
             cpu.debug_exception_shadow = false;
-            cpu.deferred_data_breakpoint_hits =
-                crate::memory_access::DataBreakpointHits::default();
+            cpu.deferred_data_breakpoint_hits = crate::memory_access::DataBreakpointHits::default();
         }
         return result;
     }
@@ -277,7 +276,11 @@ pub(super) fn deliver_protected<M: GuestMemory, S: SegmentResolver>(
             span: LogicalSpan {
                 register: SegmentRegister::Ss,
                 selector: stack.selector,
-                offset: if address32 { pointer } else { u32::from(pointer as u16) },
+                offset: if address32 {
+                    pointer
+                } else {
+                    u32::from(pointer as u16)
+                },
                 len: usize::from(width),
                 address32,
             },
@@ -577,8 +580,7 @@ fn decrement_stack_pointer(pointer: u32, width: u8, address32: bool) -> u32 {
     if address32 {
         pointer.wrapping_sub(u32::from(width))
     } else {
-        (pointer & 0xffff_0000)
-            | u32::from((pointer as u16).wrapping_sub(u16::from(width)))
+        (pointer & 0xffff_0000) | u32::from((pointer as u16).wrapping_sub(u16::from(width)))
     }
 }
 

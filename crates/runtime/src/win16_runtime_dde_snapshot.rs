@@ -148,103 +148,102 @@ fn write_dde_snapshot_with_selectors(
     far: u32,
     bytes: &[u8],
 ) -> Result<(), RuntimeError> {
-        let mut cursor = selectors.pointer_from_far(far).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::InternalInvariant,
-                "DDE access snapshot lost its guest selector",
-                error,
-            )
-        })?;
-        let start = dde_block_offset_with_selectors(selectors, cursor)?;
-        let end = start
+    let mut cursor = selectors.pointer_from_far(far).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::InternalInvariant,
+            "DDE access snapshot lost its guest selector",
+            error,
+        )
+    })?;
+    let start = dde_block_offset_with_selectors(selectors, cursor)?;
+    let end =
+        start
             .checked_add(u64::try_from(bytes.len()).map_err(|_| {
                 invariant("DDE access snapshot length exceeds selector address width")
             })?)
             .ok_or_else(|| invariant("DDE access snapshot write range overflowed"))?;
-        let extent = u64::from(selectors.allocation_size(cursor.selector()).map_err(
-            |error| {
+    let extent = u64::from(
+        selectors
+            .allocation_size(cursor.selector())
+            .map_err(|error| {
                 RuntimeError::with_source(
                     Kind::InternalInvariant,
                     "DDE access snapshot selector lost its allocation",
                     error,
                 )
-            },
-        )?);
-        if end > extent {
-            return Err(invariant(
-                "DDE access snapshot write exceeds its owned guest allocation",
-            ));
-        }
+            })?,
+    );
+    if end > extent {
+        return Err(invariant(
+            "DDE access snapshot write exceeds its owned guest allocation",
+        ));
+    }
 
-        // SelectorTable::write intentionally validates one descriptor at a
-        // time. Use checked segment-sized chunks for DDEML huge data handles.
-        let mut written = 0usize;
-        while written < bytes.len() {
-            let descriptor = selectors
-                .describe(cursor.selector())
+    // SelectorTable::write intentionally validates one descriptor at a
+    // time. Use checked segment-sized chunks for DDEML huge data handles.
+    let mut written = 0usize;
+    while written < bytes.len() {
+        let descriptor = selectors.describe(cursor.selector()).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::InternalInvariant,
+                "DDE access snapshot selector run is damaged",
+                error,
+            )
+        })?;
+        let segment_remaining = usize::try_from(descriptor.limit + 1)
+            .ok()
+            .and_then(|limit| limit.checked_sub(usize::from(cursor.offset())))
+            .filter(|remaining| *remaining != 0)
+            .ok_or_else(|| invariant("DDE access snapshot points outside its selector"))?;
+        let amount = segment_remaining.min(bytes.len() - written);
+        selectors
+            .write(memory, cursor, &bytes[written..written + amount])
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::InternalInvariant,
+                    "DDE access snapshot guest memory became unwritable",
+                    error,
+                )
+            })?;
+        written = written
+            .checked_add(amount)
+            .ok_or_else(|| invariant("DDE access snapshot write length overflowed"))?;
+        if written < bytes.len() {
+            cursor = selectors
+                .add_bytes(
+                    cursor,
+                    u32::try_from(amount).map_err(|_| {
+                        invariant("DDE access snapshot segment chunk exceeds DWORD")
+                    })?,
+                )
                 .map_err(|error| {
                     RuntimeError::with_source(
                         Kind::InternalInvariant,
-                        "DDE access snapshot selector run is damaged",
+                        "DDE access snapshot could not advance to its next selector",
                         error,
                     )
                 })?;
-            let segment_remaining = usize::try_from(descriptor.limit + 1)
-                .ok()
-                .and_then(|limit| limit.checked_sub(usize::from(cursor.offset())))
-                .filter(|remaining| *remaining != 0)
-                .ok_or_else(|| invariant("DDE access snapshot points outside its selector"))?;
-            let amount = segment_remaining.min(bytes.len() - written);
-            selectors
-                .write(memory, cursor, &bytes[written..written + amount])
-                .map_err(|error| {
-                    RuntimeError::with_source(
-                        Kind::InternalInvariant,
-                        "DDE access snapshot guest memory became unwritable",
-                        error,
-                    )
-                })?;
-            written = written
-                .checked_add(amount)
-                .ok_or_else(|| invariant("DDE access snapshot write length overflowed"))?;
-            if written < bytes.len() {
-                cursor = selectors
-                    .add_bytes(
-                        cursor,
-                        u32::try_from(amount).map_err(|_| {
-                            invariant("DDE access snapshot segment chunk exceeds DWORD")
-                        })?,
-                    )
-                    .map_err(|error| {
-                        RuntimeError::with_source(
-                            Kind::InternalInvariant,
-                            "DDE access snapshot could not advance to its next selector",
-                            error,
-                        )
-                    })?;
-            }
         }
-        Ok(())
+    }
+    Ok(())
 }
 
 fn dde_block_offset_with_selectors(
     selectors: &win16_abi::SelectorTable,
     pointer: win16_abi::SegmentedPointer,
 ) -> Result<u64, RuntimeError> {
-        let descriptor = selectors
-            .describe(pointer.selector())
-            .map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::InternalInvariant,
-                    "DDE access snapshot selector is no longer valid",
-                    error,
-                )
-            })?;
-        let segment_base = u64::try_from(descriptor.segment_index)
-            .ok()
-            .and_then(|index| index.checked_mul(0x1_0000))
-            .ok_or_else(|| invariant("DDE selector segment index overflowed"))?;
-        segment_base
-            .checked_add(u64::from(pointer.offset()))
-            .ok_or_else(|| invariant("DDE selector block offset overflowed"))
+    let descriptor = selectors.describe(pointer.selector()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::InternalInvariant,
+            "DDE access snapshot selector is no longer valid",
+            error,
+        )
+    })?;
+    let segment_base = u64::try_from(descriptor.segment_index)
+        .ok()
+        .and_then(|index| index.checked_mul(0x1_0000))
+        .ok_or_else(|| invariant("DDE selector segment index overflowed"))?;
+    segment_base
+        .checked_add(u64::from(pointer.offset()))
+        .ok_or_else(|| invariant("DDE selector block offset overflowed"))
 }

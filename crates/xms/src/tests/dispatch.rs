@@ -1,6 +1,6 @@
 use super::support::*;
 use crate::{
-    handle_int2f, GuestFarPointer, MoveRequest, PreparedCallMismatch, PreparedXmsCall, XmsService,
+    GuestFarPointer, MoveRequest, PreparedCallMismatch, PreparedXmsCall, XmsService, handle_int2f,
 };
 use guest_core::{GuestHandle, GuestMemory, OwnerId, PhysAddr, Registers};
 

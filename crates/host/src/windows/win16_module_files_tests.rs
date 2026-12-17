@@ -1,6 +1,4 @@
-use super::path::{
-    encode_exact_guest_path, standard_path_from_extended, win16_main_module_path,
-};
+use super::path::{encode_exact_guest_path, standard_path_from_extended, win16_main_module_path};
 use crate::windows::guest_text::GuestTextCodec;
 use std::path::Path;
 

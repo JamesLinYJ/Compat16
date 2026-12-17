@@ -2,14 +2,14 @@
 
 use compat_services::win16_dde::transaction_type;
 
-use super::{
-    CallbackFrameId, CallbackKind, Win16DdeCallbackOrigin,
-    Win16DdeContinuation, Win16State, invariant,
-};
 use super::super::runtime_dde::DdeCompletionAccess;
+use super::{
+    CallbackFrameId, CallbackKind, Win16DdeCallbackOrigin, Win16DdeContinuation, Win16State,
+    invariant,
+};
+use crate::{RuntimeError, RuntimeHost};
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
-use crate::{RuntimeError, RuntimeHost};
 
 impl Win16State {
     pub(in crate::win16_runtime) fn finish_dde_callback_frame(
@@ -40,13 +40,19 @@ impl Win16State {
             &mut Memory,
         )>,
     ) -> Result<(), RuntimeError> {
-        let parent = self.dde_callbacks.last().and_then(|frame| match frame.origin {
-            Win16DdeCallbackOrigin::Foreground(operation)
-            | Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. } => Some(operation),
-            Win16DdeCallbackOrigin::WindowWait { .. }
-            | Win16DdeCallbackOrigin::GuestExecution { .. } => None,
-        });
-        let retiring_host_frame = self.dde_callbacks.last().map(|frame| frame.host_frame)
+        let parent = self
+            .dde_callbacks
+            .last()
+            .and_then(|frame| match frame.origin {
+                Win16DdeCallbackOrigin::Foreground(operation)
+                | Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. } => Some(operation),
+                Win16DdeCallbackOrigin::WindowWait { .. }
+                | Win16DdeCallbackOrigin::GuestExecution { .. } => None,
+            });
+        let retiring_host_frame = self
+            .dde_callbacks
+            .last()
+            .map(|frame| frame.host_frame)
             .ok_or_else(|| invariant("DDE callback frame disappeared before retirement"))?;
         let ticket = self.with_dde_completion_access(|access| {
             access.prepare_dde_callback_frame_retirement(returned_data, host)
@@ -63,10 +69,7 @@ impl Win16State {
             });
             if let Some(host_frame) = release_frame {
                 self.release_dde_guest_context_after_task_execution_ended(
-                    ended,
-                    host_frame,
-                    dos,
-                    memory,
+                    ended, host_frame, dos, memory,
                 )?;
                 let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
                     invariant("DDE callback disappeared after terminal CPU-owner release")
@@ -80,7 +83,10 @@ impl Win16State {
             }
         }
         if let Some(operation) = parent {
-            let origin = self.dde_callbacks.last().map(|frame| frame.origin)
+            let origin = self
+                .dde_callbacks
+                .last()
+                .map(|frame| frame.origin)
                 .ok_or_else(|| invariant("DDE callback owner disappeared before phase update"))?;
             match origin {
                 Win16DdeCallbackOrigin::Foreground(_) => {
@@ -149,9 +155,11 @@ impl DdeCompletionAccess<'_> {
                             continuation.mark_normal_callback_retired(operation)?;
                         }
                     }
-                    Some(_) => return Err(invariant(
-                        "DDE callback retirement continuation belongs to another native operation",
-                    )),
+                    Some(_) => {
+                        return Err(invariant(
+                            "DDE callback retirement continuation belongs to another native operation",
+                        ));
+                    }
                     None => {}
                 }
             }
@@ -163,9 +171,10 @@ impl DdeCompletionAccess<'_> {
         &self,
         ticket: &DdeCallbackRetirementTicket,
     ) -> Result<(), RuntimeError> {
-        let frame = self.dde_callbacks.last().ok_or_else(|| {
-            invariant("DDE callback frame disappeared before its exact LIFO pop")
-        })?;
+        let frame = self
+            .dde_callbacks
+            .last()
+            .ok_or_else(|| invariant("DDE callback frame disappeared before its exact LIFO pop"))?;
         require_callback_follow_up_sources_retired(frame)?;
         if frame.callback_id != ticket.callback_id
             || frame.host_frame != ticket.host_frame
@@ -231,7 +240,7 @@ impl DdeCompletionAccess<'_> {
         }
         let native_source_retired = active.native_source_retired;
         self.retire_top_dde_callback_frame(returned_data)?;
-            if !native_source_retired {
+        if !native_source_retired {
             let parent = match ticket.origin {
                 Win16DdeCallbackOrigin::Foreground(operation)
                 | Win16DdeCallbackOrigin::CallbackFollowUp { operation, .. } => Some(operation),
@@ -280,11 +289,14 @@ impl DdeCompletionAccess<'_> {
         if self.callback_kinds.len() != self.callback_frame_ids.len()
             || self.callback_kinds.last().copied() != Some(CallbackKind::Dde)
             || self.callback_frame_ids.last().copied() != Some(expected)
-            || !self.dde_callbacks.last().is_some_and(|frame| {
-                frame.callback_id == expected && frame.callback_kind_active
-            })
+            || !self
+                .dde_callbacks
+                .last()
+                .is_some_and(|frame| frame.callback_id == expected && frame.callback_kind_active)
         {
-            return Err(invariant("DDE callback is not the exact shared callback LIFO top"));
+            return Err(invariant(
+                "DDE callback is not the exact shared callback LIFO top",
+            ));
         }
         Ok(())
     }
@@ -298,12 +310,15 @@ impl DdeCompletionAccess<'_> {
         owner: crate::Win16HostDdeOwner,
         worker_generation: u64,
     ) -> Result<(), RuntimeError> {
-        let parent_index = self.dde_callbacks.len().checked_sub(2).ok_or_else(|| {
-            invariant("nested DDE callback has no retained follow-up parent")
-        })?;
-        let parent = self.dde_callbacks.get_mut(parent_index).ok_or_else(|| {
-            invariant("nested DDE callback follow-up parent disappeared")
-        })?;
+        let parent_index = self
+            .dde_callbacks
+            .len()
+            .checked_sub(2)
+            .ok_or_else(|| invariant("nested DDE callback has no retained follow-up parent"))?;
+        let parent = self
+            .dde_callbacks
+            .get_mut(parent_index)
+            .ok_or_else(|| invariant("nested DDE callback follow-up parent disappeared"))?;
         if parent.callback_id != callback_id || parent.host_frame != host_frame {
             return Err(invariant(
                 "nested DDE callback retirement changed its callback owner",
@@ -318,12 +333,14 @@ impl DdeCompletionAccess<'_> {
             ));
         }
         match follow_up.pending_child_callback.as_ref() {
-            Some(child) if child.frame == retiring_host_frame
-                && child.parent == Some(operation)
-                && child.owner == owner
-                && child.worker_generation == worker_generation => {
-                    follow_up.pending_child_callback = None;
-                }
+            Some(child)
+                if child.frame == retiring_host_frame
+                    && child.parent == Some(operation)
+                    && child.owner == owner
+                    && child.worker_generation == worker_generation =>
+            {
+                follow_up.pending_child_callback = None;
+            }
             Some(_) => {
                 return Err(invariant(
                     "retired DDE callback is not the exact published follow-up child",
@@ -331,9 +348,10 @@ impl DdeCompletionAccess<'_> {
             }
             None => {}
         }
-        let continuation = follow_up.continuation.as_mut().ok_or_else(|| {
-            invariant("nested DDE callback retirement lost its continuation")
-        })?;
+        let continuation = follow_up
+            .continuation
+            .as_mut()
+            .ok_or_else(|| invariant("nested DDE callback retirement lost its continuation"))?;
         if continuation.host_operation() != Some(operation) {
             return Err(invariant(
                 "nested DDE callback retirement changed its submitted operation",
@@ -360,9 +378,9 @@ impl DdeCompletionAccess<'_> {
         }
 
         if let Some((raw, mut locked)) = self.dde_callbacks.last().and_then(|frame| {
-            frame.context_allocation.map(|allocation| {
-                (allocation, frame.context_allocation_locked)
-            })
+            frame
+                .context_allocation
+                .map(|allocation| (allocation, frame.context_allocation_locked))
         }) {
             let result = self.free_runtime_dde_block_progress(raw, &mut locked);
             if let Some(frame) = self.dde_callbacks.last_mut() {
@@ -374,9 +392,10 @@ impl DdeCompletionAccess<'_> {
             }
         }
 
-        let resources_ended = self.dde_callbacks.last().is_some_and(|frame| {
-            frame.callback_resources_ended
-        });
+        let resources_ended = self
+            .dde_callbacks
+            .last()
+            .is_some_and(|frame| frame.callback_resources_ended);
         if !resources_ended {
             self.reserve_dde_guest_block_retirement()?;
             let (route, guest_data, strings, borrowed) = {
@@ -390,7 +409,9 @@ impl DdeCompletionAccess<'_> {
                     frame.borrowed_strings.clone(),
                 )
             };
-            let removed = self.dde.end_callback(route, guest_data, &strings, &borrowed)
+            let removed = self
+                .dde
+                .end_callback(route, guest_data, &strings, &borrowed)
                 .map_err(|_| invariant("DDE callback frame lost a retained route or HSZ pin"))?;
             let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
                 invariant("DDE callback frame disappeared after route retirement")
@@ -404,13 +425,19 @@ impl DdeCompletionAccess<'_> {
 
         self.finish_pending_dde_callback_access_block()?;
 
-        if let Some(data) = self.dde_callbacks.last()
+        if let Some(data) = self
+            .dde_callbacks
+            .last()
             .and_then(|frame| frame.pending_returned_data)
         {
             self.reserve_dde_guest_block_retirement()?;
-            let guest_data = self.dde_callbacks.last().ok_or_else(|| {
-                invariant("DDE callback frame disappeared during returned-data cleanup")
-            })?.guest_data;
+            let guest_data = self
+                .dde_callbacks
+                .last()
+                .ok_or_else(|| {
+                    invariant("DDE callback frame disappeared during returned-data cleanup")
+                })?
+                .guest_data;
             let removed = if data != guest_data {
                 self.dde.release_unowned_data(data)
             } else {
@@ -430,9 +457,13 @@ impl DdeCompletionAccess<'_> {
         self.unregister_retired_dde_callbacks()
     }
 
-    pub(in crate::win16_runtime) fn finish_pending_dde_callback_access_block(&mut self) -> Result<(), RuntimeError> {
+    pub(in crate::win16_runtime) fn finish_pending_dde_callback_access_block(
+        &mut self,
+    ) -> Result<(), RuntimeError> {
         let Some((raw, mut locked)) = self.dde_callbacks.last().and_then(|frame| {
-            frame.pending_access_block.map(|identity| (identity, frame.pending_access_block_locked))
+            frame
+                .pending_access_block
+                .map(|identity| (identity, frame.pending_access_block_locked))
         }) else {
             return Ok(());
         };
@@ -448,7 +479,10 @@ impl DdeCompletionAccess<'_> {
         Ok(())
     }
 
-    pub(in crate::win16_runtime) fn mark_callback_returned_data(&mut self, guest_data: u32) -> Result<(), RuntimeError> {
+    pub(in crate::win16_runtime) fn mark_callback_returned_data(
+        &mut self,
+        guest_data: u32,
+    ) -> Result<(), RuntimeError> {
         let origin = self.dde.data_origin(guest_data).ok_or_else(|| {
             invariant("DDE callback data token disappeared before native acknowledgement")
         })?;
@@ -464,7 +498,6 @@ impl DdeCompletionAccess<'_> {
         // native Created handle before returning it to DDEML.
         Ok(())
     }
-
 }
 
 /// A callback-owned readback continuation is a distinct native operation
@@ -473,14 +506,28 @@ impl DdeCompletionAccess<'_> {
 fn require_callback_follow_up_sources_retired(
     frame: &super::Win16DdeCallbackFrame,
 ) -> Result<(), RuntimeError> {
-    let Some(follow_up) = frame.pending_follow_up.as_ref() else { return Ok(()); };
+    let Some(follow_up) = frame.pending_follow_up.as_ref() else {
+        return Ok(());
+    };
     match follow_up.owner {
         super::super::runtime_dde::Win16DdeFollowUpOwner::Callback {
-            callback_id, host_frame, parent, owner, worker_generation, origin,
-        } if callback_id == frame.callback_id && host_frame == frame.host_frame
-            && parent == frame.source_step.parent && owner == frame.source_step.owner
-            && worker_generation == frame.source_step.worker_generation && origin == frame.origin => {}
-        _ => return Err(invariant("DDE callback follow-up changed its exact callback owner")),
+            callback_id,
+            host_frame,
+            parent,
+            owner,
+            worker_generation,
+            origin,
+        } if callback_id == frame.callback_id
+            && host_frame == frame.host_frame
+            && parent == frame.source_step.parent
+            && owner == frame.source_step.owner
+            && worker_generation == frame.source_step.worker_generation
+            && origin == frame.origin => {}
+        _ => {
+            return Err(invariant(
+                "DDE callback follow-up changed its exact callback owner",
+            ));
+        }
     }
     require_follow_up_sources_retired(follow_up)
 }
@@ -488,22 +535,28 @@ fn require_callback_follow_up_sources_retired(
 fn require_follow_up_sources_retired(
     follow_up: &super::Win16DdeCallbackFollowUp,
 ) -> Result<(), RuntimeError> {
-    let continuation = follow_up.continuation.as_ref().ok_or_else(|| invariant(
-        "DDE callback follow-up lost its retained native-source owner"))?;
+    let continuation = follow_up
+        .continuation
+        .as_ref()
+        .ok_or_else(|| invariant("DDE callback follow-up lost its retained native-source owner"))?;
     let sources_retired = match continuation.host_operation() {
         Some(_) => continuation.all_normal_sources_consumed(),
-        None => continuation.normal_source_history_consumed()
-            && matches!(follow_up.phase,
-                super::super::runtime_dde::Win16DdeFollowUpPhase::UnboundPrepared
-                    | super::super::runtime_dde::Win16DdeFollowUpPhase::Prepared(_)),
+        None => {
+            continuation.normal_source_history_consumed()
+                && matches!(
+                    follow_up.phase,
+                    super::super::runtime_dde::Win16DdeFollowUpPhase::UnboundPrepared
+                        | super::super::runtime_dde::Win16DdeFollowUpPhase::Prepared(_)
+                )
+        }
     };
     if !sources_retired || follow_up.pending_child_callback.is_some() {
         return Err(invariant(
-            "DDE callback follow-up retains an unretired native operation or normal source proof"));
+            "DDE callback follow-up retains an unretired native operation or normal source proof",
+        ));
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 #[path = "win16_dde_callback_retirement_tests.rs"]

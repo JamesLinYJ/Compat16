@@ -15,9 +15,15 @@ pub enum EnvironmentListError {
 impl std::fmt::Display for EnvironmentListError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MissingTerminator => f.write_str("Win16 environment list has no double-NUL terminator"),
-            Self::QueryContainsNul => f.write_str("Win16 environment name contains an embedded NUL"),
-            Self::AllocationFailed => f.write_str("could not allocate a Win16 environment-substitution result"),
+            Self::MissingTerminator => {
+                f.write_str("Win16 environment list has no double-NUL terminator")
+            }
+            Self::QueryContainsNul => {
+                f.write_str("Win16 environment name contains an embedded NUL")
+            }
+            Self::AllocationFailed => {
+                f.write_str("could not allocate a Win16 environment-substitution result")
+            }
         }
     }
 }
@@ -109,7 +115,8 @@ pub fn do_environment_subst(
     let source = &source[..source_length];
 
     let mut expanded = Vec::new();
-    expanded.try_reserve_exact(capacity)
+    expanded
+        .try_reserve_exact(capacity)
         .map_err(|_| EnvironmentListError::AllocationFailed)?;
     let mut cursor = 0usize;
     while cursor < source.len() {
@@ -135,15 +142,19 @@ pub fn do_environment_subst(
 
         let replacement = match find_environment_string(environment_block, name)? {
             Some(value_offset) => {
-                let Some(value_length) = environment_block.get(value_offset..)
-                    .and_then(|tail| tail.iter().position(|&byte| byte == 0)) else {
+                let Some(value_length) = environment_block
+                    .get(value_offset..)
+                    .and_then(|tail| tail.iter().position(|&byte| byte == 0))
+                else {
                     return Err(EnvironmentListError::MissingTerminator);
                 };
                 &environment_block[value_offset..value_offset + value_length]
             }
             None => &source[cursor..=end],
         };
-        let next_length = expanded.len().checked_add(replacement.len())
+        let next_length = expanded
+            .len()
+            .checked_add(replacement.len())
             .and_then(|length| length.checked_add(1));
         if next_length.is_none_or(|length| length > capacity) {
             return Ok(failure(capacity));
@@ -152,7 +163,10 @@ pub fn do_environment_subst(
         cursor = end + 1;
     }
 
-    let returned_length = expanded.len().checked_add(1).filter(|&length| length <= capacity);
+    let returned_length = expanded
+        .len()
+        .checked_add(1)
+        .filter(|&length| length <= capacity);
     let Some(returned_length) = returned_length else {
         return Ok(failure(capacity));
     };

@@ -15,9 +15,7 @@ use win16_abi::{GlobalHeap, SelectorTable, Win16Ole2DispArgument as Arg, Win16Ol
 
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError};
 
-use super::{
-    AllocationKind, MAX_AUTOMATION_ALLOCATION, Win16AutomationState,
-};
+use super::{AllocationKind, MAX_AUTOMATION_ALLOCATION, Win16AutomationState};
 
 mod bstr_calls;
 mod convert_calls;

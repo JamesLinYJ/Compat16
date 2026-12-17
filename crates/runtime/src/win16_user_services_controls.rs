@@ -6,9 +6,9 @@
 
 use guest_core::memory::Memory;
 use win16_abi::{
-    Access, Rect16, Win16ReturnKind,
-    Win16ClassName, Win16DialogTemplateRef, Win16SystemParametersInfoRequest,
-    Win16UserDialogRequest as DialogRequest, Win16UserFamilyRequest,
+    Access, Rect16, Win16ClassName, Win16DialogTemplateRef, Win16ReturnKind,
+    Win16SystemParametersInfoRequest, Win16UserDialogRequest as DialogRequest,
+    Win16UserFamilyRequest,
 };
 
 use super::Win16State;
@@ -16,42 +16,61 @@ use super::guest_ranges::GuestOutputRange;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16CreationId,
     Win16HostDialogControlOperation as ControlOperation,
-    Win16HostDialogOperation as DialogOperation,
-    Win16HostRect,
-    Win16HostUserServiceOperation, Win16HostUserServiceResult, Win16HostWindow,
+    Win16HostDialogOperation as DialogOperation, Win16HostRect, Win16HostUserServiceOperation,
+    Win16HostUserServiceResult, Win16HostWindow,
 };
 
 #[path = "win16_user_services_clipboard.rs"]
 pub(super) mod clipboard;
-#[path = "win16_user_services_session.rs"]
-pub(super) mod session;
-#[path = "win16_dialog_message.rs"]
-mod dialog_message;
-#[path = "win16_user_services_controls_finish.rs"]
-pub(in crate::win16_runtime) mod finish;
 #[path = "win16_user_services_control_text.rs"]
 mod control_text;
 #[path = "win16_user_services_controls_dialog.rs"]
 mod dialog_creation;
+#[path = "win16_dialog_message.rs"]
+mod dialog_message;
+#[path = "win16_user_services_controls_finish.rs"]
+pub(in crate::win16_runtime) mod finish;
+#[path = "win16_user_services_session.rs"]
+pub(super) mod session;
 #[path = "win16_user_services_controls_writeback.rs"]
 mod writeback;
 pub(in crate::win16_runtime) use clipboard::GuestClipboardState;
 
 #[derive(Clone, Debug)]
 pub(super) enum ControlWriteBack {
-    Window { parent: u16, native_parent: Win16HostWindow },
-    Text { range: GuestOutputRange, capacity: u16 },
-    IntegerTranslated { range: Option<GuestOutputRange> },
-    DirectoryPath { range: Option<GuestOutputRange>, capacity: u16 },
-    DirectorySelection { range: GuestOutputRange, capacity: u16 },
-    Rect { range: GuestOutputRange },
+    Window {
+        parent: u16,
+        native_parent: Win16HostWindow,
+    },
+    Text {
+        range: GuestOutputRange,
+        capacity: u16,
+    },
+    IntegerTranslated {
+        range: Option<GuestOutputRange>,
+    },
+    DirectoryPath {
+        range: Option<GuestOutputRange>,
+        capacity: u16,
+    },
+    DirectorySelection {
+        range: GuestOutputRange,
+        capacity: u16,
+    },
+    Rect {
+        range: GuestOutputRange,
+    },
     /// `MapDialogRect` output. An edge outside the signed Win16 int is not stored.
-    MappedDialogRect { range: GuestOutputRange },
+    MappedDialogRect {
+        range: GuestOutputRange,
+    },
 }
 
 pub(super) enum FamilyCompletion {
     DialogEnd,
-    DialogDefaultProcedure { output: super::messages::MessageOutput },
+    DialogDefaultProcedure {
+        output: super::messages::MessageOutput,
+    },
     DialogCreate {
         creation: Win16CreationId,
         procedure: u32,
@@ -61,7 +80,9 @@ pub(super) enum FamilyCompletion {
         template_reference: Win16DialogTemplateRef,
     },
     DialogIsMessage,
-    Control { output: Option<ControlWriteBack> },
+    Control {
+        output: Option<ControlWriteBack>,
+    },
     Clipboard(clipboard::ClipboardCompletion),
     SystemParameters(super::user_services_system_parameters::Win16SpiContinuation),
     Session,
@@ -92,9 +113,16 @@ impl Win16UserFamilyContinuation {
         match &self.completion {
             FamilyCompletion::DialogCreate { class_routes, .. } => {
                 let mut roots = class_routes.iter().filter(|route| route.root);
-                let root = roots.next().map_or(WindowClassRoot::NoRegistration,
-                    |route| WindowClassRoot::Class(route.host_class));
-                if roots.next().is_some() { WindowClassRoot::Unresolved } else { root }
+                let root = roots
+                    .next()
+                    .map_or(WindowClassRoot::NoRegistration, |route| {
+                        WindowClassRoot::Class(route.host_class)
+                    });
+                if roots.next().is_some() {
+                    WindowClassRoot::Unresolved
+                } else {
+                    root
+                }
             }
             _ => WindowClassRoot::Unresolved,
         }
@@ -104,12 +132,14 @@ impl Win16UserFamilyContinuation {
     /// creation continuation retires, including controls not yet created.
     pub(super) fn retains_window_class(&self, class: crate::Win16HostClass) -> bool {
         match &self.completion {
-            FamilyCompletion::DialogCreate { class_routes, .. } =>
-                class_routes.iter().any(|route| route.host_class == class),
+            FamilyCompletion::DialogCreate { class_routes, .. } => {
+                class_routes.iter().any(|route| route.host_class == class)
+            }
             FamilyCompletion::DialogDefaultProcedure {
-                output: super::messages::MessageOutput::Mdi(Some(
-                    super::messages_mdi::MdiOutputPlan::Create(plan),
-                )),
+                output:
+                    super::messages::MessageOutput::Mdi(Some(
+                        super::messages_mdi::MdiOutputPlan::Create(plan),
+                    )),
             } => plan.mdi.class == class,
             _ => false,
         }
@@ -117,8 +147,7 @@ impl Win16UserFamilyContinuation {
 
     pub(in crate::win16_runtime) fn take_clipboard_retirement_reservation(&self) -> usize {
         match &self.completion {
-            FamilyCompletion::Clipboard(completion) =>
-                completion.take_retirement_reservation(),
+            FamilyCompletion::Clipboard(completion) => completion.take_retirement_reservation(),
             _ => 0,
         }
     }
@@ -129,9 +158,11 @@ impl Win16UserFamilyContinuation {
     /// coupling it to WndProc state.
     pub(super) fn pending_dialog_procedure(&self) -> Option<(u32, u16)> {
         match &self.completion {
-            FamilyCompletion::DialogCreate { procedure, instance, .. } if *procedure != 0 => {
-                Some((*procedure, *instance))
-            }
+            FamilyCompletion::DialogCreate {
+                procedure,
+                instance,
+                ..
+            } if *procedure != 0 => Some((*procedure, *instance)),
             _ => None,
         }
     }
@@ -156,15 +187,26 @@ impl Win16UserFamilyContinuation {
         data: &crate::Win16HostCreationData,
     ) -> bool {
         let FamilyCompletion::DialogCreate {
-            creation: pending, instance, class_routes, ..
-        } = &self.completion else { return false; };
-        if *pending != creation || *instance != data.guest_instance { return false; }
+            creation: pending,
+            instance,
+            class_routes,
+            ..
+        } = &self.completion
+        else {
+            return false;
+        };
+        if *pending != creation || *instance != data.guest_instance {
+            return false;
+        }
         class_routes.iter().any(|route| {
             route.root == data.dialog_root
                 && route.host_class == data.class
                 && route.guest_class_name == data.guest_class_name
-                && if route.root { data.child_id.is_none() }
-                    else { route.control_id == data.child_id }
+                && if route.root {
+                    data.child_id.is_none()
+                } else {
+                    route.control_id == data.child_id
+                }
         })
     }
 
@@ -192,10 +234,7 @@ impl Win16UserFamilyContinuation {
         self.dialog_window_destroyed
     }
 
-    pub(super) fn mark_pending_dialog_window_destroyed(
-        &mut self,
-        window: Win16HostWindow,
-    ) -> bool {
+    pub(super) fn mark_pending_dialog_window_destroyed(&mut self, window: Win16HostWindow) -> bool {
         if self.dialog_window != Some(window) {
             return false;
         }
@@ -205,7 +244,9 @@ impl Win16UserFamilyContinuation {
 }
 
 pub(super) enum Win16UserFamilyPreparation {
-    TerminateTask { status: u16 },
+    TerminateTask {
+        status: u16,
+    },
     Immediate {
         value: u32,
         return_kind: Win16ReturnKind,
@@ -255,15 +296,15 @@ impl Win16UserFamilyPreparation {
         completion: FamilyCompletion,
     ) -> Self {
         Self::WindowService {
-        operation,
-        continuation: Win16UserFamilyContinuation {
-            return_kind,
-            completion,
-            dialog_window: None,
-            dialog_window_destroyed: false,
-        },
+            operation,
+            continuation: Win16UserFamilyContinuation {
+                return_kind,
+                completion,
+                dialog_window: None,
+                dialog_window_destroyed: false,
+            },
+        }
     }
-}
 }
 
 impl Win16State {
@@ -278,9 +319,7 @@ impl Win16State {
         return_kind: Win16ReturnKind,
     ) -> Result<Win16UserFamilyPreparation, RuntimeError> {
         match request {
-            Win16UserFamilyRequest::Session(request) => {
-                session::prepare(request, return_kind)
-            }
+            Win16UserFamilyRequest::Session(request) => session::prepare(request, return_kind),
             Win16UserFamilyRequest::SystemParametersInfo(request) => {
                 self.prepare_spi(request, memory, host, return_kind)
             }
@@ -303,8 +342,12 @@ impl Win16State {
         use super::user_services_system_parameters::Win16SpiPreparation as Spi;
         match self.prepare_system_parameters_info(request, memory, host)? {
             Spi::Immediate(value) => Ok(Win16UserFamilyPreparation::immediate(value, return_kind)),
-            Spi::Host { request, continuation } => Ok(Win16UserFamilyPreparation::window(
-                Win16HostUserServiceOperation::SystemParameters(request), return_kind,
+            Spi::Host {
+                request,
+                continuation,
+            } => Ok(Win16UserFamilyPreparation::window(
+                Win16HostUserServiceOperation::SystemParameters(request),
+                return_kind,
                 FamilyCompletion::SystemParameters(continuation),
             )),
         }
@@ -322,21 +365,26 @@ impl Win16State {
 
         let request_for_output = request.clone();
         let op = match request {
-            Request::DefaultProcedure { dialog, message, w_param, l_param } => {
+            Request::DefaultProcedure {
+                dialog,
+                message,
+                w_param,
+                l_param,
+            } => {
                 let Some(native_dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 if !self.window_is_dialog(dialog) {
                     return Ok(Prepared::immediate(0, return_kind));
                 }
-                let Some(callback) = self.active_window_callback(
-                    dialog, message, w_param, l_param,
-                ) else {
+                let Some(callback) = self.active_window_callback(dialog, message, w_param, l_param)
+                else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 let Some((translated, output)) = self.translate_window_message(
                     dialog, message, w_param, l_param, memory, host, false,
-                )? else {
+                )?
+                else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 return Ok(Prepared::window(
@@ -349,7 +397,13 @@ impl Win16State {
                     FamilyCompletion::DialogDefaultProcedure { output },
                 ));
             }
-            Request::Create { template, owner, procedure, modal, init_parameter } => {
+            Request::Create {
+                template,
+                owner,
+                procedure,
+                modal,
+                init_parameter,
+            } => {
                 let template_reference = template.clone();
                 if procedure != 0 {
                     self.validate_dialog_procedure(procedure, memory)?;
@@ -362,12 +416,14 @@ impl Win16State {
                 let owner = match self.dialog_window(owner) {
                     Some(owner) => Some(owner),
                     None if owner == 0 => None,
-                    None => return Ok(dialog_create_not_invoked(
-                        modal,
-                        return_kind,
-                        crate::Win16WindowCreationRejection::GuestOwnerUnavailable,
-                        template_reference,
-                    )),
+                    None => {
+                        return Ok(dialog_create_not_invoked(
+                            modal,
+                            return_kind,
+                            crate::Win16WindowCreationRejection::GuestOwnerUnavailable,
+                            template_reference,
+                        ));
+                    }
                 };
                 let template = match template {
                     Win16DialogTemplateRef::Resource { instance, name } => {
@@ -391,23 +447,34 @@ impl Win16State {
                 let mut template = template;
                 if !matches!(&template.menu, crate::Win16HostDialogAtom::None) {
                     let resource = match &template.menu {
-                        crate::Win16HostDialogAtom::Ordinal(id) => win16_abi::Win16ResourceName::Id(*id),
+                        crate::Win16HostDialogAtom::Ordinal(id) => {
+                            win16_abi::Win16ResourceName::Id(*id)
+                        }
                         crate::Win16HostDialogAtom::String(bytes) => {
                             let name = bytes.strip_suffix(&[0]).unwrap_or(bytes);
                             win16_abi::Win16ResourceName::Name(name.to_vec())
                         }
-                        crate::Win16HostDialogAtom::None | crate::Win16HostDialogAtom::GuestClass(_) => {
-                            return Ok(dialog_create_not_invoked(modal, return_kind,
+                        crate::Win16HostDialogAtom::None
+                        | crate::Win16HostDialogAtom::GuestClass(_) => {
+                            return Ok(dialog_create_not_invoked(
+                                modal,
+                                return_kind,
                                 crate::Win16WindowCreationRejection::UnsupportedMenuResource,
-                                template_reference));
+                                template_reference,
+                            ));
                         }
                     };
-                    let Some(menu_template) = self.resource_menu_template(instance, resource, host)? else {
+                    let Some(menu_template) =
+                        self.resource_menu_template(instance, resource, host)?
+                    else {
                         host.report_diagnostic(&crate::Diagnostic::warning(Kind::CompatibilityGap,
                             "Win16 dialog menu resource could not be converted to an owned native menu tree"));
-                        return Ok(dialog_create_not_invoked(modal, return_kind,
+                        return Ok(dialog_create_not_invoked(
+                            modal,
+                            return_kind,
                             crate::Win16WindowCreationRejection::UnsupportedMenuResource,
-                            template_reference));
+                            template_reference,
+                        ));
                     };
                     template.menu_template = Some(menu_template);
                 }
@@ -429,15 +496,22 @@ impl Win16State {
                 if !self.resolve_dialog_template_titles(&mut template, instance, host)? {
                     host.report_diagnostic(&crate::Diagnostic::warning(Kind::CompatibilityGap,
                         "Win16 dialog control title resource is missing or its typed image route is unsupported"));
-                    return Ok(dialog_create_not_invoked(modal, return_kind,
+                    return Ok(dialog_create_not_invoked(
+                        modal,
+                        return_kind,
                         crate::Win16WindowCreationRejection::UnsupportedControlTitleResource,
-                        template_reference));
+                        template_reference,
+                    ));
                 }
                 if let crate::Win16HostDialogAtom::GuestClass(class) = &template.class {
-                    let Some(resolved) = self.window_classes.resolve_registered_host_class(*class) else {
-                        return Ok(dialog_create_not_invoked(modal, return_kind,
+                    let Some(resolved) = self.window_classes.resolve_registered_host_class(*class)
+                    else {
+                        return Ok(dialog_create_not_invoked(
+                            modal,
+                            return_kind,
                             crate::Win16WindowCreationRejection::GuestClassUnavailable,
-                            template_reference));
+                            template_reference,
+                        ));
                     };
                     // SDK 3.0's DLGTEMPLATE contract requires custom dialog
                     // classes to reserve the Win16 DLGWINDOWEXTRA area and
@@ -448,16 +522,24 @@ impl Win16State {
                     {
                         host.report_diagnostic(&crate::Diagnostic::warning(Kind::CompatibilityGap,
                             "custom Win16 dialog class lacks a valid WndProc or the 30-byte DLGWINDOWEXTRA contract"));
-                        return Ok(dialog_create_not_invoked(modal, return_kind,
+                        return Ok(dialog_create_not_invoked(
+                            modal,
+                            return_kind,
                             crate::Win16WindowCreationRejection::UnsupportedGuestClassRoute,
-                            template_reference));
+                            template_reference,
+                        ));
                     }
                 }
                 let creation = self.allocate_window_creation_identity()?;
                 let class_routes = dialog_creation::guest_class_routes(&template)?;
                 return Ok(Prepared::window(
                     Win16HostUserServiceOperation::Dialog(DialogOperation::Create {
-                        creation, guest_instance: instance, owner, template, modal, init_parameter,
+                        creation,
+                        guest_instance: instance,
+                        owner,
+                        template,
+                        modal,
+                        init_parameter,
                     }),
                     return_kind,
                     FamilyCompletion::DialogCreate {
@@ -476,7 +558,8 @@ impl Win16State {
                 };
                 return Ok(Prepared::window(
                     Win16HostUserServiceOperation::Dialog(DialogOperation::End { dialog, result }),
-                    return_kind, FamilyCompletion::DialogEnd,
+                    return_kind,
+                    FamilyCompletion::DialogEnd,
                 ));
             }
             Request::GetItem { dialog, id } => {
@@ -485,7 +568,11 @@ impl Win16State {
                 };
                 ControlOperation::GetItem { dialog, id }
             }
-            Request::NextGroupItem { dialog, control, previous } => {
+            Request::NextGroupItem {
+                dialog,
+                control,
+                previous,
+            } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
@@ -494,9 +581,17 @@ impl Win16State {
                     None if control == 0 => None,
                     None => return Ok(Prepared::immediate(0, return_kind)),
                 };
-                ControlOperation::GetNextGroupItem { dialog, control, previous }
+                ControlOperation::GetNextGroupItem {
+                    dialog,
+                    control,
+                    previous,
+                }
             }
-            Request::NextTabItem { dialog, control, previous } => {
+            Request::NextTabItem {
+                dialog,
+                control,
+                previous,
+            } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
@@ -505,7 +600,11 @@ impl Win16State {
                     None if control == 0 => None,
                     None => return Ok(Prepared::immediate(0, return_kind)),
                 };
-                ControlOperation::GetNextTabItem { dialog, control, previous }
+                ControlOperation::GetNextTabItem {
+                    dialog,
+                    control,
+                    previous,
+                }
             }
             Request::SetItemText { dialog, id, text } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
@@ -513,21 +612,48 @@ impl Win16State {
                 };
                 ControlOperation::SetItemText { dialog, id, text }
             }
-            Request::GetItemText { dialog, id, output, capacity } => {
-                if capacity < 0 { return Ok(Prepared::immediate(0, return_kind)); }
+            Request::GetItemText {
+                dialog,
+                id,
+                output,
+                capacity,
+            } => {
+                if capacity < 0 {
+                    return Ok(Prepared::immediate(0, return_kind));
+                }
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 let capacity = capacity as u16;
-                ControlOperation::GetItemText { dialog, id, capacity, buffer_is_null: output == 0 }
+                ControlOperation::GetItemText {
+                    dialog,
+                    id,
+                    capacity,
+                    buffer_is_null: output == 0,
+                }
             }
-            Request::SetItemInteger { dialog, id, value, signed } => {
+            Request::SetItemInteger {
+                dialog,
+                id,
+                value,
+                signed,
+            } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
-                ControlOperation::SetItemInteger { dialog, id, value, signed }
+                ControlOperation::SetItemInteger {
+                    dialog,
+                    id,
+                    value,
+                    signed,
+                }
             }
-            Request::GetItemInteger { dialog, id, signed, translated_output } => {
+            Request::GetItemInteger {
+                dialog,
+                id,
+                signed,
+                translated_output,
+            } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     // GetDlgItemInt returns 0 when hwndDlg is not a window.
                     // A non-NULL lpTranslated receives FALSE and is not left stale.
@@ -552,14 +678,30 @@ impl Win16State {
                 };
                 ControlOperation::IsButtonChecked { dialog, id }
             }
-            Request::CheckRadioButton { dialog, first, last, checked } => {
+            Request::CheckRadioButton {
+                dialog,
+                first,
+                last,
+                checked,
+            } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
-                ControlOperation::CheckRadioButton { dialog, first, last, checked }
+                ControlOperation::CheckRadioButton {
+                    dialog,
+                    first,
+                    last,
+                    checked,
+                }
             }
             Request::DirectoryList {
-                dialog, path_output, path_spec, list_id, path_id, file_type, combo_box,
+                dialog,
+                path_output,
+                path_spec,
+                list_id,
+                path_id,
+                file_type,
+                combo_box,
             } => {
                 let Some(dialog) = self.dialog_window(dialog) else {
                     return Ok(Prepared::immediate(0, return_kind));
@@ -569,24 +711,46 @@ impl Win16State {
                 } else {
                     let pointer = self.checked_pointer(path_output, Access::Write, 1, memory)?;
                     let capacity = self.selector_tail_capacity(pointer)?;
-                    if capacity == 0 { return Ok(Prepared::immediate(0, return_kind)); }
+                    if capacity == 0 {
+                        return Ok(Prepared::immediate(0, return_kind));
+                    }
                     self.preflight_text_write(memory, pointer, usize::from(capacity))?;
-                    (Some(GuestOutputRange::capture(
-                        self, memory, pointer, usize::from(capacity),
-                    )?), capacity)
+                    (
+                        Some(GuestOutputRange::capture(
+                            self,
+                            memory,
+                            pointer,
+                            usize::from(capacity),
+                        )?),
+                        capacity,
+                    )
                 };
                 return Ok(Prepared::window(
                     Win16HostUserServiceOperation::DialogControl(ControlOperation::DirectoryList {
-                        dialog, path_spec, path_capacity: capacity, list_id, path_id,
-                        file_type, combo_box,
+                        dialog,
+                        path_spec,
+                        path_capacity: capacity,
+                        list_id,
+                        path_id,
+                        file_type,
+                        combo_box,
                     }),
                     return_kind,
                     FamilyCompletion::Control {
-                        output: Some(ControlWriteBack::DirectoryPath { range: pointer, capacity }),
+                        output: Some(ControlWriteBack::DirectoryPath {
+                            range: pointer,
+                            capacity,
+                        }),
                     },
                 ));
             }
-            Request::DirectorySelect { dialog, output, capacity, control_id, combo_box } => {
+            Request::DirectorySelect {
+                dialog,
+                output,
+                capacity,
+                control_id,
+                combo_box,
+            } => {
                 if capacity.is_some_and(|capacity| capacity <= 0) {
                     return Ok(Prepared::immediate(0, return_kind));
                 }
@@ -598,31 +762,48 @@ impl Win16State {
                     Some(capacity) => capacity as u16,
                     None => self.selector_tail_capacity(pointer)?,
                 };
-                if capacity == 0 { return Ok(Prepared::immediate(0, return_kind)); }
+                if capacity == 0 {
+                    return Ok(Prepared::immediate(0, return_kind));
+                }
                 self.preflight_text_write(memory, pointer, usize::from(capacity))?;
-                let range = GuestOutputRange::capture(
-                    self, memory, pointer, usize::from(capacity),
-                )?;
+                let range =
+                    GuestOutputRange::capture(self, memory, pointer, usize::from(capacity))?;
                 return Ok(Prepared::window(
-                    Win16HostUserServiceOperation::DialogControl(ControlOperation::DirectorySelect {
-                        dialog, capacity, control_id, combo_box,
-                    }),
+                    Win16HostUserServiceOperation::DialogControl(
+                        ControlOperation::DirectorySelect {
+                            dialog,
+                            capacity,
+                            control_id,
+                            combo_box,
+                        },
+                    ),
                     return_kind,
                     FamilyCompletion::Control {
                         output: Some(ControlWriteBack::DirectorySelection { range, capacity }),
                     },
                 ));
             }
-            Request::AdjustWindowRect { rect, style, ex_style, menu } => {
+            Request::AdjustWindowRect {
+                rect,
+                style,
+                ex_style,
+                menu,
+            } => {
                 let pointer = self.checked_pointer(rect, Access::Read, Rect16::SIZE, memory)?;
-                self.selectors.translate(pointer, Access::Write, Rect16::SIZE, memory)
+                self.selectors
+                    .translate(pointer, Access::Write, Rect16::SIZE, memory)
                     .map_err(crate::runtime_error)?;
                 let range = GuestOutputRange::capture(self, memory, pointer, Rect16::SIZE)?;
                 let rect16 = self.read_rect16(memory, pointer)?;
                 return Ok(Prepared::window(
-                    Win16HostUserServiceOperation::DialogControl(ControlOperation::AdjustWindowRect {
-                        rect: host_rect(rect16), style, ex_style, menu,
-                    }),
+                    Win16HostUserServiceOperation::DialogControl(
+                        ControlOperation::AdjustWindowRect {
+                            rect: host_rect(rect16),
+                            style,
+                            ex_style,
+                            menu,
+                        },
+                    ),
                     return_kind,
                     FamilyCompletion::Control {
                         output: Some(ControlWriteBack::Rect { range }),
@@ -634,13 +815,15 @@ impl Win16State {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 let pointer = self.checked_pointer(rect, Access::Read, Rect16::SIZE, memory)?;
-                self.selectors.translate(pointer, Access::Write, Rect16::SIZE, memory)
+                self.selectors
+                    .translate(pointer, Access::Write, Rect16::SIZE, memory)
                     .map_err(crate::runtime_error)?;
                 let range = GuestOutputRange::capture(self, memory, pointer, Rect16::SIZE)?;
                 let rect16 = self.read_rect16(memory, pointer)?;
                 return Ok(Prepared::window(
                     Win16HostUserServiceOperation::DialogControl(ControlOperation::MapDialogRect {
-                        dialog, rect: host_rect(rect16),
+                        dialog,
+                        rect: host_rect(rect16),
                     }),
                     return_kind,
                     FamilyCompletion::Control {
@@ -655,50 +838,96 @@ impl Win16State {
 
         let output = match &op {
             ControlOperation::GetItem { .. } => {
-                let Request::GetItem { dialog, .. } = request_for_output else { unreachable!() };
-                let ControlOperation::GetItem { dialog: native_parent, .. } = &op else {
+                let Request::GetItem { dialog, .. } = request_for_output else {
                     unreachable!()
                 };
-                Some(ControlWriteBack::Window { parent: dialog, native_parent: *native_parent })
+                let ControlOperation::GetItem {
+                    dialog: native_parent,
+                    ..
+                } = &op
+                else {
+                    unreachable!()
+                };
+                Some(ControlWriteBack::Window {
+                    parent: dialog,
+                    native_parent: *native_parent,
+                })
             }
             ControlOperation::GetNextGroupItem { .. } => {
-                let Request::NextGroupItem { dialog, .. } = request_for_output else { unreachable!() };
-                let ControlOperation::GetNextGroupItem { dialog: native_parent, .. } = &op else {
+                let Request::NextGroupItem { dialog, .. } = request_for_output else {
                     unreachable!()
                 };
-                Some(ControlWriteBack::Window { parent: dialog, native_parent: *native_parent })
+                let ControlOperation::GetNextGroupItem {
+                    dialog: native_parent,
+                    ..
+                } = &op
+                else {
+                    unreachable!()
+                };
+                Some(ControlWriteBack::Window {
+                    parent: dialog,
+                    native_parent: *native_parent,
+                })
             }
             ControlOperation::GetNextTabItem { .. } => {
-                let Request::NextTabItem { dialog, .. } = request_for_output else { unreachable!() };
-                let ControlOperation::GetNextTabItem { dialog: native_parent, .. } = &op else {
+                let Request::NextTabItem { dialog, .. } = request_for_output else {
                     unreachable!()
                 };
-                Some(ControlWriteBack::Window { parent: dialog, native_parent: *native_parent })
+                let ControlOperation::GetNextTabItem {
+                    dialog: native_parent,
+                    ..
+                } = &op
+                else {
+                    unreachable!()
+                };
+                Some(ControlWriteBack::Window {
+                    parent: dialog,
+                    native_parent: *native_parent,
+                })
             }
             ControlOperation::GetItemText { capacity, .. } => {
-                if *capacity == 0 { None } else {
-                    let Request::GetItemText { output, .. } = request_for_output else { unreachable!() };
-                    let pointer = self.checked_pointer(output, Access::Write,
-                        usize::from(*capacity), memory)?;
-                    let range = GuestOutputRange::capture(
-                        self, memory, pointer, usize::from(*capacity),
+                if *capacity == 0 {
+                    None
+                } else {
+                    let Request::GetItemText { output, .. } = request_for_output else {
+                        unreachable!()
+                    };
+                    let pointer = self.checked_pointer(
+                        output,
+                        Access::Write,
+                        usize::from(*capacity),
+                        memory,
                     )?;
-                    Some(ControlWriteBack::Text { range, capacity: *capacity })
+                    let range =
+                        GuestOutputRange::capture(self, memory, pointer, usize::from(*capacity))?;
+                    Some(ControlWriteBack::Text {
+                        range,
+                        capacity: *capacity,
+                    })
                 }
             }
             ControlOperation::GetItemInteger { .. } => {
-                let Request::GetItemInteger { translated_output, .. } = request_for_output else { unreachable!() };
-                let pointer = if translated_output == 0 { None } else {
+                let Request::GetItemInteger {
+                    translated_output, ..
+                } = request_for_output
+                else {
+                    unreachable!()
+                };
+                let pointer = if translated_output == 0 {
+                    None
+                } else {
                     Some(self.checked_pointer(translated_output, Access::Write, 2, memory)?)
                 };
-                let range = pointer.map(|pointer| GuestOutputRange::capture(self, memory, pointer, 2))
+                let range = pointer
+                    .map(|pointer| GuestOutputRange::capture(self, memory, pointer, 2))
                     .transpose()?;
                 Some(ControlWriteBack::IntegerTranslated { range })
             }
             _ => None,
         };
         Ok(Prepared::window(
-            Win16HostUserServiceOperation::DialogControl(op), return_kind,
+            Win16HostUserServiceOperation::DialogControl(op),
+            return_kind,
             FamilyCompletion::Control { output },
         ))
     }
@@ -712,7 +941,6 @@ fn host_rect(rect: Rect16) -> Win16HostRect {
         bottom: i32::from(rect.bottom),
     }
 }
-
 
 fn dialog_create_failure(modal: bool) -> u32 {
     if modal { u32::from(u16::MAX) } else { 0 }
@@ -752,7 +980,8 @@ mod retained_class_tests {
     use super::*;
 
     #[test]
-    fn class_data_unregister_class_dialog_creation_retains_exact_root_and_uncreated_control_class_tokens() {
+    fn class_data_unregister_class_dialog_creation_retains_exact_root_and_uncreated_control_class_tokens()
+     {
         let root = crate::Win16HostClass(0x1000_0001);
         let control = crate::Win16HostClass(0x1000_0002);
         // Matching guest spelling does not establish native class identity.
@@ -760,19 +989,31 @@ mod retained_class_tests {
         let mut continuation = Win16UserFamilyContinuation {
             return_kind: Win16ReturnKind::Word,
             completion: FamilyCompletion::DialogCreate {
-                creation: Win16CreationId(1), procedure: 0x1234_0010,
-                instance: 0x5678, modal: false,
+                creation: Win16CreationId(1),
+                procedure: 0x1234_0010,
+                instance: 0x5678,
+                modal: false,
                 class_routes: vec![
-                    GuestDialogClassRoute { root: true, control_id: None,
-                        host_class: root, guest_class_name: class_name.clone() },
-                    GuestDialogClassRoute { root: false, control_id: Some(10),
-                        host_class: control, guest_class_name: class_name },
+                    GuestDialogClassRoute {
+                        root: true,
+                        control_id: None,
+                        host_class: root,
+                        guest_class_name: class_name.clone(),
+                    },
+                    GuestDialogClassRoute {
+                        root: false,
+                        control_id: Some(10),
+                        host_class: control,
+                        guest_class_name: class_name,
+                    },
                 ],
                 template_reference: Win16DialogTemplateRef::FarAddress {
-                    instance: 0x5678, template: 0x4321_0020,
+                    instance: 0x5678,
+                    template: 0x4321_0020,
                 },
             },
-            dialog_window: None, dialog_window_destroyed: false,
+            dialog_window: None,
+            dialog_window_destroyed: false,
         };
         assert!(continuation.retains_window_class(root));
         assert!(continuation.retains_window_class(control));

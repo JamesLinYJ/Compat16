@@ -73,11 +73,7 @@ impl Win16State {
                 host,
             )?;
         }
-        if let Win16Ole1ClientDdeDisposition::InitiateCompleted {
-            operation,
-            ..
-        } = disposition
-        {
+        if let Win16Ole1ClientDdeDisposition::InitiateCompleted { operation, .. } = disposition {
             if *operation != client_operation {
                 return Err(dde_invariant(
                     "client INITIATE completion changed its exact operation owner",

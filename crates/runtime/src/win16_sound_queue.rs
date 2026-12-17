@@ -57,14 +57,26 @@ pub(super) struct Accent {
 
 impl Default for Accent {
     fn default() -> Self {
-        Self { tempo: 120, volume: 255, mode: Articulation::Normal, pitch: 0 }
+        Self {
+            tempo: 120,
+            volume: 255,
+            mode: Articulation::Normal,
+            pitch: 0,
+        }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum QueueEntry {
-    Note { value: u8, length: u16, dots: u8 },
-    Tone { frequency_16_16: u32, duration_ticks: u16 },
+    Note {
+        value: u8,
+        length: u16,
+        dots: u8,
+    },
+    Tone {
+        frequency_16_16: u32,
+        duration_ticks: u16,
+    },
     Accent(Accent),
     Sync,
 }
@@ -142,21 +154,32 @@ impl Default for VoiceQueue {
 }
 
 impl VoiceQueue {
-    pub(super) fn is_empty(&self) -> bool { self.played_entries >= self.entries.len() }
+    pub(super) fn is_empty(&self) -> bool {
+        self.played_entries >= self.entries.len()
+    }
 
     pub(super) fn note_count(&self) -> u16 {
-        self.entries.iter().skip(self.played_entries)
-            .filter(|record| record.entry.counts_as_note()).count()
+        self.entries
+            .iter()
+            .skip(self.played_entries)
+            .filter(|record| record.entry.counts_as_note())
+            .count()
             .min(usize::from(u16::MAX)) as u16
     }
 
     pub(super) fn set_capacity(&mut self, bytes: i16, playing: bool) -> u16 {
-        if playing { return S_SERMACT; }
-        if bytes < 0 { return S_SEROFM; }
+        if playing {
+            return S_SERMACT;
+        }
+        if bytes < 0 {
+            return S_SEROFM;
+        }
         let next = usize::try_from(bytes).unwrap_or(0);
         let mut entries = VecDeque::<QueueRecord>::new();
         let slot_count = next / QUEUE_RECORD_BYTES;
-        if entries.try_reserve(slot_count).is_err() { return S_SEROFM; }
+        if entries.try_reserve(slot_count).is_err() {
+            return S_SEROFM;
+        }
         self.entries = entries;
         self.capacity_bytes = next;
         self.invalidate_rendered_snapshots();
@@ -170,27 +193,33 @@ impl VoiceQueue {
 
     pub(super) fn set_note(&mut self, voice: i16, value: i16, length: i16, dots: i16) -> u16 {
         let _ = voice;
-        if value < 0 || value > 84 { return S_SERBDNT; }
-        if length <= 0 { return S_SERDLN; }
+        if value < 0 || value > 84 {
+            return S_SERBDNT;
+        }
+        if length <= 0 {
+            return S_SERDLN;
+        }
         // The SDK names S_SERDCC but does not publish the numeric dot range.
         // Three dots is the bounded conventional notation range used here.
-        if !(0..=MAX_DOTS).contains(&dots) { return S_SERDCC; }
+        if !(0..=MAX_DOTS).contains(&dots) {
+            return S_SERDCC;
+        }
         // SDK 3.0 requires SetVoiceNote to leave a slot for SyncAllVoices.
-        self.push_with_reserved_slots(QueueEntry::Note {
-            value: value as u8,
-            length: length as u16,
-            dots: dots as u8,
-        }, 1)
+        self.push_with_reserved_slots(
+            QueueEntry::Note {
+                value: value as u8,
+                length: length as u16,
+                dots: dots as u8,
+            },
+            1,
+        )
     }
 
-    pub(super) fn set_tone(
-        &mut self,
-        voice: i16,
-        frequency_16_16: u32,
-        duration: i16,
-    ) -> u16 {
+    pub(super) fn set_tone(&mut self, voice: i16, frequency_16_16: u32, duration: i16) -> u16 {
         let _ = voice;
-        if duration <= 0 { return S_SERDDR; }
+        if duration <= 0 {
+            return S_SERDDR;
+        }
         // The SDK defines S_SERDFQ but no numeric range. Keep the historical
         // lower bound and cap this 48 kHz renderer at Nyquist rather than
         // aliasing a tone it cannot represent.
@@ -215,20 +244,40 @@ impl VoiceQueue {
         protected_prefix: usize,
     ) -> u16 {
         let _ = voice;
-        if !(32..=255).contains(&tempo) { return S_SERDTP; }
-        if !(0..=255).contains(&volume) { return S_SERDVL; }
-        if !(0..=2).contains(&mode) { return S_SERDMD; }
-        if !(0..=83).contains(&pitch) { return S_SERDPT; }
+        if !(32..=255).contains(&tempo) {
+            return S_SERDTP;
+        }
+        if !(0..=255).contains(&volume) {
+            return S_SERDVL;
+        }
+        if !(0..=2).contains(&mode) {
+            return S_SERDMD;
+        }
+        if !(0..=83).contains(&pitch) {
+            return S_SERDPT;
+        }
         let mode = match mode {
             1 => Articulation::Legato,
             2 => Articulation::Staccato,
             _ => Articulation::Normal,
         };
-        let accent = Accent { tempo: tempo as u16, volume: volume as u8, mode, pitch: pitch as u8 };
+        let accent = Accent {
+            tempo: tempo as u16,
+            volume: volume as u8,
+            mode,
+            pitch: pitch as u8,
+        };
         if self.entries.len() > protected_prefix
-            && self.entries.back().is_some_and(|record| matches!(&record.entry, QueueEntry::Accent(_)))
+            && self
+                .entries
+                .back()
+                .is_some_and(|record| matches!(&record.entry, QueueEntry::Accent(_)))
         {
-            if let Some(QueueRecord { entry: QueueEntry::Accent(previous), .. }) = self.entries.back_mut() {
+            if let Some(QueueRecord {
+                entry: QueueEntry::Accent(previous),
+                ..
+            }) = self.entries.back_mut()
+            {
                 *previous = accent;
                 return 0;
             }
@@ -241,9 +290,15 @@ impl VoiceQueue {
     /// SyncAllVoices preflights every voice before committing any marker, so
     /// queue-full or allocation failure cannot leave only part of a barrier.
     pub(super) fn reserve_sync_marker(&mut self) -> u16 {
-        if self.queue_incarnation.is_none() || self.identity_exhausted { return S_SEROFM; }
-        if self.entries.len() >= self.capacity_bytes / QUEUE_RECORD_BYTES { return S_SERQFUL; }
-        if self.entries.try_reserve(1).is_err() { return S_SEROFM; }
+        if self.queue_incarnation.is_none() || self.identity_exhausted {
+            return S_SEROFM;
+        }
+        if self.entries.len() >= self.capacity_bytes / QUEUE_RECORD_BYTES {
+            return S_SERQFUL;
+        }
+        if self.entries.try_reserve(1).is_err() {
+            return S_SEROFM;
+        }
         0
     }
 
@@ -254,7 +309,9 @@ impl VoiceQueue {
     }
 
     pub(super) fn can_rollback_sync_marker(&self) -> bool {
-        self.entries.back().is_some_and(|record| matches!(&record.entry, QueueEntry::Sync))
+        self.entries
+            .back()
+            .is_some_and(|record| matches!(&record.entry, QueueEntry::Sync))
     }
 
     /// Undo only the marker just committed by this SyncAllVoices transaction.
@@ -269,7 +326,9 @@ impl VoiceQueue {
     pub(super) fn set_threshold(&mut self, voice: i16, notes: i16) -> u16 {
         let _ = voice;
         let max_notes = self.capacity_bytes / QUEUE_RECORD_BYTES;
-        if notes < 0 || usize::try_from(notes).is_ok_and(|n| n > max_notes) { return 1; }
+        if notes < 0 || usize::try_from(notes).is_ok_and(|n| n > max_notes) {
+            return 1;
+        }
         self.threshold_notes = notes as u16;
         self.threshold_event = false;
         0
@@ -279,7 +338,9 @@ impl VoiceQueue {
         self.threshold_notes != 0 && self.note_count() < self.threshold_notes
     }
 
-    pub(super) fn threshold_notes(&self) -> u16 { self.threshold_notes }
+    pub(super) fn threshold_notes(&self) -> u16 {
+        self.threshold_notes
+    }
 
     pub(super) fn clear_threshold_event(&mut self) {
         self.threshold_event = false;
@@ -302,12 +363,18 @@ impl VoiceQueue {
     }
 
     pub(super) fn render(&self) -> Result<RenderedQueue, u16> {
-        if self.queue_incarnation.is_none() { return Err(S_SEROFM); }
+        if self.queue_incarnation.is_none() {
+            return Err(S_SEROFM);
+        }
         let entry_count = self.entries.len();
         let mut entries = Vec::new();
-        entries.try_reserve_exact(entry_count).map_err(|_| S_SEROFM)?;
+        entries
+            .try_reserve_exact(entry_count)
+            .map_err(|_| S_SEROFM)?;
         let mut entry_identities = Vec::new();
-        entry_identities.try_reserve_exact(entry_count).map_err(|_| S_SEROFM)?;
+        entry_identities
+            .try_reserve_exact(entry_count)
+            .map_err(|_| S_SEROFM)?;
         for record in &self.entries {
             entries.push(record.entry.clone());
             entry_identities.push(record.identity);
@@ -320,13 +387,20 @@ impl VoiceQueue {
             queue_incarnation: self.queue_incarnation,
             consumed_entries: 0,
         };
-        render.boundaries.try_reserve_exact(entry_count).map_err(|_| S_SEROFM)?;
+        render
+            .boundaries
+            .try_reserve_exact(entry_count)
+            .map_err(|_| S_SEROFM)?;
         let mut accent = self.queue_initial_accent;
         for (index, entry) in render.entries.iter().enumerate() {
             match entry {
                 QueueEntry::Accent(next) => accent = *next,
                 QueueEntry::Sync => {}
-                QueueEntry::Note { value, length, dots } => {
+                QueueEntry::Note {
+                    value,
+                    length,
+                    dots,
+                } => {
                     let total = note_frames(*length, *dots, accent.tempo)?;
                     // SDK 3.0 S_NORMAL sustains for the full note value.
                     // Exact S_STACCATO and S_LEGATO envelopes remain device
@@ -340,12 +414,21 @@ impl VoiceQueue {
                     if *value == 0 {
                         append_silence(&mut render.samples, total)?;
                     } else {
-                        let note = ((usize::from(*value - 1) + usize::from(accent.pitch)) % 84) as u8 + 1;
-                        append_tone(&mut render.samples, note_frequency_16_16(note), played, accent.volume)?;
+                        let note =
+                            ((usize::from(*value - 1) + usize::from(accent.pitch)) % 84) as u8 + 1;
+                        append_tone(
+                            &mut render.samples,
+                            note_frequency_16_16(note),
+                            played,
+                            accent.volume,
+                        )?;
                         append_silence(&mut render.samples, u64::from(total) - played)?;
                     }
                 }
-                QueueEntry::Tone { frequency_16_16, duration_ticks } => {
+                QueueEntry::Tone {
+                    frequency_16_16,
+                    duration_ticks,
+                } => {
                     let total = tone_frames(*duration_ticks)?;
                     if *frequency_16_16 == 0 {
                         append_silence(&mut render.samples, total)?;
@@ -375,7 +458,8 @@ impl VoiceQueue {
         rendered: &mut RenderedQueue,
         frames: u64,
     ) -> Result<bool, QueueSnapshotError> {
-        if self.queue_incarnation.is_none() || rendered.queue_incarnation != self.queue_incarnation {
+        if self.queue_incarnation.is_none() || rendered.queue_incarnation != self.queue_incarnation
+        {
             return Err(QueueSnapshotError::QueueIncarnationChanged);
         }
         if rendered.entries.len() != rendered.entry_identities.len()
@@ -383,21 +467,29 @@ impl VoiceQueue {
         {
             return Err(QueueSnapshotError::InvalidSnapshot);
         }
-        let consumed = rendered.boundaries.iter()
+        let consumed = rendered
+            .boundaries
+            .iter()
             .take_while(|boundary| boundary.end_frame <= frames)
             .map(|boundary| boundary.entries_consumed)
-            .last().unwrap_or(0);
+            .last()
+            .unwrap_or(0);
         if consumed > rendered.entries.len() {
             return Err(QueueSnapshotError::InvalidSnapshot);
         }
         // Duplicate or out-of-order position notifications carry no new
         // played prefix and must not retire anything twice.
-        if consumed <= rendered.consumed_entries { return Ok(false); }
+        if consumed <= rendered.consumed_entries {
+            return Ok(false);
+        }
         // Compare both value and identity before changing anything. Identity
         // prevents a stale rendered snapshot from advancing progress through
         // newly appended entries that happen to have the same note values.
         for offset in rendered.consumed_entries..consumed {
-            let current = self.entries.get(offset).ok_or(QueueSnapshotError::QueuePrefixChanged)?;
+            let current = self
+                .entries
+                .get(offset)
+                .ok_or(QueueSnapshotError::QueuePrefixChanged)?;
             if current.identity != rendered.entry_identities[offset]
                 || current.entry != rendered.entries[offset]
             {
@@ -405,8 +497,15 @@ impl VoiceQueue {
             }
         }
         let old_notes = self.note_count();
-        for record in self.entries.iter().take(consumed).skip(rendered.consumed_entries) {
-            if let QueueEntry::Accent(accent) = &record.entry { self.accent = *accent; }
+        for record in self
+            .entries
+            .iter()
+            .take(consumed)
+            .skip(rendered.consumed_entries)
+        {
+            if let QueueEntry::Accent(accent) = &record.entry {
+                self.accent = *accent;
+            }
         }
         rendered.consumed_entries = consumed;
         self.played_entries = consumed;
@@ -423,11 +522,17 @@ impl VoiceQueue {
     }
 
     fn push_with_reserved_slots(&mut self, entry: QueueEntry, reserved_slots: usize) -> u16 {
-        if self.queue_incarnation.is_none() || self.identity_exhausted { return S_SEROFM; }
+        if self.queue_incarnation.is_none() || self.identity_exhausted {
+            return S_SEROFM;
+        }
         let slots = self.capacity_bytes / QUEUE_RECORD_BYTES;
         let usable_slots = slots.saturating_sub(reserved_slots);
-        if self.entries.len() >= usable_slots { return S_SERQFUL; }
-        if self.entries.try_reserve(1).is_err() { return S_SEROFM; }
+        if self.entries.len() >= usable_slots {
+            return S_SERQFUL;
+        }
+        if self.entries.try_reserve(1).is_err() {
+            return S_SEROFM;
+        }
         self.append_reserved(entry);
         0
     }
@@ -446,11 +551,16 @@ impl VoiceQueue {
 
     fn invalidate_rendered_snapshots(&mut self) {
         // Exhaustion disables snapshot retirement rather than reusing a token.
-        self.queue_incarnation = self.queue_incarnation.and_then(|generation| generation.checked_add(1));
+        self.queue_incarnation = self
+            .queue_incarnation
+            .and_then(|generation| generation.checked_add(1));
     }
 
     fn update_threshold(&mut self, before: u16, after: u16) {
-        if self.threshold_notes != 0 && before >= self.threshold_notes && after < self.threshold_notes {
+        if self.threshold_notes != 0
+            && before >= self.threshold_notes
+            && after < self.threshold_notes
+        {
             self.threshold_event = true;
         }
     }
@@ -461,9 +571,10 @@ fn note_frames(length: u16, dots: u8, tempo: u16) -> Result<u64, u16> {
     let dot_numerator = dot_denominator * 2 - 1;
     let numerator = 240_000_u128 * u128::from(PCM_RATE / 1_000) * dot_numerator;
     let denominator = u128::from(length) * u128::from(tempo) * dot_denominator;
-    let frames = numerator.checked_add(denominator / 2)
-        .ok_or(S_SERDLN)? / denominator;
-    if frames == 0 || frames > u128::from(u64::MAX) { return Err(S_SERDLN); }
+    let frames = numerator.checked_add(denominator / 2).ok_or(S_SERDLN)? / denominator;
+    if frames == 0 || frames > u128::from(u64::MAX) {
+        return Err(S_SERDLN);
+    }
     Ok(frames as u64)
 }
 
@@ -479,7 +590,12 @@ fn tone_frames(ticks: u16) -> Result<u64, u16> {
         .ok_or(S_SERDDR)
 }
 
-fn append_tone(output: &mut Vec<u8>, frequency_16_16: u32, frames: u64, volume: u8) -> Result<(), u16> {
+fn append_tone(
+    output: &mut Vec<u8>,
+    frequency_16_16: u32,
+    frames: u64,
+    volume: u8,
+) -> Result<(), u16> {
     reserve_frames(output, frames)?;
     let sample_threshold = u64::from(PCM_RATE) << 16;
     let mut phase = 0_u64;
@@ -508,22 +624,27 @@ fn append_silence(output: &mut Vec<u8>, frames: u64) -> Result<(), u16> {
 }
 
 fn reserve_frames(output: &mut Vec<u8>, frames: u64) -> Result<(), u16> {
-    let next = output.len().checked_add(usize::try_from(frames).map_err(|_| S_SEROFM)?)
+    let next = output
+        .len()
+        .checked_add(usize::try_from(frames).map_err(|_| S_SEROFM)?)
         .filter(|size| *size <= MAX_PCM_FRAMES)
         .ok_or(S_SEROFM)?;
-    output.try_reserve(next - output.len()).map_err(|_| S_SEROFM)
+    output
+        .try_reserve(next - output.len())
+        .map_err(|_| S_SEROFM)
 }
 
 const fn note_frequency_16_16(note: u8) -> u32 {
     // Pitches 73-84 are C8-B8 in the old SOUND model. Lower octaves halve
     // those semitones; this is a table implementation, not copied device code.
     const C8_TO_B8: [u32; 12] = [
-        4_186, 4_435, 4_699, 4_978, 5_274, 5_588,
-        5_920, 6_272, 6_645, 7_040, 7_459, 7_902,
+        4_186, 4_435, 4_699, 4_978, 5_274, 5_588, 5_920, 6_272, 6_645, 7_040, 7_459, 7_902,
     ];
     let index = (note - 1) as usize;
     let octave_down = 6 - index / 12;
     (C8_TO_B8[index % 12] >> octave_down) << 16
 }
 
-pub(super) const fn pcm_rate() -> u32 { PCM_RATE }
+pub(super) const fn pcm_rate() -> u32 {
+    PCM_RATE
+}

@@ -9,20 +9,29 @@
 //! native pointer-sized metadata never enter these accessors.
 
 use guest_core::memory::Memory;
-use win16_abi::{Win16ClassDataRequest, exports::class_data::{
-    GCL_MENUNAME, GCL_WNDPROC, GCW_ATOM, GCW_CBCLSEXTRA, GCW_CBWNDEXTRA, GCW_HBRBACKGROUND,
-    GCW_HCURSOR, GCW_HICON, GCW_HMODULE, GCW_STYLE,
-}};
+use win16_abi::{
+    Win16ClassDataRequest,
+    exports::class_data::{
+        GCL_MENUNAME, GCL_WNDPROC, GCW_ATOM, GCW_CBCLSEXTRA, GCW_CBWNDEXTRA, GCW_HBRBACKGROUND,
+        GCW_HCURSOR, GCW_HICON, GCW_HMODULE, GCW_STYLE,
+    },
+};
 
 use super::Win16State;
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum DataWidth { Word, Long }
+enum DataWidth {
+    Word,
+    Long,
+}
 
 impl DataWidth {
     fn bytes(self) -> usize {
-        match self { Self::Word => 2, Self::Long => 4 }
+        match self {
+            Self::Word => 2,
+            Self::Long => 4,
+        }
     }
 
     fn api(self, writing: bool) -> &'static str {
@@ -84,16 +93,26 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         let (window, index, width, replacement) = match request {
-            Win16ClassDataRequest::GetClassWord { window, index } =>
-                (window, index, DataWidth::Word, None),
-            Win16ClassDataRequest::SetClassWord { window, index, value } =>
-                (window, index, DataWidth::Word, Some(u32::from(value))),
-            Win16ClassDataRequest::GetClassLong { window, index } =>
-                (window, index, DataWidth::Long, None),
-            Win16ClassDataRequest::SetClassLong { window, index, value } =>
-                (window, index, DataWidth::Long, Some(value as u32)),
+            Win16ClassDataRequest::GetClassWord { window, index } => {
+                (window, index, DataWidth::Word, None)
+            }
+            Win16ClassDataRequest::SetClassWord {
+                window,
+                index,
+                value,
+            } => (window, index, DataWidth::Word, Some(u32::from(value))),
+            Win16ClassDataRequest::GetClassLong { window, index } => {
+                (window, index, DataWidth::Long, None)
+            }
+            Win16ClassDataRequest::SetClassLong {
+                window,
+                index,
+                value,
+            } => (window, index, DataWidth::Long, Some(value as u32)),
         };
-        if window == 0 || !self.window_handles.contains_key(&window) { return Ok(0); }
+        if window == 0 || !self.window_handles.contains_key(&window) {
+            return Ok(0);
+        }
 
         let writing = replacement.is_some();
         let mut unsupported = |reason| {
@@ -109,8 +128,12 @@ impl Win16State {
                 return Ok(unsupported("has no guest-owned class extra-data contract"));
             };
             let offset = index as usize;
-            let Some(end) = offset.checked_add(width.bytes()) else { return Ok(0); };
-            let Some(slot) = bytes.get_mut(offset..end) else { return Ok(0); };
+            let Some(end) = offset.checked_add(width.bytes()) else {
+                return Ok(0);
+            };
+            let Some(slot) = bytes.get_mut(offset..end) else {
+                return Ok(0);
+            };
             // Unaligned offsets and overlapping WORD/LONG accesses are byte
             // operations. Validate the entire span before changing any byte.
             let mut old = [0_u8; 4];
@@ -136,14 +159,18 @@ impl Win16State {
             return Ok(read_class_field(atom, &info, 0, field) & 0xffff);
         }
         if field.declared_width() != width {
-            return Ok(unsupported("has no supported guest class field at this width"));
+            return Ok(unsupported(
+                "has no supported guest class field at this width",
+            ));
         }
         let module = if field == ClassField::HModule {
             let Some(module) = self.module_handle_for_instance(instance) else {
                 return Ok(unsupported("has no live owning module"));
             };
             module
-        } else { 0 };
+        } else {
+            0
+        };
         let Some(value) = replacement else {
             return Ok(read_class_field(atom, &info, module, field));
         };
@@ -158,8 +185,7 @@ impl Win16State {
             ClassField::HIcon => self.set_class_icon(window, class, value, host),
             ClassField::HCursor => self.set_class_cursor(window, class, value, host),
             ClassField::HbrBackground => self.set_class_background(window, class, value, host),
-            ClassField::WndProc =>
-                self.set_class_window_procedure(window, class, value, memory),
+            ClassField::WndProc => self.set_class_window_procedure(window, class, value, memory),
             ClassField::MenuName => self.set_class_menu_name(class, value, memory),
             ClassField::Style => self.set_class_style(window, class, value, host),
             // Allocation sizes and the registration atom are not SetClassWord
@@ -211,10 +237,13 @@ fn report_class_field_gap(host: &mut impl RuntimeHost, window: u16, field: Class
         ClassField::MenuName => GCL_MENUNAME,
         ClassField::Atom => GCW_ATOM,
     };
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap, format!(
-        "Win16 SetClassWord/SetClassLong index {index} for guest HWND 0x{window:04X} \
+    host.report_diagnostic(&Diagnostic::warning(
+        Kind::CompatibilityGap,
+        format!(
+            "Win16 SetClassWord/SetClassLong index {index} for guest HWND 0x{window:04X} \
          requires an implemented class-metadata mutation; returned zero",
-    )));
+        ),
+    ));
 }
 
 fn report_unsupported(
@@ -226,9 +255,10 @@ fn report_unsupported(
     reason: &str,
 ) {
     let api = width.api(writing);
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap, format!(
-        "Win16 {api} index {index} for guest HWND 0x{window:04X} {reason}; returned zero",
-    )));
+    host.report_diagnostic(&Diagnostic::warning(
+        Kind::CompatibilityGap,
+        format!("Win16 {api} index {index} for guest HWND 0x{window:04X} {reason}; returned zero",),
+    ));
 }
 
 #[cfg(test)]

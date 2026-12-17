@@ -4,15 +4,21 @@ use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 struct Memory(Vec<u8>);
 
 impl Memory {
-    fn new() -> Self { Self(vec![0; 0x10_0000]) }
+    fn new() -> Self {
+        Self(vec![0; 0x10_0000])
+    }
 }
 
 impl GuestMemory for Memory {
-    fn len(&self) -> u32 { self.0.len() as u32 }
+    fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
 
     fn read(&self, address: PhysAddr, bytes: &mut [u8]) -> Result<(), MemoryError> {
         let start = usize::try_from(address.0).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = start.checked_add(bytes.len()).ok_or(MemoryError::AddressOverflow)?;
+        let end = start
+            .checked_add(bytes.len())
+            .ok_or(MemoryError::AddressOverflow)?;
         let source = self.0.get(start..end).ok_or(MemoryError::OutOfBounds {
             address: address.0,
             length: bytes.len(),
@@ -23,7 +29,9 @@ impl GuestMemory for Memory {
 
     fn write(&mut self, address: PhysAddr, bytes: &[u8]) -> Result<(), MemoryError> {
         let start = usize::try_from(address.0).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = start.checked_add(bytes.len()).ok_or(MemoryError::AddressOverflow)?;
+        let end = start
+            .checked_add(bytes.len())
+            .ok_or(MemoryError::AddressOverflow)?;
         let target = self.0.get_mut(start..end).ok_or(MemoryError::OutOfBounds {
             address: address.0,
             length: bytes.len(),

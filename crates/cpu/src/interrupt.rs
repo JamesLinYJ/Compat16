@@ -2,6 +2,7 @@
 
 use guest_core::{GuestMemory, LinearAddr};
 
+use crate::interrupt_delivery::EventSource;
 use crate::memory_access::{
     AccessKind, AccessOrigin, AccessRequest, AccessSite, CpuBus, CpuMemoryAccess, DataAlignment,
     LogicalSpan,
@@ -10,7 +11,6 @@ use crate::memory_values::write_prepared_width;
 use crate::registers::SegmentRegister;
 use crate::system::SegmentCache;
 use crate::{Cpu, CpuError, IF, RealModeSegments, SegmentResolver, TF};
-use crate::interrupt_delivery::EventSource;
 
 const EFLAGS_RF: u32 = 1 << 16;
 const EFLAGS_AC: u32 = 1 << 18;

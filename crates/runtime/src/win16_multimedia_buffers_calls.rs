@@ -298,19 +298,33 @@ impl Win16State {
             loops: capture.header.loops,
         })?;
         let Win16HostWaveResult::Header {
-            result, buffer, state, submission, completion_pending, input_bytes,
-        } = result else {
+            result,
+            buffer,
+            state,
+            submission,
+            completion_pending,
+            input_bytes,
+        } = result
+        else {
             return Err(wave_invariant("WAVE prepare returned the wrong result"));
         };
         let has_completion = submission.is_some() || completion_pending || input_bytes.is_some();
         let Some(host_buffer) = buffer else {
             if result == MMSYSERR_NOERROR || has_completion {
-                return Err(wave_invariant("WAVE prepare has no buffer for its reported ownership"));
+                return Err(wave_invariant(
+                    "WAVE prepare has no buffer for its reported ownership",
+                ));
             }
             return Ok(result);
         };
-        if self.wave_audio.header_by_host(device.host, host_buffer).is_some() {
-            return Err(wave_invariant("WAVE prepare reused a live device buffer identity"));
+        if self
+            .wave_audio
+            .header_by_host(device.host, host_buffer)
+            .is_some()
+        {
+            return Err(wave_invariant(
+                "WAVE prepare reused a live device buffer identity",
+            ));
         }
         let record = WaveHeaderRecord {
             guest_handle,
@@ -336,8 +350,10 @@ impl Win16State {
             completion_projection: WaveCompletionProjection::Pending,
         };
         let prepared = match (result, state) {
-            (MMSYSERR_NOERROR, Some(state)) if !has_completion
-                && state.flags & (WHDR_PREPARED | WHDR_INQUEUE) == WHDR_PREPARED => {
+            (MMSYSERR_NOERROR, Some(state))
+                if !has_completion
+                    && state.flags & (WHDR_PREPARED | WHDR_INQUEUE) == WHDR_PREPARED =>
+            {
                 self.commit_header_state_for_record(&record, memory, state, None)
             }
             (MMSYSERR_NOERROR, _) => Err(wave_invariant(
@@ -348,13 +364,18 @@ impl Win16State {
         if let Err(primary) = prepared {
             // A distinct native buffer may require Unprepare even when its projection
             // failed. Keep its ownership in the teardown table until a real receipt.
-            if let Err(cleanup) = cleanup::unprepare_unpublished_wave_buffer(device.host, host_buffer, host) {
+            if let Err(cleanup) =
+                cleanup::unprepare_unpublished_wave_buffer(device.host, host_buffer, host)
+            {
                 self.wave_audio.headers.push(record);
                 return Err(primary.with_cleanup("release unpublished WAVE buffer", cleanup));
             }
             return Err(primary);
         }
-        self.wave_audio.headers.push(WaveHeaderRecord { guest_prepared: true, ..record });
+        self.wave_audio.headers.push(WaveHeaderRecord {
+            guest_prepared: true,
+            ..record
+        });
         Ok(result)
     }
 
@@ -520,11 +541,10 @@ impl Win16State {
                 .as_deref(),
         )?;
         {
-            let current = self
-                .wave_audio
-                .headers
-                .get_mut(index)
-                .ok_or_else(|| wave_invariant("successfully unprepared WAVE header disappeared"))?;
+            let current =
+                self.wave_audio.headers.get_mut(index).ok_or_else(|| {
+                    wave_invariant("successfully unprepared WAVE header disappeared")
+                })?;
             current.unprepare_state = None;
             current.unprepare_input_bytes = None;
             if record.submission.is_some() {
@@ -629,9 +649,13 @@ impl Win16State {
             ));
         }
         let submission = match (result == MMSYSERR_NOERROR, submission) {
-            (true, Some(submission)) if Some(submission) != record.last_submission => Some(submission),
+            (true, Some(submission)) if Some(submission) != record.last_submission => {
+                Some(submission)
+            }
             (true, Some(_)) => {
-                return Err(wave_invariant("WAVE submit repeated the previous submission identity"));
+                return Err(wave_invariant(
+                    "WAVE submit repeated the previous submission identity",
+                ));
             }
             (true, None) => {
                 return Err(wave_invariant(

@@ -36,9 +36,7 @@ impl Win16State {
                 })
             });
             if let Some((call, operation_owner, resume_parent)) = protocol_retry {
-                if failure.operation != identity
-                    || failure.source_retired.operation != identity
-                {
+                if failure.operation != identity || failure.source_retired.operation != identity {
                     return Err(dde_invariant(
                         "failed server protocol Post changed its exact source operation",
                     ));
@@ -168,9 +166,11 @@ impl Win16State {
                     ));
                 }
                 let result = terminal_result(&step)?;
-                let parked = self.classic_dde.operations.last().and_then(|operation|
-                    operation.accepted_callbacks.iter().find(|(source, _)|
-                        *source == Win16ClassicDdeCallbackSource::ParkedUserWait));
+                let parked = self.classic_dde.operations.last().and_then(|operation| {
+                    operation.accepted_callbacks.iter().find(|(source, _)| {
+                        *source == Win16ClassicDdeCallbackSource::ParkedUserWait
+                    })
+                });
                 let event = match (result, parked) {
                     (Win16HostClassicDdeResult::Event(event), None) => event.as_ref(),
                     (Win16HostClassicDdeResult::CallbackResumed(_), Some((_, reply))) => {
@@ -180,12 +180,18 @@ impl Win16State {
                         )?;
                         None
                     }
-                    _ => return Err(dde_invariant("classic DDE poll returned the wrong source result")),
+                    _ => {
+                        return Err(dde_invariant(
+                            "classic DDE poll returned the wrong source result",
+                        ));
+                    }
                 };
                 let (retired_owner, resume_parent) =
                     self.consume_classic_dde_source_retirement(identity, host)?;
                 if retired_owner != poll_owner || resume_parent.is_some() {
-                    return Err(dde_invariant("classic DDE poll changed its operation owner"));
+                    return Err(dde_invariant(
+                        "classic DDE poll changed its operation owner",
+                    ));
                 }
                 if let Some(event) = event {
                     if let ClassicDdeOperationOwner::PollEndpoint {
@@ -207,7 +213,10 @@ impl Win16State {
                     Ok(true)
                 } else {
                     if matches!(poll_owner, ClassicDdeOperationOwner::PollOwner { .. }) {
-                        if let Some(shutdown) = self.classic_dde.owner_shutdown.as_mut()
+                        if let Some(shutdown) = self
+                            .classic_dde
+                            .owner_shutdown
+                            .as_mut()
                             .filter(|shutdown| shutdown.owner == identity.owner)
                         {
                             // An empty bounded poll is not an owner proof.
@@ -521,8 +530,9 @@ impl Win16State {
                     .last()
                     .filter(|frame| frame.identity == identity)
                     .map(|frame| frame.call.clone())
-                    .ok_or_else(|| dde_invariant(
-                        "server protocol ACK/result lost its exact posted call"))?;
+                    .ok_or_else(|| {
+                        dde_invariant("server protocol ACK/result lost its exact posted call")
+                    })?;
                 if frame_call != expected_call {
                     return Err(dde_invariant(
                         "server protocol ACK/result host call changed its exact DDEACK/transfer",
@@ -590,15 +600,21 @@ impl Win16State {
                         Win16ClassicDdeMessage::Execute { global } => global.guest_global,
                         _ => None,
                     }
-                    .ok_or_else(|| dde_invariant(
-                        "server protocol ACK/result lost its runtime Execute HGLOBAL lease"))?;
+                    .ok_or_else(|| {
+                        dde_invariant(
+                            "server protocol ACK/result lost its runtime Execute HGLOBAL lease",
+                        )
+                    })?;
                     self.retire_classic_dde_guest_global_for_event(event, guest_global)?;
                     self.classic_dde
                         .operations
                         .last_mut()
                         .filter(|frame| frame.identity == identity)
-                        .ok_or_else(|| dde_invariant(
-                            "server protocol ACK/result lost its cleanup operation frame"))?
+                        .ok_or_else(|| {
+                            dde_invariant(
+                                "server protocol ACK/result lost its cleanup operation frame",
+                            )
+                        })?
                         .server_protocol_result_global_retired = true;
                 }
                 self.retire_classic_dde_terminal_operation(identity)?;
@@ -626,10 +642,9 @@ impl Win16State {
                     Ok(false)
                 }
             }
-            ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement {
-                ref event,
-            } => {
-                let Win16HostClassicDdeResult::EventAcknowledged(event_id) = terminal_result(&step)?
+            ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement { ref event } => {
+                let Win16HostClassicDdeResult::EventAcknowledged(event_id) =
+                    terminal_result(&step)?
                 else {
                     return Err(dde_invariant(
                         "server protocol ACK/result EventId call completed without exact acknowledgement",
@@ -647,7 +662,8 @@ impl Win16State {
                     ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement {
                         event: retired_event,
                     } if &retired_event == event,
-                ) || resume_parent.is_some() {
+                ) || resume_parent.is_some()
+                {
                     return Err(dde_invariant(
                         "server protocol ACK/result EventId acknowledgement changed owner",
                     ));
@@ -744,7 +760,8 @@ impl Win16State {
                         cleanup_id: retired_cleanup_id,
                         event: retired_event,
                     } if retired_cleanup_id == cleanup_id && &retired_event == event,
-                ) || resume_parent.is_some() {
+                ) || resume_parent.is_some()
+                {
                     return Err(dde_invariant(
                         "unpublished cleanup Event ACK changed its exact owner",
                     ));
@@ -754,15 +771,8 @@ impl Win16State {
                 let _ = self.drive_one_unpublished_cleanup(event.owner, host)?;
                 Ok(false)
             }
-            shutdown_owner @ ClassicDdeOperationOwner::ClassicDdeOwnerShutdown { owner } => {
-                self.consume_classic_dde_owner_quiescence(
-                    identity,
-                    shutdown_owner,
-                    owner,
-                    step,
-                    host,
-                )
-            }
+            shutdown_owner @ ClassicDdeOperationOwner::ClassicDdeOwnerShutdown { owner } => self
+                .consume_classic_dde_owner_quiescence(identity, shutdown_owner, owner, step, host),
         }
     }
 }

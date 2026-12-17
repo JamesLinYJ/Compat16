@@ -19,5 +19,4 @@ impl Win16State {
             self, registers, memory, host, dialog, id, message, w_param, l_param, return_to,
         )
     }
-
 }

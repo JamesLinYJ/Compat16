@@ -1,6 +1,6 @@
 //! Native-source quiescence gate for process-owned selector retirement.
 
-use super::{WindowTeardownState, Win16State};
+use super::{Win16State, WindowTeardownState};
 
 impl Win16State {
     pub(super) fn can_retire_task_selector_views(&self) -> bool {

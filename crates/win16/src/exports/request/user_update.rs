@@ -5,16 +5,50 @@
 /// the appropriate checked conversion for the selected operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16UserUpdateRequest {
-    UpdateWindow { window: u16 },
-    InvalidateRect { window: u16, rect: u32, erase: u16 },
-    InvalidateRgn { window: u16, region: u16, erase: u16 },
-    ValidateRect { window: u16, rect: u32 },
-    ValidateRgn { window: u16, region: u16 },
-    GetUpdateRect { window: u16, rect: u32, erase: u16 },
-    GetUpdateRgn { window: u16, region: u16, erase: u16 },
-    ExcludeUpdateRgn { dc: u16, window: u16 },
-    RedrawWindow { window: u16, rect: u32, region: u16, flags: u16 },
-    LockWindowUpdate { window: u16 },
+    UpdateWindow {
+        window: u16,
+    },
+    InvalidateRect {
+        window: u16,
+        rect: u32,
+        erase: u16,
+    },
+    InvalidateRgn {
+        window: u16,
+        region: u16,
+        erase: u16,
+    },
+    ValidateRect {
+        window: u16,
+        rect: u32,
+    },
+    ValidateRgn {
+        window: u16,
+        region: u16,
+    },
+    GetUpdateRect {
+        window: u16,
+        rect: u32,
+        erase: u16,
+    },
+    GetUpdateRgn {
+        window: u16,
+        region: u16,
+        erase: u16,
+    },
+    ExcludeUpdateRgn {
+        dc: u16,
+        window: u16,
+    },
+    RedrawWindow {
+        window: u16,
+        rect: u32,
+        region: u16,
+        flags: u16,
+    },
+    LockWindowUpdate {
+        window: u16,
+    },
     ScrollWindow {
         window: u16,
         dx: i16,

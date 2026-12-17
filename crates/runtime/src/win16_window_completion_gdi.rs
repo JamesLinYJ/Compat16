@@ -1,15 +1,15 @@
 //! Borrowed completion phases for USER paint and window-DC leases.
 
-use super::*;
 use super::completion_access::WindowProjectionAccess;
 use super::operation_frame::{
     CompensationProjection, CompensationProjectionPhase as CompensationPhase,
     DcAcquisitionProjection, DcAcquisitionProjectionPhase as AcquisitionPhase,
-    DcRetirementProjection, DcRetirementProjectionPhase as RetirementPhase,
-    PaintProjection, PaintProjectionPhase as PaintPhase,
+    DcRetirementProjection, DcRetirementProjectionPhase as RetirementPhase, PaintProjection,
+    PaintProjectionPhase as PaintPhase,
 };
-use win16_abi::user_service_abi::PaintStruct16;
+use super::*;
 use std::sync::Arc;
+use win16_abi::user_service_abi::PaintStruct16;
 
 /// Turns a failed guest projection into an exact retained native-HDC cleanup
 /// owner when the real host result proves that the HDC was acquired.
@@ -21,9 +21,13 @@ pub(super) fn compensation_return_after_projection_failure(
     match (continuation, result) {
         (
             WindowReturn::Paint {
-                guest_dc_reserved, native_window, ..
+                guest_dc_reserved,
+                native_window,
+                ..
             },
-            Win16WindowResult::Paint { acquired: Some((native_dc, paint_info)) },
+            Win16WindowResult::Paint {
+                acquired: Some((native_dc, paint_info)),
+            },
         ) => Some(WindowReturn::CleanupPaint {
             guest_dc_reserved: *guest_dc_reserved,
             native_dc: *native_dc,
@@ -32,7 +36,11 @@ pub(super) fn compensation_return_after_projection_failure(
             original_error: cause,
         }),
         (
-            WindowReturn::AcquireWindowDc { guest_dc_reserved, native_window, .. },
+            WindowReturn::AcquireWindowDc {
+                guest_dc_reserved,
+                native_window,
+                ..
+            },
             Win16WindowResult::WindowDc(Some(native_dc)),
         ) => Some(WindowReturn::CleanupWindowDc {
             guest_dc_reserved: *guest_dc_reserved,
@@ -52,14 +60,19 @@ pub(super) fn prepare_dc_compensation_operation(
 ) -> Option<Win16WindowOperation> {
     match continuation {
         WindowReturn::CleanupPaint {
-            native_window, native_dc, paint_info, ..
+            native_window,
+            native_dc,
+            paint_info,
+            ..
         } => Some(Win16WindowOperation::EndPaint {
             window: *native_window,
             dc: *native_dc,
             info: *paint_info,
         }),
         WindowReturn::CleanupWindowDc {
-            native_window, native_dc, ..
+            native_window,
+            native_dc,
+            ..
         } => Some(Win16WindowOperation::ReleaseWindowDc {
             window: Some(*native_window),
             dc: *native_dc,
@@ -77,7 +90,9 @@ pub(super) fn finish_paint(
     memory: &mut Memory,
 ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
     if owner.phase == PaintPhase::Complete {
-        return owner.value.map(|value| (u32::from(value), Win16ReturnKind::Word))
+        return owner
+            .value
+            .map(|value| (u32::from(value), Win16ReturnKind::Word))
             .ok_or_else(|| invariant("BeginPaint projection lost its cached HDC"));
     }
     let Some((native_dc, paint)) = acquired else {
@@ -94,22 +109,28 @@ pub(super) fn finish_paint(
 
     if owner.phase == PaintPhase::Ready {
         if output.length() != PaintStruct16::SIZE {
-            return Err(invariant("BeginPaint output is not the captured PAINTSTRUCT16 extent"));
+            return Err(invariant(
+                "BeginPaint output is not the captured PAINTSTRUCT16 extent",
+            ));
         }
-        let structure = super::super::user_services_paint::paintstruct_from_host(
-            guest_dc_reserved, paint,
-        );
+        let structure =
+            super::super::user_services_paint::paintstruct_from_host(guest_dc_reserved, paint);
         super::super::guest_ranges::commit_guest_output_with_selectors(
-            access.selectors, memory, output, &structure.encode(),
+            access.selectors,
+            memory,
+            output,
+            &structure.encode(),
         )?;
         owner.native_dc = Some(native_dc);
         owner.phase = PaintPhase::GuestOutputCommitted;
     }
     if owner.phase == PaintPhase::GuestOutputCommitted {
-        if !access.guest_gdi.bind_dc(guest_dc_reserved,
-            owner.native_dc.ok_or_else(|| invariant(
-                "BeginPaint output was committed without retaining its exact native HDC"))?)
-        {
+        if !access.guest_gdi.bind_dc(
+            guest_dc_reserved,
+            owner.native_dc.ok_or_else(|| {
+                invariant("BeginPaint output was committed without retaining its exact native HDC")
+            })?,
+        ) {
             return Err(invariant("BeginPaint cannot bind its reserved guest HDC"));
         }
         owner.value = Some(guest_dc_reserved);
@@ -118,8 +139,12 @@ pub(super) fn finish_paint(
     if owner.phase == PaintPhase::DcLeaseCommitted {
         owner.phase = PaintPhase::ReturnReady;
     }
-    if owner.phase == PaintPhase::ReturnReady { owner.phase = PaintPhase::Complete; }
-    owner.value.map(|value| (u32::from(value), Win16ReturnKind::Word))
+    if owner.phase == PaintPhase::ReturnReady {
+        owner.phase = PaintPhase::Complete;
+    }
+    owner
+        .value
+        .map(|value| (u32::from(value), Win16ReturnKind::Word))
         .ok_or_else(|| invariant("BeginPaint projection lost its completed HDC"))
 }
 
@@ -130,11 +155,15 @@ pub(super) fn finish_acquire_dc(
     owner: &mut DcAcquisitionProjection,
     access: &mut WindowProjectionAccess<'_>,
 ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
-    if acquired.is_some() && let Some(region) = consumed_region {
+    if acquired.is_some()
+        && let Some(region) = consumed_region
+    {
         access.guest_gdi.retire_object_aliases(region);
     }
     if owner.phase == AcquisitionPhase::Complete {
-        return owner.guest_dc.map(|value| (u32::from(value), Win16ReturnKind::Word))
+        return owner
+            .guest_dc
+            .map(|value| (u32::from(value), Win16ReturnKind::Word))
             .ok_or_else(|| invariant("GetDC projection lost its cached HDC"));
     }
     match acquired {
@@ -157,8 +186,12 @@ pub(super) fn finish_acquire_dc(
     if owner.phase == AcquisitionPhase::NativeDcBound {
         owner.phase = AcquisitionPhase::ReturnReady;
     }
-    if owner.phase == AcquisitionPhase::ReturnReady { owner.phase = AcquisitionPhase::Complete; }
-    owner.guest_dc.map(|value| (u32::from(value), Win16ReturnKind::Word))
+    if owner.phase == AcquisitionPhase::ReturnReady {
+        owner.phase = AcquisitionPhase::Complete;
+    }
+    owner
+        .guest_dc
+        .map(|value| (u32::from(value), Win16ReturnKind::Word))
         .ok_or_else(|| invariant("GetDC projection has no cached result"))
 }
 
@@ -171,7 +204,9 @@ pub(super) fn finish_dc_retirement(
     access: &mut WindowProjectionAccess<'_>,
 ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
     if owner.phase == RetirementPhase::Complete {
-        return owner.value.map(|value| (value, return_kind))
+        return owner
+            .value
+            .map(|value| (value, return_kind))
             .ok_or_else(|| invariant("DC retirement lost its cached BOOL"));
     }
     if owner.phase == RetirementPhase::Ready {
@@ -184,7 +219,9 @@ pub(super) fn finish_dc_retirement(
     }
     if owner.phase == RetirementPhase::NativeRetired {
         if !access.guest_gdi.forget_dc(guest_dc, native_dc) {
-            return Err(invariant("native DC retirement no longer matches the guest HDC lease"));
+            return Err(invariant(
+                "native DC retirement no longer matches the guest HDC lease",
+            ));
         }
         owner.phase = RetirementPhase::GuestLeaseRetired;
         owner.value = Some(1);
@@ -192,8 +229,12 @@ pub(super) fn finish_dc_retirement(
     if owner.phase == RetirementPhase::GuestLeaseRetired {
         owner.phase = RetirementPhase::ReturnReady;
     }
-    if owner.phase == RetirementPhase::ReturnReady { owner.phase = RetirementPhase::Complete; }
-    owner.value.map(|value| (value, return_kind))
+    if owner.phase == RetirementPhase::ReturnReady {
+        owner.phase = RetirementPhase::Complete;
+    }
+    owner
+        .value
+        .map(|value| (value, return_kind))
         .ok_or_else(|| invariant("DC retirement lost its completed BOOL"))
 }
 
@@ -243,7 +284,9 @@ pub(super) fn retire_dc_compensation_resources(
     owner: &mut CompensationProjection,
     guest_gdi: &mut super::super::gdi::GuestGdiHandles,
 ) -> Result<(), RuntimeError> {
-    if owner.phase == CompensationPhase::Complete { return Ok(()); }
+    if owner.phase == CompensationPhase::Complete {
+        return Ok(());
+    }
     if owner.phase == CompensationPhase::GuestLeaseRetired {
         owner.phase = CompensationPhase::Complete;
         return Ok(());
@@ -256,7 +299,9 @@ pub(super) fn retire_dc_compensation_resources(
         ));
     }
     if !guest_gdi.cancel_dc(guest_dc_reserved) {
-        return Err(invariant("DC compensation cannot retire its exact unpublished guest HDC"));
+        return Err(invariant(
+            "DC compensation cannot retire its exact unpublished guest HDC",
+        ));
     }
     owner.phase = CompensationPhase::GuestLeaseRetired;
     if owner.phase == CompensationPhase::GuestLeaseRetired {
@@ -266,9 +311,11 @@ pub(super) fn retire_dc_compensation_resources(
 }
 
 fn original_compensation_error(owner: &CompensationProjection) -> RuntimeError {
-    RuntimeError::with_source(owner.original_cause.kind(),
+    RuntimeError::with_source(
+        owner.original_cause.kind(),
         "Win16 DC cleanup completed after the retained original failure",
-        Arc::clone(&owner.original_cause))
+        Arc::clone(&owner.original_cause),
+    )
 }
 
 fn invariant(message: impl Into<String>) -> RuntimeError {

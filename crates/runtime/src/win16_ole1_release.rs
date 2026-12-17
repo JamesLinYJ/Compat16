@@ -6,10 +6,9 @@
 use super::client::canonical_in;
 use super::{
     OLE1_BUSY, OLE1_ERROR_HANDLE, OLE1_ERROR_MEMORY, OLE1_ERROR_OBJECT, OLE1_OK,
-    Win16Ole1AsyncBusyOwner, Win16Ole1ClientDocHandle,
-    Win16Ole1ClientDocuments, Win16Ole1PendingOperation, Win16Ole1OperationId,
-    Win16Ole1ReleaseDelivery, Win16Ole1ReleaseMethodExpectation,
-    Win16Ole1Status,
+    Win16Ole1AsyncBusyOwner, Win16Ole1ClientDocHandle, Win16Ole1ClientDocuments,
+    Win16Ole1OperationId, Win16Ole1PendingOperation, Win16Ole1ReleaseDelivery,
+    Win16Ole1ReleaseMethodExpectation, Win16Ole1Status,
 };
 
 /// Completion data published by the producer of one exact asynchronous OLE
@@ -163,7 +162,10 @@ impl Win16Ole1ClientDocuments {
         if object_far == 0 {
             return None;
         }
-        let binding = self.client_proxies.iter().find(|binding| binding.id == proxy_id)?;
+        let binding = self
+            .client_proxies
+            .iter()
+            .find(|binding| binding.id == proxy_id)?;
         if let Some(operation_id) = binding.operation_id {
             let mut creation = None;
             for (handle, document) in &self.documents {
@@ -180,9 +182,13 @@ impl Win16Ole1ClientDocuments {
                     {
                         let object_matches = match release_object {
                             Some(pending_object) => {
-                                canonical_in(&self.protocol_aliases, pending_object) == canonical_in(&self.protocol_aliases, object_far)
-                                    && self.owner_of(object_far).is_some_and(|(owner, _)| owner == *handle)
-                                    && self.client_for_object(object_far) == Some(binding.client_far)
+                                canonical_in(&self.protocol_aliases, pending_object)
+                                    == canonical_in(&self.protocol_aliases, object_far)
+                                    && self
+                                        .owner_of(object_far)
+                                        .is_some_and(|(owner, _)| owner == *handle)
+                                    && self.client_for_object(object_far)
+                                        == Some(binding.client_far)
                                     && self.proxy_for_object(object_far) == Some(proxy_id)
                             }
                             None => {
@@ -195,7 +201,10 @@ impl Win16Ole1ClientDocuments {
                             && client_far == binding.client_far
                             && object_matches
                         {
-                            if creation.replace((pending_id, initiating_callback_id)).is_some() {
+                            if creation
+                                .replace((pending_id, initiating_callback_id))
+                                .is_some()
+                            {
                                 return None;
                             }
                         }
@@ -425,10 +434,7 @@ impl Win16Ole1ClientDocuments {
     /// Restore a claimed completion only when checked callback setup failed
     /// before guest execution. The object disclosed by WAIT+NULL remains
     /// registered and the pending operation is rebound to it for retry.
-    pub(super) fn unclaim_release_notification(
-        &mut self,
-        operation_id: Win16Ole1OperationId,
-    ) {
+    pub(super) fn unclaim_release_notification(&mut self, operation_id: Win16Ole1OperationId) {
         let Some(index) = self
             .release_deliveries
             .iter()

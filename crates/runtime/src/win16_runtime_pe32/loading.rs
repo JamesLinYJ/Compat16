@@ -12,8 +12,7 @@ use crate::{
 };
 
 use super::{
-    Pe32ThunkDispatcher, published_basename_key, query_basename_key,
-    query_default_extension_needed,
+    Pe32ThunkDispatcher, published_basename_key, query_basename_key, query_default_extension_needed,
 };
 
 #[path = "loading/group.rs"]
@@ -161,9 +160,9 @@ impl Pe32ThunkDispatcher {
     }
 
     pub(super) fn find_resolved_path(&self, path: &[u8]) -> Option<usize> {
-        self.modules.iter().position(|module| {
-            !module.image_released && resolved_path_eq(&module.path, path)
-        })
+        self.modules
+            .iter()
+            .position(|module| !module.image_released && resolved_path_eq(&module.path, path))
     }
 
     pub(super) fn retain_loaded(&mut self, index: usize) -> Result<u32, RuntimeError> {
@@ -211,12 +210,17 @@ impl Pe32ThunkDispatcher {
 }
 
 fn resolved_path_eq(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| {
-        let normalize = |byte: u8| {
-            if byte == b'/' { b'\\' } else { byte.to_ascii_lowercase() }
-        };
-        normalize(*left) == normalize(*right)
-    })
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            let normalize = |byte: u8| {
+                if byte == b'/' {
+                    b'\\'
+                } else {
+                    byte.to_ascii_lowercase()
+                }
+            };
+            normalize(*left) == normalize(*right)
+        })
 }
 
 // Win32 LoadLibrary adds .DLL to a path leaf without an extension, while a
@@ -232,7 +236,10 @@ fn explicit_path_with_default_extension(name: &[u8]) -> Result<Option<Vec<u8>>, 
         return Ok(None);
     }
     let length = name.len().checked_add(4).ok_or_else(|| {
-        RuntimeError::new(Kind::ResourceExhausted, "explicit PE32 module path length overflow")
+        RuntimeError::new(
+            Kind::ResourceExhausted,
+            "explicit PE32 module path length overflow",
+        )
     })?;
     let mut resolved = Vec::new();
     resolved.try_reserve_exact(length).map_err(|error| {

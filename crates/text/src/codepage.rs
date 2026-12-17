@@ -72,9 +72,14 @@ pub enum TextError {
         byte_index: Option<usize>,
     },
     /// A CP936 lead byte was the final byte in the supplied input.
-    IncompleteSequence { code_page: CodePage, byte_index: usize },
+    IncompleteSequence {
+        code_page: CodePage,
+        byte_index: usize,
+    },
     /// At least one Unicode character cannot be represented in the selected page.
-    UnrepresentableText { code_page: CodePage },
+    UnrepresentableText {
+        code_page: CodePage,
+    },
     /// The caller pushed data after declaring the stream finished.
     StreamFinished,
     /// A previous malformed stream push made the decoder unusable.
@@ -91,7 +96,10 @@ impl fmt::Display for TextError {
             Self::UnsupportedCodePage(code_page) => {
                 write!(f, "unsupported Windows code page {code_page}")
             }
-            Self::MalformedInput { code_page, byte_index } => match byte_index {
+            Self::MalformedInput {
+                code_page,
+                byte_index,
+            } => match byte_index {
                 Some(index) => write!(
                     f,
                     "malformed input sequence for code page {} at byte offset {index}",
@@ -103,7 +111,10 @@ impl fmt::Display for TextError {
                     code_page.number()
                 ),
             },
-            Self::IncompleteSequence { code_page, byte_index } => write!(
+            Self::IncompleteSequence {
+                code_page,
+                byte_index,
+            } => write!(
                 f,
                 "incomplete input sequence for code page {} at byte offset {byte_index}",
                 code_page.number()

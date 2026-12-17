@@ -32,7 +32,9 @@ impl Memory {
         if !Rc::ptr_eq(&self.device_mapping_owner, &handle.owner) || length == 0 {
             return false;
         }
-        let Some(end) = start.0.checked_add(length) else { return false; };
+        let Some(end) = start.0.checked_add(length) else {
+            return false;
+        };
         self.devices.iter().any(|mapping| {
             mapping.identity == handle.identity
                 && mapping.start == start.0
@@ -86,8 +88,7 @@ impl Memory {
             return Err(MemoryError::InvalidMapping);
         }
         if self.devices.iter().any(|mapping| {
-            u64::from(start.0) < u64::from(mapping.end)
-                && u64::from(mapping.start) < u64::from(end)
+            u64::from(start.0) < u64::from(mapping.end) && u64::from(mapping.start) < u64::from(end)
         }) {
             return Err(MemoryError::InvalidMapping);
         }

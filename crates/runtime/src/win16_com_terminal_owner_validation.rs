@@ -1,7 +1,7 @@
 //! Validate exact native owner identities in retained COM terminal values.
 
-use crate::{RuntimeError, Win16ComHostOwnerIdentity};
 use super::invariant;
+use crate::{RuntimeError, Win16ComHostOwnerIdentity};
 
 pub(super) fn validate_com_result_owner(
     owner: Win16ComHostOwnerIdentity,
@@ -39,7 +39,9 @@ fn validate_ole_value_owner(
     value: &crate::Win16OleHostValue,
 ) -> Result<(), RuntimeError> {
     match value {
-        crate::Win16OleHostValue::Object(interface) => validate_com_interface_owner(owner, *interface),
+        crate::Win16OleHostValue::Object(interface) => {
+            validate_com_interface_owner(owner, *interface)
+        }
         crate::Win16OleHostValue::CallbackInterfaces {
             client_site,
             advise_sink,

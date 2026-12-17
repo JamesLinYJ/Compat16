@@ -28,7 +28,8 @@ pub trait RuntimeMidiHost {
         &mut self,
         deferred: &std::collections::BTreeSet<crate::Win16HostMidiDevice>,
     ) -> Result<Option<crate::Win16HostMidiNotification>, RuntimeError> {
-        Ok(self.win16_midi_peek_notification()?
+        Ok(self
+            .win16_midi_peek_notification()?
             .filter(|notification| !deferred.contains(&notification.device)))
     }
 
@@ -64,9 +65,7 @@ pub trait RuntimeMidiHost {
         Err(crate::win16_host_midi::unavailable())
     }
 
-    fn win16_midi_close_all(
-        &mut self,
-    ) -> Result<crate::Win16HostMidiCloseAll, RuntimeError> {
+    fn win16_midi_close_all(&mut self) -> Result<crate::Win16HostMidiCloseAll, RuntimeError> {
         Ok(crate::Win16HostMidiCloseAll {
             devices: Vec::new(),
             failures: Vec::new(),

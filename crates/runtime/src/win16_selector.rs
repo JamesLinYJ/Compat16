@@ -1,12 +1,14 @@
 //! KERNEL selector allocation, aliases, descriptor queries and conversion.
 
-use guest_core::{PhysAddr, Selector};
 use guest_core::memory::Memory;
+use guest_core::{PhysAddr, Selector};
 use win16_abi::{SelectorRef, Win16Error};
 
-use super::selector_errors::{canonical_selector, selector_allocation_failure, selector_change_failure};
-use super::selector_ownership;
 use super::Win16State;
+use super::selector_errors::{
+    canonical_selector, selector_allocation_failure, selector_change_failure,
+};
+use super::selector_ownership;
 use crate::RuntimeError;
 
 pub(super) const MAX_SELECTOR_BYTES: u32 = 0x1_0000;
@@ -23,19 +25,30 @@ impl Win16State {
         let (source, backing) = if source_selector == 0 {
             (None, None)
         } else {
-            let Ok(source) = self.selectors.reference_including_unbacked(Selector(source_selector)) else {
+            let Ok(source) = self
+                .selectors
+                .reference_including_unbacked(Selector(source_selector))
+            else {
                 return Ok(0);
             };
             let canonical_source = source.raw().0;
             if self.is_protected_selector(canonical_source) {
                 return Ok(0);
             }
-            let descriptor = self.selectors.describe(source).map_err(crate::runtime_error)?;
+            let descriptor = self
+                .selectors
+                .describe(source)
+                .map_err(crate::runtime_error)?;
             let backing = if descriptor.present {
                 match self.selector_backing_lease(source, dos, memory) {
                     Ok(Some(lease)) => Some(lease),
-                    Ok(None) if self.api_allocated_selectors.contains_key(&canonical_source)
-                        && descriptor.base == PhysAddr(0) && descriptor.limit <= 1 => None,
+                    Ok(None)
+                        if self.api_allocated_selectors.contains_key(&canonical_source)
+                            && descriptor.base == PhysAddr(0)
+                            && descriptor.limit <= 1 =>
+                    {
+                        None
+                    }
                     Ok(None) => return Ok(0),
                     Err(error) if error.kind() == crate::DiagnosticKind::InvalidInput => {
                         return Ok(0);
@@ -52,15 +65,20 @@ impl Win16State {
 
         let allocations = match source {
             Some(source) => self.selectors.alloc_selector_copy(source, memory),
-            None => self.selectors.reserve_fixed_selector_descriptor().map(|reference| vec![reference]),
+            None => self
+                .selectors
+                .reserve_fixed_selector_descriptor()
+                .map(|reference| vec![reference]),
         };
         let allocations = match allocations {
             Ok(references) => references,
             Err(error) => return selector_allocation_failure(error),
         };
         let Some(first) = allocations.first().copied() else {
-            return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "AllocSelector produced no descriptor"));
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "AllocSelector produced no descriptor",
+            ));
         };
         for reference in &allocations {
             match self.register_new_selector(*reference, true, backing, dos, memory) {
@@ -70,7 +88,12 @@ impl Win16State {
                     return Ok(0);
                 }
                 Err(error) => {
-                    return Err(self.rollback_selector_registration(&allocations, error, dos, memory));
+                    return Err(self.rollback_selector_registration(
+                        &allocations,
+                        error,
+                        dos,
+                        memory,
+                    ));
                 }
             }
         }
@@ -103,9 +126,19 @@ impl Win16State {
         // allocated here. Retain its own backing lease below and keep every
         // mutation and free guard on the exact suspended source.
         if self.legacy_cpu_frame_owns_selector(source)
-            && (!self.selectors.describe(source).map_err(crate::runtime_error)?.rights.executable()
-                || !matches!(backing, Some(selector_ownership::SelectorBackingIdentity::GlobalHeap { .. }
-                    | selector_ownership::SelectorBackingIdentity::ModuleImage { .. })))
+            && (!self
+                .selectors
+                .describe(source)
+                .map_err(crate::runtime_error)?
+                .rights
+                .executable()
+                || !matches!(
+                    backing,
+                    Some(
+                        selector_ownership::SelectorBackingIdentity::GlobalHeap { .. }
+                            | selector_ownership::SelectorBackingIdentity::ModuleImage { .. }
+                    )
+                ))
         {
             return Ok(0);
         }
@@ -155,7 +188,9 @@ impl Win16State {
         // source contract while pinning its exact GlobalHeap generation.
         match backing {
             selector_ownership::SelectorBackingIdentity::GlobalHeap {
-                allocation, ne_segment_flags, ..
+                allocation,
+                ne_segment_flags,
+                ..
             } => {
                 if let Some(flags) = ne_segment_flags {
                     if flags & (NE_SEGMENT_MOVEABLE | NE_SEGMENT_DISCARDABLE) != 0 {
@@ -167,13 +202,16 @@ impl Win16State {
                         Err(Win16Error::InvalidHandle | Win16Error::StaleHandle) => return Ok(0),
                         Err(error) => return Err(crate::runtime_error(error)),
                     };
-                    if info.movable || info.discardable || info.discarded { return Ok(0); }
+                    if info.movable || info.discardable || info.discarded {
+                        return Ok(0);
+                    }
                 }
             }
             selector_ownership::SelectorBackingIdentity::ModuleImage { segment_flags, .. }
-                if segment_flags & (NE_SEGMENT_MOVEABLE | NE_SEGMENT_DISCARDABLE) != 0 => {
-                    return Ok(0);
-                }
+                if segment_flags & (NE_SEGMENT_MOVEABLE | NE_SEGMENT_DISCARDABLE) != 0 =>
+            {
+                return Ok(0);
+            }
             _ => {}
         }
         let alias = match self.selectors.alloc_ds_to_cs_alias(source, memory) {
@@ -204,8 +242,10 @@ impl Win16State {
             Err(error) => return selector_allocation_failure(error),
         };
         let first = references.first().copied().ok_or_else(|| {
-            RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "AllocSelectorArray produced no descriptor for a nonzero count")
+            RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "AllocSelectorArray produced no descriptor for a nonzero count",
+            )
         })?;
         for reference in &references {
             match self.register_new_selector(*reference, true, None, dos, memory) {
@@ -215,7 +255,12 @@ impl Win16State {
                     return Ok(0);
                 }
                 Err(error) => {
-                    return Err(self.rollback_selector_registration(&references, error, dos, memory));
+                    return Err(self.rollback_selector_registration(
+                        &references,
+                        error,
+                        dos,
+                        memory,
+                    ));
                 }
             }
         }
@@ -231,11 +276,17 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<bool, RuntimeError> {
         let raw = reference.raw().0;
-        if self.selector_backing_leases.get(&raw)
+        if self
+            .selector_backing_leases
+            .get(&raw)
             .is_some_and(|entry| entry.reference != reference)
-            || self.api_allocated_selectors.get(&raw)
+            || self
+                .api_allocated_selectors
+                .get(&raw)
                 .is_some_and(|existing| *existing != reference)
-            || self.allocated_selector_aliases.get(&raw)
+            || self
+                .allocated_selector_aliases
+                .get(&raw)
                 .is_some_and(|existing| *existing != reference)
         {
             // A prior generation may still own a failed-release lease. Never
@@ -245,7 +296,9 @@ impl Win16State {
                 "new selector generation collides with a retained prior-generation owner",
             ));
         }
-        if self.selector_backing_leases.get(&raw)
+        if self
+            .selector_backing_leases
+            .get(&raw)
             .is_some_and(|entry| entry.reference == reference)
             || self.api_allocated_selectors.get(&raw) == Some(&reference)
             || self.allocated_selector_aliases.get(&raw) == Some(&reference)
@@ -257,20 +310,36 @@ impl Win16State {
         }
         if let Some(identity) = backing {
             let mut leases = Vec::new();
-            leases.try_reserve_exact(1).map_err(|error| RuntimeError::with_source(
-                crate::DiagnosticKind::ResourceExhausted,
-                "reserve canonical selector backing lease", error,
-            ))?;
-            let descriptor = self.selectors.describe(reference).map_err(crate::runtime_error)?;
-            let Some(size) = descriptor.limit.checked_add(1) else { return Ok(false); };
+            leases.try_reserve_exact(1).map_err(|error| {
+                RuntimeError::with_source(
+                    crate::DiagnosticKind::ResourceExhausted,
+                    "reserve canonical selector backing lease",
+                    error,
+                )
+            })?;
+            let descriptor = self
+                .selectors
+                .describe(reference)
+                .map_err(crate::runtime_error)?;
+            let Some(size) = descriptor.limit.checked_add(1) else {
+                return Ok(false);
+            };
             let Some(lease) = self.retain_selector_backing(
-                reference, identity, descriptor.base, size, dos, memory,
+                reference,
+                identity,
+                descriptor.base,
+                size,
+                dos,
+                memory,
             )?
-            else { return Ok(false); };
+            else {
+                return Ok(false);
+            };
             leases.push(lease);
-            self.selector_backing_leases.insert(raw, selector_ownership::SelectorBackingEntry {
-                reference, leases,
-            });
+            self.selector_backing_leases.insert(
+                raw,
+                selector_ownership::SelectorBackingEntry { reference, leases },
+            );
         }
         if api_allocated {
             self.api_allocated_selectors.insert(raw, reference);
@@ -295,8 +364,8 @@ impl Win16State {
                     let cleanup = crate::runtime_error(error)
                         .with_context("freeing a partially registered selector allocation");
                     cleanup_error = Some(match cleanup_error {
-                        Some(existing) => existing.with_cleanup(
-                            "rolling back selector allocation registration", cleanup),
+                        Some(existing) => existing
+                            .with_cleanup("rolling back selector allocation registration", cleanup),
                         None => cleanup,
                     });
                     false
@@ -314,8 +383,8 @@ impl Win16State {
             self.forget_mapls_selector(*reference);
             if let Err(cleanup) = self.release_selector_backing(*reference, dos, memory) {
                 cleanup_error = Some(match cleanup_error {
-                    Some(existing) => existing.with_cleanup(
-                        "rolling back selector allocation registration", cleanup),
+                    Some(existing) => existing
+                        .with_cleanup("rolling back selector allocation registration", cleanup),
                     None => cleanup,
                 });
             }
@@ -343,13 +412,19 @@ impl Win16State {
     }
 
     pub(super) fn free_selector(
-        &mut self, selector: u16, dos: &mut dos_kernel::DosKernel, memory: &mut Memory,
+        &mut self,
+        selector: u16,
+        dos: &mut dos_kernel::DosKernel,
+        memory: &mut Memory,
     ) -> Result<u16, RuntimeError> {
         let raw = canonical_selector(selector);
-        let live_reference = self.selectors.reference_including_unbacked(Selector(raw)).ok();
+        let live_reference = self
+            .selectors
+            .reference_including_unbacked(Selector(raw))
+            .ok();
         if self.is_protected_selector(raw)
-            || live_reference.is_some_and(|reference|
-                self.legacy_cpu_frame_owns_selector(reference))
+            || live_reference
+                .is_some_and(|reference| self.legacy_cpu_frame_owns_selector(reference))
         {
             return Ok(selector);
         }
@@ -413,7 +488,10 @@ impl Win16State {
         };
         let canonical_source = source.raw().0;
         if self.is_protected_selector(canonical_source)
-            || self.real_mode_vector_aliases.values().any(|reference| *reference == source)
+            || self
+                .real_mode_vector_aliases
+                .values()
+                .any(|reference| *reference == source)
         {
             return Ok(0);
         }
@@ -424,20 +502,27 @@ impl Win16State {
             Err(error) => return Err(error),
         };
 
-        let Ok(destination) = self.selectors.reference_including_unbacked(
-            Selector(destination_selector),
-        ) else {
+        let Ok(destination) = self
+            .selectors
+            .reference_including_unbacked(Selector(destination_selector))
+        else {
             return Ok(0);
         };
         let canonical_destination = destination.raw().0;
         let self_conversion = canonical_source == canonical_destination;
         if self.is_protected_selector(canonical_destination)
-            || self.real_mode_vector_aliases.values().any(|reference| *reference == destination)
+            || self
+                .real_mode_vector_aliases
+                .values()
+                .any(|reference| *reference == destination)
         {
             return Ok(0);
         }
         if !self_conversion
-            && self.api_allocated_selectors.get(&canonical_destination).copied()
+            && self
+                .api_allocated_selectors
+                .get(&canonical_destination)
+                .copied()
                 != Some(destination)
         {
             return Ok(0);
@@ -459,12 +544,17 @@ impl Win16State {
             // Keep the primary descriptor's existing owner model intact. In
             // particular, self-conversion must not turn a GlobalHeap primary
             // selector into a separately retained alias pin.
-            match self.selectors.presto_chango_selector(source, destination, memory) {
+            match self
+                .selectors
+                .presto_chango_selector(source, destination, memory)
+            {
                 Ok(()) => true,
-                Err(error) => return match selector_change_failure(error) {
-                    Ok(_) => Ok(0),
-                    Err(error) => Err(error),
-                },
+                Err(error) => {
+                    return match selector_change_failure(error) {
+                        Ok(_) => Ok(0),
+                        Err(error) => Err(error),
+                    };
+                }
             }
         } else {
             self.retarget_selector_range(
@@ -479,12 +569,15 @@ impl Win16State {
         if !converted {
             return Ok(0);
         }
-        self.real_mode_vector_aliases.retain(|_, identity| *identity != destination);
+        self.real_mode_vector_aliases
+            .retain(|_, identity| *identity != destination);
         Ok(destination_selector)
     }
 
     pub(super) fn get_selector_base(&self, selector: u16) -> u32 {
-        self.selectors.reference_including_unbacked(Selector(selector)).ok()
+        self.selectors
+            .reference_including_unbacked(Selector(selector))
+            .ok()
             .and_then(|reference| self.selectors.describe(reference).ok())
             .map_or(0, |descriptor| descriptor.base.0)
     }
@@ -496,7 +589,10 @@ impl Win16State {
         dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
     ) -> Result<u16, RuntimeError> {
-        let Ok(reference) = self.selectors.reference_including_unbacked(Selector(selector)) else {
+        let Ok(reference) = self
+            .selectors
+            .reference_including_unbacked(Selector(selector))
+        else {
             return Ok(0);
         };
         if !self.is_mutable_guest_selector(reference) {
@@ -510,14 +606,21 @@ impl Win16State {
             None => return Ok(0),
         };
         let base = PhysAddr(base);
-        let result = self.retarget_selector_range(reference, base, size, dos, memory, |selectors, memory| {
-            selectors.set_selector_base(reference, base, memory)
-        })?;
+        let result = self.retarget_selector_range(
+            reference,
+            base,
+            size,
+            dos,
+            memory,
+            |selectors, memory| selectors.set_selector_base(reference, base, memory),
+        )?;
         Ok(if result { selector } else { 0 })
     }
 
     pub(super) fn get_selector_limit(&self, selector: u16) -> u32 {
-        self.selectors.reference_including_unbacked(Selector(selector)).ok()
+        self.selectors
+            .reference_including_unbacked(Selector(selector))
+            .ok()
             .and_then(|reference| self.selectors.describe(reference).ok())
             .map_or(0, |descriptor| descriptor.limit)
     }
@@ -529,7 +632,10 @@ impl Win16State {
         dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
     ) -> Result<u16, RuntimeError> {
-        let Ok(reference) = self.selectors.reference_including_unbacked(Selector(selector)) else {
+        let Ok(reference) = self
+            .selectors
+            .reference_including_unbacked(Selector(selector))
+        else {
             return Ok(0);
         };
         if !self.is_mutable_guest_selector(reference) {
@@ -558,22 +664,34 @@ impl Win16State {
         dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
     ) -> Result<u16, RuntimeError> {
-        let Ok(reference) = self.selectors.reference_including_unbacked(Selector(selector)) else {
+        let Ok(reference) = self
+            .selectors
+            .reference_including_unbacked(Selector(selector))
+        else {
             return Ok(0);
         };
         if operation == 0 {
-            return Ok(self.selectors.selector_access_rights(reference).unwrap_or(0));
+            return Ok(self
+                .selectors
+                .selector_access_rights(reference)
+                .unwrap_or(0));
         }
         if !self.is_mutable_guest_selector(reference) {
             return Ok(0);
         }
-        let Ok(descriptor) = self.selectors.describe(reference) else { return Ok(0); };
+        let Ok(descriptor) = self.selectors.describe(reference) else {
+            return Ok(0);
+        };
         let size = match descriptor.limit.checked_add(1) {
             Some(size) => size,
             None => return Ok(0),
         };
         let _ = self.retarget_selector_range(
-            reference, descriptor.base, size, dos, memory,
+            reference,
+            descriptor.base,
+            size,
+            dos,
+            memory,
             |selectors, memory| selectors.set_selector_access_rights(reference, access, memory),
         )?;
         // The historical setter returns zero whether the requested flags are
@@ -607,9 +725,14 @@ impl Win16State {
             None => return Ok(0),
         };
         let base = PhysAddr(base);
-        let result = self.retarget_selector_range(reference, base, size, dos, memory, |selectors, memory| {
-            selectors.set_selector_base(reference, base, memory)
-        })?;
+        let result = self.retarget_selector_range(
+            reference,
+            base,
+            size,
+            dos,
+            memory,
+            |selectors, memory| selectors.set_selector_base(reference, base, memory),
+        )?;
         Ok(if result { far_pointer } else { 0 })
     }
 
@@ -623,7 +746,10 @@ impl Win16State {
 
     fn is_protected_selector(&self, selector: u16) -> bool {
         self.is_runtime_owned_selector(selector)
-            || self.selectors.reference_including_unbacked(Selector(selector)).ok()
+            || self
+                .selectors
+                .reference_including_unbacked(Selector(selector))
+                .ok()
                 .is_some_and(|reference| self.legacy_cpu_frame_owns_selector(reference))
     }
 
@@ -632,8 +758,7 @@ impl Win16State {
         !self.runtime_arena_backing.owns_selector(raw)
             && !self.legacy_cpu_frame_owns_selector(reference)
             && (self.api_allocated_selectors.get(&raw).copied() == Some(reference)
-                || self.allocated_selector_aliases.get(&raw).copied() == Some(reference)
-            )
+                || self.allocated_selector_aliases.get(&raw).copied() == Some(reference))
     }
 
     fn retarget_selector_range(
@@ -660,14 +785,21 @@ impl Win16State {
         };
         let raw = reference.raw().0;
         let mut previous_record = self.selector_backing_leases.remove(&raw);
-        if previous_record.as_ref().is_some_and(|entry| entry.reference != reference) {
+        if previous_record
+            .as_ref()
+            .is_some_and(|entry| entry.reference != reference)
+        {
             if let Some(entry) = previous_record.take() {
                 self.selector_backing_leases.insert(raw, entry);
             }
-            return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "selector retarget found a backing record for another generation"));
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "selector retarget found a backing record for another generation",
+            ));
         }
-        let existing_identity = previous_record.as_ref().and_then(|entry| entry.leases.first())
+        let existing_identity = previous_record
+            .as_ref()
+            .and_then(|entry| entry.leases.first())
             .map(selector_ownership::SelectorBackingLease::identity);
         let mut pending_leases = Vec::new();
         if existing_identity != Some(replacement) {
@@ -682,34 +814,35 @@ impl Win16State {
                 }
                 return Err(RuntimeError::with_source(
                     crate::DiagnosticKind::ResourceExhausted,
-                    "reserve selector backing retarget owner storage", error,
+                    "reserve selector backing retarget owner storage",
+                    error,
                 ));
             }
         }
         let acquired = if existing_identity == Some(replacement) {
             None
         } else {
-            let lease = match self.retain_selector_backing(
-                reference, replacement, base, size, dos, memory,
-            ) {
-                Ok(Some(lease)) => lease,
-                Ok(None) => {
-                    if let Some(entry) = previous_record.take()
-                        && !entry.leases.is_empty()
-                    {
-                        self.selector_backing_leases.insert(raw, entry);
+            let lease =
+                match self.retain_selector_backing(reference, replacement, base, size, dos, memory)
+                {
+                    Ok(Some(lease)) => lease,
+                    Ok(None) => {
+                        if let Some(entry) = previous_record.take()
+                            && !entry.leases.is_empty()
+                        {
+                            self.selector_backing_leases.insert(raw, entry);
+                        }
+                        return Ok(false);
                     }
-                    return Ok(false);
-                }
-                Err(error) => {
-                    if let Some(entry) = previous_record.take()
-                        && !entry.leases.is_empty()
-                    {
-                        self.selector_backing_leases.insert(raw, entry);
+                    Err(error) => {
+                        if let Some(entry) = previous_record.take()
+                            && !entry.leases.is_empty()
+                        {
+                            self.selector_backing_leases.insert(raw, entry);
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
-                }
-            };
+                };
             Some(lease)
         };
 
@@ -719,13 +852,14 @@ impl Win16State {
                     let mut entry = match previous_record.take() {
                         Some(entry) => entry,
                         None => selector_ownership::SelectorBackingEntry {
-                            reference, leases: pending_leases,
+                            reference,
+                            leases: pending_leases,
                         },
                     };
                     entry.leases.push(lease);
                     self.selector_backing_leases.insert(raw, entry);
-                    return Err(crate::runtime_error(error).with_cleanup(
-                        "releasing a speculative selector retarget lease", cleanup));
+                    return Err(crate::runtime_error(error)
+                        .with_cleanup("releasing a speculative selector retarget lease", cleanup));
                 }
             }
             if let Some(entry) = previous_record.take()
@@ -740,17 +874,20 @@ impl Win16State {
         }
 
         if let Some(lease) = acquired {
-            let entry = previous_record.get_or_insert_with(||
-                selector_ownership::SelectorBackingEntry {
-                    reference, leases: pending_leases,
+            let entry =
+                previous_record.get_or_insert_with(|| selector_ownership::SelectorBackingEntry {
+                    reference,
+                    leases: pending_leases,
                 });
             if entry.reference != reference {
                 entry.leases.push(lease);
                 if let Some(entry) = previous_record.take() {
                     self.selector_backing_leases.insert(raw, entry);
                 }
-                return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                    "selector generation changed while committing a backing retarget"));
+                return Err(RuntimeError::new(
+                    crate::DiagnosticKind::InternalInvariant,
+                    "selector generation changed while committing a backing retarget",
+                ));
             }
             entry.leases.insert(0, lease);
             while entry.leases.len() > 1 {
@@ -758,15 +895,19 @@ impl Win16State {
                     if let Some(entry) = previous_record.take() {
                         self.selector_backing_leases.insert(raw, entry);
                     }
-                    return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                        "selector retarget lost its previous backing lease"));
+                    return Err(RuntimeError::new(
+                        crate::DiagnosticKind::InternalInvariant,
+                        "selector retarget lost its previous backing lease",
+                    ));
                 };
                 if let Err(error) = self.release_selector_lease(&old_lease, dos, memory) {
                     entry.leases.push(old_lease);
                     if let Some(entry) = previous_record.take() {
                         self.selector_backing_leases.insert(raw, entry);
                     }
-                    return Err(error.with_context("releasing a previous selector backing after retarget"));
+                    return Err(
+                        error.with_context("releasing a previous selector backing after retarget")
+                    );
                 }
             }
         }
@@ -791,5 +932,4 @@ impl Win16State {
         }
         Ok(true)
     }
-
 }

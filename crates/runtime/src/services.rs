@@ -1,26 +1,41 @@
 //! Registered DOS, BIOS and XMS firmware services.
 
-use crate::{Runtime, RuntimeError, DiagnosticKind as Kind, RuntimeHost, runtime_error};
 use crate::interrupts::{store_service_return_flags, validate_service_frame};
 use crate::multiplex::{self, MultiplexOutcome};
 use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
+use crate::{DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
 use devices::DeviceAction;
 use dos_kernel::DosAction;
-use guest_core::{real_address, GuestMemory, OwnerId};
+use guest_core::{GuestMemory, OwnerId, real_address};
 use xms::{MoveRequest, PreparedXmsCall, XmsError};
 
 impl Runtime {
-    pub(crate) fn call_interrupt_service(&mut self, number: u8, host: &mut impl RuntimeHost) -> Result<DosAction, RuntimeError> {
+    pub(crate) fn call_interrupt_service(
+        &mut self,
+        number: u8,
+        host: &mut impl RuntimeHost,
+    ) -> Result<DosAction, RuntimeError> {
         validate_service_frame(&self.memory.bus(), &self.cpu.regs)?;
-        let data_segments_before = (self.cpu.regs.ds, self.cpu.regs.es, self.cpu.regs.fs, self.cpu.regs.gs);
-        let dos_service_before = (number == 0x21).then(|| (self.instructions, self.cpu.regs.clone()));
+        let data_segments_before = (
+            self.cpu.regs.ds,
+            self.cpu.regs.es,
+            self.cpu.regs.fs,
+            self.cpu.regs.gs,
+        );
+        let dos_service_before =
+            (number == 0x21).then(|| (self.instructions, self.cpu.regs.clone()));
         // An installed INT 33h vector may point at an IRET even when no mouse
         // driver is connected. Preserve that empty-chain behavior for all
         // requests; the device model alone does not constitute a host driver.
         if number == 0x33 && !self.devices.mouse.present() {
             return Ok(DosAction::Continue);
         }
-        let request = (self.cpu.regs.ax(), self.cpu.regs.bx(), self.cpu.regs.cx(), self.cpu.regs.dx());
+        let request = (
+            self.cpu.regs.ax(),
+            self.cpu.regs.bx(),
+            self.cpu.regs.cx(),
+            self.cpu.regs.dx(),
+        );
         let action = if number == 0x2a {
             match crate::network::int2a(&mut self.cpu.regs) {
                 DosAction::Unhandled => return Ok(DosAction::Continue),
@@ -29,7 +44,9 @@ impl Runtime {
         } else if number == 0x2f {
             let outcome = if self.dos.message_address_service(&mut self.cpu.regs) {
                 MultiplexOutcome::Handled
-            } else { multiplex::dispatch(&mut self.cpu.regs) };
+            } else {
+                multiplex::dispatch(&mut self.cpu.regs)
+            };
             match outcome {
                 MultiplexOutcome::Handled => DosAction::Continue,
                 // No installed provider claimed this multiplex request. Leave
@@ -37,25 +54,37 @@ impl Runtime {
                 // the end of the chain, not a BIOS service call.
                 MultiplexOutcome::Unclaimed => return Ok(DosAction::Continue),
                 MultiplexOutcome::MissingDosService => {
-                    return Err(service_context(RuntimeError::new(
-                        Kind::CompatibilityGap, "DOS internal multiplex service is not implemented",
-                    ), number, request));
+                    return Err(service_context(
+                        RuntimeError::new(
+                            Kind::CompatibilityGap,
+                            "DOS internal multiplex service is not implemented",
+                        ),
+                        number,
+                        request,
+                    ));
                 }
             }
         } else {
             let writer = self.cpu.regs.clone();
             let mut memory = GuestMemoryWriteObserver::new(
-                self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
-                &writer, GuestWriteBoundary::DosInterrupt,
+                self.memory.bus(),
+                self.memory_write_watch.as_mut(),
+                self.instructions,
+                &writer,
+                GuestWriteBoundary::DosInterrupt,
             );
-            self.dos.interrupt(number, &mut self.cpu.regs, &mut memory, host)
+            self.dos
+                .interrupt(number, &mut self.cpu.regs, &mut memory, host)
                 .map_err(|error| service_context(runtime_error(error), number, request))?
         };
         let action = match action {
             DosAction::Execute(request) => {
-                let (instruction, before) = dos_service_before
-                    .as_ref().ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                        "DOS EXEC action originated outside INT 21h"))?;
+                let (instruction, before) = dos_service_before.as_ref().ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "DOS EXEC action originated outside INT 21h",
+                    )
+                })?;
                 match self.start_child_process(request, host, *instruction, before.clone())? {
                     None => return Ok(DosAction::Continue),
                     Some(code) => {
@@ -95,9 +124,15 @@ impl Runtime {
                 gs: (regs.gs != data_segments_before.3).then_some(regs.gs),
             };
             if outputs != x86_cpu::RealModeDataSegmentOutputs::default() {
-                self.cpu.set_real_mode_data_segment_outputs(outputs).map_err(|error|
-                    RuntimeError::with_source(Kind::InternalInvariant,
-                        "publish firmware data-segment outputs", error))?;
+                self.cpu
+                    .set_real_mode_data_segment_outputs(outputs)
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::InternalInvariant,
+                            "publish firmware data-segment outputs",
+                            error,
+                        )
+                    })?;
             }
         }
         // The registered ROM instruction is IRET. Copy status results to its
@@ -105,8 +140,11 @@ impl Runtime {
         {
             let writer = self.cpu.regs.clone();
             let mut memory = GuestMemoryWriteObserver::new(
-                self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
-                &writer, GuestWriteBoundary::DosInterrupt,
+                self.memory.bus(),
+                self.memory_write_watch.as_mut(),
+                self.instructions,
+                &writer,
+                GuestWriteBoundary::DosInterrupt,
             );
             store_service_return_flags(&mut memory, &self.cpu.regs)?;
         }
@@ -129,10 +167,20 @@ impl Runtime {
         loop {
             let writer = self.cpu.regs.clone();
             let mut memory = GuestMemoryWriteObserver::new(
-                self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
-                &writer, GuestWriteBoundary::BiosDeviceService,
+                self.memory.bus(),
+                self.memory_write_watch.as_mut(),
+                self.instructions,
+                &writer,
+                GuestWriteBoundary::BiosDeviceService,
             );
-            let response = self.devices.dispatch_interrupt(number, &mut self.cpu.regs, &mut memory, host.epoch_seconds())
+            let response = self
+                .devices
+                .dispatch_interrupt(
+                    number,
+                    &mut self.cpu.regs,
+                    &mut memory,
+                    host.epoch_seconds(),
+                )
                 .map_err(|error| service_context(runtime_error(error), number, request))?;
             let mut await_key = false;
             for action in response.actions {
@@ -150,11 +198,16 @@ impl Runtime {
             }
             // A legacy read/peek can discard enhanced-only keys before it
             // reaches the empty ring. Only then may we consume host input.
-            if !self.devices.can_accept_host_key(&mut memory)
-                .map_err(|error| service_context(runtime_error(error), number, request))? {
+            if !self
+                .devices
+                .can_accept_host_key(&mut memory)
+                .map_err(|error| service_context(runtime_error(error), number, request))?
+            {
                 if await_key {
-                    return Err(RuntimeError::new(Kind::CompatibilityGap,
-                        "blocking BIOS input needs an external change to a keyboard ring with no usable slot"));
+                    return Err(RuntimeError::new(
+                        Kind::CompatibilityGap,
+                        "blocking BIOS input needs an external change to a keyboard ring with no usable slot",
+                    ));
                 }
                 break;
             }
@@ -178,7 +231,10 @@ impl Runtime {
         let prepared = if self.cpu.regs.ah() == 0x0b {
             let mut descriptor = [0; MoveRequest::BYTE_LEN];
             let address = real_address(self.cpu.regs.ds, self.cpu.regs.si());
-            let request = self.memory.bus().read(address, &mut descriptor)
+            let request = self
+                .memory
+                .bus()
+                .read(address, &mut descriptor)
                 .map_err(XmsError::Memory)
                 .and_then(|()| MoveRequest::decode(&descriptor));
             PreparedXmsCall::Move(request)
@@ -188,12 +244,20 @@ impl Runtime {
         {
             let writer = self.cpu.regs.clone();
             let mut memory = GuestMemoryWriteObserver::new(
-                &mut self.memory, self.memory_write_watch.as_mut(), self.instructions,
-                &writer, GuestWriteBoundary::XmsService,
+                &mut self.memory,
+                self.memory_write_watch.as_mut(),
+                self.instructions,
+                &writer,
+                GuestWriteBoundary::XmsService,
             );
-            self.xms.handle_prepared_call(
-                OwnerId(u32::from(self.dos.psp_segment())), &mut self.cpu.regs, &mut memory, prepared,
-            ).map_err(runtime_error)?;
+            self.xms
+                .handle_prepared_call(
+                    OwnerId(u32::from(self.dos.psp_segment())),
+                    &mut self.cpu.regs,
+                    &mut memory,
+                    prepared,
+                )
+                .map_err(runtime_error)?;
         }
         self.memory.set_a20_enabled(self.xms.a20_state().enabled)?;
         Ok(())
@@ -203,15 +267,24 @@ impl Runtime {
     /// the verified empty ring still has a slot when the host returns a key.
     fn enqueue_bios_key(&mut self, key: devices::keyboard::KeyStroke) -> Result<(), RuntimeError> {
         let mut memory = GuestMemoryWriteObserver::new(
-            self.memory.bus(), self.memory_write_watch.as_mut(), self.instructions,
-            &self.cpu.regs, GuestWriteBoundary::BiosDeviceService,
+            self.memory.bus(),
+            self.memory_write_watch.as_mut(),
+            self.instructions,
+            &self.cpu.regs,
+            GuestWriteBoundary::BiosDeviceService,
         );
-        if !self.devices.push_key_to_bda(key, &mut memory).map_err(runtime_error)? {
-            return Err(RuntimeError::new(Kind::InternalInvariant, "empty BIOS keyboard queue rejected host input"));
+        if !self
+            .devices
+            .push_key_to_bda(key, &mut memory)
+            .map_err(runtime_error)?
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "empty BIOS keyboard queue rejected host input",
+            ));
         }
         Ok(())
     }
-
 }
 
 fn service_context(error: RuntimeError, number: u8, request: (u16, u16, u16, u16)) -> RuntimeError {

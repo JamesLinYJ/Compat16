@@ -329,7 +329,9 @@ pub(super) fn wide_creation_title(
     state: &Rc<RefCell<WorkerState>>,
     title: Option<&[u8]>,
 ) -> Result<Option<GuestTextBuffer>, RuntimeError> {
-    title.map(|bytes| wide_z_from_guest(state, bytes)).transpose()
+    title
+        .map(|bytes| wide_z_from_guest(state, bytes))
+        .transpose()
 }
 
 pub(super) fn wide_z_from_guest(

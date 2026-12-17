@@ -8,7 +8,10 @@ impl Win16State {
     ) -> Result<Win16CreationId, RuntimeError> {
         let creation = Win16CreationId(self.next_window_creation);
         self.next_window_creation = self.next_window_creation.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(Kind::ResourceExhausted, "Win16 window creation identities exhausted")
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 window creation identities exhausted",
+            )
         })?;
         Ok(creation)
     }
@@ -21,9 +24,8 @@ impl Win16State {
         request: WindowCreateRequest,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        let Some(class) = self.resolve_window_class_for_create(
-            request.instance, &request.class_name, host,
-        )?
+        let Some(class) =
+            self.resolve_window_class_for_create(request.instance, &request.class_name, host)?
         else {
             return self.complete_create_window_failure(
                 registers,
@@ -99,15 +101,23 @@ impl Win16State {
             self.check_window_callback(registers, class.wnd_proc, memory)?;
         }
         let creation = self.allocate_window_creation_identity()?;
-        let mdi_client = match self.prepare_mdi_client_creation(&class, request.parameter, memory)? {
-            super::super::mdi_client_creation::MdiClientCreatePreparation::NotMdiClient => None,
-            super::super::mdi_client_creation::MdiClientCreatePreparation::Prepared(data) => Some(data),
-            super::super::mdi_client_creation::MdiClientCreatePreparation::Rejected => {
-                return self.complete_create_window_failure(registers, host, return_to,
-                    request.instance, request.class_name.clone(),
-                    Win16WindowCreationRejection::InvalidGuestCreationData);
-            }
-        };
+        let mdi_client =
+            match self.prepare_mdi_client_creation(&class, request.parameter, memory)? {
+                super::super::mdi_client_creation::MdiClientCreatePreparation::NotMdiClient => None,
+                super::super::mdi_client_creation::MdiClientCreatePreparation::Prepared(data) => {
+                    Some(data)
+                }
+                super::super::mdi_client_creation::MdiClientCreatePreparation::Rejected => {
+                    return self.complete_create_window_failure(
+                        registers,
+                        host,
+                        return_to,
+                        request.instance,
+                        request.class_name.clone(),
+                        Win16WindowCreationRejection::InvalidGuestCreationData,
+                    );
+                }
+            };
         let operation = Win16WindowOperation::Create {
             creation,
             data: Win16HostCreationData {

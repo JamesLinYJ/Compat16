@@ -10,12 +10,16 @@ pub(super) fn decode(
 ) -> Result<Option<Win16ApiRequest>, Win16Error> {
     if matches!(descriptor.ordinal(), 499 | 501..=512 | 514..=533) {
         return super::super::call_user_network::decode(
-            descriptor.ordinal(), arguments, selectors, memory,
-        ).map(|request| request.map(Win16ApiRequest::NetworkRedirector));
+            descriptor.ordinal(),
+            arguments,
+            selectors,
+            memory,
+        )
+        .map(|request| request.map(Win16ApiRequest::NetworkRedirector));
     }
-    if let Some(request) = super::call_user_declared::decode(
-        descriptor, arguments, selectors, memory,
-    )? {
+    if let Some(request) =
+        super::call_user_declared::decode(descriptor, arguments, selectors, memory)?
+    {
         return Ok(Some(request));
     }
     let request = match descriptor.id {
@@ -30,60 +34,83 @@ pub(super) fn decode(
         }
         Win16ExportId::UserIsChild => Win16ApiRequest::User(Win16UserRequest::ChildLookup(
             Win16UserChildLookupRequest::IsChild {
-                parent: word_argument(arguments, 0)?, child: word_argument(arguments, 1)?,
-            })),
-        Win16ExportId::UserChildWindowFromPoint => Win16ApiRequest::User(Win16UserRequest::ChildLookup(
-            Win16UserChildLookupRequest::ChildWindowFromPoint {
-                parent: word_argument(arguments, 0)?, point: dword_argument(arguments, 1)?,
-            })),
-        Win16ExportId::UserChildWindowFromPointEx => Win16ApiRequest::User(Win16UserRequest::ChildLookup(
-            Win16UserChildLookupRequest::ChildWindowFromPointEx {
-                parent: word_argument(arguments, 0)?, point: dword_argument(arguments, 1)?,
+                parent: word_argument(arguments, 0)?,
+                child: word_argument(arguments, 1)?,
+            },
+        )),
+        Win16ExportId::UserChildWindowFromPoint => Win16ApiRequest::User(
+            Win16UserRequest::ChildLookup(Win16UserChildLookupRequest::ChildWindowFromPoint {
+                parent: word_argument(arguments, 0)?,
+                point: dword_argument(arguments, 1)?,
+            }),
+        ),
+        Win16ExportId::UserChildWindowFromPointEx => Win16ApiRequest::User(
+            Win16UserRequest::ChildLookup(Win16UserChildLookupRequest::ChildWindowFromPointEx {
+                parent: word_argument(arguments, 0)?,
+                point: dword_argument(arguments, 1)?,
                 flags: word_argument(arguments, 2)?,
-            })),
-        Win16ExportId::UserDefFrameProc => Win16ApiRequest::User(Win16UserRequest::Mdi(
-            Win16UserMdiRequest::DefFrameProc {
-                frame: word_argument(arguments, 0)?, mdi_client: word_argument(arguments, 1)?,
-                message: word_argument(arguments, 2)?, w_param: word_argument(arguments, 3)?,
+            }),
+        ),
+        Win16ExportId::UserDefFrameProc => {
+            Win16ApiRequest::User(Win16UserRequest::Mdi(Win16UserMdiRequest::DefFrameProc {
+                frame: word_argument(arguments, 0)?,
+                mdi_client: word_argument(arguments, 1)?,
+                message: word_argument(arguments, 2)?,
+                w_param: word_argument(arguments, 3)?,
                 l_param: dword_argument(arguments, 4)?,
-            })),
+            }))
+        }
         Win16ExportId::UserDefMDIChildProc => Win16ApiRequest::User(Win16UserRequest::Mdi(
             Win16UserMdiRequest::DefMDIChildProc {
-                window: word_argument(arguments, 0)?, message: word_argument(arguments, 1)?,
-                w_param: word_argument(arguments, 2)?, l_param: dword_argument(arguments, 3)?,
-            })),
+                window: word_argument(arguments, 0)?,
+                message: word_argument(arguments, 1)?,
+                w_param: word_argument(arguments, 2)?,
+                l_param: dword_argument(arguments, 3)?,
+            },
+        )),
         Win16ExportId::UserTranslateMDISysAccel => {
             let pointer = selectors.pointer_from_far(dword_argument(arguments, 1)?)?;
-            Win16ApiRequest::User(Win16UserRequest::Mdi(Win16UserMdiRequest::TranslateMDISysAccel {
-                mdi_client: word_argument(arguments, 0)?,
-                message: crate::user_abi::Msg16::read_from(selectors, memory, pointer)?,
-            }))
+            Win16ApiRequest::User(Win16UserRequest::Mdi(
+                Win16UserMdiRequest::TranslateMDISysAccel {
+                    mdi_client: word_argument(arguments, 0)?,
+                    message: crate::user_abi::Msg16::read_from(selectors, memory, pointer)?,
+                },
+            ))
         }
         Win16ExportId::UserEnumWindows => Win16ApiRequest::WindowEnumeration(
             super::super::Win16WindowEnumerationRequest::Desktop {
-                callback: dword_argument(arguments, 0)?, data: dword_argument(arguments, 1)?,
-            }),
-        Win16ExportId::UserEnumChildWindows => Win16ApiRequest::WindowEnumeration(
-            super::super::Win16WindowEnumerationRequest::Children {
-                parent: word_argument(arguments, 0)?, callback: dword_argument(arguments, 1)?,
-                data: dword_argument(arguments, 2)?,
-            }),
-        Win16ExportId::UserEnumTaskWindows => Win16ApiRequest::WindowEnumeration(
-            super::super::Win16WindowEnumerationRequest::Task {
-                task: word_argument(arguments, 0)?, callback: dword_argument(arguments, 1)?,
-                data: dword_argument(arguments, 2)?,
-            }),
-        // USER publishes these palette entrypoints too. They share the GDI
-        // request, handle mapping and native behavior; only export identity differs.
-        Win16ExportId::UserSelectPalette => Win16ApiRequest::GdiDevice(
-            super::super::GdiDeviceRequest::SelectPalette {
-                dc: word_argument(arguments, 0)?, palette: word_argument(arguments, 1)?,
-                force_background: word_argument(arguments, 2)? != 0,
+                callback: dword_argument(arguments, 0)?,
+                data: dword_argument(arguments, 1)?,
             },
         ),
-        Win16ExportId::UserRealizePalette => Win16ApiRequest::GdiDevice(
-            super::super::GdiDeviceRequest::RealizePalette { dc: word_argument(arguments, 0)? },
+        Win16ExportId::UserEnumChildWindows => Win16ApiRequest::WindowEnumeration(
+            super::super::Win16WindowEnumerationRequest::Children {
+                parent: word_argument(arguments, 0)?,
+                callback: dword_argument(arguments, 1)?,
+                data: dword_argument(arguments, 2)?,
+            },
         ),
+        Win16ExportId::UserEnumTaskWindows => {
+            Win16ApiRequest::WindowEnumeration(super::super::Win16WindowEnumerationRequest::Task {
+                task: word_argument(arguments, 0)?,
+                callback: dword_argument(arguments, 1)?,
+                data: dword_argument(arguments, 2)?,
+            })
+        }
+        // USER publishes these palette entrypoints too. They share the GDI
+        // request, handle mapping and native behavior; only export identity differs.
+        Win16ExportId::UserSelectPalette => {
+            Win16ApiRequest::GdiDevice(super::super::GdiDeviceRequest::SelectPalette {
+                dc: word_argument(arguments, 0)?,
+                palette: word_argument(arguments, 1)?,
+                force_background: word_argument(arguments, 2)? != 0,
+            })
+        }
+        Win16ExportId::UserRealizePalette => {
+            Win16ApiRequest::GdiDevice(super::super::GdiDeviceRequest::RealizePalette {
+                dc: word_argument(arguments, 0)?,
+            })
+        }
         Win16ExportId::UserWvsprintf => {
             super::call_user_string_format::decode_wvsprintf(arguments, selectors, memory)?
         }
@@ -125,8 +152,10 @@ pub(super) fn decode(
         Win16ExportId::UserDestroyIcon | Win16ExportId::UserDestroyCursor => {
             Win16ApiRequest::DestroyImage(decode_destroy_image(descriptor.ordinal(), &arguments)?)
         }
-        Win16ExportId::UserIsCharAlpha | Win16ExportId::UserIsCharAlphaNumeric
-        | Win16ExportId::UserIsCharUpper | Win16ExportId::UserIsCharLower => {
+        Win16ExportId::UserIsCharAlpha
+        | Win16ExportId::UserIsCharAlphaNumeric
+        | Win16ExportId::UserIsCharUpper
+        | Win16ExportId::UserIsCharLower => {
             use super::Win16CharacterClassification as Classification;
             let classification = match descriptor.id {
                 Win16ExportId::UserIsCharAlpha => Classification::Alpha,

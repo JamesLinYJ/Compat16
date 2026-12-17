@@ -16,6 +16,7 @@ mod flags;
 mod guest_descriptor_lease;
 mod interrupt;
 mod interrupt_delivery;
+mod jit;
 mod memory;
 mod memory_access;
 mod memory_values;
@@ -27,10 +28,9 @@ mod task_switch;
 #[cfg(test)]
 mod tests;
 mod x86_decode;
-mod jit;
-pub use jit::{ExecutionEngine, JitStatistics};
 #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub use compat16_jit::{Artifact as JitArtifact, ArtifactStore as JitArtifactStore};
+pub use jit::{ExecutionEngine, JitStatistics};
 mod x87;
 mod x87_math;
 mod x87_state;
@@ -43,13 +43,12 @@ pub(crate) use arith::{
 };
 pub use error::CpuArchitecturalStateError;
 pub use error::{CpuCompatibilityGap, CpuError, SegmentAccess, SegmentFaultReason};
-pub use guest_descriptor_lease::{
-    CpuGuestLdtDataSegmentLease, CpuGuestLdtDescriptorInstallError,
-    CpuGuestLdtDescriptorLeaseError,
-};
 pub(crate) use flags::{
     AF, AluOp, CF, DF, IF, OF, PF, SF, TF, ZF, alu_compute, apply_flags, condition, signed_value,
     update_szp, width_mask,
+};
+pub use guest_descriptor_lease::{
+    CpuGuestLdtDataSegmentLease, CpuGuestLdtDescriptorInstallError, CpuGuestLdtDescriptorLeaseError,
 };
 pub use memory::{ApplicationSelectorQueries, CpuExecutionMode, RealModeSegments, SegmentResolver};
 pub use model::CpuModel;
@@ -144,8 +143,8 @@ pub struct Cpu {
 mod event_observer;
 pub use event_observer::{
     CpuDeferredEvent, CpuDeferredEventCompletionError, CpuDeferredEventResolution,
-    CpuDeferredEventResumeError, CpuEventObservation, CpuEventSource,
-    CpuGuest16BitReturnFrame, CpuObservedStepOutcome, CpuRealModeReturnFrame,
+    CpuDeferredEventResumeError, CpuEventObservation, CpuEventSource, CpuGuest16BitReturnFrame,
+    CpuObservedStepOutcome, CpuRealModeReturnFrame,
 };
 
 mod context;
@@ -153,8 +152,8 @@ pub use context::{CpuContext, CpuContextRestoreError, RealModeDataSegmentOutputs
 mod call_continuation;
 pub use call_continuation::{
     CallEffectPolicy, CallResumeBoundary, CpuCallContinuation, CpuCallResumeError,
-    CpuEventObserverCompletionError, CpuEventObserverContinuation,
-    CpuParkedContinuation, PreparedCallResume, PreparedParkedResume,
+    CpuEventObserverCompletionError, CpuEventObserverContinuation, CpuParkedContinuation,
+    PreparedCallResume, PreparedParkedResume,
 };
 mod legacy_checkpoint;
 pub use legacy_checkpoint::{
@@ -162,10 +161,9 @@ pub use legacy_checkpoint::{
 };
 mod legacy_continuation;
 pub use legacy_continuation::{
-    LegacyBindingTransfer, LegacyCpuBinding, LegacyCpuCallContinuation,
-    LegacyCpuContinuationError, LegacyCpuParkedContinuation, LegacyRegisterTransfer,
-    LegacyStackPointerTarget, PreparedLegacyCallResume, PreparedLegacyParkedResume,
-    PreparedLegacyParkedCallResume,
+    LegacyBindingTransfer, LegacyCpuBinding, LegacyCpuCallContinuation, LegacyCpuContinuationError,
+    LegacyCpuParkedContinuation, LegacyRegisterTransfer, LegacyStackPointerTarget,
+    PreparedLegacyCallResume, PreparedLegacyParkedCallResume, PreparedLegacyParkedResume,
 };
 
 impl Cpu {
@@ -218,15 +216,21 @@ impl Cpu {
         self.jit.set_engine(engine);
     }
 
-    pub fn jit_statistics(&self) -> JitStatistics { self.jit.statistics() }
-    pub fn execution_engine(&self) -> ExecutionEngine { self.jit.engine() }
+    pub fn jit_statistics(&self) -> JitStatistics {
+        self.jit.statistics()
+    }
+    pub fn execution_engine(&self) -> ExecutionEngine {
+        self.jit.engine()
+    }
 
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub fn set_jit_artifact_store(&mut self, store: Option<Arc<dyn JitArtifactStore>>) {
         self.jit.set_artifact_store(store);
     }
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
-    pub fn jit_artifact_store(&self) -> Option<Arc<dyn JitArtifactStore>> { self.jit.artifact_store() }
+    pub fn jit_artifact_store(&self) -> Option<Arc<dyn JitArtifactStore>> {
+        self.jit.artifact_store()
+    }
 
     pub(crate) fn normalize_model_eflags(&mut self) {
         self.regs.eflags = self.model.normalize_eflags(self.regs.eflags);

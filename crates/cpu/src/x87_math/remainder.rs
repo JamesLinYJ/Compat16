@@ -3,8 +3,7 @@ use rustc_apfloat::{Float, Status};
 use crate::x87_state::Ext80;
 
 use super::{
-    decode, from_apfloat, indefinite, map_status, raw_bits, RemainderResult,
-    X87_EXCEPTION_MASK,
+    RemainderResult, X87_EXCEPTION_MASK, decode, from_apfloat, indefinite, map_status, raw_bits,
 };
 use rustc_apfloat::ieee::X87DoubleExtended as ApX87;
 
@@ -60,8 +59,8 @@ pub(crate) fn remainder(lhs: Ext80, rhs: Ext80, nearest_even: bool) -> Remainder
         {
             value = ApX87::from_bits(raw_bits(indefinite()));
         }
-        exceptions = super::prioritize_operand_exceptions(&[lhs, rhs], exceptions)
-            & X87_EXCEPTION_MASK;
+        exceptions =
+            super::prioritize_operand_exceptions(&[lhs, rhs], exceptions) & X87_EXCEPTION_MASK;
         return RemainderResult {
             value: from_apfloat(value),
             exceptions,
@@ -85,8 +84,7 @@ pub(crate) fn remainder(lhs: Ext80, rhs: Ext80, nearest_even: bool) -> Remainder
     {
         value = ApX87::from_bits(raw_bits(indefinite()));
     }
-    exceptions = super::prioritize_operand_exceptions(&[lhs, rhs], exceptions)
-        & X87_EXCEPTION_MASK;
+    exceptions = super::prioritize_operand_exceptions(&[lhs, rhs], exceptions) & X87_EXCEPTION_MASK;
     RemainderResult {
         value: from_apfloat(value),
         exceptions,
@@ -127,9 +125,7 @@ fn quotient_low3(
     nearest_even: bool,
 ) -> u8 {
     let (mut quotient, remainder, divisor) = if exponent_difference < 0 {
-        let nearest_one = nearest_even
-            && exponent_difference == -1
-            && lhs_sig > rhs_sig;
+        let nearest_one = nearest_even && exponent_difference == -1 && lhs_sig > rhs_sig;
         (u128::from(u8::from(nearest_one)), 0_u128, 1_u128)
     } else {
         let modulus = u128::from(rhs_sig) * 8;
@@ -189,7 +185,10 @@ fn add_mod(lhs: u128, rhs: u128, modulus: u128) -> u128 {
 fn encode_dyadic(negative: bool, significand: u64, exponent2: i32) -> Ext80 {
     let sign = if negative { 0x8000 } else { 0 };
     if significand == 0 {
-        return Ext80 { significand: 0, sign_exponent: sign };
+        return Ext80 {
+            significand: 0,
+            sign_exponent: sign,
+        };
     }
     let highest = 63 - significand.leading_zeros() as i32;
     let result_exponent = exponent2 + highest;
@@ -205,5 +204,8 @@ fn encode_dyadic(negative: bool, significand: u64, exponent2: i32) -> Ext80 {
     } else {
         u128::from(significand) >> (-shift) as u32
     };
-    Ext80 { significand: denormal as u64, sign_exponent: sign }
+    Ext80 {
+        significand: denormal as u64,
+        sign_exponent: sign,
+    }
 }

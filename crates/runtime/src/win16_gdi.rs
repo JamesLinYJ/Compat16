@@ -1,7 +1,7 @@
 //! Guest GDI handle translation across device contexts and objects.
 
-use std::collections::BTreeMap;
 use guest_core::memory::Memory;
+use std::collections::BTreeMap;
 
 use super::Win16State;
 use crate::{
@@ -16,7 +16,10 @@ enum GuestGdiObject {
     Dc(Win16HostDc),
     Object(Win16HostGdiObject),
     /// A SaveDC level captured from `host`. It is not a drawable HDC.
-    SavedDc { host: Win16HostDc, level: i32 },
+    SavedDc {
+        host: Win16HostDc,
+        level: i32,
+    },
 }
 
 #[derive(Default)]
@@ -64,7 +67,9 @@ impl GuestGdiHandles {
     }
 
     pub(super) fn rel_abs(&self, handle: u16) -> Option<u16> {
-        self.dc_attributes.get(&handle).and_then(|entry| entry.rel_abs)
+        self.dc_attributes
+            .get(&handle)
+            .and_then(|entry| entry.rel_abs)
     }
 
     pub(super) fn set_rel_abs(&mut self, handle: u16, mode: u16) {
@@ -72,7 +77,9 @@ impl GuestGdiHandles {
     }
 
     pub(super) fn dc_code_page(&self, handle: u16) -> Option<u16> {
-        self.dc_attributes.get(&handle).and_then(|entry| entry.code_page)
+        self.dc_attributes
+            .get(&handle)
+            .and_then(|entry| entry.code_page)
     }
 
     pub(super) fn set_dc_code_page(&mut self, handle: u16, page: u16) {
@@ -128,11 +135,15 @@ impl GuestGdiHandles {
     }
 
     pub(super) fn next_band_open(&self, handle: u16) -> bool {
-        self.dc_attributes.get(&handle).is_some_and(|entry| entry.next_band_open)
+        self.dc_attributes
+            .get(&handle)
+            .is_some_and(|entry| entry.next_band_open)
     }
 
     pub(super) fn next_band_ejected(&self, handle: u16) -> bool {
-        self.dc_attributes.get(&handle).is_some_and(|entry| entry.next_band_ejected)
+        self.dc_attributes
+            .get(&handle)
+            .is_some_and(|entry| entry.next_band_ejected)
     }
 
     /// The application is drawing the band just published.
@@ -168,7 +179,9 @@ impl GuestGdiHandles {
             let handle = self.next_handle;
             self.next_handle = if handle == u16::MAX {
                 FIRST_GUEST_GDI_HANDLE
-            } else { handle + 1 };
+            } else {
+                handle + 1
+            };
             if let std::collections::btree_map::Entry::Vacant(slot) = self.objects.entry(handle) {
                 slot.insert(object);
                 return Some(handle);
@@ -187,12 +200,16 @@ impl GuestGdiHandles {
         &mut self,
         acquire: impl FnOnce() -> Result<Option<Win16HostDc>, RuntimeError>,
     ) -> Result<u16, RuntimeError> {
-        let Some(handle) = self.reserve_dc() else { return Ok(0); };
+        let Some(handle) = self.reserve_dc() else {
+            return Ok(0);
+        };
         match acquire() {
             Ok(Some(native)) => {
                 if !self.bind_dc(handle, native) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "synchronous Win16 DC acquisition lost its reserved handle"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "synchronous Win16 DC acquisition lost its reserved handle",
+                    ));
                 }
                 Ok(handle)
             }
@@ -210,8 +227,12 @@ impl GuestGdiHandles {
     }
 
     pub(super) fn bind_dc(&mut self, handle: u16, dc: Win16HostDc) -> bool {
-        let Some(object) = self.objects.get_mut(&handle) else { return false; };
-        if !matches!(object, GuestGdiObject::ReservedDc) { return false; }
+        let Some(object) = self.objects.get_mut(&handle) else {
+            return false;
+        };
+        if !matches!(object, GuestGdiObject::ReservedDc) {
+            return false;
+        }
         *object = GuestGdiObject::Dc(dc);
         true
     }
@@ -231,7 +252,8 @@ impl GuestGdiHandles {
     /// ReleaseDC/EndPaint operation succeeded. The expected opaque token
     /// prevents a stale release from deleting a reused guest handle.
     pub(super) fn forget_dc(&mut self, handle: u16, expected: Win16HostDc) -> bool {
-        if !matches!(self.objects.get(&handle), Some(GuestGdiObject::Dc(current)) if *current == expected) {
+        if !matches!(self.objects.get(&handle), Some(GuestGdiObject::Dc(current)) if *current == expected)
+        {
             return false;
         }
         self.objects.remove(&handle);
@@ -282,15 +304,22 @@ impl GuestGdiHandles {
     }
 
     pub(super) fn bind_object(&mut self, handle: u16, object: Win16HostGdiObject) -> bool {
-        let Some(entry) = self.objects.get_mut(&handle) else { return false; };
-        if !matches!(entry, GuestGdiObject::ReservedObject) { return false; }
+        let Some(entry) = self.objects.get_mut(&handle) else {
+            return false;
+        };
+        if !matches!(entry, GuestGdiObject::ReservedObject) {
+            return false;
+        }
         *entry = GuestGdiObject::Object(object);
         true
     }
 
     /// Removes only a still-unpublished HGDIOBJ reservation after failure.
     pub(super) fn cancel_object(&mut self, handle: u16) -> bool {
-        if !matches!(self.objects.get(&handle), Some(GuestGdiObject::ReservedObject)) {
+        if !matches!(
+            self.objects.get(&handle),
+            Some(GuestGdiObject::ReservedObject)
+        ) {
             return false;
         }
         self.objects.remove(&handle);
@@ -299,7 +328,8 @@ impl GuestGdiHandles {
 
     /// Retires only the guest alias that still names this host object token.
     pub(super) fn forget_object(&mut self, handle: u16, expected: Win16HostGdiObject) -> bool {
-        if !matches!(self.objects.get(&handle), Some(GuestGdiObject::Object(current)) if *current == expected) {
+        if !matches!(self.objects.get(&handle), Some(GuestGdiObject::Object(current)) if *current == expected)
+        {
             return false;
         }
         self.objects.remove(&handle);
@@ -309,15 +339,18 @@ impl GuestGdiHandles {
     /// Retire every alias of the exact transferred region token. Reentrant
     /// deletion/reuse of a guest word cannot remove a different new object.
     pub(super) fn retire_object_aliases(&mut self, expected: Win16HostGdiObject) {
-        self.objects.retain(|_, object|
-            !matches!(object, GuestGdiObject::Object(current) if *current == expected));
+        self.objects.retain(
+            |_, object| !matches!(object, GuestGdiObject::Object(current) if *current == expected),
+        );
     }
 
     pub(super) fn dc(&self, handle: u16) -> Option<Win16HostDc> {
         match self.objects.get(&handle)? {
             GuestGdiObject::Dc(native) => Some(*native),
-            GuestGdiObject::ReservedDc | GuestGdiObject::ReservedObject
-            | GuestGdiObject::Object(_) | GuestGdiObject::SavedDc { .. } => None,
+            GuestGdiObject::ReservedDc
+            | GuestGdiObject::ReservedObject
+            | GuestGdiObject::Object(_)
+            | GuestGdiObject::SavedDc { .. } => None,
         }
     }
 
@@ -328,8 +361,10 @@ impl GuestGdiHandles {
     pub(super) fn object(&self, handle: u16) -> Option<Win16HostGdiObject> {
         match self.objects.get(&handle)? {
             GuestGdiObject::Object(native) => Some(*native),
-            GuestGdiObject::ReservedDc | GuestGdiObject::ReservedObject
-            | GuestGdiObject::Dc(_) | GuestGdiObject::SavedDc { .. } => None,
+            GuestGdiObject::ReservedDc
+            | GuestGdiObject::ReservedObject
+            | GuestGdiObject::Dc(_)
+            | GuestGdiObject::SavedDc { .. } => None,
         }
     }
 
@@ -341,21 +376,28 @@ impl GuestGdiHandles {
         previous: Win16HostGdiObject,
         restore: impl FnOnce() -> Result<bool, RuntimeError>,
     ) -> Result<u16, RuntimeError> {
-        if let Some(handle) = self.existing_object(previous).or_else(|| self.allocate_object(previous)) {
+        if let Some(handle) = self
+            .existing_object(previous)
+            .or_else(|| self.allocate_object(previous))
+        {
             return Ok(handle);
         }
         if !restore()? {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                "failed to restore the previous Win16 GDI selection after handle exhaustion"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "failed to restore the previous Win16 GDI selection after handle exhaustion",
+            ));
         }
         Ok(0)
     }
 
     pub(super) fn existing_object(&self, native: Win16HostGdiObject) -> Option<u16> {
-        self.objects.iter().find_map(|(&handle, object)| match object {
-            GuestGdiObject::Object(found) if *found == native => Some(handle),
-            _ => None,
-        })
+        self.objects
+            .iter()
+            .find_map(|(&handle, object)| match object {
+                GuestGdiObject::Object(found) if *found == native => Some(handle),
+                _ => None,
+            })
     }
 }
 
@@ -371,7 +413,11 @@ pub(super) fn mul_div16(multiplicand: i16, multiplier: i16, divisor: i16) -> i16
     }
     let denominator = i64::from(divisor).abs();
     let magnitude = (product.abs() + denominator / 2) / denominator;
-    let result = if (product < 0) ^ (divisor < 0) { -magnitude } else { magnitude };
+    let result = if (product < 0) ^ (divisor < 0) {
+        -magnitude
+    } else {
+        magnitude
+    };
     result.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
@@ -384,8 +430,11 @@ impl Win16State {
     ) -> Result<u16, RuntimeError> {
         // A nonzero HWND requires a guest-window to native-window mapping.
         // That mapping is established by Win16 window creation, not by GDI.
-        if window != 0 { return Ok(0); }
-        self.guest_gdi.acquire_dc(|| host.win16_acquire_screen_dc(whole_window))
+        if window != 0 {
+            return Ok(0);
+        }
+        self.guest_gdi
+            .acquire_dc(|| host.win16_acquire_screen_dc(whole_window))
     }
 
     pub(super) fn release_dc(
@@ -394,12 +443,20 @@ impl Win16State {
         handle: u16,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        if window != 0 { return Ok(0); }
-        let Some(native) = self.guest_gdi.dc(handle) else { return Ok(0); };
-        if !host.win16_release_screen_dc(native)? { return Ok(0); }
+        if window != 0 {
+            return Ok(0);
+        }
+        let Some(native) = self.guest_gdi.dc(handle) else {
+            return Ok(0);
+        };
+        if !host.win16_release_screen_dc(native)? {
+            return Ok(0);
+        }
         if !self.guest_gdi.forget_dc(handle, native) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "released Win16 screen DC lost its guest HDC mapping"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "released Win16 screen DC lost its guest HDC mapping",
+            ));
         }
         Ok(1)
     }
@@ -412,10 +469,13 @@ impl Win16State {
         let source = if source == 0 {
             None
         } else {
-            let Some(native) = self.guest_gdi.dc(source) else { return Ok(0); };
+            let Some(native) = self.guest_gdi.dc(source) else {
+                return Ok(0);
+            };
             Some(native)
         };
-        self.guest_gdi.acquire_dc(|| host.win16_create_compatible_dc(source))
+        self.guest_gdi
+            .acquire_dc(|| host.win16_create_compatible_dc(source))
     }
 
     pub(super) fn delete_dc(
@@ -423,11 +483,17 @@ impl Win16State {
         handle: u16,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let Some(native) = self.guest_gdi.dc(handle) else { return Ok(0); };
-        if !host.win16_delete_dc(native)? { return Ok(0); }
+        let Some(native) = self.guest_gdi.dc(handle) else {
+            return Ok(0);
+        };
+        if !host.win16_delete_dc(native)? {
+            return Ok(0);
+        }
         if !self.guest_gdi.forget_dc(handle, native) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "deleted Win16 DC lost its guest HDC mapping"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "deleted Win16 DC lost its guest HDC mapping",
+            ));
         }
         Ok(1)
     }
@@ -438,7 +504,9 @@ impl Win16State {
         index: i16,
         host: &mut impl RuntimeHost,
     ) -> Result<i16, RuntimeError> {
-        let Some(native) = self.guest_gdi.dc(handle) else { return Ok(0); };
+        let Some(native) = self.guest_gdi.dc(handle) else {
+            return Ok(0);
+        };
         Ok(host.win16_get_device_caps(native, index)?.unwrap_or(0))
     }
 
@@ -447,9 +515,16 @@ impl Win16State {
         index: i16,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let Some(native) = host.win16_get_stock_object(index)? else { return Ok(0); };
-        if let Some(handle) = self.guest_gdi.existing_object(native) { return Ok(handle); }
-        Ok(self.guest_gdi.allocate(GuestGdiObject::Object(native)).unwrap_or(0))
+        let Some(native) = host.win16_get_stock_object(index)? else {
+            return Ok(0);
+        };
+        if let Some(handle) = self.guest_gdi.existing_object(native) {
+            return Ok(handle);
+        }
+        Ok(self
+            .guest_gdi
+            .allocate(GuestGdiObject::Object(native))
+            .unwrap_or(0))
     }
 
     pub(super) fn select_object(
@@ -458,8 +533,12 @@ impl Win16State {
         object: u16,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let Some(native_dc) = self.guest_gdi.dc(dc) else { return Ok(0); };
-        let Some(native_object) = self.guest_gdi.object(object) else { return Ok(0); };
+        let Some(native_dc) = self.guest_gdi.dc(dc) else {
+            return Ok(0);
+        };
+        let Some(native_object) = self.guest_gdi.object(object) else {
+            return Ok(0);
+        };
         let previous = match host.win16_select_object(native_dc, native_object)? {
             Some(Win16SelectObjectResult::Recorded) => return Ok(1),
             Some(Win16SelectObjectResult::RegionComplexity(value)) => return Ok(value),
@@ -479,13 +558,19 @@ impl Win16State {
     }
 
     pub(super) fn unrealize_object(
-        &self, handle: u16, host: &mut impl RuntimeHost,
+        &self,
+        handle: u16,
+        host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        let Some(object) = self.guest_gdi.object(handle) else { return Ok(false); };
+        let Some(object) = self.guest_gdi.object(handle) else {
+            return Ok(false);
+        };
         match host.win16_gdi_device(crate::Win16GdiDeviceOperation::UnrealizeObject { object })? {
             crate::Win16GdiDeviceResult::Bool(result) => Ok(result),
-            _ => Err(RuntimeError::new(Kind::InternalInvariant,
-                "host UnrealizeObject returned a different GDI result family")),
+            _ => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "host UnrealizeObject returned a different GDI result family",
+            )),
         }
     }
 
@@ -498,11 +583,17 @@ impl Win16State {
         if let Some(result) = self.delete_wing_bitmap(handle, memory, host)? {
             return Ok(result);
         }
-        let Some(native) = self.guest_gdi.object(handle) else { return Ok(0); };
-        if !host.win16_delete_object(native)? { return Ok(0); }
+        let Some(native) = self.guest_gdi.object(handle) else {
+            return Ok(0);
+        };
+        if !host.win16_delete_object(native)? {
+            return Ok(0);
+        }
         if !self.guest_gdi.forget_object(handle, native) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "deleted Win16 GDI object lost its guest mapping"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "deleted Win16 GDI object lost its guest mapping",
+            ));
         }
         Ok(1)
     }
@@ -514,57 +605,79 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         // A live HDC may still select an owned GDI object. Snapshot and retire
         // every DC first, preserving any token whose native cleanup fails.
-        let dc_handles: Vec<_> = self.guest_gdi.objects.iter().filter_map(|(&handle, object)| {
-            match object {
+        let dc_handles: Vec<_> = self
+            .guest_gdi
+            .objects
+            .iter()
+            .filter_map(|(&handle, object)| match object {
                 GuestGdiObject::ReservedDc => Some((handle, None)),
                 GuestGdiObject::Dc(native) => Some((handle, Some(*native))),
-                GuestGdiObject::ReservedObject | GuestGdiObject::Object(_)
+                GuestGdiObject::ReservedObject
+                | GuestGdiObject::Object(_)
                 | GuestGdiObject::SavedDc { .. } => None,
-            }
-        }).collect();
+            })
+            .collect();
         let mut first_error = None;
         for (handle, native) in dc_handles {
             match native {
                 None => {
                     // An unpublished reservation has no native HDC to release.
                     if !self.guest_gdi.cancel_dc(handle) && first_error.is_none() {
-                        first_error = Some(RuntimeError::new(Kind::InternalInvariant,
-                            "reserved Win16 HDC changed during state cleanup"));
+                        first_error = Some(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "reserved Win16 HDC changed during state cleanup",
+                        ));
                     }
                 }
                 Some(native) => match host.win16_cleanup_dc_state(native) {
-                    Ok(Win16HostGdiCleanup::Released
+                    Ok(
+                        Win16HostGdiCleanup::Released
                         | Win16HostGdiCleanup::Borrowed
-                        | Win16HostGdiCleanup::Absent) => {
-                            if !self.guest_gdi.forget_dc(handle, native) && first_error.is_none() {
-                                first_error = Some(RuntimeError::new(Kind::InternalInvariant,
-                                    "cleaned Win16 HDC lost its guest mapping"));
-                            }
-                        }
-                    Ok(Win16HostGdiCleanup::Failed) => {
-                        if first_error.is_none() {
-                            first_error = Some(RuntimeError::new(Kind::HostFailure,
-                                "failed to clean up a Win16 HDC during state shutdown"));
+                        | Win16HostGdiCleanup::Absent,
+                    ) => {
+                        if !self.guest_gdi.forget_dc(handle, native) && first_error.is_none() {
+                            first_error = Some(RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "cleaned Win16 HDC lost its guest mapping",
+                            ));
                         }
                     }
-                    Err(error) => if first_error.is_none() { first_error = Some(error); },
+                    Ok(Win16HostGdiCleanup::Failed) => {
+                        if first_error.is_none() {
+                            first_error = Some(RuntimeError::new(
+                                Kind::HostFailure,
+                                "failed to clean up a Win16 HDC during state shutdown",
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
                 },
             }
         }
         // If any DC is still live, its selected objects must remain available
         // for a retry; do not attempt the object phase yet.
-        if let Some(error) = first_error { return Err(error); }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
 
         self.close_wing_bitmaps(memory, host)?;
 
-        let object_handles: Vec<_> = self.guest_gdi.objects.iter().filter_map(|(&handle, object)| {
-            match object {
+        let object_handles: Vec<_> = self
+            .guest_gdi
+            .objects
+            .iter()
+            .filter_map(|(&handle, object)| match object {
                 GuestGdiObject::ReservedObject => Some((handle, *object)),
                 GuestGdiObject::Object(_) => Some((handle, *object)),
-                GuestGdiObject::ReservedDc | GuestGdiObject::Dc(_)
+                GuestGdiObject::ReservedDc
+                | GuestGdiObject::Dc(_)
                 | GuestGdiObject::SavedDc { .. } => None,
-            }
-        }).collect();
+            })
+            .collect();
         let mut first_error = None;
         for (handle, object) in object_handles {
             match object {
@@ -572,32 +685,41 @@ impl Win16State {
                     // A reserved object has no native resource yet; cancel its
                     // guest token explicitly instead of leaving it in the table.
                     if !self.guest_gdi.cancel_object(handle) && first_error.is_none() {
-                        first_error = Some(RuntimeError::new(Kind::InternalInvariant,
-                            "reserved Win16 GDI object changed during state cleanup"));
+                        first_error = Some(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "reserved Win16 GDI object changed during state cleanup",
+                        ));
                     }
                 }
-                GuestGdiObject::Object(native) => {
-                    match host.win16_cleanup_gdi_object(native) {
-                        Ok(Win16HostGdiCleanup::Released
-                            | Win16HostGdiCleanup::Borrowed
-                            | Win16HostGdiCleanup::Absent) => {
-                            if !self.guest_gdi.forget_object(handle, native)
-                                && first_error.is_none()
-                            {
-                                first_error = Some(RuntimeError::new(Kind::InternalInvariant,
-                                    "cleaned Win16 GDI object lost its guest mapping"));
-                            }
+                GuestGdiObject::Object(native) => match host.win16_cleanup_gdi_object(native) {
+                    Ok(
+                        Win16HostGdiCleanup::Released
+                        | Win16HostGdiCleanup::Borrowed
+                        | Win16HostGdiCleanup::Absent,
+                    ) => {
+                        if !self.guest_gdi.forget_object(handle, native) && first_error.is_none() {
+                            first_error = Some(RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "cleaned Win16 GDI object lost its guest mapping",
+                            ));
                         }
-                        Ok(Win16HostGdiCleanup::Failed) => {
-                            if first_error.is_none() {
-                                first_error = Some(RuntimeError::new(Kind::HostFailure,
-                                    "failed to clean up a Win16 GDI object during state shutdown"));
-                            }
-                        }
-                        Err(error) => if first_error.is_none() { first_error = Some(error); },
                     }
-                }
-                GuestGdiObject::ReservedDc | GuestGdiObject::Dc(_)
+                    Ok(Win16HostGdiCleanup::Failed) => {
+                        if first_error.is_none() {
+                            first_error = Some(RuntimeError::new(
+                                Kind::HostFailure,
+                                "failed to clean up a Win16 GDI object during state shutdown",
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                },
+                GuestGdiObject::ReservedDc
+                | GuestGdiObject::Dc(_)
                 | GuestGdiObject::SavedDc { .. } => {
                     unreachable!("object snapshot contains a device context")
                 }

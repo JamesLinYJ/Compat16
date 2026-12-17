@@ -1,6 +1,6 @@
+use crate::WindowHandle;
 use crate::handle::{HandleError, HandleTable};
 use crate::surface::Rect;
-use crate::WindowHandle;
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -73,27 +73,58 @@ pub enum HostAction {
         parent: Option<WindowHandle>,
         rect: Rect,
     },
-    SetWindowVisible { handle: WindowHandle, visible: bool },
-    SetWindowEnabled { handle: WindowHandle, enabled: bool },
-    MoveWindow { handle: WindowHandle, rect: Rect },
-    DestroyWindow { handle: WindowHandle },
-    InvalidateWindow { handle: WindowHandle, rect: Rect },
+    SetWindowVisible {
+        handle: WindowHandle,
+        visible: bool,
+    },
+    SetWindowEnabled {
+        handle: WindowHandle,
+        enabled: bool,
+    },
+    MoveWindow {
+        handle: WindowHandle,
+        rect: Rect,
+    },
+    DestroyWindow {
+        handle: WindowHandle,
+    },
+    InvalidateWindow {
+        handle: WindowHandle,
+        rect: Rect,
+    },
 }
 
 /// Events sent by the host adapter into the portable USER queue.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostEvent {
-    Close { window: WindowHandle },
-    Paint { window: WindowHandle, damage: Rect },
-    KeyDown { window: WindowHandle, key: u16, repeat_count: u16 },
-    KeyUp { window: WindowHandle, key: u16, repeat_count: u16 },
+    Close {
+        window: WindowHandle,
+    },
+    Paint {
+        window: WindowHandle,
+        damage: Rect,
+    },
+    KeyDown {
+        window: WindowHandle,
+        key: u16,
+        repeat_count: u16,
+    },
+    KeyUp {
+        window: WindowHandle,
+        key: u16,
+        repeat_count: u16,
+    },
     Character {
         window: WindowHandle,
         character: u16,
         scan: u8,
         repeat_count: u16,
     },
-    MouseMove { window: WindowHandle, x: i16, y: i16 },
+    MouseMove {
+        window: WindowHandle,
+        x: i16,
+        y: i16,
+    },
     MouseButton {
         window: WindowHandle,
         button: MouseButton,
@@ -123,7 +154,13 @@ pub struct WindowMessage {
 
 impl WindowMessage {
     pub fn new(window: Option<WindowHandle>, message: u16, w_param: u32, l_param: u32) -> Self {
-        Self { window, message, w_param, l_param, damage: None }
+        Self {
+            window,
+            message,
+            w_param,
+            l_param,
+            damage: None,
+        }
     }
 }
 
@@ -176,7 +213,9 @@ impl std::error::Error for UserError {
 }
 
 impl From<HandleError> for UserError {
-    fn from(_: HandleError) -> Self { Self::HandleExhausted }
+    fn from(_: HandleError) -> Self {
+        Self::HandleExhausted
+    }
 }
 
 /// A bounded FIFO queue. Empty reads report no message instead of fabricating
@@ -189,12 +228,17 @@ pub struct MessageQueue {
 
 impl Default for MessageQueue {
     fn default() -> Self {
-        Self { messages: VecDeque::new(), limit: MAX_QUEUED_MESSAGES }
+        Self {
+            messages: VecDeque::new(),
+            limit: MAX_QUEUED_MESSAGES,
+        }
     }
 }
 
 impl MessageQueue {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Reserve a guest-visible queue size before it is used for new messages.
     /// An invalid or too-small request leaves this queue intact.
@@ -202,7 +246,8 @@ impl MessageQueue {
         if limit == 0 || limit > MAX_QUEUED_MESSAGES || limit < self.messages.len() {
             return Ok(false);
         }
-        self.messages.try_reserve(limit - self.messages.len())
+        self.messages
+            .try_reserve(limit - self.messages.len())
             .map_err(|_| UserError::AllocationFailed)?;
         self.limit = limit;
         Ok(true)
@@ -212,7 +257,9 @@ impl MessageQueue {
         if self.messages.len() >= self.limit {
             return Err(UserError::QueueFull);
         }
-        self.messages.try_reserve(1).map_err(|_| UserError::AllocationFailed)?;
+        self.messages
+            .try_reserve(1)
+            .map_err(|_| UserError::AllocationFailed)?;
         self.messages.push_back(message);
         Ok(())
     }
@@ -221,12 +268,17 @@ impl MessageQueue {
         self.messages.pop_front()
     }
 
-    pub fn len(&self) -> usize { self.messages.len() }
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
 
-    pub fn is_empty(&self) -> bool { self.messages.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
 
     fn remove_window(&mut self, handle: WindowHandle) {
-        self.messages.retain(|message| message.window != Some(handle));
+        self.messages
+            .retain(|message| message.window != Some(handle));
     }
 }
 
@@ -238,7 +290,9 @@ pub struct WindowSystem {
 }
 
 impl WindowSystem {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn create_window(
         &mut self,
@@ -277,14 +331,19 @@ impl WindowSystem {
             .ok_or(UserError::InvalidWindow(handle))
     }
 
-    pub fn window_count(&self) -> usize { self.windows.len() }
+    pub fn window_count(&self) -> usize {
+        self.windows.len()
+    }
 
     pub fn show_window(
         &mut self,
         handle: WindowHandle,
         visible: bool,
     ) -> Result<(bool, HostAction), UserError> {
-        let window = self.windows.get_mut(handle).ok_or(UserError::InvalidWindow(handle))?;
+        let window = self
+            .windows
+            .get_mut(handle)
+            .ok_or(UserError::InvalidWindow(handle))?;
         let previous = window.visible;
         window.visible = visible;
         Ok((previous, HostAction::SetWindowVisible { handle, visible }))
@@ -295,7 +354,10 @@ impl WindowSystem {
         handle: WindowHandle,
         enabled: bool,
     ) -> Result<(bool, HostAction), UserError> {
-        let window = self.windows.get_mut(handle).ok_or(UserError::InvalidWindow(handle))?;
+        let window = self
+            .windows
+            .get_mut(handle)
+            .ok_or(UserError::InvalidWindow(handle))?;
         let previous = window.enabled;
         window.enabled = enabled;
         Ok((previous, HostAction::SetWindowEnabled { handle, enabled }))
@@ -307,16 +369,15 @@ impl WindowSystem {
         rect: Rect,
     ) -> Result<HostAction, UserError> {
         validate_rect(rect)?;
-        let window = self.windows.get_mut(handle).ok_or(UserError::InvalidWindow(handle))?;
+        let window = self
+            .windows
+            .get_mut(handle)
+            .ok_or(UserError::InvalidWindow(handle))?;
         window.rect = rect;
         Ok(HostAction::MoveWindow { handle, rect })
     }
 
-    pub fn invalidate(
-        &self,
-        handle: WindowHandle,
-        rect: Rect,
-    ) -> Result<HostAction, UserError> {
+    pub fn invalidate(&self, handle: WindowHandle, rect: Rect) -> Result<HostAction, UserError> {
         if !self.windows.contains(handle) {
             return Err(UserError::InvalidWindow(handle));
         }
@@ -331,29 +392,41 @@ impl WindowSystem {
         }
 
         let mut stack = Vec::new();
-        stack.try_reserve(1).map_err(|_| UserError::AllocationFailed)?;
+        stack
+            .try_reserve(1)
+            .map_err(|_| UserError::AllocationFailed)?;
         stack.push((handle, false));
         let mut order = Vec::new();
         while let Some((current, expanded)) = stack.pop() {
             if expanded {
-                order.try_reserve(1).map_err(|_| UserError::AllocationFailed)?;
+                order
+                    .try_reserve(1)
+                    .map_err(|_| UserError::AllocationFailed)?;
                 order.push(current);
                 continue;
             }
-            stack.try_reserve(1).map_err(|_| UserError::AllocationFailed)?;
+            stack
+                .try_reserve(1)
+                .map_err(|_| UserError::AllocationFailed)?;
             stack.push((current, true));
             for (candidate, window) in self.windows.iter() {
                 if window.parent == Some(current) {
-                    stack.try_reserve(1).map_err(|_| UserError::AllocationFailed)?;
+                    stack
+                        .try_reserve(1)
+                        .map_err(|_| UserError::AllocationFailed)?;
                     stack.push((candidate, false));
                 }
             }
         }
 
         let mut actions = Vec::new();
-        actions.try_reserve_exact(order.len()).map_err(|_| UserError::AllocationFailed)?;
+        actions
+            .try_reserve_exact(order.len())
+            .map_err(|_| UserError::AllocationFailed)?;
         for current in order {
-            self.windows.remove(current).ok_or(UserError::InvalidWindow(current))?;
+            self.windows
+                .remove(current)
+                .ok_or(UserError::InvalidWindow(current))?;
             self.queue.remove_window(current);
             actions.push(HostAction::DestroyWindow { handle: current });
         }
@@ -377,12 +450,26 @@ impl WindowSystem {
                 message.damage = Some(damage);
                 message
             }
-            HostEvent::KeyDown { window, key, repeat_count } => {
-                WindowMessage::new(Some(window), WM_KEYDOWN, u32::from(key), u32::from(repeat_count))
-            }
-            HostEvent::KeyUp { window, key, repeat_count } => {
-                WindowMessage::new(Some(window), WM_KEYUP, u32::from(key), u32::from(repeat_count))
-            }
+            HostEvent::KeyDown {
+                window,
+                key,
+                repeat_count,
+            } => WindowMessage::new(
+                Some(window),
+                WM_KEYDOWN,
+                u32::from(key),
+                u32::from(repeat_count),
+            ),
+            HostEvent::KeyUp {
+                window,
+                key,
+                repeat_count,
+            } => WindowMessage::new(
+                Some(window),
+                WM_KEYUP,
+                u32::from(key),
+                u32::from(repeat_count),
+            ),
             HostEvent::Character {
                 window,
                 character,
@@ -397,7 +484,13 @@ impl WindowSystem {
             HostEvent::MouseMove { window, x, y } => {
                 WindowMessage::new(Some(window), WM_MOUSEMOVE, 0, pack_point(x, y))
             }
-            HostEvent::MouseButton { window, button, down, x, y } => {
+            HostEvent::MouseButton {
+                window,
+                button,
+                down,
+                x,
+                y,
+            } => {
                 let (message, w_param) = match (button, down) {
                     (MouseButton::Left, true) => (WM_LBUTTONDOWN, 1),
                     (MouseButton::Left, false) => (WM_LBUTTONUP, 0),
@@ -416,7 +509,9 @@ impl WindowSystem {
         self.queue.try_pop()
     }
 
-    pub fn pending_message_count(&self) -> usize { self.queue.len() }
+    pub fn pending_message_count(&self) -> usize {
+        self.queue.len()
+    }
 }
 
 fn validate_rect(rect: Rect) -> Result<(), UserError> {

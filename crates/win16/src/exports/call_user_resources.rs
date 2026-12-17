@@ -17,31 +17,39 @@ pub(super) fn decode(
     Ok(match export {
         Win16ExportId::UserCopyIcon => Win16ApiRequest::User(super::Win16UserRequest::Resources(
             super::Win16UserResourcesRequest::CopyIcon {
-                instance: word_argument(arguments, 0)?, icon: word_argument(arguments, 1)?,
+                instance: word_argument(arguments, 0)?,
+                icon: word_argument(arguments, 1)?,
             },
         )),
         Win16ExportId::UserCopyCursor => Win16ApiRequest::User(super::Win16UserRequest::Resources(
             super::Win16UserResourcesRequest::CopyCursor {
-                instance: word_argument(arguments, 0)?, cursor: word_argument(arguments, 1)?,
+                instance: word_argument(arguments, 0)?,
+                cursor: word_argument(arguments, 1)?,
             },
         )),
         Win16ExportId::UserCreateIcon => Win16ApiRequest::User(super::Win16UserRequest::Resources(
             super::Win16UserResourcesRequest::CreateIcon {
-                instance: word_argument(arguments, 0)?, width: word_argument(arguments, 1)? as i16,
+                instance: word_argument(arguments, 0)?,
+                width: word_argument(arguments, 1)? as i16,
                 height: word_argument(arguments, 2)? as i16,
                 // SDK BYTE parameters occupy word-sized stack slots.
-                planes: word_argument(arguments, 3)? as u8, bits_per_pixel: word_argument(arguments, 4)? as u8,
-                and_mask: dword_argument(arguments, 5)?, xor_mask: dword_argument(arguments, 6)?,
+                planes: word_argument(arguments, 3)? as u8,
+                bits_per_pixel: word_argument(arguments, 4)? as u8,
+                and_mask: dword_argument(arguments, 5)?,
+                xor_mask: dword_argument(arguments, 6)?,
             },
         )),
-        Win16ExportId::UserCreateCursor => Win16ApiRequest::User(super::Win16UserRequest::Resources(
-            super::Win16UserResourcesRequest::CreateCursor {
-                instance: word_argument(arguments, 0)?, x_hotspot: word_argument(arguments, 1)? as i16,
-                y_hotspot: word_argument(arguments, 2)? as i16, width: word_argument(arguments, 3)? as i16,
+        Win16ExportId::UserCreateCursor => Win16ApiRequest::User(
+            super::Win16UserRequest::Resources(super::Win16UserResourcesRequest::CreateCursor {
+                instance: word_argument(arguments, 0)?,
+                x_hotspot: word_argument(arguments, 1)? as i16,
+                y_hotspot: word_argument(arguments, 2)? as i16,
+                width: word_argument(arguments, 3)? as i16,
                 height: word_argument(arguments, 4)? as i16,
-                and_mask: dword_argument(arguments, 5)?, xor_mask: dword_argument(arguments, 6)?,
-            },
-        )),
+                and_mask: dword_argument(arguments, 5)?,
+                xor_mask: dword_argument(arguments, 6)?,
+            }),
+        ),
         Win16ExportId::UserMessageBox => {
             let owner = word_argument(arguments, 0)?;
             let far_text = dword_argument(arguments, 1)?;
@@ -87,7 +95,8 @@ pub(super) fn decode(
                 },
             ))
         }
-        Win16ExportId::UserLoadCursor | Win16ExportId::UserLoadIcon
+        Win16ExportId::UserLoadCursor
+        | Win16ExportId::UserLoadIcon
         | Win16ExportId::UserLoadBitmap => {
             let instance = word_argument(arguments, 0)?;
             let far_name_or_id = dword_argument(arguments, 1)?;

@@ -73,7 +73,11 @@ pub(crate) fn execute(
         u32::from(regs.cx())
     };
     if repeated && remaining == 0 {
-            return Ok(Some((decoded.next_ip, false, DataBreakpointHits::default())));
+        return Ok(Some((
+            decoded.next_ip,
+            false,
+            DataBreakpointHits::default(),
+        )));
     }
     require_port_access(bus, regs.dx(), width, &instruction)?;
     let direction = if regs.eflags & DF == 0 {
@@ -130,10 +134,7 @@ pub(crate) fn execute(
         } else {
             data_breakpoint_hits.union(iteration_hits)
         };
-        if (iteration_hits.enabled != 0 || regs.eflags & TF != 0)
-            && repeated
-            && remaining != 0
-        {
+        if (iteration_hits.enabled != 0 || regs.eflags & TF != 0) && repeated && remaining != 0 {
             break;
         }
     }

@@ -36,17 +36,23 @@ impl Win16State {
             modules,
             ..
         } = self;
-        let frame = window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            crate::DiagnosticKind::InternalInvariant,
-            "cached DDE completion has no exact top operation frame",
-        ))?;
+        let frame = window_operations.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "cached DDE completion has no exact top operation frame",
+            )
+        })?;
         let Some(super::super::WindowReturn::Dde(continuation)) = frame.result.as_mut() else {
-            return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "cached DDE completion reached a non-DDE top operation frame"));
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "cached DDE completion reached a non-DDE top operation frame",
+            ));
         };
         if continuation.host_operation() != Some(operation) {
-            return Err(RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "cached DDE completion does not match the exact top operation frame"));
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "cached DDE completion does not match the exact top operation frame",
+            ));
         }
         let memory = GlobalMemoryTeardownAccess::from_parts(
             heap,
@@ -85,9 +91,7 @@ impl Win16State {
         &mut self,
         count: usize,
     ) -> Result<(), RuntimeError> {
-        self.with_dde_completion_access(|access| {
-            access.reserve_dde_guest_block_retirements(count)
-        })
+        self.with_dde_completion_access(|access| access.reserve_dde_guest_block_retirements(count))
     }
 
     pub(in crate::win16_runtime) fn queue_removed_dde_guest_blocks(
@@ -108,5 +112,4 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         self.with_dde_completion_access(|access| access.unregister_retired_dde_callbacks())
     }
-
 }

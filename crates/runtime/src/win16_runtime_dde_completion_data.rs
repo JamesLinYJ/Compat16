@@ -380,7 +380,11 @@ impl super::DdeCompletionAccess<'_> {
                             "DDE QueryString returned malformed guest text output",
                         ));
                     } else {
-                        commit_guest_writes_with_selectors(self.selectors(), memory, vec![(range.clone(), bytes)])?;
+                        commit_guest_writes_with_selectors(
+                            self.selectors(),
+                            memory,
+                            vec![(range.clone(), bytes)],
+                        )?;
                     }
                 } else if !bytes.is_empty() {
                     return Err(invariant(
@@ -528,7 +532,11 @@ impl super::DdeCompletionAccess<'_> {
         };
         let bytes = projection.encode_prefix(prefix_length);
         if let Some(range) = output {
-            commit_guest_writes_with_selectors(self.selectors(), memory, vec![(range.clone(), bytes)])?;
+            commit_guest_writes_with_selectors(
+                self.selectors(),
+                memory,
+                vec![(range.clone(), bytes)],
+            )?;
         } else if !bytes.is_empty() {
             return Err(invariant("DDE CONVINFO lost its captured guest output"));
         }

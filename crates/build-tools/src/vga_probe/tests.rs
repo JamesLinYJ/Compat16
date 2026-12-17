@@ -1,62 +1,91 @@
-use super::{vga_probe_bytes, VGA_PROBE_FILE_CONTENTS, VGA_PROBE_FILE_NAME};
+use super::{VGA_PROBE_FILE_CONTENTS, VGA_PROBE_FILE_NAME, vga_probe_bytes};
 
 #[test]
 fn com_fixture_contains_guest_vga_and_vbe_checks() {
     let image = vga_probe_bytes().expect("VGA COM fixture assembles");
     assert!(image.len() < 0xff00);
     assert!(image.starts_with(&[0x0e, 0x1f])); // push cs / pop ds
-    assert!(image
-        .windows(8)
-        .any(|bytes| bytes == &[0xb8, 0xfe, 0x4f, 0xcd, 0x10, 0x3d, 0x4f, 0x01]));
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0xb8, 0x13, 0x00, 0xcd, 0x10]));
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0xb8, 0x00, 0x1a, 0xcd, 0x10]));
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0xb8, 0x00, 0xa0, 0x8e, 0xc0]));
+    assert!(
+        image
+            .windows(8)
+            .any(|bytes| bytes == &[0xb8, 0xfe, 0x4f, 0xcd, 0x10, 0x3d, 0x4f, 0x01])
+    );
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0xb8, 0x13, 0x00, 0xcd, 0x10])
+    );
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0xb8, 0x00, 0x1a, 0xcd, 0x10])
+    );
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0xb8, 0x00, 0xa0, 0x8e, 0xc0])
+    );
     assert!(image.windows(2).any(|bytes| bytes == &[0xf3, 0xaa]));
     assert!(image.windows(2).any(|bytes| bytes == &[0xf3, 0xab]));
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0xba, 0xc8, 0x03, 0xb0, 0x05, 0xee]));
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0xba, 0xc7, 0x03, 0xb0, 0x05, 0xee]));
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0xb8, 0x12, 0x00, 0xcd, 0x10]));
-    assert!(image
-        .windows(7)
-        .any(|bytes| bytes == &[0x31, 0xff, 0x26, 0x8a, 0x05, 0x3c, 0x1d]));
-    assert!(image
-        .windows(4)
-        .any(|bytes| bytes == &[0xb8, 0x00, 0x4f, 0xbf])); // 4F00, ES:DI buffer
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0xb8, 0x01, 0x4f, 0xb9, 0x01, 0x01])); // mode 101 info
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0xb8, 0x01, 0x4f, 0xb9, 0x11, 0x01])); // mode 111 info
-    assert!(image
-        .windows(11)
-        .any(|bytes| bytes == &[0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x00, 0xba, 0x04, 0x00, 0xcd, 0x10]));
-    assert!(image
-        .windows(8)
-        .any(|bytes| bytes == &[0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x01, 0xcd, 0x10]));
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0x26, 0x88, 0x05, 0x26, 0x8a, 0x05]));
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0xba, 0xc8, 0x03, 0xb0, 0x05, 0xee])
+    );
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0xba, 0xc7, 0x03, 0xb0, 0x05, 0xee])
+    );
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0xb8, 0x12, 0x00, 0xcd, 0x10])
+    );
+    assert!(
+        image
+            .windows(7)
+            .any(|bytes| bytes == &[0x31, 0xff, 0x26, 0x8a, 0x05, 0x3c, 0x1d])
+    );
+    assert!(
+        image
+            .windows(4)
+            .any(|bytes| bytes == &[0xb8, 0x00, 0x4f, 0xbf])
+    ); // 4F00, ES:DI buffer
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0xb8, 0x01, 0x4f, 0xb9, 0x01, 0x01])
+    ); // mode 101 info
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0xb8, 0x01, 0x4f, 0xb9, 0x11, 0x01])
+    ); // mode 111 info
+    assert!(image.windows(11).any(|bytes| bytes
+        == &[
+            0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x00, 0xba, 0x04, 0x00, 0xcd, 0x10
+        ]));
+    assert!(
+        image
+            .windows(8)
+            .any(|bytes| bytes == &[0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x01, 0xcd, 0x10])
+    );
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0x26, 0x88, 0x05, 0x26, 0x8a, 0x05])
+    );
 }
 
 #[test]
 fn fixture_checks_vbe_12_mode_info_and_uses_distinct_failure_codes() {
     let image = vga_probe_bytes().expect("VGA COM fixture assembles");
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0x8b, 0x44, 0x04, 0x3d, 0x02, 0x01])); // VBE version 0102h
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0x8b, 0x44, 0x04, 0x3d, 0x02, 0x01])
+    ); // VBE version 0102h
     assert_eq!(
         image
             .windows(5)
@@ -85,27 +114,25 @@ fn fixture_checks_vbe_12_mode_info_and_uses_distinct_failure_codes() {
             .count(),
         2
     ); // BankSize is zero for packed-pixel modes
-    assert!(image
-        .windows(6)
-        .any(|bytes| bytes == &[0x8b, 0x44, 0x12, 0x3d, 0x40, 0x00])); // 4F00 reports 64 KiB units
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0x8a, 0x44, 0x1d, 0x3c, 12])); // mode 101 image pages minus one
-    assert!(image
-        .windows(5)
-        .any(|bytes| bytes == &[0x8a, 0x44, 0x1d, 0x3c, 5])); // mode 111 image pages minus one
-    assert!(image
-        .windows(2)
-        .any(|bytes| bytes == &[0xb3, 0x01]));
-    assert!(image
-        .windows(2)
-        .any(|bytes| bytes == &[0xb3, 0x0d]));
-    assert!(image
-        .windows(2)
-        .any(|bytes| bytes == &[0xb3, 0x53])); // final VBE mode query has a unique status
-    assert!(image
-        .windows(2)
-        .any(|bytes| bytes == &[0xb3, 0x5b])); // 4F00 memory-size check has a unique status
+    assert!(
+        image
+            .windows(6)
+            .any(|bytes| bytes == &[0x8b, 0x44, 0x12, 0x3d, 0x40, 0x00])
+    ); // 4F00 reports 64 KiB units
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0x8a, 0x44, 0x1d, 0x3c, 12])
+    ); // mode 101 image pages minus one
+    assert!(
+        image
+            .windows(5)
+            .any(|bytes| bytes == &[0x8a, 0x44, 0x1d, 0x3c, 5])
+    ); // mode 111 image pages minus one
+    assert!(image.windows(2).any(|bytes| bytes == &[0xb3, 0x01]));
+    assert!(image.windows(2).any(|bytes| bytes == &[0xb3, 0x0d]));
+    assert!(image.windows(2).any(|bytes| bytes == &[0xb3, 0x53])); // final VBE mode query has a unique status
+    assert!(image.windows(2).any(|bytes| bytes == &[0xb3, 0x5b])); // 4F00 memory-size check has a unique status
 }
 
 #[test]
@@ -113,15 +140,21 @@ fn versioned_proof_is_written_only_after_vbe_mode_restore() {
     let image = vga_probe_bytes().expect("VGA COM fixture assembles");
     let mut filename = VGA_PROBE_FILE_NAME.as_bytes().to_vec();
     filename.push(0);
-    assert!(image
-        .windows(filename.len())
-        .any(|bytes| bytes == filename.as_slice()));
-    assert!(image
-        .windows(VGA_PROBE_FILE_CONTENTS.len())
-        .any(|bytes| bytes == VGA_PROBE_FILE_CONTENTS));
-    assert!(image
-        .windows(4)
-        .any(|bytes| bytes == &[0xb8, 0x00, 0x4c, 0xcd])); // DOS exit service
+    assert!(
+        image
+            .windows(filename.len())
+            .any(|bytes| bytes == filename.as_slice())
+    );
+    assert!(
+        image
+            .windows(VGA_PROBE_FILE_CONTENTS.len())
+            .any(|bytes| bytes == VGA_PROBE_FILE_CONTENTS)
+    );
+    assert!(
+        image
+            .windows(4)
+            .any(|bytes| bytes == &[0xb8, 0x00, 0x4c, 0xcd])
+    ); // DOS exit service
 
     let mode_101 = image
         .windows(8)
@@ -129,7 +162,12 @@ fn versioned_proof_is_written_only_after_vbe_mode_restore() {
         .expect("mode 101 set");
     let bank_4 = image
         .windows(11)
-        .position(|bytes| bytes == &[0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x00, 0xba, 0x04, 0x00, 0xcd, 0x10])
+        .position(|bytes| {
+            bytes
+                == &[
+                    0xb8, 0x05, 0x4f, 0xbb, 0x00, 0x00, 0xba, 0x04, 0x00, 0xcd, 0x10,
+                ]
+        })
         .expect("bank 4 set");
     let mode_111 = image
         .windows(8)

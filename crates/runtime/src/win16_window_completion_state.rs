@@ -99,7 +99,7 @@ impl Win16State {
         // Keep every projection failure inside this closure. The carrier has
         // been taken from its source frame and must be restored below even
         // when an arm uses `?` or returns an error before finishing projection.
-        let result = (|| { match (
+        let result = (|| match (
             &completion.continuation,
             &completion.result,
             &mut completion.journal.projection,
@@ -228,7 +228,7 @@ impl Win16State {
                 Kind::InternalInvariant,
                 "state-wide USER result does not match its retained continuation",
             )),
-        } })();
+        })();
         if let Ok((value, return_kind)) = result {
             if let WindowProjectionJournal::Api(WindowApiProjectionJournal::UserFamily(owner)) =
                 &completion.journal.projection

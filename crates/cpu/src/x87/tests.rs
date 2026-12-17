@@ -1,11 +1,16 @@
 use super::{indefinite, pop, push, raise_result_flags, read_st};
 use crate::x87_math::{X87_DE, X87_OE, X87_PE};
-use crate::x87_state::{Ext80, X87State, X87Tag, X87_C1, X87_EXCEPTION_SUMMARY, X87_BUSY, X87_STACK_FAULT};
+use crate::x87_state::{
+    Ext80, X87_BUSY, X87_C1, X87_EXCEPTION_SUMMARY, X87_STACK_FAULT, X87State, X87Tag,
+};
 
 #[test]
 fn push_and_pop_follow_the_rotating_stack_top() {
     let mut state = X87State::default();
-    let value = Ext80 { significand: 1 << 63, sign_exponent: 0x3fff };
+    let value = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3fff,
+    };
 
     assert!(push(&mut state, value));
     assert_eq!(state.top(), 7);
@@ -18,7 +23,10 @@ fn push_and_pop_follow_the_rotating_stack_top() {
 #[test]
 fn masked_stack_overflow_pushes_the_x87_indefinite_value() {
     let mut state = X87State::default();
-    let value = Ext80 { significand: 1 << 63, sign_exponent: 0x3fff };
+    let value = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3fff,
+    };
     for _ in 0..8 {
         assert!(push(&mut state, value));
     }
@@ -42,7 +50,10 @@ fn masked_stack_underflow_reads_indefinite_and_sets_stack_fault() {
 fn unmasked_stack_overflow_preserves_top_and_registers() {
     let mut state = X87State::default();
     state.control_word &= !1;
-    let value = Ext80 { significand: 1 << 63, sign_exponent: 0x3fff };
+    let value = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3fff,
+    };
     for _ in 0..8 {
         assert!(push(&mut state, value));
     }
@@ -64,7 +75,10 @@ fn initialization_clears_environment_pointers_but_leaves_data_payloads() {
         opcode: 0x05aa,
         ..X87State::default()
     };
-    let payload = Ext80 { significand: 0x8123_4567_89ab_cdef, sign_exponent: 0x4321 };
+    let payload = Ext80 {
+        significand: 0x8123_4567_89ab_cdef,
+        sign_exponent: 0x4321,
+    };
     state.registers[3] = payload;
     state.status_word = 0xffff;
     state.control_word = 0;
@@ -138,7 +152,10 @@ fn multiple_result_commits_allow_precision_pending_within_one_instruction() {
 #[test]
 fn masked_stack_overflow_still_commits_with_precision_pending() {
     let mut state = X87State::default();
-    let value = Ext80 { significand: 1 << 63, sign_exponent: 0x3fff };
+    let value = Ext80 {
+        significand: 1 << 63,
+        sign_exponent: 0x3fff,
+    };
     for _ in 0..8 {
         assert!(push(&mut state, value));
     }

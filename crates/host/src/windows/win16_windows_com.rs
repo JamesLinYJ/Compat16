@@ -1,13 +1,13 @@
 //! Runtime-facing COM commands backed by the existing USER worker.
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError, Win16ComHostContinue,
-    Win16ComHostOperationIdentity, Win16ComHostOwnerIdentity, Win16ComHostShutdownOperation,
-    Win16ComHostShutdownStep, Win16ComHostStart, Win16ComHostStep,
+    DiagnosticKind as Kind, RuntimeError, Win16ComHostContinue, Win16ComHostOperationIdentity,
+    Win16ComHostOwnerIdentity, Win16ComHostShutdownOperation, Win16ComHostShutdownStep,
+    Win16ComHostStart, Win16ComHostStep,
 };
 
-use crate::filesystem::Filesystem;
 use super::Win16Windows;
+use crate::filesystem::Filesystem;
 
 impl Win16Windows {
     pub(in crate::windows) fn com_owner(&self) -> Result<Win16ComHostOwnerIdentity, RuntimeError> {
@@ -30,7 +30,10 @@ impl Win16Windows {
     ) -> Result<Win16ComHostStep, RuntimeError> {
         let worker = self.worker()?;
         if owner != worker.com_owner()? {
-            return Err(RuntimeError::new(Kind::InvalidInput, "COM start names a retired USER STA owner"));
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "COM start names a retired USER STA owner",
+            ));
         }
         // Resolve and confine paths in the capability filesystem owner before
         // sending the host-private prepared request to the native STA.

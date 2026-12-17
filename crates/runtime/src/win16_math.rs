@@ -1,9 +1,9 @@
 //! Register ABI services for Win16 floating-point support.
 
-use x86_cpu::Cpu;
-use guest_core::{GuestMemory, Selector};
 use guest_core::memory::Memory;
+use guest_core::{GuestMemory, Selector};
 use win16_abi::{Access, Win16RegisterContext, Win16ReturnKind};
+use x86_cpu::Cpu;
 
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
@@ -24,8 +24,7 @@ impl Win16State {
         cpu: &mut Cpu,
         memory: &Memory,
     ) -> Result<Option<u8>, RuntimeError> {
-        let (return_selector, return_offset, return_sp) =
-            self.far_return(&cpu.regs, memory, 0)?;
+        let (return_selector, return_offset, return_sp) = self.far_return(&cpu.regs, memory, 0)?;
         let operation = context.ebx as u16;
         match operation {
             // Windows 3.1 documents 0=initialize, 1=reset (like FINIT), and
@@ -83,9 +82,12 @@ impl Win16State {
                 self.win87em_exception_handler = if selector == 0 && offset == 0 {
                     None
                 } else {
-                    let pointer = self.selectors.pointer_from_raw(Selector(selector), offset)
+                    let pointer = self
+                        .selectors
+                        .pointer_from_raw(Selector(selector), offset)
                         .map_err(crate::runtime_error)?;
-                    self.selectors.address_within(pointer, Access::Execute, 1, memory.len())
+                    self.selectors
+                        .address_within(pointer, Access::Execute, 1, memory.len())
                         .map_err(crate::runtime_error)?;
                     Some(pointer)
                 };
@@ -126,7 +128,13 @@ impl Win16State {
                 ));
             }
         }
-        self.complete_return(&mut cpu.regs, return_selector, return_offset, return_sp,
-            0, Win16ReturnKind::Void)
+        self.complete_return(
+            &mut cpu.regs,
+            return_selector,
+            return_offset,
+            return_sp,
+            0,
+            Win16ReturnKind::Void,
+        )
     }
 }

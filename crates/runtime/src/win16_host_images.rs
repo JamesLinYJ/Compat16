@@ -26,16 +26,23 @@ impl Win16HostImageMasks {
     /// scanlines. Image codecs for file formats do not express these masks.
     /// This extent calculation is shared by guest preflight and native FFI.
     /// Host sizing contract: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-createbitmap
-    pub fn lengths(width: i16, height: i16, planes: u8, bits_per_pixel: u8)
-        -> Option<(usize, usize)>
-    {
-        if width <= 0 || height <= 0 || planes == 0 || bits_per_pixel == 0 { return None; }
+    pub fn lengths(
+        width: i16,
+        height: i16,
+        planes: u8,
+        bits_per_pixel: u8,
+    ) -> Option<(usize, usize)> {
+        if width <= 0 || height <= 0 || planes == 0 || bits_per_pixel == 0 {
+            return None;
+        }
         let row = |bits: usize| bits.checked_add(15)?.checked_div(16)?.checked_mul(2);
         let width = width as usize;
         let height = height as usize;
         let and = row(width)?.checked_mul(height)?;
-        let xor = row(width.checked_mul(usize::from(planes))?
-            .checked_mul(usize::from(bits_per_pixel))?)?.checked_mul(height)?;
+        let xor = row(width
+            .checked_mul(usize::from(planes))?
+            .checked_mul(usize::from(bits_per_pixel))?)?
+        .checked_mul(height)?;
         Some((and, xor))
     }
 

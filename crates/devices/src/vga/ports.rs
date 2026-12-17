@@ -2,8 +2,8 @@
 
 use guest_core::io::{PortError, PortWidth};
 
-use super::VgaState;
 use super::VgaDevice;
+use super::VgaState;
 
 const VGA_PORT_START: u16 = 0x03b0;
 const VGA_PORT_END: u16 = 0x03df;
@@ -16,7 +16,11 @@ impl VgaDevice {
     /// registers in the decoded range return the adapter's open-bus value.
     pub fn read_port(&self, port: u16) -> Result<u8, PortError> {
         if !(VGA_PORT_START..=VGA_PORT_END).contains(&port) {
-            return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: false });
+            return Err(PortError::Unsupported {
+                port,
+                width: PortWidth::Byte,
+                write: false,
+            });
         }
         Ok(self.inner.borrow_mut().read_port(port))
     }
@@ -26,7 +30,11 @@ impl VgaDevice {
     /// register behavior without failing the guest transaction.
     pub fn write_port(&self, port: u16, value: u8) -> Result<(), PortError> {
         if !(VGA_PORT_START..=VGA_PORT_END).contains(&port) {
-            return Err(PortError::Unsupported { port, width: PortWidth::Byte, write: true });
+            return Err(PortError::Unsupported {
+                port,
+                width: PortWidth::Byte,
+                write: true,
+            });
         }
         self.inner.borrow_mut().write_port(port, value);
         Ok(())
@@ -76,9 +84,8 @@ impl VgaState {
         if !self.dac_read_mode {
             return 0xff;
         }
-        let result = self.palette[usize::from(self.dac_read_index)]
-            [usize::from(self.dac_component)]
-            & 0x3f;
+        let result =
+            self.palette[usize::from(self.dac_read_index)][usize::from(self.dac_component)] & 0x3f;
         self.advance_dac_read();
         result
     }
@@ -102,9 +109,13 @@ impl VgaState {
     fn read_port(&mut self, port: u16) -> u8 {
         match port {
             0x03b4 if self.monochrome_crtc_selected() => self.crtc_index,
-            0x03b5 if self.monochrome_crtc_selected() => Self::read_indexed(&self.crtc, self.crtc_index),
+            0x03b5 if self.monochrome_crtc_selected() => {
+                Self::read_indexed(&self.crtc, self.crtc_index)
+            }
             0x03d4 if !self.monochrome_crtc_selected() => self.crtc_index,
-            0x03d5 if !self.monochrome_crtc_selected() => Self::read_indexed(&self.crtc, self.crtc_index),
+            0x03d5 if !self.monochrome_crtc_selected() => {
+                Self::read_indexed(&self.crtc, self.crtc_index)
+            }
             0x03ba if self.monochrome_crtc_selected() => self.retrace_status(),
             0x03da if !self.monochrome_crtc_selected() => self.retrace_status(),
             0x03b8 if self.monochrome_crtc_selected() => self.cga_mode_control,
@@ -116,7 +127,13 @@ impl VgaState {
             0x03c4 => self.sequencer_index,
             0x03c5 => Self::read_indexed(&self.sequencer, self.sequencer_index),
             0x03c6 => self.pel_mask,
-            0x03c7 => if self.dac_read_mode { 0x03 } else { 0x00 },
+            0x03c7 => {
+                if self.dac_read_mode {
+                    0x03
+                } else {
+                    0x00
+                }
+            }
             0x03c8 => self.dac_write_index,
             0x03c9 => self.read_dac_component(),
             0x03ca => self.feature_control,
@@ -159,13 +176,15 @@ impl VgaState {
         let changed = match port {
             0x03c0 => {
                 if self.attribute_data_phase {
-                    let changed = Self::write_indexed(&mut self.attribute, self.attribute_index, value);
+                    let changed =
+                        Self::write_indexed(&mut self.attribute, self.attribute_index, value);
                     self.attribute_data_phase = false;
                     changed
                 } else {
                     let index = value & 0x1f;
                     let enabled = value & 0x20 != 0;
-                    let changed = self.attribute_index != index || self.attribute_palette_enabled != enabled;
+                    let changed =
+                        self.attribute_index != index || self.attribute_palette_enabled != enabled;
                     self.attribute_index = index;
                     self.attribute_palette_enabled = enabled;
                     self.attribute_data_phase = true;
@@ -244,12 +263,8 @@ impl VgaState {
                 self.feature_control = value;
                 changed
             }
-            0x03b8 if self.monochrome_crtc_selected() => {
-                self.write_cga_mode(value)
-            }
-            0x03d8 if !self.monochrome_crtc_selected() => {
-                self.write_cga_mode(value)
-            }
+            0x03b8 if self.monochrome_crtc_selected() => self.write_cga_mode(value),
+            0x03d8 if !self.monochrome_crtc_selected() => self.write_cga_mode(value),
             0x03d9 if !self.monochrome_crtc_selected() => {
                 let changed = self.cga_color_control != value;
                 self.cga_color_control = value;

@@ -99,8 +99,7 @@ impl Win16TimerRegistrations {
         window: u16,
         system: bool,
     ) -> Option<u16> {
-        (1..=u16::MAX)
-            .find(|timer_id| !self.entries.contains_key(&(window, *timer_id, system)))
+        (1..=u16::MAX).find(|timer_id| !self.entries.contains_key(&(window, *timer_id, system)))
     }
 
     /// Resolve a generation even after replacement or KillTimer. Native
@@ -160,15 +159,17 @@ mod tests {
     #[test]
     fn timer_provenance_posts_keep_both_timer_namespaces_as_guest_bits() {
         use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
-        let mut runtime = crate::Runtime::load(&tiny_ne_executable(), &[], br"C:\TIMERS.NE").unwrap();
+        let mut runtime =
+            crate::Runtime::load(&tiny_ne_executable(), &[], br"C:\TIMERS.NE").unwrap();
         let state = runtime.win16.as_mut().unwrap();
         let native = Win16HostWindow(1);
         state.window_handles.insert(7, native);
         for kind in [Win16ScalarMessage::Timer, Win16ScalarMessage::SystemTimer] {
             for l_param in [0, 0x1234_5678, u32::MAX] {
-                let (window, parameter, class) = state.prepare_message_call(
-                    7, kind as u16, u16::MAX, l_param, &mut NoHost, false,
-                ).unwrap().unwrap();
+                let (window, parameter, class) = state
+                    .prepare_message_call(7, kind as u16, u16::MAX, l_param, &mut NoHost, false)
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(window, native);
                 assert_eq!(parameter, Win16MessageParam::GuestBits(l_param));
                 assert_eq!(class, None);
@@ -243,7 +244,10 @@ mod tests {
         for id in 1..=i16::MAX as u16 {
             timers.insert(0, id, registration(u64::from(id), false));
         }
-        assert_eq!(timers.allocate_guest_id(0, false), Some(i16::MAX as u16 + 1));
+        assert_eq!(
+            timers.allocate_guest_id(0, false),
+            Some(i16::MAX as u16 + 1)
+        );
         assert_eq!(timers.allocate_guest_id(0, true), Some(1));
     }
 
@@ -258,8 +262,8 @@ mod tests {
     /// Far-Pascal arguments, last parameter at the low address, matching the
     /// system-timer decode frame.
     fn invoke(runtime: &mut crate::Runtime, ordinal: u16, args: &[u8]) -> (u16, u16, u16) {
-        use crate::win16_runtime::test_support::NoHost;
         use crate::win16_runtime::ImportBinding;
+        use crate::win16_runtime::test_support::NoHost;
         use guest_core::Selector;
         use win16_abi::{ExportLookupTarget, lookup_export};
 
@@ -296,7 +300,11 @@ mod tests {
                 0,
             )
             .unwrap();
-        (runtime.cpu.regs.ax(), runtime.cpu.regs.dx(), runtime.cpu.regs.sp())
+        (
+            runtime.cpu.regs.ax(),
+            runtime.cpu.regs.dx(),
+            runtime.cpu.regs.sp(),
+        )
     }
 
     fn read_dword(runtime: &crate::Runtime, offset: u16) -> u32 {
@@ -326,7 +334,8 @@ mod tests {
         assert_eq!(set.return_kind, Win16ReturnKind::Word);
         assert_eq!(kill.return_kind, Win16ReturnKind::Word);
 
-        let mut runtime = crate::Runtime::load(&tiny_ne_executable(), &[], br"C:\TIMERS.NE").unwrap();
+        let mut runtime =
+            crate::Runtime::load(&tiny_ne_executable(), &[], br"C:\TIMERS.NE").unwrap();
         let stack = runtime.cpu.regs.sp();
         let ss = runtime.cpu.regs.ss;
         const SENTINEL_AT: u16 = 0x20;

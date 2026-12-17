@@ -1,9 +1,9 @@
 //! Inventory-driven decoder for known-signature multimedia-family exports.
 
 use super::{
-    lookup_export_metadata, ExportArchitecture, ExportArgumentType, ExportEntryKind,
-    ExportSignatureKind, ExportLookupTarget, Win16ApiRequest, Win16MultimediaArgument,
-    Win16MultimediaCall, MAX_WIN16_STRING_BYTES,
+    ExportArchitecture, ExportArgumentType, ExportEntryKind, ExportLookupTarget,
+    ExportSignatureKind, MAX_WIN16_STRING_BYTES, Win16ApiRequest, Win16MultimediaArgument,
+    Win16MultimediaCall, lookup_export_metadata,
 };
 use crate::{SelectorTable, Win16Argument, Win16Error};
 use guest_core::GuestMemory;
@@ -29,16 +29,22 @@ pub fn decode_multimedia_export(
     {
         return Ok(None);
     }
-    let Some(abi) = declaration.abi else { return Ok(None); };
+    let Some(abi) = declaration.abi else {
+        return Ok(None);
+    };
     if abi.signature != ExportSignatureKind::Known
-        || matches!(abi.calling_convention, Some(super::ExportCallingConvention::Varargs))
+        || matches!(
+            abi.calling_convention,
+            Some(super::ExportCallingConvention::Varargs)
+        )
         || abi.arguments.len() != arguments.len()
     {
         return Ok(None);
     }
 
     let mut decoded = Vec::new();
-    decoded.try_reserve_exact(arguments.len())
+    decoded
+        .try_reserve_exact(arguments.len())
         .map_err(|_| Win16Error::OutOfMemory)?;
     for (kind, value) in abi.arguments.iter().copied().zip(arguments.iter().copied()) {
         let Some(value) = decode_argument(kind, value, selectors, memory)? else {
@@ -79,23 +85,29 @@ fn decode_argument(
         (ExportArgumentType::Long, Win16Argument::Dword(value)) => {
             Win16MultimediaArgument::Dword(value)
         }
-        (ExportArgumentType::SegmentedPointer | ExportArgumentType::Pointer,
-            Win16Argument::Dword(value)) => Win16MultimediaArgument::GuestFarPointer(value),
-        (ExportArgumentType::SegmentedString | ExportArgumentType::String,
-            Win16Argument::Dword(value)) => {
-            let bytes = crate::strings::read_ansi_z(
-                selectors,
-                memory,
-                value,
-                MAX_WIN16_STRING_BYTES,
-            )?;
+        (
+            ExportArgumentType::SegmentedPointer | ExportArgumentType::Pointer,
+            Win16Argument::Dword(value),
+        ) => Win16MultimediaArgument::GuestFarPointer(value),
+        (
+            ExportArgumentType::SegmentedString | ExportArgumentType::String,
+            Win16Argument::Dword(value),
+        ) => {
+            let bytes =
+                crate::strings::read_ansi_z(selectors, memory, value, MAX_WIN16_STRING_BYTES)?;
             Win16MultimediaArgument::AnsiString(bytes)
         }
         // These types need a different guest-stack or encoding rule. Do not
         // coerce them to DWORDs merely because the native API uses pointers.
-        (ExportArgumentType::Int64 | ExportArgumentType::Int128
-            | ExportArgumentType::Float | ExportArgumentType::Double
-            | ExportArgumentType::WideString | ExportArgumentType::Unknown, _) => {
+        (
+            ExportArgumentType::Int64
+            | ExportArgumentType::Int128
+            | ExportArgumentType::Float
+            | ExportArgumentType::Double
+            | ExportArgumentType::WideString
+            | ExportArgumentType::Unknown,
+            _,
+        ) => {
             return Ok(None);
         }
         // The metadata says a scalar; a frame with a different width is an

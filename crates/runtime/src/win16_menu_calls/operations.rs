@@ -300,7 +300,10 @@ impl Win16State {
                     .translate(output_pointer, Access::Write, 8, memory)
                     .map_err(crate::runtime_error)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, output_pointer, 8,
+                    self,
+                    memory,
+                    output_pointer,
+                    8,
                 )?;
                 let window = if window == 0 {
                     None
@@ -532,9 +535,12 @@ impl Win16State {
                     // USER.161 terminates a supplied buffer even on a failed
                     // menu lookup. Only the first byte is written.
                     if capacity > 0 && output != 0 {
-                        let start = self.selectors.pointer_from_far(output)
+                        let start = self
+                            .selectors
+                            .pointer_from_far(output)
                             .map_err(crate::runtime_error)?;
-                        self.selectors.write(memory, start, &[0])
+                        self.selectors
+                            .write(memory, start, &[0])
                             .map_err(crate::runtime_error)?;
                     }
                     return self.menu_immediate(registers, return_to, 0, return_kind);

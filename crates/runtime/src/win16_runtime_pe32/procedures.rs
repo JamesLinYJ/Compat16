@@ -3,8 +3,7 @@
 use guest_core::memory::Memory;
 use win16_abi::SelectorTable;
 use win16_abi::generic_thunk::{
-    Win16GenericThunkDisposition, Win16GenericThunkFrame,
-    resolve_get_vdm_pointer32w,
+    Win16GenericThunkDisposition, Win16GenericThunkFrame, resolve_get_vdm_pointer32w,
 };
 use x86_cpu::Cpu;
 
@@ -245,7 +244,9 @@ impl Pe32ThunkDispatcher {
         // Validate supported flags/count/mask before resolving any FAR
         // argument. Rejected contracts must not cause speculative guest reads.
         if let Err(error) = validate_generic_thunk_target(&frame, &frame.parameters) {
-            if error.kind() != Kind::CompatibilityGap { return Err(error); }
+            if error.kind() != Kind::CompatibilityGap {
+                return Err(error);
+            }
             host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                 format!("generic-thunk contract unavailable: target=0x{:08X}, nParams=0x{:08X}, mask=0x{:08X}",
                     frame.target_procedure, frame.encoded_parameter_count, frame.pointer_mask))
@@ -263,7 +264,9 @@ impl Pe32ThunkDispatcher {
                 )
             })?;
         for (index, value) in frame.parameters.iter().copied().enumerate() {
-            if frame.parameter_pointer_bit(index).is_some_and(|bit| frame.pointer_mask & bit != 0)
+            if frame
+                .parameter_pointer_bit(index)
+                .is_some_and(|bit| frame.pointer_mask & bit != 0)
             {
                 if value == 0 {
                     arguments.push(0);

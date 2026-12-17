@@ -30,9 +30,15 @@ pub(in crate::win16_runtime) enum WindowCallbackContinuation {
         window: u16,
         destroyed: bool,
     },
-    HostTimer { callback: Win16HostCallback },
+    HostTimer {
+        callback: Win16HostCallback,
+    },
     GuestDispatch,
-    GuestDialogDispatch { window: u16 },
+    GuestDialogDispatch {
+        window: u16,
+    },
     GuestTimer,
-    GuestProcedureCall { forwarded: Option<ForwardedWindowMessage> },
+    GuestProcedureCall {
+        forwarded: Option<ForwardedWindowMessage>,
+    },
 }

@@ -15,7 +15,7 @@ mod tests;
 pub use dispatch::handle_int2f;
 pub use model::{
     A20State, FreeSpace, GuestFarPointer, HandleInfo, MoveRequest, PreparedCallMismatch,
-    PreparedXmsCall, XmsCapabilities, XmsConfig, XmsError, XmsVersion, XMS_CAPABILITIES,
-    XMS_VERSION,
+    PreparedXmsCall, XMS_CAPABILITIES, XMS_VERSION, XmsCapabilities, XmsConfig, XmsError,
+    XmsVersion,
 };
 pub use service::XmsService;

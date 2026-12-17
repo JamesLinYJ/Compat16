@@ -111,14 +111,25 @@ pub(super) fn execute(
     match operation {
         Win16HostShellExecutionOperation::QueryProcess { process } => {
             let worker = state.borrow();
-            let handle = worker.shell_processes.iter()
+            let handle = worker
+                .shell_processes
+                .iter()
                 .find(|lease| lease.token == process)
                 .and_then(|lease| lease.handle.as_ref())
-                .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                    "process query has no retained native lease"))?;
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InvalidInput,
+                        "process query has no retained native lease",
+                    )
+                })?;
             let running = process_is_running(handle)?;
-            Ok(super::super::win16_modal::NativeModalOperationOutcome::Returned(
-                Win16WindowResult::ShellExecution(Win16HostShellExecutionResult::ProcessRunning(running))))
+            Ok(
+                super::super::win16_modal::NativeModalOperationOutcome::Returned(
+                    Win16WindowResult::ShellExecution(
+                        Win16HostShellExecutionResult::ProcessRunning(running),
+                    ),
+                ),
+            )
         }
         Win16HostShellExecutionOperation::ReleaseProcess { process } => {
             let released = match process {
@@ -381,7 +392,12 @@ fn win_exec(
         let error = crate::windows::win32_safe::last_error();
         if error == ERROR_ELEVATION_REQUIRED && prepared.native_environment.is_none() {
             let result = shell_execute_for_elevation(
-                state, token, command, &cwd, show, program_path.clone(),
+                state,
+                token,
+                command,
+                &cwd,
+                show,
+                program_path.clone(),
             );
             if !matches!(&result, Ok(Ok(_))) {
                 retire_process_reservation(state, token);
@@ -1163,8 +1179,11 @@ fn process_is_running(process: &impl AsRawHandle) -> Result<bool, RuntimeError> 
     match unsafe { WaitForSingleObject(process_handle, 0) } {
         WAIT_OBJECT_0 => Ok(false),
         WAIT_TIMEOUT => Ok(true),
-        _ => Err(RuntimeError::with_source(Kind::HostFailure,
-            "poll retained Win16 application process", std::io::Error::last_os_error())),
+        _ => Err(RuntimeError::with_source(
+            Kind::HostFailure,
+            "poll retained Win16 application process",
+            std::io::Error::last_os_error(),
+        )),
     }
 }
 

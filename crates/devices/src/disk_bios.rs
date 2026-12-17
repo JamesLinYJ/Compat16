@@ -17,10 +17,7 @@ const DRIVE_NOT_READY: u8 = 0x80;
 /// This deliberately performs no guest-buffer access. Read, write, verify,
 /// reset, and change-line requests report a BIOS failure; drive-presence and
 /// geometry queries use their documented absence values.
-pub fn dispatch(
-    regs: &mut Registers,
-    _memory: &mut impl GuestMemory,
-) -> Result<(), DeviceError> {
+pub fn dispatch(regs: &mut Registers, _memory: &mut impl GuestMemory) -> Result<(), DeviceError> {
     let function = regs.ah();
     let drive = regs.dl();
 

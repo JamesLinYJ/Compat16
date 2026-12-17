@@ -3,8 +3,8 @@
 use super::super::WindowsHost;
 use runtime::{
     RuntimeError, RuntimeNetbiosHost, Win16HostNetbiosCall, Win16HostNetbiosId,
-    Win16HostNetbiosResult, Win16HostNetbiosSubmission,
-    Win16HostNetbiosTeardownReason, Win16HostNetbiosTeardownReceipt,
+    Win16HostNetbiosResult, Win16HostNetbiosSubmission, Win16HostNetbiosTeardownReason,
+    Win16HostNetbiosTeardownReceipt,
 };
 
 impl RuntimeNetbiosHost for WindowsHost {
@@ -36,10 +36,7 @@ impl RuntimeNetbiosHost for WindowsHost {
         self.win16_netbios.cancel(id)
     }
 
-    fn win16_netbios_ack(
-        &mut self,
-        id: Win16HostNetbiosId,
-    ) -> Result<bool, RuntimeError> {
+    fn win16_netbios_ack(&mut self, id: Win16HostNetbiosId) -> Result<bool, RuntimeError> {
         self.win16_netbios.ack(id)
     }
 

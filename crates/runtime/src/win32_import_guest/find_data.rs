@@ -46,12 +46,21 @@ struct FindDataW32 {
 
 pub(super) fn encode_ansi(data: &Win32HostFindData) -> Result<[u8; 320], RuntimeError> {
     let Win32HostFindData::Ansi {
-        attributes, creation_time_low, creation_time_high,
-        last_access_time_low, last_access_time_high,
-        last_write_time_low, last_write_time_high,
-        file_size_high, file_size_low, reserved0, reserved1,
-        file_name, alternate_file_name,
-    } = data else {
+        attributes,
+        creation_time_low,
+        creation_time_high,
+        last_access_time_low,
+        last_access_time_high,
+        last_write_time_low,
+        last_write_time_high,
+        file_size_high,
+        file_size_low,
+        reserved0,
+        reserved1,
+        file_name,
+        alternate_file_name,
+    } = data
+    else {
         return Err(invariant("ANSI find service returned wide WIN32_FIND_DATA"));
     };
     let wire = FindDataA32 {
@@ -77,12 +86,21 @@ pub(super) fn encode_ansi(data: &Win32HostFindData) -> Result<[u8; 320], Runtime
 
 pub(super) fn encode_wide(data: &Win32HostFindData) -> Result<[u8; 592], RuntimeError> {
     let Win32HostFindData::Wide {
-        attributes, creation_time_low, creation_time_high,
-        last_access_time_low, last_access_time_high,
-        last_write_time_low, last_write_time_high,
-        file_size_high, file_size_low, reserved0, reserved1,
-        file_name, alternate_file_name,
-    } = data else {
+        attributes,
+        creation_time_low,
+        creation_time_high,
+        last_access_time_low,
+        last_access_time_high,
+        last_write_time_low,
+        last_write_time_high,
+        file_size_high,
+        file_size_low,
+        reserved0,
+        reserved1,
+        file_name,
+        alternate_file_name,
+    } = data
+    else {
         return Err(invariant("wide find service returned ANSI WIN32_FIND_DATA"));
     };
     let wire = FindDataW32 {

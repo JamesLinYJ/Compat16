@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use guest_core::memory::Memory;
 use win16_abi::{SegmentedPointer, SelectorRef, SelectorTable};
 
-use crate::{DiagnosticKind as Kind, RuntimeError};
 use crate::win16_environment::Win16Environment;
+use crate::{DiagnosticKind as Kind, RuntimeError};
 
 /// Resource selector passed between the runtime and its native VER adapter.
 /// String names own copied guest bytes; numeric identifiers are values, never
@@ -39,9 +39,8 @@ impl Win16CompatState {
         initial_logical_bytes: usize,
         memory: &mut Memory,
     ) -> Result<Self, RuntimeError> {
-        let environment = Win16Environment::load(
-            selectors, environment, initial_logical_bytes, memory,
-        )?;
+        let environment =
+            Win16Environment::load(selectors, environment, initial_logical_bytes, memory)?;
         Ok(Self {
             environment,
             registry_keys: BTreeMap::new(),
@@ -79,7 +78,9 @@ impl Win16CompatState {
         if let Some(root) = crate::Win16RegistryRoot::from_guest_handle(guest_handle) {
             return Ok(crate::Win16RegistryKeyRef::Predefined(root));
         }
-        self.registry_keys.get(&guest_handle).copied()
+        self.registry_keys
+            .get(&guest_handle)
+            .copied()
             .map(crate::Win16RegistryKeyRef::Opened)
             .ok_or(ERROR_INVALID_HANDLE)
     }
@@ -98,9 +99,12 @@ impl Win16CompatState {
                 self.next_registry_handle = candidate.checked_add(1).unwrap_or(candidate);
                 return Ok(candidate);
             }
-            candidate = candidate.checked_add(1).ok_or_else(||
-                RuntimeError::new(Kind::ResourceExhausted,
-                    "Win16 registry guest-handle range is exhausted"))?;
+            candidate = candidate.checked_add(1).ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "Win16 registry guest-handle range is exhausted",
+                )
+            })?;
         }
     }
 
@@ -124,7 +128,8 @@ impl Win16CompatState {
         memory: &Memory,
         query: &[u8],
     ) -> Result<u32, RuntimeError> {
-        self.environment.find_environment_string(selectors, memory, query)
+        self.environment
+            .find_environment_string(selectors, memory, query)
     }
 
     /// Return one checked owned snapshot for `DoEnvironmentSubst`.

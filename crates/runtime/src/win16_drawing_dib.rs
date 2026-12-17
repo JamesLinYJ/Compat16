@@ -4,9 +4,8 @@ use guest_core::memory::Memory;
 
 use super::Win16State;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16DrawingOperation as Operation, Win16DrawingResult as HostResult,
-    Win16HostDib,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16DrawingOperation as Operation,
+    Win16DrawingResult as HostResult, Win16HostDib,
 };
 
 pub(super) fn stretch_dibits(
@@ -40,7 +39,10 @@ pub(super) fn stretch_dibits(
     let Some(bits) = state.copy_dib_bits(memory, bits_far, info.layout.bits_bytes)? else {
         return Ok(0);
     };
-    let dib = Win16HostDib { info: info.bytes, bits };
+    let dib = Win16HostDib {
+        info: info.bytes,
+        bits,
+    };
 
     match host.win16_gdi(Operation::StretchDibits {
         dc,

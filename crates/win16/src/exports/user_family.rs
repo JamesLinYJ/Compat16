@@ -13,9 +13,18 @@ use guest_core::GuestMemory;
 /// Dialog resources keep the resource-name-versus-integer-ordinal distinction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16DialogTemplateRef {
-    Resource { instance: u16, name: Win16ResourceName },
-    GlobalHandle { instance: u16, template: u16 },
-    FarAddress { instance: u16, template: u32 },
+    Resource {
+        instance: u16,
+        name: Win16ResourceName,
+    },
+    GlobalHandle {
+        instance: u16,
+        template: u16,
+    },
+    FarAddress {
+        instance: u16,
+        template: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,19 +36,72 @@ pub enum Win16UserDialogRequest {
         modal: bool,
         init_parameter: u32,
     },
-    DefaultProcedure { dialog: u16, message: u16, w_param: u16, l_param: u32 },
-    End { dialog: u16, result: i16 },
-    IsMessage { dialog: u16, message: crate::user_abi::Msg16 },
-    GetItem { dialog: u16, id: u16 },
-    NextGroupItem { dialog: u16, control: u16, previous: bool },
-    NextTabItem { dialog: u16, control: u16, previous: bool },
-    SetItemText { dialog: u16, id: u16, text: Option<Vec<u8>> },
-    GetItemText { dialog: u16, id: u16, output: u32, capacity: i16 },
-    SetItemInteger { dialog: u16, id: u16, value: u16, signed: bool },
-    GetItemInteger { dialog: u16, id: u16, signed: bool, translated_output: u32 },
-    CheckButton { dialog: u16, id: u16, state: u16 },
-    IsButtonChecked { dialog: u16, id: u16 },
-    CheckRadioButton { dialog: u16, first: u16, last: u16, checked: u16 },
+    DefaultProcedure {
+        dialog: u16,
+        message: u16,
+        w_param: u16,
+        l_param: u32,
+    },
+    End {
+        dialog: u16,
+        result: i16,
+    },
+    IsMessage {
+        dialog: u16,
+        message: crate::user_abi::Msg16,
+    },
+    GetItem {
+        dialog: u16,
+        id: u16,
+    },
+    NextGroupItem {
+        dialog: u16,
+        control: u16,
+        previous: bool,
+    },
+    NextTabItem {
+        dialog: u16,
+        control: u16,
+        previous: bool,
+    },
+    SetItemText {
+        dialog: u16,
+        id: u16,
+        text: Option<Vec<u8>>,
+    },
+    GetItemText {
+        dialog: u16,
+        id: u16,
+        output: u32,
+        capacity: i16,
+    },
+    SetItemInteger {
+        dialog: u16,
+        id: u16,
+        value: u16,
+        signed: bool,
+    },
+    GetItemInteger {
+        dialog: u16,
+        id: u16,
+        signed: bool,
+        translated_output: u32,
+    },
+    CheckButton {
+        dialog: u16,
+        id: u16,
+        state: u16,
+    },
+    IsButtonChecked {
+        dialog: u16,
+        id: u16,
+    },
+    CheckRadioButton {
+        dialog: u16,
+        first: u16,
+        last: u16,
+        checked: u16,
+    },
     DirectoryList {
         dialog: u16,
         path_output: u32,
@@ -58,29 +120,62 @@ pub enum Win16UserDialogRequest {
         control_id: u16,
         combo_box: bool,
     },
-    AdjustWindowRect { rect: u32, style: u32, ex_style: u32, menu: bool },
-    MapDialogRect { dialog: u16, rect: u32 },
+    AdjustWindowRect {
+        rect: u32,
+        style: u32,
+        ex_style: u32,
+        menu: bool,
+    },
+    MapDialogRect {
+        dialog: u16,
+        rect: u32,
+    },
 }
 
 /// Clipboard requests retain Win16 handle words and raw output addresses.
 /// Global-memory ownership is resolved by runtime before the host operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16UserClipboardRequest {
-    Open { owner: u16 },
+    Open {
+        owner: u16,
+    },
     Close,
     Empty,
     Owner,
-    SetData { format: u16, handle: u16 },
-    GetData { format: u16 },
+    SetData {
+        format: u16,
+        handle: u16,
+    },
+    GetData {
+        format: u16,
+    },
     CountFormats,
-    EnumFormats { previous: u16 },
-    RegisterFormat { name: Option<Vec<u8>> },
-    GetFormatName { format: u16, output: u32, capacity: i16 },
-    IsFormatAvailable { format: u16 },
-    GetPriorityFormat { formats: Vec<u16>, count: i16 },
-    SetViewer { viewer: u16 },
+    EnumFormats {
+        previous: u16,
+    },
+    RegisterFormat {
+        name: Option<Vec<u8>>,
+    },
+    GetFormatName {
+        format: u16,
+        output: u32,
+        capacity: i16,
+    },
+    IsFormatAvailable {
+        format: u16,
+    },
+    GetPriorityFormat {
+        formats: Vec<u16>,
+        count: i16,
+    },
+    SetViewer {
+        viewer: u16,
+    },
     GetViewer,
-    ChangeViewerChain { remove: u16, next: u16 },
+    ChangeViewerChain {
+        remove: u16,
+        next: u16,
+    },
     GetOpenClipboardWindow,
 }
 
@@ -113,7 +208,10 @@ pub enum Win16UserSessionRequest {
     /// USER ordinal 7: DWORD return/restart code followed by a WORD reserved value.
     ExitWindows { return_code: u32, reserved: u16 },
     /// USER ordinal 246: FAR ANSI executable path and nullable FAR ANSI arguments.
-    ExitWindowsExec { program: Option<Vec<u8>>, parameters: Option<Vec<u8>> },
+    ExitWindowsExec {
+        program: Option<Vec<u8>>,
+        parameters: Option<Vec<u8>>,
+    },
 }
 
 /// Decode one known-signature USER export in the dialog/control, clipboard,
@@ -306,14 +404,24 @@ pub fn decode_user_family(
             let control = word(arguments, 1)?;
             let previous = word(arguments, 2)? != 0;
             Request::Dialog(if ordinal == 227 {
-                Dialog::NextGroupItem { dialog, control, previous }
+                Dialog::NextGroupItem {
+                    dialog,
+                    control,
+                    previous,
+                }
             } else {
-                Dialog::NextTabItem { dialog, control, previous }
+                Dialog::NextTabItem {
+                    dialog,
+                    control,
+                    previous,
+                }
             })
         }
 
         // Clipboard ownership and transfer services.
-        137 => Request::Clipboard(Clipboard::Open { owner: word(arguments, 0)? }),
+        137 => Request::Clipboard(Clipboard::Open {
+            owner: word(arguments, 0)?,
+        }),
         138 => Request::Clipboard(Clipboard::Close),
         139 => Request::Clipboard(Clipboard::Empty),
         140 => Request::Clipboard(Clipboard::Owner),
@@ -321,9 +429,13 @@ pub fn decode_user_family(
             format: word(arguments, 0)?,
             handle: word(arguments, 1)?,
         }),
-        142 => Request::Clipboard(Clipboard::GetData { format: word(arguments, 0)? }),
+        142 => Request::Clipboard(Clipboard::GetData {
+            format: word(arguments, 0)?,
+        }),
         143 => Request::Clipboard(Clipboard::CountFormats),
-        144 => Request::Clipboard(Clipboard::EnumFormats { previous: word(arguments, 0)? }),
+        144 => Request::Clipboard(Clipboard::EnumFormats {
+            previous: word(arguments, 0)?,
+        }),
         145 => Request::Clipboard(Clipboard::RegisterFormat {
             name: nullable_string(dword(arguments, 0)?, selectors, memory)?,
         }),
@@ -332,13 +444,17 @@ pub fn decode_user_family(
             output: dword(arguments, 1)?,
             capacity: word(arguments, 2)? as i16,
         }),
-        147 => Request::Clipboard(Clipboard::SetViewer { viewer: word(arguments, 0)? }),
+        147 => Request::Clipboard(Clipboard::SetViewer {
+            viewer: word(arguments, 0)?,
+        }),
         148 => Request::Clipboard(Clipboard::GetViewer),
         149 => Request::Clipboard(Clipboard::ChangeViewerChain {
             remove: word(arguments, 0)?,
             next: word(arguments, 1)?,
         }),
-        193 => Request::Clipboard(Clipboard::IsFormatAvailable { format: word(arguments, 0)? }),
+        193 => Request::Clipboard(Clipboard::IsFormatAvailable {
+            format: word(arguments, 0)?,
+        }),
         248 => Request::Clipboard(Clipboard::GetOpenClipboardWindow),
         402 => {
             let raw = dword(arguments, 0)?;
@@ -383,8 +499,13 @@ fn resource_name(
     if raw >> 16 == 0 {
         Ok(Win16ResourceName::Id(raw as u16))
     } else {
-        crate::strings::read_ansi_z(selectors, memory, raw, crate::exports::MAX_WIN16_STRING_BYTES)
-            .map(Win16ResourceName::Name)
+        crate::strings::read_ansi_z(
+            selectors,
+            memory,
+            raw,
+            crate::exports::MAX_WIN16_STRING_BYTES,
+        )
+        .map(Win16ResourceName::Name)
     }
 }
 
@@ -396,8 +517,13 @@ fn nullable_string(
     if raw == 0 {
         Ok(None)
     } else {
-        crate::strings::read_ansi_z(selectors, memory, raw, crate::exports::MAX_WIN16_STRING_BYTES)
-            .map(Some)
+        crate::strings::read_ansi_z(
+            selectors,
+            memory,
+            raw,
+            crate::exports::MAX_WIN16_STRING_BYTES,
+        )
+        .map(Some)
     }
 }
 
@@ -412,17 +538,22 @@ fn read_words(
     // runtime must not retain its address after this checked copy.
     let mut pointer = selectors.pointer_from_far(far)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     let mut remaining = length;
     while remaining > 0 {
         let descriptor = selectors.describe(pointer.selector())?;
-        let in_segment = descriptor.limit
+        let in_segment = descriptor
+            .limit
             .checked_sub(u32::from(pointer.offset()))
             .and_then(|bytes| bytes.checked_add(1))
             .and_then(|bytes| usize::try_from(bytes).ok())
             .ok_or(Win16Error::InvalidRange)?;
         let chunk = remaining.min(in_segment);
-        if chunk == 0 { return Err(Win16Error::InvalidRange); }
+        if chunk == 0 {
+            return Err(Win16Error::InvalidRange);
+        }
         let start = bytes.len();
         bytes.resize(start.checked_add(chunk).ok_or(Win16Error::InvalidRange)?, 0);
         selectors.read(memory, pointer, &mut bytes[start..])?;
@@ -434,7 +565,8 @@ fn read_words(
             )?;
         }
     }
-    Ok(bytes.chunks_exact(2)
+    Ok(bytes
+        .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect())
 }

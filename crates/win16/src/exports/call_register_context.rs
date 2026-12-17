@@ -33,10 +33,14 @@ pub fn decode_export_call_with_register_context(
                 Win16ExportId::Win87emFpMath => Win16ApiRequest::FpMath {
                     context: register_context,
                 },
-                Win16ExportId::KernelInitTask => Win16ApiRequest::InitTask { context: register_context },
-                Win16ExportId::KernelSwitchStackBack => Win16ApiRequest::Kernel(
-                    Win16KernelRequest::SwitchStackBack { context: register_context },
-                ),
+                Win16ExportId::KernelInitTask => Win16ApiRequest::InitTask {
+                    context: register_context,
+                },
+                Win16ExportId::KernelSwitchStackBack => {
+                    Win16ApiRequest::Kernel(Win16KernelRequest::SwitchStackBack {
+                        context: register_context,
+                    })
+                }
                 Win16ExportId::UserKeybdEvent | Win16ExportId::UserMouseEvent => {
                     Win16ApiRequest::User(Win16UserRequest::Input(super::input_event::decode(
                         descriptor.id,
@@ -45,7 +49,9 @@ pub fn decode_export_call_with_register_context(
                 }
                 id if super::super::request::is_kernel_register_remainder(id.ordinal()) => {
                     Win16ApiRequest::Kernel(Win16KernelRequest::Remainder(
-                        Win16KernelRemainderRequest::Register { ordinal: id.ordinal() },
+                        Win16KernelRemainderRequest::Register {
+                            ordinal: id.ordinal(),
+                        },
                     ))
                 }
                 id if (6_000_000..7_000_000).contains(&(id as u32)) => {

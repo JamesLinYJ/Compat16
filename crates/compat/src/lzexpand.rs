@@ -50,7 +50,10 @@ impl std::fmt::Display for LzError {
                 write!(f, "SZDD output size {declared} exceeds limit {limit}")
             }
             Self::OutputSizeNotRepresentable(size) => {
-                write!(f, "SZDD output size {size} cannot be represented on this host")
+                write!(
+                    f,
+                    "SZDD output size {size} cannot be represented on this host"
+                )
             }
             Self::AllocationFailed => f.write_str("could not reserve SZDD output buffer"),
             Self::TruncatedStream { output_offset } => write!(
@@ -87,7 +90,9 @@ pub fn inspect_szdd_header(input: &[u8]) -> Result<Option<SzddHeader>, LzError> 
 /// need the header's original extension byte even for an unknown algorithm;
 /// they must not pretend to decompress or reject metadata on that basis.
 pub fn inspect_szdd(input: &[u8]) -> Result<Option<SzddHeader>, LzError> {
-    let Some(header) = inspect_szdd_header(input)? else { return Ok(None); };
+    let Some(header) = inspect_szdd_header(input)? else {
+        return Ok(None);
+    };
     if header.compression_type != b'A' {
         return Err(LzError::UnknownCompressionType(header.compression_type));
     }

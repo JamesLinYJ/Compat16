@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::selector::{
-    AccessRights, SelectorRebindPlan, SelectorRef, SelectorTable,
-};
-use crate::{next_object_id, Win16Error};
+use crate::selector::{AccessRights, SelectorRebindPlan, SelectorRef, SelectorTable};
+use crate::{Win16Error, next_object_id};
 use guest_core::{GuestHandle as RawGuestHandle, GuestMemory, OwnerId, PhysAddr};
 
 mod compact;
@@ -39,11 +37,19 @@ pub struct AllocationFlags {
 
 impl AllocationFlags {
     pub const fn fixed() -> Self {
-        Self { movable: false, zero_init: false, executable: false }
+        Self {
+            movable: false,
+            zero_init: false,
+            executable: false,
+        }
     }
 
     pub const fn movable() -> Self {
-        Self { movable: true, zero_init: false, executable: false }
+        Self {
+            movable: true,
+            zero_init: false,
+            executable: false,
+        }
     }
 
     pub const fn with_zero_init(mut self) -> Self {
@@ -69,8 +75,12 @@ pub struct GlobalHandle {
 }
 
 impl GlobalHandle {
-    pub const fn raw(self) -> RawGuestHandle { self.raw }
-    pub const fn generation(self) -> u64 { self.generation }
+    pub const fn raw(self) -> RawGuestHandle {
+        self.raw
+    }
+    pub const fn generation(self) -> u64 {
+        self.generation
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,7 +112,10 @@ pub enum GlobalHeapRegion {
         info: GlobalBlockInfo,
         selector: Option<SelectorRef>,
     },
-    Free { base: PhysAddr, size: u32 },
+    Free {
+        base: PhysAddr,
+        size: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -178,12 +191,18 @@ impl GlobalHeap {
         capacity: u32,
         handle_capacity: u16,
     ) -> Result<Self, Win16Error> {
-        if capacity == 0 { return Err(Win16Error::InvalidSize); }
-        if handle_capacity == 0 { return Err(Win16Error::InvalidRange); }
+        if capacity == 0 {
+            return Err(Win16Error::InvalidSize);
+        }
+        if handle_capacity == 0 {
+            return Err(Win16Error::InvalidRange);
+        }
         let end = u64::from(base.0)
             .checked_add(u64::from(capacity))
             .ok_or(Win16Error::InvalidRange)?;
-        if end > u64::from(u32::MAX) { return Err(Win16Error::InvalidRange); }
+        if end > u64::from(u32::MAX) {
+            return Err(Win16Error::InvalidRange);
+        }
         Ok(Self {
             id: next_object_id()?,
             base,
@@ -209,20 +228,34 @@ impl GlobalHeap {
         selectors: &mut SelectorTable,
     ) -> Result<GlobalHandle, Win16Error> {
         self.validate_memory(memory)?;
-        if new_size == 0 { return Err(Win16Error::InvalidSize); }
+        if new_size == 0 {
+            return Err(Win16Error::InvalidSize);
+        }
         let block = self.lookup(handle)?;
-        if block.runtime_primary.is_some() { return Err(Win16Error::Locked); }
-        if new_size == block.size { return Ok(handle); }
-        if block.is_pinned() { return Err(Win16Error::Locked); }
+        if block.runtime_primary.is_some() {
+            return Err(Win16Error::Locked);
+        }
+        if new_size == block.size {
+            return Ok(handle);
+        }
+        if block.is_pinned() {
+            return Err(Win16Error::Locked);
+        }
         let initialize_extension = zero_init || block.flags.zero_init;
 
         if block.discarded {
-            if !block.flags.movable { return Err(Win16Error::InvalidHandle); }
+            if !block.flags.movable {
+                return Err(Win16Error::InvalidHandle);
+            }
             let base = self.find_range(new_size).ok_or(Win16Error::OutOfMemory)?;
             let target_len = usize::try_from(new_size).map_err(|_| Win16Error::OutOfMemory)?;
             memory.validate_write(base, target_len)?;
-            if initialize_extension { memory.write(base, &zero_bytes(new_size)?)?; }
-            let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            if initialize_extension {
+                memory.write(base, &zero_bytes(new_size)?)?;
+            }
+            let entry = self
+                .blocks_by_handle
+                .get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.base = base;
             entry.size = new_size;
@@ -239,13 +272,21 @@ impl GlobalHeap {
 
             let extension = if new_size > block.size && initialize_extension {
                 let extension_base = PhysAddr(
-                    block.base.0.checked_add(block.size).ok_or(Win16Error::InvalidRange)?,
+                    block
+                        .base
+                        .0
+                        .checked_add(block.size)
+                        .ok_or(Win16Error::InvalidRange)?,
                 );
-                let extension_length = usize::try_from(new_size - block.size)
-                    .map_err(|_| Win16Error::OutOfMemory)?;
+                let extension_length =
+                    usize::try_from(new_size - block.size).map_err(|_| Win16Error::OutOfMemory)?;
                 let mut previous_bytes = allocate_bytes(extension_length)?;
                 memory.read(extension_base, &mut previous_bytes)?;
-                Some((extension_base, previous_bytes, zero_bytes(new_size - block.size)?))
+                Some((
+                    extension_base,
+                    previous_bytes,
+                    zero_bytes(new_size - block.size)?,
+                ))
             } else {
                 None
             };
@@ -264,13 +305,14 @@ impl GlobalHeap {
                     } else {
                         block_rights(block.flags)
                     };
-                    Some(selectors.plan_rebind(
-                        selector, block.base, new_size, rights, memory,
-                    )?)
+                    Some(selectors.plan_rebind(selector, block.base, new_size, rights, memory)?)
                 }
                 None => None,
             };
-            let entry = self.blocks_by_handle.get_mut(&handle.raw.0).ok_or(Win16Error::InvalidHandle)?;
+            let entry = self
+                .blocks_by_handle
+                .get_mut(&handle.raw.0)
+                .ok_or(Win16Error::InvalidHandle)?;
             let (selector, undo) = match selector_plan {
                 Some(plan) => {
                     let (selector, undo) = selectors.commit_rebind(plan)?;
@@ -281,7 +323,9 @@ impl GlobalHeap {
 
             if let Some((extension_base, previous_bytes, zeroes)) = extension {
                 if let Err(write_error) = memory.write(extension_base, &zeroes) {
-                    if let Some(undo) = undo { selectors.rollback_rebind(undo); }
+                    if let Some(undo) = undo {
+                        selectors.rollback_rebind(undo);
+                    }
                     return match memory.write(extension_base, &previous_bytes) {
                         Ok(()) => Err(Win16Error::Memory(write_error)),
                         Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
@@ -298,22 +342,32 @@ impl GlobalHeap {
             return Ok(handle);
         }
 
-        if !block.flags.movable { return Err(Win16Error::OutOfMemory); }
+        if !block.flags.movable {
+            return Err(Win16Error::OutOfMemory);
+        }
         let new_base = self.find_range(new_size).ok_or(Win16Error::OutOfMemory)?;
         let target_len = usize::try_from(new_size).map_err(|_| Win16Error::OutOfMemory)?;
         memory.validate_write(new_base, target_len)?;
         let mut target = zero_bytes(new_size)?;
-        if !initialize_extension { memory.read(new_base, &mut target)?; }
-        let copied_len = usize::try_from(block.size.min(new_size)).map_err(|_| Win16Error::OutOfMemory)?;
+        if !initialize_extension {
+            memory.read(new_base, &mut target)?;
+        }
+        let copied_len =
+            usize::try_from(block.size.min(new_size)).map_err(|_| Win16Error::OutOfMemory)?;
         let mut copied = allocate_bytes(copied_len)?;
         memory.read(block.base, &mut copied)?;
         target[..copied_len].copy_from_slice(&copied);
-        if target.len() != target_len { return Err(Win16Error::InvalidRange); }
+        if target.len() != target_len {
+            return Err(Win16Error::InvalidRange);
+        }
         memory.write(new_base, &target)?;
 
         self.blocks_by_base.remove(&block.base.0);
         self.blocks_by_base.insert(new_base.0, handle.raw.0);
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0).ok_or(Win16Error::InvalidHandle)?;
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?;
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
@@ -337,8 +391,12 @@ impl GlobalHeap {
         selector_updates: &mut Vec<(SelectorRef, SelectorRef)>,
     ) -> Result<GlobalHandle, Win16Error> {
         let block = self.lookup(handle)?;
-        if block.runtime_primary != primary { return Err(Win16Error::StaleSelector); }
-        if new_size == 0 && block.discarded { return Ok(handle); }
+        if block.runtime_primary != primary {
+            return Err(Win16Error::StaleSelector);
+        }
+        if new_size == 0 && block.discarded {
+            return Ok(handle);
+        }
         if !block.discarded && flags & GMEM_MODIFY != 0 {
             // Win16 GMEM_MODIFY may make a fixed block movable, but cannot
             // reverse that transition. Only movable blocks change their
@@ -350,16 +408,21 @@ impl GlobalHeap {
             let mut next_allocation_flags = block.allocation_flags | (flags & GMEM_DDESHARE);
             if next_flags.movable {
                 next_allocation_flags = (next_allocation_flags & !GMEM_DISCARDABLE)
-                    | (flags & GMEM_DISCARDABLE) | GMEM_MOVEABLE;
+                    | (flags & GMEM_DISCARDABLE)
+                    | GMEM_MOVEABLE;
             }
             self.reserve_lru_slot(Some(handle.raw.0), next_flags, next_allocation_flags)?;
             if next_flags.movable && block.guest_owner.is_some() {
                 if let Some(primary) = primary {
-                    selectors.set_global_selector_discardable(primary,
-                        next_allocation_flags & GMEM_DISCARDABLE != 0)?;
+                    selectors.set_global_selector_discardable(
+                        primary,
+                        next_allocation_flags & GMEM_DISCARDABLE != 0,
+                    )?;
                 }
             }
-            let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            let entry = self
+                .blocks_by_handle
+                .get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.flags = next_flags;
             entry.allocation_flags = next_allocation_flags;
@@ -367,8 +430,11 @@ impl GlobalHeap {
             return Ok(handle);
         }
         if new_size == 0 {
-            if flags & GMEM_MOVEABLE == 0 { return Err(Win16Error::InvalidSize); }
-            selector_updates.try_reserve(selectors.slot_capacity())
+            if flags & GMEM_MOVEABLE == 0 {
+                return Err(Win16Error::InvalidSize);
+            }
+            selector_updates
+                .try_reserve(selectors.slot_capacity())
                 .map_err(|_| Win16Error::OutOfMemory)?;
             match self.discard(handle, selectors) {
                 Ok(replacements) => selector_updates.extend(replacements),
@@ -380,15 +446,22 @@ impl GlobalHeap {
         self.validate_memory(memory)?;
         // A same-sized resident allocation needs no writes or descriptor
         // changes, even while a guest lock or retained host view is active.
-        if new_size == block.size { return Ok(handle); }
+        if new_size == block.size {
+            return Ok(handle);
+        }
         // Guest GlobalLock/GlobalFix counts constrain relocation, not an
         // in-place resize. Internal, page and selector-alias leases retain
         // backing ranges and must still prevent any size or base change.
-        if self.retention_pin_count(handle)? != 0 { return Err(Win16Error::Locked); }
-        selector_updates.try_reserve(selectors.slot_capacity())
+        if self.retention_pin_count(handle)? != 0 {
+            return Err(Win16Error::Locked);
+        }
+        selector_updates
+            .try_reserve(selectors.slot_capacity())
             .map_err(|_| Win16Error::OutOfMemory)?;
         if block.discarded {
-            if !block.flags.movable { return Err(Win16Error::InvalidHandle); }
+            if !block.flags.movable {
+                return Err(Win16Error::InvalidHandle);
+            }
             let base = self.find_range(new_size).ok_or(Win16Error::OutOfMemory)?;
             let length = usize::try_from(new_size).map_err(|_| Win16Error::OutOfMemory)?;
             memory.validate_write(base, length)?;
@@ -401,7 +474,9 @@ impl GlobalHeap {
                     // access bits changed since allocation. Rebinding a
                     // discarded backing must retain those current rights.
                     let descriptor = selectors.describe(reference)?;
-                    let rights = if descriptor.present || selectors.selector_access_rights(reference)? != 0 {
+                    let rights = if descriptor.present
+                        || selectors.selector_access_rights(reference)? != 0
+                    {
                         descriptor.rights
                     } else {
                         block_rights(block.flags)
@@ -410,7 +485,9 @@ impl GlobalHeap {
                 }
                 None => None,
             };
-            let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            let entry = self
+                .blocks_by_handle
+                .get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.base = base;
             entry.size = new_size;
@@ -431,13 +508,21 @@ impl GlobalHeap {
             memory.validate_write(block.base, new_length)?;
             let extension = if new_size > block.size && initialize_extension {
                 let extension_base = PhysAddr(
-                    block.base.0.checked_add(block.size).ok_or(Win16Error::InvalidRange)?,
+                    block
+                        .base
+                        .0
+                        .checked_add(block.size)
+                        .ok_or(Win16Error::InvalidRange)?,
                 );
-                let extension_length = usize::try_from(new_size - block.size)
-                    .map_err(|_| Win16Error::OutOfMemory)?;
+                let extension_length =
+                    usize::try_from(new_size - block.size).map_err(|_| Win16Error::OutOfMemory)?;
                 let mut previous_bytes = allocate_bytes(extension_length)?;
                 memory.read(extension_base, &mut previous_bytes)?;
-                Some((extension_base, previous_bytes, zero_bytes(new_size - block.size)?))
+                Some((
+                    extension_base,
+                    previous_bytes,
+                    zero_bytes(new_size - block.size)?,
+                ))
             } else {
                 None
             };
@@ -446,7 +531,10 @@ impl GlobalHeap {
                     if let Some((_, previous_bytes, _)) = &extension {
                         return match memory.write(*extension_base, previous_bytes) {
                             Ok(()) => Err(Win16Error::Memory(error)),
-                            Err(rollback) => Err(Win16Error::ReallocRollbackFailed { write: error, rollback }),
+                            Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
+                                write: error,
+                                rollback,
+                            }),
                         };
                     }
                     return Err(Win16Error::Memory(error));
@@ -462,13 +550,18 @@ impl GlobalHeap {
                 // block's old logical selector limit.
                 Err(error) => return Err(error),
             };
-            let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+            let entry = self
+                .blocks_by_handle
+                .get_mut(&handle.raw.0)
                 .ok_or(Win16Error::InvalidHandle)?;
             entry.size = new_size;
             entry.capacity = new_size;
             entry.local_tail_floor = None;
-            entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
-            entry.runtime_primary = entry.runtime_primary
+            entry.selector = entry
+                .selector
+                .map(|old| replacement_for(&replacements, old).unwrap_or(old));
+            entry.runtime_primary = entry
+                .runtime_primary
                 .map(|old| replacement_for(&replacements, old).unwrap_or(old));
             selector_updates.extend(replacements);
             return Ok(handle);
@@ -488,9 +581,11 @@ impl GlobalHeap {
         let target_len = usize::try_from(new_size).map_err(|_| Win16Error::OutOfMemory)?;
         memory.validate_write(new_base, target_len)?;
         let mut target = zero_bytes(new_size)?;
-        if !initialize_extension { memory.read(new_base, &mut target)?; }
-        let copied_len = usize::try_from(block.size.min(new_size))
-            .map_err(|_| Win16Error::OutOfMemory)?;
+        if !initialize_extension {
+            memory.read(new_base, &mut target)?;
+        }
+        let copied_len =
+            usize::try_from(block.size.min(new_size)).map_err(|_| Win16Error::OutOfMemory)?;
         let mut copied = allocate_bytes(copied_len)?;
         memory.read(block.base, &mut copied)?;
         target[..copied_len].copy_from_slice(&copied);
@@ -501,14 +596,19 @@ impl GlobalHeap {
 
         self.blocks_by_base.remove(&block.base.0);
         self.blocks_by_base.insert(new_base.0, handle.raw.0);
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
         entry.base = new_base;
         entry.size = new_size;
         entry.capacity = new_size;
         entry.local_tail_floor = None;
-        entry.selector = entry.selector.map(|old| replacement_for(&replacements, old).unwrap_or(old));
-        entry.runtime_primary = entry.runtime_primary
+        entry.selector = entry
+            .selector
+            .map(|old| replacement_for(&replacements, old).unwrap_or(old));
+        entry.runtime_primary = entry
+            .runtime_primary
             .map(|old| replacement_for(&replacements, old).unwrap_or(old));
         entry.discarded = false;
         selector_updates.extend(replacements);
@@ -524,22 +624,29 @@ impl GlobalHeap {
         selectors: &mut SelectorTable,
     ) -> Result<Vec<(SelectorRef, SelectorRef)>, Win16Error> {
         let block = self.lookup(handle)?;
-        if block.discarded { return Ok(Vec::new()); }
+        if block.discarded {
+            return Ok(Vec::new());
+        }
         if !block.flags.movable || block.is_pinned() || !block.discardable() {
             return Err(Win16Error::Locked);
         }
-        let public_primary = block.runtime_primary.zip(block.guest_owner.map(GuestMemoryOwner::raw));
+        let public_primary = block
+            .runtime_primary
+            .zip(block.guest_owner.map(GuestMemoryOwner::raw));
         let selector_updates =
             selectors.unback_global_allocation_selector(block.base, block.size, public_primary)?;
         self.blocks_by_base.remove(&block.base.0);
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
         entry.base = PhysAddr(0);
         entry.size = 0;
         entry.capacity = 0;
         entry.local_tail_floor = None;
         entry.selector = None;
-        entry.runtime_primary = entry.runtime_primary
+        entry.runtime_primary = entry
+            .runtime_primary
             .map(|old| replacement_for(&selector_updates, old).unwrap_or(old));
         entry.discarded = true;
         Ok(selector_updates)
@@ -551,7 +658,9 @@ impl GlobalHeap {
         selectors: &mut SelectorTable,
     ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if block.is_pinned() { return Err(Win16Error::Locked); }
+        if block.is_pinned() {
+            return Err(Win16Error::Locked);
+        }
         self.preflight_block_selectors(block, selectors)?;
         self.free_block_selectors(block, selectors)?;
         self.remove_block(handle.raw.0, block);
@@ -568,12 +677,20 @@ impl GlobalHeap {
         owner: OwnerId,
         selectors: &mut SelectorTable,
     ) -> Result<usize, Win16Error> {
-        let owned: Vec<(u16, Block)> = self.blocks_by_handle.iter()
+        let owned: Vec<(u16, Block)> = self
+            .blocks_by_handle
+            .iter()
             .filter_map(|(&raw, &block)| (block.owner == owner).then_some((raw, block)))
             .collect();
-        for (_, block) in &owned { self.preflight_block_selectors(*block, selectors)?; }
-        for (_, block) in &owned { self.free_block_selectors(*block, selectors)?; }
-        for (raw, block) in &owned { self.remove_block(*raw, *block); }
+        for (_, block) in &owned {
+            self.preflight_block_selectors(*block, selectors)?;
+        }
+        for (_, block) in &owned {
+            self.free_block_selectors(*block, selectors)?;
+        }
+        for (raw, block) in &owned {
+            self.remove_block(*raw, *block);
+        }
         Ok(owned.len())
     }
 
@@ -606,21 +723,36 @@ impl GlobalHeap {
     /// A neighbour, a shortened view, or unavailable RAM can limit the
     /// reservation without invalidating the already initialized heap.
     pub fn reserve_local_heap_tail(
-        &mut self, handle: GlobalHandle, primary: SelectorRef, base: PhysAddr,
-        plan: &crate::local_heap::LocalHeapInitPlan, memory: &impl GuestMemory,
+        &mut self,
+        handle: GlobalHandle,
+        primary: SelectorRef,
+        base: PhysAddr,
+        plan: &crate::local_heap::LocalHeapInitPlan,
+        memory: &impl GuestMemory,
     ) {
         use std::ops::Bound::{Excluded, Unbounded};
-        if !plan.owns_segment_tail() { return; }
-        let Ok(block) = self.lookup(handle) else { return; };
-        if block.discarded || block.runtime_primary != Some(primary)
-            || block.base != base || block.size as usize != plan.segment_bytes()
-            || block.size != block.capacity || block.capacity >= 0x1_0000
-            || block.internal_pin_count != 0 || block.page_lock_count != 0
+        if !plan.owns_segment_tail() {
+            return;
+        }
+        let Ok(block) = self.lookup(handle) else {
+            return;
+        };
+        if block.discarded
+            || block.runtime_primary != Some(primary)
+            || block.base != base
+            || block.size as usize != plan.segment_bytes()
+            || block.size != block.capacity
+            || block.capacity >= 0x1_0000
+            || block.internal_pin_count != 0
+            || block.page_lock_count != 0
         {
             return;
         }
-        let end = self.blocks_by_base.range((Excluded(base.0), Unbounded))
-            .next().map_or(self.end, |(&next, _)| u64::from(next));
+        let end = self
+            .blocks_by_base
+            .range((Excluded(base.0), Unbounded))
+            .next()
+            .map_or(self.end, |(&next, _)| u64::from(next));
         let capacity = end.saturating_sub(u64::from(base.0)).min(0x1_0000) as u32;
         if capacity > block.capacity && memory.validate_write(base, capacity as usize).is_ok() {
             if let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0) {
@@ -644,26 +776,48 @@ impl GlobalHeap {
         memory: &impl GuestMemory,
     ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if block.internal_pin_count == 0 { return Err(Win16Error::Locked); }
-        if new_size < expected_size { return Err(Win16Error::InvalidSize); }
-        self.resize_reserved_in_place(handle, expected_owner, expected_size, new_size, selectors, memory)
+        if block.internal_pin_count == 0 {
+            return Err(Win16Error::Locked);
+        }
+        if new_size < expected_size {
+            return Err(Win16Error::InvalidSize);
+        }
+        self.resize_reserved_in_place(
+            handle,
+            expected_owner,
+            expected_size,
+            new_size,
+            selectors,
+            memory,
+        )
     }
 
     /// Resize the visible extent of an owned, resident allocation while its
     /// private reservation and base remain fixed. Runtime callers authorize
     /// saved CPU bindings before committing a contraction.
     pub fn resize_reserved_in_place(
-        &mut self, handle: GlobalHandle, expected_owner: OwnerId,
-        expected_size: u32, new_size: u32, selectors: &mut SelectorTable,
+        &mut self,
+        handle: GlobalHandle,
+        expected_owner: OwnerId,
+        expected_size: u32,
+        new_size: u32,
+        selectors: &mut SelectorTable,
         memory: &impl GuestMemory,
     ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if block.owner != expected_owner { return Err(Win16Error::InvalidHandle); }
-        if block.discarded { return Err(Win16Error::InvalidHandle); }
+        if block.owner != expected_owner {
+            return Err(Win16Error::InvalidHandle);
+        }
+        if block.discarded {
+            return Err(Win16Error::InvalidHandle);
+        }
         if block.size != expected_size || new_size == 0 || new_size > block.capacity {
             return Err(Win16Error::InvalidSize);
         }
-        let selector = block.runtime_primary.or(block.selector).ok_or(Win16Error::InvalidSelector)?;
+        let selector = block
+            .runtime_primary
+            .or(block.selector)
+            .ok_or(Win16Error::InvalidSelector)?;
         let descriptor = selectors.describe(selector)?;
         if !descriptor.present
             || descriptor.base != block.base
@@ -671,12 +825,16 @@ impl GlobalHeap {
         {
             return Err(Win16Error::StaleSelector);
         }
-        if new_size == expected_size { return Ok(()); }
+        if new_size == expected_size {
+            return Ok(());
+        }
 
         // SelectorTable preflights every matching alias and commits limits
         // without changing selector generations. On failure neither its
         // metadata nor this block's logical size changes.
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
         if new_size > block.size {
             selectors.extend_allocation_in_place(block.base, block.size, new_size, memory)?;
@@ -691,34 +849,56 @@ impl GlobalHeap {
     /// run. The visible heap extent must match all tiles after a successful
     /// rebind so a new selector lease can cover the last tile.
     pub fn resize_reserved_selector_run(
-        &mut self, handle: GlobalHandle, owner: OwnerId, head: SelectorRef,
-        new_size: u32, selectors: &mut SelectorTable, memory: &impl GuestMemory,
+        &mut self,
+        handle: GlobalHandle,
+        owner: OwnerId,
+        head: SelectorRef,
+        new_size: u32,
+        selectors: &mut SelectorTable,
+        memory: &impl GuestMemory,
     ) -> Result<SelectorRef, Win16Error> {
         let block = self.lookup(handle)?;
-        if block.owner != owner || block.discarded || block.flags != AllocationFlags::fixed()
-            || block.runtime_primary.is_some() || block.selector.is_some()
+        if block.owner != owner
+            || block.discarded
+            || block.flags != AllocationFlags::fixed()
+            || block.runtime_primary.is_some()
+            || block.selector.is_some()
         {
             return Err(Win16Error::InvalidHandle);
         }
-        if self.retention_pin_count(handle)? != 0 || block.global_lock_count != 0
-            || block.fix_count != 0 || block.segment_lock_count != 0
+        if self.retention_pin_count(handle)? != 0
+            || block.global_lock_count != 0
+            || block.fix_count != 0
+            || block.segment_lock_count != 0
         {
             return Err(Win16Error::Locked);
         }
-        if new_size == 0 || new_size > block.capacity { return Err(Win16Error::InvalidSize); }
+        if new_size == 0 || new_size > block.capacity {
+            return Err(Win16Error::InvalidSize);
+        }
         if selectors.allocation_range(head)? != (head, block.base, block.size)
             || selectors.describe(head)?.rights != AccessRights::read_write()
         {
             return Err(Win16Error::StaleSelector);
         }
-        let entry = self.blocks_by_handle.get_mut(&handle.raw.0)
+        let entry = self
+            .blocks_by_handle
+            .get_mut(&handle.raw.0)
             .ok_or(Win16Error::InvalidHandle)?;
-        let updated = selectors.rebind(head, block.base, new_size, AccessRights::read_write(), memory)?;
+        let updated = selectors.rebind(
+            head,
+            block.base,
+            new_size,
+            AccessRights::read_write(),
+            memory,
+        )?;
         entry.size = new_size;
         Ok(updated)
     }
 
-    pub fn allocation_count(&self) -> usize { self.blocks_by_handle.len() }
+    pub fn allocation_count(&self) -> usize {
+        self.blocks_by_handle.len()
+    }
 
     /// The allocator's fixed half-open guest reservation, including alignment
     /// padding omitted from `snapshot_regions` because padding is not allocatable.
@@ -731,12 +911,22 @@ impl GlobalHeap {
     /// alignment padding cannot begin an allocation and is omitted. This
     /// snapshot contains guest addresses and no borrowed heap metadata.
     pub fn snapshot_regions(&self) -> Result<Vec<GlobalHeapRegion>, Win16Error> {
-        let discarded_count = self.blocks_by_handle.values().filter(|block| block.discarded).count();
-        let capacity = self.blocks_by_base.len().checked_mul(2)
+        let discarded_count = self
+            .blocks_by_handle
+            .values()
+            .filter(|block| block.discarded)
+            .count();
+        let capacity = self
+            .blocks_by_base
+            .len()
+            .checked_mul(2)
             .and_then(|count| count.checked_add(discarded_count))
-            .and_then(|count| count.checked_add(1)).ok_or(Win16Error::OutOfMemory)?;
+            .and_then(|count| count.checked_add(1))
+            .ok_or(Win16Error::OutOfMemory)?;
         let mut regions = Vec::new();
-        regions.try_reserve_exact(capacity).map_err(|_| Win16Error::OutOfMemory)?;
+        regions
+            .try_reserve_exact(capacity)
+            .map_err(|_| Win16Error::OutOfMemory)?;
         let mut next = align_up(u64::from(self.base.0));
         for (&base, &raw) in &self.blocks_by_base {
             let identity = self.resolve_handle(RawGuestHandle(raw))?;
@@ -752,13 +942,17 @@ impl GlobalHeap {
                 });
             }
             regions.push(GlobalHeapRegion::Allocated {
-                identity, info: self.info(identity)?, selector: block.selector,
+                identity,
+                info: self.info(identity)?,
+                selector: block.selector,
             });
             if block.size == 0 || block.size > block.capacity {
                 return Err(Win16Error::InvalidRange);
             }
             let end = u64::from(base) + u64::from(block.capacity);
-            if end > self.end { return Err(Win16Error::InvalidRange); }
+            if end > self.end {
+                return Err(Win16Error::InvalidRange);
+            }
             next = align_up(end);
         }
         if next < self.end {
@@ -768,19 +962,27 @@ impl GlobalHeap {
             });
         }
         for (&raw, block) in &self.blocks_by_handle {
-            if !block.discarded { continue; }
+            if !block.discarded {
+                continue;
+            }
             let identity = self.resolve_handle(RawGuestHandle(raw))?;
             regions.push(GlobalHeapRegion::Allocated {
-                identity, info: self.info(identity)?, selector: block.selector,
+                identity,
+                info: self.info(identity)?,
+                selector: block.selector,
             });
         }
         Ok(regions)
     }
 
     fn lookup(&self, handle: GlobalHandle) -> Result<Block, Win16Error> {
-        if handle.heap_id != self.id { return Err(Win16Error::ForeignHandle); }
+        if handle.heap_id != self.id {
+            return Err(Win16Error::ForeignHandle);
+        }
         match self.blocks_by_handle.get(&handle.raw.0) {
-            Some(block) if self.generations.get(&handle.raw.0) == Some(&handle.generation) => Ok(*block),
+            Some(block) if self.generations.get(&handle.raw.0) == Some(&handle.generation) => {
+                Ok(*block)
+            }
             Some(_) => Err(Win16Error::StaleHandle),
             None => Err(Win16Error::InvalidHandle),
         }
@@ -791,7 +993,9 @@ impl GlobalHeap {
         let start = self.next_handle.clamp(1, capacity);
         for offset in 0..capacity {
             let raw = ((start - 1 + offset) % capacity + 1) as u16;
-            if !self.blocks_by_handle.contains_key(&raw) { return Some(raw); }
+            if !self.blocks_by_handle.contains_key(&raw) {
+                return Some(raw);
+            }
         }
         None
     }
@@ -820,29 +1024,45 @@ impl GlobalHeap {
 
     fn can_fit_at(&self, base: PhysAddr, size: u32, ignored_handle: Option<u16>) -> bool {
         let start = u64::from(base.0);
-        let Some(end) = start.checked_add(u64::from(size)) else { return false; };
-        if start < u64::from(self.base.0) || end > self.end { return false; }
+        let Some(end) = start.checked_add(u64::from(size)) else {
+            return false;
+        };
+        if start < u64::from(self.base.0) || end > self.end {
+            return false;
+        }
         for (&block_base, &raw) in &self.blocks_by_base {
-            if Some(raw) == ignored_handle { continue; }
-            let Some(block) = self.blocks_by_handle.get(&raw) else { return false; };
+            if Some(raw) == ignored_handle {
+                continue;
+            }
+            let Some(block) = self.blocks_by_handle.get(&raw) else {
+                return false;
+            };
             if block.discarded || block.size == 0 || block.size > block.capacity {
                 return false;
             }
             let other_start = u64::from(block_base);
-            let Some(other_end) = other_start.checked_add(u64::from(block.capacity)) else { return false; };
-            if start < other_end && other_start < end { return false; }
+            let Some(other_end) = other_start.checked_add(u64::from(block.capacity)) else {
+                return false;
+            };
+            if start < other_end && other_start < end {
+                return false;
+            }
         }
         true
     }
 
     fn validate_memory(&self, memory: &impl GuestMemory) -> Result<(), Win16Error> {
-        if self.end > u64::from(memory.len()) { return Err(Win16Error::InvalidRange); }
+        if self.end > u64::from(memory.len()) {
+            return Err(Win16Error::InvalidRange);
+        }
         Ok(())
     }
 
     fn remove_block(&mut self, raw: u16, block: Block) {
         self.blocks_by_handle.remove(&raw);
-        if !block.discarded { self.blocks_by_base.remove(&block.base.0); }
+        if !block.discarded {
+            self.blocks_by_base.remove(&block.base.0);
+        }
         self.lru.retain(|candidate| *candidate != raw);
     }
 }
@@ -862,22 +1082,27 @@ impl Block {
     }
 
     fn reported_lock_count(self) -> u16 {
-        self.guest_lock_count().saturating_add(self.segment_lock_count)
+        self.guest_lock_count()
+            .saturating_add(self.segment_lock_count)
     }
 
-    fn is_pinned(self) -> bool { self.total_pin_count() != 0 }
+    fn is_pinned(self) -> bool {
+        self.total_pin_count() != 0
+    }
 
     fn discardable(self) -> bool {
-        self.allocation_flags & GMEM_DISCARDABLE != 0
-            && self.allocation_flags & GMEM_NODISCARD == 0
+        self.allocation_flags & GMEM_DISCARDABLE != 0 && self.allocation_flags & GMEM_NODISCARD == 0
     }
 }
 
 fn persistent_global_flags(raw_flags: u16, flags: AllocationFlags) -> u16 {
-    let mut stored = raw_flags & !(GMEM_MODIFY | GMEM_DISCARDED | GMEM_LOCKCOUNT_MASK
-        | GMEM_ZEROINIT);
-    if flags.movable { stored |= GMEM_MOVEABLE; }
-    else { stored &= !GMEM_MOVEABLE; }
+    let mut stored =
+        raw_flags & !(GMEM_MODIFY | GMEM_DISCARDED | GMEM_LOCKCOUNT_MASK | GMEM_ZEROINIT);
+    if flags.movable {
+        stored |= GMEM_MOVEABLE;
+    } else {
+        stored &= !GMEM_MOVEABLE;
+    }
     stored
 }
 
@@ -885,19 +1110,28 @@ fn replacement_for(
     replacements: &[(SelectorRef, SelectorRef)],
     old: SelectorRef,
 ) -> Option<SelectorRef> {
-    replacements.iter().find_map(|(previous, replacement)|
-        (*previous == old).then_some(*replacement))
+    replacements
+        .iter()
+        .find_map(|(previous, replacement)| (*previous == old).then_some(*replacement))
 }
 
-fn align_up(value: u64) -> u64 { (value + HEAP_ALIGNMENT - 1) & !(HEAP_ALIGNMENT - 1) }
+fn align_up(value: u64) -> u64 {
+    (value + HEAP_ALIGNMENT - 1) & !(HEAP_ALIGNMENT - 1)
+}
 
 fn block_rights(flags: AllocationFlags) -> AccessRights {
-    if flags.executable { AccessRights::read_write_execute() } else { AccessRights::read_write() }
+    if flags.executable {
+        AccessRights::read_write_execute()
+    } else {
+        AccessRights::read_write()
+    }
 }
 
 fn allocate_bytes(length: usize) -> Result<Vec<u8>, Win16Error> {
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     bytes.resize(length, 0);
     Ok(bytes)
 }

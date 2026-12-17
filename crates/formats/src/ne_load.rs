@@ -4,8 +4,8 @@ use crate::ne_prologs::patch_windows_prologs;
 use crate::ne_reloc::{apply_fixups, resolve_fixups};
 use crate::ne_segments::{allocation_size, expand_segment};
 use crate::{FormatError, GuestMemoryRollbackFailure, NeModule, NeResource};
-use std::collections::HashSet;
 use guest_core::{GuestMemory, PhysAddr, Selector};
+use std::collections::HashSet;
 
 const SEGMENT_FLAG_ITERATED: u16 = 0x0008;
 const SEGMENT_FLAG_32BIT: u16 = 0x2000;
@@ -103,7 +103,9 @@ impl NeLoadedModule {
 
     pub fn segment_selector(&self, segment_number: u16) -> Option<Selector> {
         let zero_based = usize::from(segment_number.checked_sub(1)?);
-        self.segments.get(zero_based).map(|segment| segment.selector)
+        self.segments
+            .get(zero_based)
+            .map(|segment| segment.selector)
     }
 }
 
@@ -147,9 +149,13 @@ pub fn ne_segment_allocation_size(
     segment_number: u16,
 ) -> Result<u32, FormatError> {
     let allocation_sizes = validated_segment_allocation_sizes(module)?;
-    let index = usize::from(segment_number.checked_sub(1).ok_or(
-        FormatError::InvalidNeLoad("segment reference zero is invalid"),
-    )?);
+    let index = usize::from(
+        segment_number
+            .checked_sub(1)
+            .ok_or(FormatError::InvalidNeLoad(
+                "segment reference zero is invalid",
+            ))?,
+    );
     allocation_sizes
         .get(index)
         .copied()
@@ -208,13 +214,17 @@ fn load_ne_segments_in_phase(
 }
 
 /// Return a resource's exact stored bytes after rechecking its file range.
-pub fn extract_ne_resource(
-    bytes: &[u8],
-    resource: &NeResource,
-) -> Result<Vec<u8>, FormatError> {
-    let stored = checked_file_range(bytes, resource.file_offset, resource.byte_length, "NE resource data")?;
+pub fn extract_ne_resource(bytes: &[u8], resource: &NeResource) -> Result<Vec<u8>, FormatError> {
+    let stored = checked_file_range(
+        bytes,
+        resource.file_offset,
+        resource.byte_length,
+        "NE resource data",
+    )?;
     let mut result = Vec::new();
-    result.try_reserve_exact(stored.len()).map_err(|_| FormatError::AllocationFailed)?;
+    result
+        .try_reserve_exact(stored.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     result.extend_from_slice(stored);
     Ok(result)
 }
@@ -232,10 +242,14 @@ fn validated_segment_allocation_sizes(module: &NeModule) -> Result<Vec<u32>, For
         return Err(FormatError::UnsupportedNeFeature("self-loading NE module"));
     }
     if module.header.segment_count > 255 {
-        return Err(FormatError::InvalidNeLoad("segment count exceeds the NE reference limit"));
+        return Err(FormatError::InvalidNeLoad(
+            "segment count exceeds the NE reference limit",
+        ));
     }
     if module.segments.len() != usize::from(module.header.segment_count) {
-        return Err(FormatError::InvalidNeLoad("segment count disagrees with the NE header"));
+        return Err(FormatError::InvalidNeLoad(
+            "segment count disagrees with the NE header",
+        ));
     }
 
     let mut allocation_sizes = Vec::new();
@@ -280,9 +294,7 @@ impl SelectorValidator {
 
     fn accept(&mut self, selector: Selector) -> Result<(), FormatError> {
         if selector.0 == 0 {
-            return Err(FormatError::InvalidNeLoad(
-                "segment selector is zero",
-            ));
+            return Err(FormatError::InvalidNeLoad("segment selector is zero"));
         }
         if !self.seen.insert(selector) {
             return Err(FormatError::InvalidNeLoad(
@@ -303,32 +315,50 @@ fn load_ne_segments_inner(
 ) -> Result<NeLoadedModule, FormatError> {
     let allocation_sizes = validated_segment_allocation_sizes(module)?;
     let mut selectors = Vec::new();
-    selectors.try_reserve_exact(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
-    allocated.try_reserve(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
+    selectors
+        .try_reserve_exact(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
+    allocated
+        .try_reserve(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     let mut selector_validator = SelectorValidator::with_capacity(module.segments.len())?;
 
     for (index, segment) in module.segments.iter().enumerate() {
         let segment_size = *allocation_sizes
             .get(index)
-            .ok_or(FormatError::InvalidNeLoad("missing segment allocation size"))?;
-        let selector = resolver.allocate_segment(module, segment.number, segment_size, segment.flags)?;
+            .ok_or(FormatError::InvalidNeLoad(
+                "missing segment allocation size",
+            ))?;
+        let selector =
+            resolver.allocate_segment(module, segment.number, segment_size, segment.flags)?;
         selector_validator.accept(selector)?;
         allocated.push(selector);
         selectors.push(selector);
     }
 
     let mut images = Vec::new();
-    images.try_reserve_exact(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
+    images
+        .try_reserve_exact(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     for (index, segment) in module.segments.iter().enumerate() {
-        let size = allocation_sizes.get(index).copied()
-            .ok_or(FormatError::InvalidNeLoad("missing segment allocation size"))?;
+        let size = allocation_sizes
+            .get(index)
+            .copied()
+            .ok_or(FormatError::InvalidNeLoad(
+                "missing segment allocation size",
+            ))?;
         let source = match segment.file_offset {
             Some(offset) => {
-                let file_size = usize::try_from(segment.file_size).map_err(|_| FormatError::ArithmeticOverflow)?;
+                let file_size = usize::try_from(segment.file_size)
+                    .map_err(|_| FormatError::ArithmeticOverflow)?;
                 checked_file_range(bytes, offset, file_size, "NE segment image")?
             }
             None if segment.file_size == 0 => &[][..],
-            None => return Err(FormatError::InvalidNeLoad("segment has a file size but no file offset")),
+            None => {
+                return Err(FormatError::InvalidNeLoad(
+                    "segment has a file size but no file offset",
+                ));
+            }
         };
         let image = expand_segment(source, size, segment.flags & SEGMENT_FLAG_ITERATED != 0)?;
         images.push(image);
@@ -336,7 +366,14 @@ fn load_ne_segments_inner(
 
     let entry_points = build_entry_points(module, &selectors, &allocation_sizes)?;
     if link {
-        let resolved_fixups = resolve_fixups(module, &selectors, &allocation_sizes, &entry_points, resolver, &images)?;
+        let resolved_fixups = resolve_fixups(
+            module,
+            &selectors,
+            &allocation_sizes,
+            &entry_points,
+            resolver,
+            &images,
+        )?;
         // Keep chain links pristine during resolution. As in the Windows NE
         // loading sequence implemented by Wine's NE_LoadSegment, prolog patches
         // precede relocation writes, so an overlapping relocation still wins.
@@ -345,12 +382,19 @@ fn load_ne_segments_inner(
     }
 
     let mut staged = Vec::new();
-    staged.try_reserve_exact(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
+    staged
+        .try_reserve_exact(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     for (index, image) in images.into_iter().enumerate() {
-        let selector = *selectors.get(index).ok_or(FormatError::InvalidNeLoad("missing segment selector"))?;
+        let selector = *selectors
+            .get(index)
+            .ok_or(FormatError::InvalidNeLoad("missing segment selector"))?;
         let address = resolver.selector_range(selector, 0, image.len())?;
         memory.validate_write(address, image.len())?;
-        staged.push(StagedSegment { address, bytes: image });
+        staged.push(StagedSegment {
+            address,
+            bytes: image,
+        });
     }
     validate_non_overlapping_writes(&staged)?;
     let loaded = build_loaded_module(module, &selectors, &allocation_sizes, entry_points)?;
@@ -360,13 +404,25 @@ fn load_ne_segments_inner(
 
 fn validate_non_overlapping_writes(staged: &[StagedSegment]) -> Result<(), FormatError> {
     for (index, current) in staged.iter().enumerate() {
-        let current_len = u32::try_from(current.bytes.len()).map_err(|_| FormatError::ArithmeticOverflow)?;
-        let current_end = current.address.0.checked_add(current_len).ok_or(FormatError::ArithmeticOverflow)?;
+        let current_len =
+            u32::try_from(current.bytes.len()).map_err(|_| FormatError::ArithmeticOverflow)?;
+        let current_end = current
+            .address
+            .0
+            .checked_add(current_len)
+            .ok_or(FormatError::ArithmeticOverflow)?;
         for previous in staged.iter().take(index) {
-            let previous_len = u32::try_from(previous.bytes.len()).map_err(|_| FormatError::ArithmeticOverflow)?;
-            let previous_end = previous.address.0.checked_add(previous_len).ok_or(FormatError::ArithmeticOverflow)?;
+            let previous_len =
+                u32::try_from(previous.bytes.len()).map_err(|_| FormatError::ArithmeticOverflow)?;
+            let previous_end = previous
+                .address
+                .0
+                .checked_add(previous_len)
+                .ok_or(FormatError::ArithmeticOverflow)?;
             if current.address.0 < previous_end && previous.address.0 < current_end {
-                return Err(FormatError::InvalidNeLoad("selector mappings overlap in guest memory"));
+                return Err(FormatError::InvalidNeLoad(
+                    "selector mappings overlap in guest memory",
+                ));
             }
         }
     }
@@ -378,11 +434,15 @@ fn commit_staged_segments(
     staged: &[StagedSegment],
 ) -> Result<(), FormatError> {
     let mut previous_images = Vec::new();
-    previous_images.try_reserve_exact(staged.len()).map_err(|_| FormatError::AllocationFailed)?;
+    previous_images
+        .try_reserve_exact(staged.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     let mut rollback_failures = Vec::new();
     // Reserve before the first write so reporting a failed rollback does not
     // itself allocate after guest memory has changed.
-    rollback_failures.try_reserve_exact(staged.len()).map_err(|_| FormatError::AllocationFailed)?;
+    rollback_failures
+        .try_reserve_exact(staged.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     for segment in staged {
         let mut previous = zeroed_buffer(segment.bytes.len())?;
         memory.read(segment.address, &mut previous)?;
@@ -392,11 +452,7 @@ fn commit_staged_segments(
         if let Err(error) = memory.write(segment.address, &segment.bytes) {
             // GuestMemory guarantees a failed write changes no bytes, so only
             // ranges from earlier successful writes need to be restored.
-            for (committed, previous) in staged
-                .iter()
-                .zip(previous_images.iter())
-                .take(index)
-                .rev()
+            for (committed, previous) in staged.iter().zip(previous_images.iter()).take(index).rev()
             {
                 if let Err(rollback_error) = memory.write(committed.address, previous) {
                     rollback_failures.push(GuestMemoryRollbackFailure {

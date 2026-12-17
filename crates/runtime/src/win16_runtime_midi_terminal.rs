@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMidiNotificationId,
-    Win16NativeWindowOperationKind, Win16WindowAbortReceipt,
-    Win16WindowOperationStartedFailure, Win16WindowTerminalSourceTop,
+    Win16NativeWindowOperationKind, Win16WindowAbortReceipt, Win16WindowOperationStartedFailure,
+    Win16WindowTerminalSourceTop,
 };
 
 use super::{MidiCallbackRoute, Win16State};
@@ -22,7 +22,9 @@ impl Win16State {
             || self.window_abort_receipt.is_none()
             || !retirement.source_bound
             || retirement.midi_source.is_none()
-            || !self.pending_asynchronous_source_retirements().contains(&retirement)
+            || !self
+                .pending_asynchronous_source_retirements()
+                .contains(&retirement)
         {
             return Err(midi_invariant(
                 "MIDI teardown has no retained central callback source receipt",
@@ -36,12 +38,12 @@ impl Win16State {
                 retirement.callback_token,
             );
         }
-        let identity = retirement.midi_source.ok_or_else(|| midi_invariant(
-            "MIDI callback retirement omitted its native notification identity",
-        ))?;
-        let dispatch = self.midi.dispatching.as_ref().ok_or_else(|| midi_invariant(
-            "MIDI callback retirement lost its exact runtime dispatch owner",
-        ))?;
+        let identity = retirement.midi_source.ok_or_else(|| {
+            midi_invariant("MIDI callback retirement omitted its native notification identity")
+        })?;
+        let dispatch = self.midi.dispatching.as_ref().ok_or_else(|| {
+            midi_invariant("MIDI callback retirement lost its exact runtime dispatch owner")
+        })?;
         if dispatch.identity != identity
             || !dispatch.function_started
             || dispatch.post_accepted
@@ -61,11 +63,16 @@ impl Win16State {
         }
         match (dispatch.host_header, dispatch.completion) {
             (Some(header), Some(completion)) => {
-                let exact = self.midi.headers.iter().filter(|record| {
-                    record.host_device == identity.device
-                        && record.host_header == header
-                        && record.guest_device == dispatch.guest_device
-                }).count();
+                let exact = self
+                    .midi
+                    .headers
+                    .iter()
+                    .filter(|record| {
+                        record.host_device == identity.device
+                            && record.host_header == header
+                            && record.guest_device == dispatch.guest_device
+                    })
+                    .count();
                 let exact_record = self.midi.headers.iter().find(|record| {
                     record.host_device == identity.device
                         && record.host_header == header
@@ -73,7 +80,9 @@ impl Win16State {
                 });
                 if exact != 1
                     || exact_record.is_none_or(|record| {
-                        record.completed_pending.is_some_and(|current| current != completion)
+                        record
+                            .completed_pending
+                            .is_some_and(|current| current != completion)
                             || record.submission == Some(completion)
                     })
                 {
@@ -83,9 +92,11 @@ impl Win16State {
                 }
             }
             (None, None) => {}
-            _ => return Err(midi_invariant(
-                "MIDI callback retirement split its exact native header completion pair",
-            )),
+            _ => {
+                return Err(midi_invariant(
+                    "MIDI callback retirement split its exact native header completion pair",
+                ));
+            }
         }
 
         self.cancel_midi_notification_source(
@@ -105,15 +116,19 @@ impl Win16State {
         identity: Win16HostMidiNotificationId,
         failure: Arc<Win16WindowOperationStartedFailure>,
     ) -> Result<(), RuntimeError> {
-        let dispatch = self.midi.dispatching.as_mut().ok_or_else(|| midi_invariant(
-            "MIDI failed POST lost its exact notification owner"))?;
+        let dispatch =
+            self.midi.dispatching.as_mut().ok_or_else(|| {
+                midi_invariant("MIDI failed POST lost its exact notification owner")
+            })?;
         if dispatch.identity != identity
             || dispatch.post_accepted
             || dispatch.post_failure.is_some()
             || dispatch.terminal_ack.is_some()
             || dispatch.terminal_acknowledged
-            || !matches!(dispatch.callback_route,
-                MidiCallbackRoute::Window { .. } | MidiCallbackRoute::Task(_))
+            || !matches!(
+                dispatch.callback_route,
+                MidiCallbackRoute::Window { .. } | MidiCallbackRoute::Task(_)
+            )
             || identity.device.token == 0
             || identity.device.generation == 0
             || identity.sequence == 0
@@ -141,7 +156,8 @@ impl Win16State {
             kind,
             state,
             worker_generation,
-        } = top else {
+        } = top
+        else {
             return false;
         };
         if *kind != Win16NativeWindowOperationKind::PostGuestNotification {
@@ -171,7 +187,8 @@ impl Win16State {
             kind,
             state,
             worker_generation,
-        } = top else {
+        } = top
+        else {
             return Ok(false);
         };
         let failure = self
@@ -186,8 +203,9 @@ impl Win16State {
                     && failure.worker_generation == *worker_generation
             })
             .cloned()
-            .ok_or_else(|| midi_invariant(
-                "MIDI terminal POST owner disappeared after exact-top preflight"))?;
+            .ok_or_else(|| {
+                midi_invariant("MIDI terminal POST owner disappeared after exact-top preflight")
+            })?;
         if self.window_abort_receipt.as_ref() != Some(receipt)
             || failure.operation.operation_id != *operation
             || failure.operation.kind != *kind
@@ -206,11 +224,17 @@ impl Win16State {
             modals: Vec::new(),
         };
         let already_acknowledged = {
-            let dispatch = self.midi.dispatching.as_ref().ok_or_else(|| midi_invariant(
-                "MIDI terminal POST source disappeared before ACK"))?;
-            if dispatch.post_failure.as_ref()
+            let dispatch = self.midi.dispatching.as_ref().ok_or_else(|| {
+                midi_invariant("MIDI terminal POST source disappeared before ACK")
+            })?;
+            if dispatch
+                .post_failure
+                .as_ref()
                 .is_none_or(|current| !Arc::ptr_eq(current, &failure))
-                || dispatch.terminal_ack.as_ref().is_some_and(|saved| saved != &ack)
+                || dispatch
+                    .terminal_ack
+                    .as_ref()
+                    .is_some_and(|saved| saved != &ack)
             {
                 return Err(midi_invariant(
                     "MIDI terminal POST ACK changed its exact retained owner",
@@ -227,11 +251,17 @@ impl Win16State {
             return Ok(true);
         }
         {
-            let dispatch = self.midi.dispatching.as_mut().ok_or_else(|| midi_invariant(
-                "MIDI terminal POST source disappeared before ACK"))?;
-            if dispatch.post_failure.as_ref()
+            let dispatch = self.midi.dispatching.as_mut().ok_or_else(|| {
+                midi_invariant("MIDI terminal POST source disappeared before ACK")
+            })?;
+            if dispatch
+                .post_failure
+                .as_ref()
                 .is_none_or(|current| !Arc::ptr_eq(current, &failure))
-                || dispatch.terminal_ack.as_ref().is_some_and(|saved| saved != &ack)
+                || dispatch
+                    .terminal_ack
+                    .as_ref()
+                    .is_some_and(|saved| saved != &ack)
             {
                 return Err(midi_invariant(
                     "MIDI terminal POST ACK changed its exact retained owner",
@@ -250,9 +280,12 @@ impl Win16State {
                 "MIDI USER POST terminal helper returned without exact tombstone readback",
             ));
         }
-        let dispatch = self.midi.dispatching.as_mut().ok_or_else(|| midi_invariant(
-            "MIDI terminal POST source disappeared after host ACK"))?;
-        if dispatch.post_failure.as_ref()
+        let dispatch = self.midi.dispatching.as_mut().ok_or_else(|| {
+            midi_invariant("MIDI terminal POST source disappeared after host ACK")
+        })?;
+        if dispatch
+            .post_failure
+            .as_ref()
             .is_none_or(|current| !Arc::ptr_eq(current, &failure))
             || dispatch.terminal_ack.as_ref() != Some(&ack)
         {

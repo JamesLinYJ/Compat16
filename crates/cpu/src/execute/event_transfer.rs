@@ -56,7 +56,10 @@ pub(crate) fn enter_checked_16bit_callback<M: GuestMemory, S: SegmentResolver>(
         .system
         .execution_mode(cpu.regs.eflags)
         .ok_or(CpuError::UnsupportedSystemMode { opcode: 0, ip })?;
-    if !matches!(mode, CpuExecutionMode::RealAddress | CpuExecutionMode::Protected) {
+    if !matches!(
+        mode,
+        CpuExecutionMode::RealAddress | CpuExecutionMode::Protected
+    ) {
         return Err(CpuError::CompatibilityGap {
             opcode: 0,
             ip,
@@ -93,12 +96,7 @@ pub(crate) fn enter_checked_16bit_callback<M: GuestMemory, S: SegmentResolver>(
         });
     }
     let mut registers = cpu.regs.clone();
-    load_data_register(
-        &mut registers,
-        &mut bus,
-        SegmentRegister::Ss,
-        callback_ss,
-    )?;
+    load_data_register(&mut registers, &mut bus, SegmentRegister::Ss, callback_ss)?;
     let return_span = LogicalSpan {
         register: SegmentRegister::Ss,
         selector: callback_ss,
@@ -148,7 +146,13 @@ pub(crate) fn enter_checked_16bit_callback<M: GuestMemory, S: SegmentResolver>(
     if mode == CpuExecutionMode::Protected {
         registers.eflags &= !EFLAGS_NT;
     }
-    commit_code_transfer(&mut registers, &mut bus, target_cs, target_cache, target_cpl);
+    commit_code_transfer(
+        &mut registers,
+        &mut bus,
+        target_cs,
+        target_cache,
+        target_cpl,
+    );
     drop(bus);
     cpu.regs = registers;
     cpu.system = candidate_system;
@@ -187,14 +191,9 @@ pub(crate) fn prepare_guest_16bit_stack_cache<M: GuestMemory, S: SegmentResolver
                 return Err(CpuError::UnsupportedSystemMode { opcode: 0, ip });
             }
             let probe = stack_pointer.wrapping_sub(1);
-            if !cpu.guest_stack_range_is_identity_mapped(
-                selector,
-                probe,
-                1,
-                true,
-                memory,
-                segments,
-            )? {
+            if !cpu
+                .guest_stack_range_is_identity_mapped(selector, probe, 1, true, memory, segments)?
+            {
                 return Err(CpuError::InvalidMemoryAccessPlan { ip });
             }
             Ok(SegmentCache::real_mode(selector, false))
@@ -217,14 +216,9 @@ pub(crate) fn prepare_guest_16bit_stack_cache<M: GuestMemory, S: SegmentResolver
             }
             drop(bus);
             let probe = stack_pointer.wrapping_sub(1);
-            if !cpu.guest_stack_range_is_identity_mapped(
-                selector,
-                probe,
-                1,
-                true,
-                memory,
-                segments,
-            )? {
+            if !cpu
+                .guest_stack_range_is_identity_mapped(selector, probe, 1, true, memory, segments)?
+            {
                 return Err(CpuError::InvalidMemoryAccessPlan { ip });
             }
             Ok(cache)
@@ -263,18 +257,12 @@ pub(crate) fn apply_16bit_return_image<M: GuestMemory, S: SegmentResolver>(
             }
             let cache = SegmentCache::real_mode(image.code_segment, true);
             if u32::from(image.instruction_pointer) > cache.descriptor.limit {
-                return Err(CpuError::GeneralProtectionFault {
-                    error_code: 0,
-                    ip,
-                });
+                return Err(CpuError::GeneralProtectionFault { error_code: 0, ip });
             }
             cpu.regs.cs = image.code_segment;
             cpu.regs.eip = u32::from(image.instruction_pointer);
-            cpu.regs.eflags = super::merge_real_mode_iret16_flags(
-                cpu.regs.eflags,
-                image.flags,
-                cpu.model(),
-            );
+            cpu.regs.eflags =
+                super::merge_real_mode_iret16_flags(cpu.regs.eflags, image.flags, cpu.model());
             cpu.system.segments[0] = cache;
             Ok(())
         }
@@ -285,8 +273,12 @@ pub(crate) fn apply_16bit_return_image<M: GuestMemory, S: SegmentResolver>(
             let cpl = cpu.system.cpl;
             let model = cpu.model();
             let mut bus = CpuMemoryAccess::new(memory, segments, &mut cpu.system, site);
-            let (cache, return_cpl) =
-                validate_runtime_code_transfer(&mut bus, image.code_segment, image.instruction_pointer, true)?;
+            let (cache, return_cpl) = validate_runtime_code_transfer(
+                &mut bus,
+                image.code_segment,
+                image.instruction_pointer,
+                true,
+            )?;
             if return_cpl != cpl {
                 // This observer frame carries no outer SS:SP pair, so it cannot
                 // request a privilege-return frame.
@@ -306,7 +298,13 @@ pub(crate) fn apply_16bit_return_image<M: GuestMemory, S: SegmentResolver>(
             registers.cs = cache.selector;
             registers.eip = u32::from(image.instruction_pointer);
             registers.eflags = flags;
-            commit_code_transfer(&mut registers, &mut bus, image.code_segment, cache, return_cpl);
+            commit_code_transfer(
+                &mut registers,
+                &mut bus,
+                image.code_segment,
+                cache,
+                return_cpl,
+            );
             cpu.regs = registers;
             Ok(())
         }
@@ -329,10 +327,6 @@ pub(crate) fn apply_legacy_16bit_return_image(
     }
     cpu.regs.cs = image.code_segment;
     cpu.regs.eip = u32::from(image.instruction_pointer);
-    cpu.regs.eflags = super::merge_legacy_iret16_flags(
-        cpu.regs.eflags,
-        image.flags,
-        cpu.model(),
-    );
+    cpu.regs.eflags = super::merge_legacy_iret16_flags(cpu.regs.eflags, image.flags, cpu.model());
     Ok(())
 }

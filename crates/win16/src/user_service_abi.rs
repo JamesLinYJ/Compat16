@@ -39,8 +39,8 @@ pub struct PaintStruct16 {
 /// endian semantics on every host architecture.
 mod wire {
     use super::{I16, LittleEndian, U16};
-    use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
     pub(super) use crate::user_abi::wire::Rect16Wire;
+    use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
     #[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
     #[repr(C)]

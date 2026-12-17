@@ -4,8 +4,8 @@ use compat_services::win16_dde::callback_class as class;
 
 use super::Win16DdeCallbackOrigin;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, Win16DdeCallbackReply,
-    Win16HostDdeCallbackFrame, Win16HostDdeStep,
+    DiagnosticKind as Kind, RuntimeError, Win16DdeCallbackReply, Win16HostDdeCallbackFrame,
+    Win16HostDdeStep,
 };
 
 pub(in crate::win16_runtime) fn validate_resumed_step(
@@ -36,29 +36,39 @@ pub(in crate::win16_runtime) fn validate_resumed_step(
             Win16DdeCallbackOrigin::Foreground(expected),
             Win16HostDdeStep::SourceRetired { proof, .. },
         ) if proof.operation == expected && proof.has_valid_identity() => Ok(()),
-        (Win16DdeCallbackOrigin::Foreground(_), Win16HostDdeStep::SourceRetired { .. }) => {
-            Err(invariant(
-                "resumed DDE callback returned a foreign or invalid source-retirement proof",
-            ))
-        }
+        (Win16DdeCallbackOrigin::Foreground(_), Win16HostDdeStep::SourceRetired { .. }) => Err(
+            invariant("resumed DDE callback returned a foreign or invalid source-retirement proof"),
+        ),
         (Win16DdeCallbackOrigin::Foreground(_), _) => Err(invariant(
             "resumed foreground DDE operation returned an invalid callback step",
         )),
         (
-            Win16DdeCallbackOrigin::CallbackFollowUp { operation, owner, worker_generation, .. },
+            Win16DdeCallbackOrigin::CallbackFollowUp {
+                operation,
+                owner,
+                worker_generation,
+                ..
+            },
             Win16HostDdeStep::Callback(next),
         ) if next.parent == Some(operation)
             && next.owner == owner
             && next.worker_generation == worker_generation
-            && next.has_valid_identity() => Ok(()),
+            && next.has_valid_identity() =>
+        {
+            Ok(())
+        }
+        (Win16DdeCallbackOrigin::CallbackFollowUp { .. }, Win16HostDdeStep::Callback(_)) => {
+            Err(invariant(
+                "callback-owned DDE follow-up yielded a callback for another operation owner",
+            ))
+        }
         (
-            Win16DdeCallbackOrigin::CallbackFollowUp { .. },
-            Win16HostDdeStep::Callback(_),
-        ) => Err(invariant(
-            "callback-owned DDE follow-up yielded a callback for another operation owner",
-        )),
-        (
-            Win16DdeCallbackOrigin::CallbackFollowUp { operation, owner, worker_generation, .. },
+            Win16DdeCallbackOrigin::CallbackFollowUp {
+                operation,
+                owner,
+                worker_generation,
+                ..
+            },
             Win16HostDdeStep::Complete(_),
         ) => {
             if operation.0 != 0 && owner.0 != 0 && worker_generation != 0 {
@@ -70,12 +80,20 @@ pub(in crate::win16_runtime) fn validate_resumed_step(
             }
         }
         (
-            Win16DdeCallbackOrigin::CallbackFollowUp { operation, owner, worker_generation, .. },
+            Win16DdeCallbackOrigin::CallbackFollowUp {
+                operation,
+                owner,
+                worker_generation,
+                ..
+            },
             Win16HostDdeStep::SourceRetired { proof, .. },
         ) if proof.has_valid_identity()
             && proof.operation == operation
             && proof.owner == owner
-            && proof.worker_generation == worker_generation => Ok(()),
+            && proof.worker_generation == worker_generation =>
+        {
+            Ok(())
+        }
         (
             Win16DdeCallbackOrigin::CallbackFollowUp { .. },
             Win16HostDdeStep::SourceRetired { .. },

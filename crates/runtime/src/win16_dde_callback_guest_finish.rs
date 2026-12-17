@@ -11,20 +11,22 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<Win16DdeCallbackFinish, RuntimeError> {
         self.require_callback_top(CallbackKind::Dde)?;
-        if let Some((callback_id, host_frame, origin, reply)) = self.dde_callbacks.last().and_then(|frame| {
-            (frame.pending_resumed_step.is_none()
-                && frame.pending_callback_reply.is_some()
-                && frame.active_call.is_none())
-            .then(|| {
-                Some((
-                    frame.callback_id,
-                    frame.host_frame,
-                    frame.origin,
-                    frame.pending_callback_reply.clone()?,
-                ))
+        if let Some((callback_id, host_frame, origin, reply)) =
+            self.dde_callbacks.last().and_then(|frame| {
+                (frame.pending_resumed_step.is_none()
+                    && frame.pending_callback_reply.is_some()
+                    && frame.active_call.is_none())
+                .then(|| {
+                    Some((
+                        frame.callback_id,
+                        frame.host_frame,
+                        frame.origin,
+                        frame.pending_callback_reply.clone()?,
+                    ))
+                })
+                .flatten()
             })
-            .flatten()
-        }) {
+        {
             let retried = super::clone_dde_callback_reply(&reply).and_then(|reply| {
                 host.win16_dde_callback_reply(Win16HostDdeResume {
                     frame: host_frame,
@@ -38,36 +40,41 @@ impl Win16State {
                         && frame.host_frame == host_frame
                     {
                         frame.pending_resumed_step = Some(step);
-                        frame.native_reply_source = Some(
-                            crate::Win16DdeCancellationSource::GuestReply,
-                        );
+                        frame.native_reply_source =
+                            Some(crate::Win16DdeCancellationSource::GuestReply);
                     } else {
-                        let error = invariant(
-                            "DDE callback reply retry changed its exact frame owner",
-                        );
+                        let error =
+                            invariant("DDE callback reply retry changed its exact frame owner");
                         return Err(self.retain_dde_callback_entry_error(callback_id, error));
                     }
                     return self.finish_dde_callback(cpu, dos, memory, host);
                 }
                 Err(error) => {
-                    let reported = self.retain_dde_callback_reply_failure(
-                        callback_id,
-                        origin,
-                        error,
-                    );
+                    let reported =
+                        self.retain_dde_callback_reply_failure(callback_id, origin, error);
                     return Err(reported);
                 }
             }
         }
         if let Some((origin, step, callback_error)) = self.dde_callbacks.last().and_then(|frame| {
             frame.pending_resumed_step.as_ref().map(|step| {
-                (frame.origin, step.clone(), frame.pending_callback_error.clone())
+                (
+                    frame.origin,
+                    step.clone(),
+                    frame.pending_callback_error.clone(),
+                )
             })
         }) {
-            let host_frame = self.dde_callbacks.last().map(|frame| frame.host_frame)
+            let host_frame = self
+                .dde_callbacks
+                .last()
+                .map(|frame| frame.host_frame)
                 .ok_or_else(|| invariant("DDE callback retry lost its exact native frame"))?;
             if let Err(error) = validate_resumed_step(origin, host_frame, step.clone()) {
-                let callback_id = self.dde_callbacks.last().map(|frame| frame.callback_id)
+                let callback_id = self
+                    .dde_callbacks
+                    .last()
+                    .map(|frame| frame.callback_id)
                     .ok_or_else(|| invariant("DDE callback retry lost its frame"))?;
                 return Err(self.retain_dde_callback_entry_error(callback_id, error));
             }
@@ -88,7 +95,9 @@ impl Win16State {
                     &step,
                 ) {
                     let error = self.retain_dde_callback_entry_error(
-                        self.dde_callbacks.last().map(|frame| frame.callback_id)
+                        self.dde_callbacks
+                            .last()
+                            .map(|frame| frame.callback_id)
                             .ok_or_else(|| invariant("DDE callback retry lost its frame"))?,
                         error,
                     );
@@ -105,7 +114,10 @@ impl Win16State {
                     ),
                     None => cleanup,
                 };
-                let callback_id = self.dde_callbacks.last().map(|frame| frame.callback_id)
+                let callback_id = self
+                    .dde_callbacks
+                    .last()
+                    .map(|frame| frame.callback_id)
                     .ok_or_else(|| invariant("DDE callback retry lost its frame"))?;
                 return Err(self.retain_dde_callback_entry_error(callback_id, reported));
             }
@@ -140,10 +152,8 @@ impl Win16State {
         let observed_control_transfer = cpu.control_transfer();
         if matches!(
             origin,
-            Win16DdeCallbackOrigin::Foreground(_)
-                | Win16DdeCallbackOrigin::CallbackFollowUp { .. }
-        )
-            && !observed_control_transfer.is_some_and(x86_cpu::ControlTransfer::is_call_return)
+            Win16DdeCallbackOrigin::Foreground(_) | Win16DdeCallbackOrigin::CallbackFollowUp { .. }
+        ) && !observed_control_transfer.is_some_and(x86_cpu::ControlTransfer::is_call_return)
         {
             return Err(invariant(
                 "foreground DDE callback has no completed guest return event",
@@ -184,7 +194,9 @@ impl Win16State {
                 Err(error) => (None, Some(std::sync::Arc::new(error))),
             };
         if return_value.is_some() {
-            if let Some(transfer) = observed_control_transfer.filter(|transfer| transfer.is_call_return()) {
+            if let Some(transfer) =
+                observed_control_transfer.filter(|transfer| transfer.is_call_return())
+            {
                 match origin {
                     Win16DdeCallbackOrigin::Foreground(operation) => {
                         self.cache_dde_guest_return_transfer(operation, host_frame, transfer)?;
@@ -212,9 +224,15 @@ impl Win16State {
                 frame.active_call = Some(active.clone());
             }
             if let Err(error) = self.release_guest_far_callback_owner(&mut active, dos, memory) {
-                let callback_id = self.dde_callbacks.last().map(|frame| frame.callback_id)
+                let callback_id = self
+                    .dde_callbacks
+                    .last()
+                    .map(|frame| frame.callback_id)
                     .ok_or_else(|| invariant("DDE callback lost its exact return owner"))?;
-                self.dde_callbacks.last_mut().expect("frame checked").active_call = Some(active);
+                self.dde_callbacks
+                    .last_mut()
+                    .expect("frame checked")
+                    .active_call = Some(active);
                 let error = self.retain_dde_callback_entry_error(callback_id, error);
                 return Err(error);
             }
@@ -277,15 +295,14 @@ impl Win16State {
                     ));
                 }
                 frame.pending_returned_data = Some(value);
-                let follow_up_owner =
-                    super::runtime_dde::Win16DdeFollowUpOwner::Callback {
-                        callback_id: frame.callback_id,
-                        host_frame: frame.host_frame,
-                        parent: frame.source_step.parent,
-                        owner: frame.source_step.owner,
-                        worker_generation: frame.source_step.worker_generation,
-                        origin: frame.origin,
-                    };
+                let follow_up_owner = super::runtime_dde::Win16DdeFollowUpOwner::Callback {
+                    callback_id: frame.callback_id,
+                    host_frame: frame.host_frame,
+                    parent: frame.source_step.parent,
+                    owner: frame.source_step.owner,
+                    worker_generation: frame.source_step.worker_generation,
+                    origin: frame.origin,
+                };
                 if frame.pending_follow_up.is_some() {
                     return Err(invariant(
                         "WILDCONNECT callback already owns a readback follow-up",
@@ -300,18 +317,14 @@ impl Win16State {
                         offset: 0,
                     },
                     continuation: Some(Box::new(continuation)),
-                    phase: super::runtime_dde::Win16DdeFollowUpPhase::Prepared(
-                        follow_up_owner,
-                    ),
+                    phase: super::runtime_dde::Win16DdeFollowUpPhase::Prepared(follow_up_owner),
                     completed_step: None,
                     callback_reply: None,
                     callback_reply_step: None,
                     pending_child_callback: None,
                 });
                 self.leave_dde_callback_guest_frame()?;
-                return Ok(Win16DdeCallbackFinish::FollowUp {
-                    callback_id,
-                });
+                return Ok(Win16DdeCallbackFinish::FollowUp { callback_id });
             } else {
                 self.with_dde_completion_access(|access| {
                     access.mark_callback_returned_data(value)
@@ -351,12 +364,16 @@ impl Win16State {
                 ),
             ));
         };
-        let callback_id = self.dde_callbacks.last().map(|frame| frame.callback_id)
+        let callback_id = self
+            .dde_callbacks
+            .last()
+            .map(|frame| frame.callback_id)
             .ok_or_else(|| invariant("DDE callback lost its reply owner"))?;
         {
-            let frame = self.dde_callbacks.last_mut().ok_or_else(|| {
-                invariant("DDE callback disappeared before its reply was cached")
-            })?;
+            let frame = self
+                .dde_callbacks
+                .last_mut()
+                .ok_or_else(|| invariant("DDE callback disappeared before its reply was cached"))?;
             if frame.callback_id != callback_id || frame.host_frame != host_frame {
                 return Err(invariant(
                     "DDE callback reply cache changed its exact frame owner",
@@ -365,9 +382,7 @@ impl Win16State {
             match frame.pending_callback_reply.as_ref() {
                 Some(existing) if existing == &reply => {}
                 Some(_) => {
-                    let error = invariant(
-                        "DDE callback retry changed its exact guest response",
-                    );
+                    let error = invariant("DDE callback retry changed its exact guest response");
                     if frame.pending_callback_error.is_none() {
                         let error = std::sync::Arc::new(error);
                         frame.pending_callback_error = Some(std::sync::Arc::clone(&error));
@@ -398,11 +413,7 @@ impl Win16State {
         let retry_reply = match copied_reply {
             Ok(reply) => reply,
             Err(error) => {
-                let reported = self.retain_dde_callback_reply_failure(
-                    callback_id,
-                    origin,
-                    error,
-                );
+                let reported = self.retain_dde_callback_reply_failure(callback_id, origin, error);
                 return Err(reported);
             }
         };
@@ -412,11 +423,7 @@ impl Win16State {
         }) {
             Ok(next) => next,
             Err(error) => {
-                let reported = self.retain_dde_callback_reply_failure(
-                    callback_id,
-                    origin,
-                    error,
-                );
+                let reported = self.retain_dde_callback_reply_failure(callback_id, origin, error);
                 return Err(reported);
             }
         };
@@ -458,18 +465,22 @@ impl Win16State {
             _ => Ok(()),
         };
         if let Err(error) = cache_result {
-            let callback_id = self.dde_callbacks.last().map(|frame| frame.callback_id)
+            let callback_id = self
+                .dde_callbacks
+                .last()
+                .map(|frame| frame.callback_id)
                 .ok_or_else(|| invariant("DDE callback lost its exact frame owner"))?;
             return Err(self.retain_dde_callback_entry_error(callback_id, error));
         }
         if let Err(cleanup) = validate_resumed_step(origin, host_frame, next.clone()) {
-            let primary = callback_error
-                .as_ref()
-                .map(|error| super::super::callback_lifo::shared_runtime_error(std::sync::Arc::clone(error)));
+            let primary = callback_error.as_ref().map(|error| {
+                super::super::callback_lifo::shared_runtime_error(std::sync::Arc::clone(error))
+            });
             let combined = dde_callback_failure(primary, cleanup);
             match origin {
                 Win16DdeCallbackOrigin::Foreground(operation) => {
-                    return Err(self.retain_foreground_dde_completion_failure(operation, combined)
+                    return Err(self
+                        .retain_foreground_dde_completion_failure(operation, combined)
                         .unwrap_or_else(|error| error));
                 }
                 Win16DdeCallbackOrigin::CallbackFollowUp {
@@ -477,24 +488,35 @@ impl Win16State {
                     host_frame,
                     operation,
                     ..
-                } => return Err(self.retain_callback_follow_up_failure(
-                    callback_id, host_frame, operation, combined,
-                ).unwrap_or_else(|error| error)),
+                } => {
+                    return Err(self
+                        .retain_callback_follow_up_failure(
+                            callback_id,
+                            host_frame,
+                            operation,
+                            combined,
+                        )
+                        .unwrap_or_else(|error| error));
+                }
                 _ => {}
             }
             return Err(combined);
         }
-        self.dde_callbacks.last_mut().ok_or_else(|| {
-            invariant("DDE callback frame disappeared after native acknowledgement")
-        })?.native_reply_source = Some(crate::Win16DdeCancellationSource::GuestReply);
+        self.dde_callbacks
+            .last_mut()
+            .ok_or_else(|| {
+                invariant("DDE callback frame disappeared after native acknowledgement")
+            })?
+            .native_reply_source = Some(crate::Win16DdeCancellationSource::GuestReply);
         if let Err(cleanup) = self.finish_dde_callback_frame(returned_data, host) {
-            let primary = callback_error
-                .as_ref()
-                .map(|error| super::super::callback_lifo::shared_runtime_error(std::sync::Arc::clone(error)));
+            let primary = callback_error.as_ref().map(|error| {
+                super::super::callback_lifo::shared_runtime_error(std::sync::Arc::clone(error))
+            });
             let combined = dde_callback_failure(primary, cleanup);
             match origin {
                 Win16DdeCallbackOrigin::Foreground(operation) => {
-                    return Err(self.retain_foreground_dde_completion_failure(operation, combined)
+                    return Err(self
+                        .retain_foreground_dde_completion_failure(operation, combined)
                         .unwrap_or_else(|error| error));
                 }
                 Win16DdeCallbackOrigin::CallbackFollowUp {
@@ -502,9 +524,16 @@ impl Win16State {
                     host_frame,
                     operation,
                     ..
-                } => return Err(self.retain_callback_follow_up_failure(
-                    callback_id, host_frame, operation, combined,
-                ).unwrap_or_else(|error| error)),
+                } => {
+                    return Err(self
+                        .retain_callback_follow_up_failure(
+                            callback_id,
+                            host_frame,
+                            operation,
+                            combined,
+                        )
+                        .unwrap_or_else(|error| error));
+                }
                 _ => {}
             }
             return Err(combined);
@@ -513,7 +542,8 @@ impl Win16State {
             let error = super::super::callback_lifo::shared_runtime_error(error);
             match origin {
                 Win16DdeCallbackOrigin::Foreground(operation) => {
-                    return Err(self.retain_foreground_dde_completion_failure(operation, error)
+                    return Err(self
+                        .retain_foreground_dde_completion_failure(operation, error)
                         .unwrap_or_else(|error| error));
                 }
                 Win16DdeCallbackOrigin::CallbackFollowUp {
@@ -521,9 +551,16 @@ impl Win16State {
                     host_frame,
                     operation,
                     ..
-                } => return Err(self.retain_callback_follow_up_failure(
-                    callback_id, host_frame, operation, error,
-                ).unwrap_or_else(|error| error)),
+                } => {
+                    return Err(self
+                        .retain_callback_follow_up_failure(
+                            callback_id,
+                            host_frame,
+                            operation,
+                            error,
+                        )
+                        .unwrap_or_else(|error| error));
+                }
                 _ => {}
             }
             return Err(error);
@@ -547,12 +584,7 @@ impl Win16State {
                 operation,
                 ..
             } => self
-                .retain_callback_follow_up_failure(
-                    parent_id,
-                    host_frame,
-                    operation,
-                    error,
-                )
+                .retain_callback_follow_up_failure(parent_id, host_frame, operation, error)
                 .unwrap_or_else(|retained| retained),
             Win16DdeCallbackOrigin::WindowWait { .. }
             | Win16DdeCallbackOrigin::GuestExecution { .. } => error,
@@ -576,8 +608,10 @@ impl Win16State {
             CallbackKind::Dde,
             callback_id,
         )?;
-        self.dde_callbacks.last_mut().expect("frame checked").callback_kind_active = false;
+        self.dde_callbacks
+            .last_mut()
+            .expect("frame checked")
+            .callback_kind_active = false;
         Ok(())
     }
-
 }

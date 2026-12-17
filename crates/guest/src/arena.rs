@@ -83,13 +83,18 @@ impl ReservedRegion {
 pub enum ArenaError {
     InvalidMemorySize,
     InvalidLength,
-    InvalidAlignment { alignment: u32 },
+    InvalidAlignment {
+        alignment: u32,
+    },
     MisalignedRange {
         base: PhysAddr,
         length: u32,
         alignment: u32,
     },
-    AddressOverflow { base: PhysAddr, length: u32 },
+    AddressOverflow {
+        base: PhysAddr,
+        length: u32,
+    },
     OutOfBounds {
         base: PhysAddr,
         length: u32,

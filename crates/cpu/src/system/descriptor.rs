@@ -311,7 +311,9 @@ impl SegmentDescriptor {
             // LAR/LSL exempt conforming code from selector DPL/RPL checks,
             // regardless of whether the descriptor is readable. Data access
             // and CS execution use their separate privilege checks.
-            DescriptorType::Code { conforming: true, .. } => true,
+            DescriptorType::Code {
+                conforming: true, ..
+            } => true,
             _ => cpl.max(rpl) <= self.dpl,
         }
     }

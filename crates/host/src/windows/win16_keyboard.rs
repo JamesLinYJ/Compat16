@@ -179,10 +179,7 @@ pub(super) fn oem_key_scan(codec: GuestTextCodec, value: u16) -> Result<u32, Run
     // returns that key, so an unshifted match is not a single typed character.
     // A shifted character is a different keystroke. VK_TO_CHAR does not
     // describe it, and ToUnicodeEx would change this thread's dead-key state.
-    if shift_state & 0x0001 == 0
-        && unshifted & 0x8000_0000 != 0
-        && unshifted as u16 == character
-    {
+    if shift_state & 0x0001 == 0 && unshifted & 0x8000_0000 != 0 && unshifted as u16 == character {
         return Ok(u32::MAX);
     }
 

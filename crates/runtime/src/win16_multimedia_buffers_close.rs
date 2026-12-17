@@ -30,10 +30,9 @@ impl Win16State {
             return Err(wave_invariant("WAVE control returned the wrong result"));
         };
         if command == Win16HostWaveControl::Close && result == MMSYSERR_NOERROR {
-            let Some(record) = self.wave_audio.devices.iter_mut()
-                .find(|record| record.host == device.host
-                    && record.generation == device.generation)
-            else {
+            let Some(record) = self.wave_audio.devices.iter_mut().find(|record| {
+                record.host == device.host && record.generation == device.generation
+            }) else {
                 return Err(wave_invariant(
                     "closed WAVE device disappeared from runtime table",
                 ));
@@ -53,13 +52,15 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<Option<u32>, RuntimeError> {
         let mut headers = Vec::new();
-        headers.try_reserve_exact(self.wave_audio.headers.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact WAVE headers before guest Close",
-                error,
-            )
-        })?;
+        headers
+            .try_reserve_exact(self.wave_audio.headers.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact WAVE headers before guest Close",
+                    error,
+                )
+            })?;
         for record in &self.wave_audio.headers {
             if record.host_device != device.host {
                 continue;

@@ -35,12 +35,11 @@ impl Win16State {
         Ok(())
     }
 
-    pub(in crate::win16_runtime) fn classic_dde_task_exit_quiesced(
-        &self,
-        owner: OwnerId,
-    ) -> bool {
-        self.classic_dde.owner_shutdown.as_ref().is_some_and(|state|
-            state.owner == owner && state.worker_quiesced)
+    pub(in crate::win16_runtime) fn classic_dde_task_exit_quiesced(&self, owner: OwnerId) -> bool {
+        self.classic_dde
+            .owner_shutdown
+            .as_ref()
+            .is_some_and(|state| state.owner == owner && state.worker_quiesced)
     }
 
     /// While owner shutdown is pending, execute the existing DDE host-worker
@@ -62,8 +61,11 @@ impl Win16State {
         if self.ole1_server_state.retry_sync_source_retirement(host)? {
             return Ok(true);
         }
-        if self.classic_dde.callbacks.last().is_some_and(|frame|
-            frame.returned_value.is_some())
+        if self
+            .classic_dde
+            .callbacks
+            .last()
+            .is_some_and(|frame| frame.returned_value.is_some())
         {
             return self.retry_returned_classic_dde_guest_callback(cpu, dos, memory, host);
         }
@@ -95,8 +97,11 @@ impl Win16State {
         // Install the producer barrier before progressing any previously
         // queued begin. Once it exists, the worker accepts only exact drain
         // operations, so a pending application send cannot race teardown.
-        if self.classic_dde.owner_shutdown.as_ref().is_some_and(|state|
-            state.barrier.is_none())
+        if self
+            .classic_dde
+            .owner_shutdown
+            .as_ref()
+            .is_some_and(|state| state.barrier.is_none())
         {
             self.begin_classic_dde_host_call(
                 Win16HostClassicDdeCall::QuiesceOwner { owner, id: None },
@@ -111,8 +116,9 @@ impl Win16State {
         }
 
         let (worker_quiesced, host_quiesced, server_side_drained) = {
-            let shutdown = self.classic_dde.owner_shutdown.as_ref().ok_or_else(||
-                dde_invariant("classic DDE task-exit safe point has no owner continuation"))?;
+            let shutdown = self.classic_dde.owner_shutdown.as_ref().ok_or_else(|| {
+                dde_invariant("classic DDE task-exit safe point has no owner continuation")
+            })?;
             if shutdown.owner != owner {
                 return Err(dde_invariant(
                     "classic DDE task-exit continuation changed its owner",
@@ -136,9 +142,8 @@ impl Win16State {
             let pending = self.classic_dde_owner_runtime_pending(owner)?;
             if let Some(state) = self.classic_dde.owner_shutdown.as_mut() {
                 state.runtime_pending = pending.clone();
-                state.worker_quiesced = state.host_quiesced
-                    && state.server_side_drained
-                    && pending.is_none();
+                state.worker_quiesced =
+                    state.host_quiesced && state.server_side_drained && pending.is_none();
             }
             if pending.is_some() {
                 // No native DDE endpoint or operation remains. Keep the exact
@@ -204,9 +209,7 @@ impl Win16State {
         if self.drive_one_api_release_wait(owner, cpu, dos, memory, host)? {
             return Ok(true);
         }
-        if let Some((endpoint, event_ids)) =
-            self.pending_classic_dde_endpoint_poll_for(owner)
-        {
+        if let Some((endpoint, event_ids)) = self.pending_classic_dde_endpoint_poll_for(owner) {
             self.begin_classic_dde_host_call(
                 Win16HostClassicDdeCall::Poll { owner, endpoint },
                 ClassicDdeOperationOwner::PollEndpoint {
@@ -223,9 +226,15 @@ impl Win16State {
         // Drain a message that arrived after the last bounded worker
         // inventory. PollOwner is allowed by the installed barrier and only
         // publishes an exact EventId; an empty poll is not quiescence.
-        if self.classic_dde.owner_shutdown.as_ref().is_some_and(|state|
-            state.latest_snapshot.as_ref().is_some_and(|snapshot|
-                !snapshot.endpoints.is_empty() || !snapshot.active_operations.is_empty()))
+        if self
+            .classic_dde
+            .owner_shutdown
+            .as_ref()
+            .is_some_and(|state| {
+                state.latest_snapshot.as_ref().is_some_and(|snapshot| {
+                    !snapshot.endpoints.is_empty() || !snapshot.active_operations.is_empty()
+                })
+            })
         {
             host.pump_events()?;
             self.begin_classic_dde_host_call(
@@ -241,8 +250,11 @@ impl Win16State {
         // (for example a TERMINATE ACK). Continue pumping the real USER worker
         // and poll its owner mailbox; never execute arbitrary app instructions
         // or infer protocol completion from an empty poll.
-        if self.classic_dde.owner_shutdown.as_ref().is_some_and(|state|
-            state.server_pending.is_some())
+        if self
+            .classic_dde
+            .owner_shutdown
+            .as_ref()
+            .is_some_and(|state| state.server_pending.is_some())
         {
             host.pump_events()?;
             self.begin_classic_dde_host_call(
@@ -283,11 +295,13 @@ impl Win16State {
                 "classic DDE quiescence terminal changed its exact task owner",
             ));
         }
-        let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(||
-            dde_invariant("classic DDE quiescence terminal has no retained task-exit state"))?;
+        let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(|| {
+            dde_invariant("classic DDE quiescence terminal has no retained task-exit state")
+        })?;
         if state.owner != owner
-            || state.worker_generation.is_some_and(|generation|
-                generation != identity.worker_generation)
+            || state
+                .worker_generation
+                .is_some_and(|generation| generation != identity.worker_generation)
         {
             return Err(dde_invariant(
                 "classic DDE quiescence terminal changed its worker generation",
@@ -295,9 +309,7 @@ impl Win16State {
         }
 
         if let crate::Win16HostClassicDdeStep::StartedFailure(failure) = &step {
-            if failure.operation != identity
-                || failure.source_retired.operation != identity
-            {
+            if failure.operation != identity || failure.source_retired.operation != identity {
                 return Err(dde_invariant(
                     "classic DDE quiescence failure changed its exact host operation",
                 ));
@@ -309,8 +321,9 @@ impl Win16State {
                     "classic DDE quiescence failure changed its exact operation owner",
                 ));
             }
-            let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(||
-                dde_invariant("classic DDE retry lost its task-exit continuation"))?;
+            let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(|| {
+                dde_invariant("classic DDE retry lost its task-exit continuation")
+            })?;
             state.worker_generation = Some(identity.worker_generation);
             state.worker_quiesced = false;
             state.last_failure = Some(std::sync::Arc::clone(failure));
@@ -327,25 +340,25 @@ impl Win16State {
         let result = terminal_result(&step)?;
         match result {
             crate::Win16HostClassicDdeResult::OwnerQuiescing(snapshot) => {
-                validate_owner_quiescence_snapshot(
-                    &snapshot,
-                    owner,
-                    identity.worker_generation,
-                )?;
-                let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(||
-                    dde_invariant("classic DDE owner snapshot lost its task-exit state"))?;
+                validate_owner_quiescence_snapshot(&snapshot, owner, identity.worker_generation)?;
+                let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(|| {
+                    dde_invariant("classic DDE owner snapshot lost its task-exit state")
+                })?;
                 if state.barrier.is_some_and(|barrier| barrier != snapshot.id) {
                     return Err(dde_invariant(
                         "classic DDE owner snapshot changed its stable barrier identity",
                     ));
                 }
                 let mut endpoint_ids = Vec::new();
-                endpoint_ids.try_reserve_exact(snapshot.endpoints.len()).map_err(|error|
-                    RuntimeError::with_source(
-                        Kind::ResourceExhausted,
-                        "validate classic DDE owner endpoint snapshot",
-                        error,
-                    ))?;
+                endpoint_ids
+                    .try_reserve_exact(snapshot.endpoints.len())
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::ResourceExhausted,
+                            "validate classic DDE owner endpoint snapshot",
+                            error,
+                        )
+                    })?;
                 for endpoint in &snapshot.endpoints {
                     if endpoint_ids.contains(&endpoint.endpoint) {
                         return Err(dde_invariant(
@@ -361,26 +374,28 @@ impl Win16State {
                         )?;
                     }
                 }
-                let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(||
-                    dde_invariant("classic DDE snapshot lost its retained continuation"))?;
+                let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(|| {
+                    dde_invariant("classic DDE snapshot lost its retained continuation")
+                })?;
                 state.barrier = Some(snapshot.id);
                 state.worker_generation = Some(snapshot.worker_generation);
                 state.host_quiesced = false;
                 state.worker_quiesced = false;
                 state.runtime_pending = (!snapshot.endpoints.is_empty()
                     || !snapshot.active_operations.is_empty())
-                    .then_some(ClassicDdeOwnerRuntimePending::NativeHostInventory {
-                        endpoints: snapshot.endpoints.len(),
-                        active_operations: snapshot.active_operations.len(),
-                    });
+                .then_some(ClassicDdeOwnerRuntimePending::NativeHostInventory {
+                    endpoints: snapshot.endpoints.len(),
+                    active_operations: snapshot.active_operations.len(),
+                });
                 state.latest_snapshot = Some(snapshot.clone());
                 state.last_failure = None;
                 self.retire_classic_dde_terminal_operation(identity)?;
                 Ok(false)
             }
             crate::Win16HostClassicDdeResult::OwnerQuiesced(proof) => {
-                let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(||
-                    dde_invariant("classic DDE worker proof lost its task-exit state"))?;
+                let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(|| {
+                    dde_invariant("classic DDE worker proof lost its task-exit state")
+                })?;
                 if proof.owner != owner
                     || proof.operation != identity
                     || proof.worker_generation != identity.worker_generation
@@ -393,14 +408,15 @@ impl Win16State {
                 }
                 self.retire_classic_dde_terminal_operation(identity)?;
                 let runtime_pending = self.classic_dde_owner_runtime_pending(owner)?;
-                let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(||
-                    dde_invariant("classic DDE worker proof lost its continuation"))?;
+                let state = self.classic_dde.owner_shutdown.as_mut().ok_or_else(|| {
+                    dde_invariant("classic DDE worker proof lost its continuation")
+                })?;
                 state.barrier = Some(proof.id);
                 state.worker_generation = Some(proof.worker_generation);
                 state.host_quiesced = true;
                 state.runtime_pending = runtime_pending;
-                state.worker_quiesced = state.server_side_drained
-                    && state.runtime_pending.is_none();
+                state.worker_quiesced =
+                    state.server_side_drained && state.runtime_pending.is_none();
                 state.latest_snapshot = None;
                 state.last_failure = None;
                 Ok(false)
@@ -419,58 +435,95 @@ impl Win16State {
             return Ok(Some(pending));
         }
         let count = self.ole1_client_dde_owner_pending(owner)?;
-        Ok((count != 0).then_some(
-            ClassicDdeOwnerRuntimePending::ClientDdeOwnerPending { count },
-        ))
+        Ok((count != 0).then_some(ClassicDdeOwnerRuntimePending::ClientDdeOwnerPending { count }))
     }
 
     fn classic_dde_owner_runtime_pending_local(
         &self,
         owner: OwnerId,
     ) -> Option<ClassicDdeOwnerRuntimePending> {
-        let count = self.classic_dde.operations.iter().filter(|frame|
-            frame.identity.owner == owner).count();
+        let count = self
+            .classic_dde
+            .operations
+            .iter()
+            .filter(|frame| frame.identity.owner == owner)
+            .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::HostOperation { count });
         }
-        let count = self.classic_dde.pending_begins.iter().filter(|begin|
-            super::super::classic_dde_operation::owner_id(&begin.owner) == owner).count();
+        let count = self
+            .classic_dde
+            .pending_begins
+            .iter()
+            .filter(|begin| super::super::classic_dde_operation::owner_id(&begin.owner) == owner)
+            .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::PendingBegin { count });
         }
-        let count = self.classic_dde.queued_events.iter().filter(|event|
-            event.event.owner == owner).count()
-            + self.classic_dde.event_tracker.pending().filter(|event|
-                event.owner == owner).count();
+        let count = self
+            .classic_dde
+            .queued_events
+            .iter()
+            .filter(|event| event.event.owner == owner)
+            .count()
+            + self
+                .classic_dde
+                .event_tracker
+                .pending()
+                .filter(|event| event.owner == owner)
+                .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::QueuedEvent { count });
         }
-        let count = self.classic_dde.deferred_queued_events.iter().filter(|event|
-            event.owner == owner).count()
-            + self.classic_dde.deferred_sync.iter().filter(|step|
-                step.event.owner == owner).count();
+        let count = self
+            .classic_dde
+            .deferred_queued_events
+            .iter()
+            .filter(|event| event.owner == owner)
+            .count()
+            + self
+                .classic_dde
+                .deferred_sync
+                .iter()
+                .filter(|step| step.event.owner == owner)
+                .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::DeferredEvent { count });
         }
-        let count = self.classic_dde.callbacks.iter().filter(|callback|
-            callback.continuation.owner == owner).count();
+        let count = self
+            .classic_dde
+            .callbacks
+            .iter()
+            .filter(|callback| callback.continuation.owner == owner)
+            .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::GuestCallback { count });
         }
-        let count = self.classic_dde.guest_globals.iter().filter(|lease|
-            lease.owner == owner).count();
+        let count = self
+            .classic_dde
+            .guest_globals
+            .iter()
+            .filter(|lease| lease.owner == owner)
+            .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::GuestGlobal { count });
         }
-        let count = self.classic_dde.pending_endpoint_polls.iter().filter(|poll|
-            poll.owner == owner).count();
+        let count = self
+            .classic_dde
+            .pending_endpoint_polls
+            .iter()
+            .filter(|poll| poll.owner == owner)
+            .count();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::EndpointPoll { count });
         }
         if self.classic_dde.atoms.owner_has_leases(owner) {
             return Some(ClassicDdeOwnerRuntimePending::AtomLease);
         }
-        let count = self.ole1_server_state.owner_pending_close_document_proofs(owner).len();
+        let count = self
+            .ole1_server_state
+            .owner_pending_close_document_proofs(owner)
+            .len();
         if count != 0 {
             return Some(ClassicDdeOwnerRuntimePending::ServerCloseDocumentProof { count });
         }
@@ -487,7 +540,9 @@ fn release_target_endpoint(
 ) -> crate::Win16HostClassicDdeEndpoint {
     match target {
         super::super::win16_ole1_server_state::Ole1ReleaseTarget::Document { endpoint, .. }
-        | super::super::win16_ole1_server_state::Ole1ReleaseTarget::Server { endpoint, .. } => endpoint,
+        | super::super::win16_ole1_server_state::Ole1ReleaseTarget::Server { endpoint, .. } => {
+            endpoint
+        }
     }
 }
 
@@ -541,7 +596,9 @@ fn validate_owner_quiescence_snapshot(
 
     for endpoint in &snapshot.endpoints {
         if endpoint.endpoint.0 == 0
-            || endpoint.parent.is_some_and(|parent| parent.0 == 0 || parent == endpoint.endpoint)
+            || endpoint
+                .parent
+                .is_some_and(|parent| parent.0 == 0 || parent == endpoint.endpoint)
             || endpoint_ids.contains(&endpoint.endpoint)
         {
             return Err(dde_invariant(
@@ -586,14 +643,17 @@ fn validate_owner_quiescence_snapshot(
         }
         for transaction in &endpoint.transactions {
             if transaction.id.0 == 0
-                || !endpoint.conversations.iter().any(|conversation|
+                || !endpoint.conversations.iter().any(|conversation| {
                     conversation.id == transaction.conversation
-                        && conversation.peer == transaction.peer)
-                || transaction.transfer.is_some_and(|transfer_id|
-                    !endpoint.transfers.iter().any(|transfer|
+                        && conversation.peer == transaction.peer
+                })
+                || transaction.transfer.is_some_and(|transfer_id| {
+                    !endpoint.transfers.iter().any(|transfer| {
                         transfer.id == transfer_id
                             && transfer.peer == transaction.peer
-                            && transfer.conversation == Some(transaction.conversation)))
+                            && transfer.conversation == Some(transaction.conversation)
+                    })
+                })
             {
                 return Err(dde_invariant(
                     "classic DDE owner snapshot has an unbound transaction or transfer",

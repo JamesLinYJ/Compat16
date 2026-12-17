@@ -6,9 +6,15 @@ use super::Win16State;
 
 impl Win16State {
     pub(super) fn global_handle_of(&self, input: u16) -> u32 {
-        if input == 0 { return 0; }
+        if input == 0 {
+            return 0;
+        }
         if let Some((selector, _)) = self.module_memory_info(input) {
-            let handle = self.loaded_segment_handles.get(&selector).copied().unwrap_or(selector);
+            let handle = self
+                .loaded_segment_handles
+                .get(&selector)
+                .copied()
+                .unwrap_or(selector);
             return u32::from(handle) | (u32::from(selector) << 16);
         }
         for (&handle, selector) in &self.global_selectors {
@@ -18,7 +24,8 @@ impl Win16State {
             }
         }
         if self.task_handles.values().any(|&handle| handle == input)
-            || self.psp_selector.raw().0 == input {
+            || self.psp_selector.raw().0 == input
+        {
             return u32::from(input) | (u32::from(input) << 16);
         }
         if let Some(&handle) = self.loaded_segment_handles.get(&input) {

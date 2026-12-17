@@ -144,7 +144,10 @@ fn user_write_protection_fault_has_architectural_error_bits() {
         .expect_err("user cannot write read-only PTE");
     assert_page_fault(fault, linear, 0b0111);
     // Intel SDM Vol. 3A, #PF: a protection fault still sets the PDE A bit.
-    assert_eq!(memory.read_u32(PhysAddr(0x1000)).unwrap() & ACCESSED, ACCESSED);
+    assert_eq!(
+        memory.read_u32(PhysAddr(0x1000)).unwrap() & ACCESSED,
+        ACCESSED
+    );
     assert_eq!(memory.read_u32(PhysAddr(0x2008)).unwrap() & ACCESSED, 0);
 }
 
@@ -172,8 +175,7 @@ fn four_kib_user_reads_require_user_permission_at_both_levels() {
     let linear = 0x0020_1000;
     // The i486 profile uses two-level 4-KiB paging, without CR4/PSE.
     // Either level can independently deny user access to a present page.
-    for (directory_flags, table_flags) in [(WRITABLE, WRITABLE | USER),
-        (WRITABLE | USER, WRITABLE)]
+    for (directory_flags, table_flags) in [(WRITABLE, WRITABLE | USER), (WRITABLE | USER, WRITABLE)]
     {
         let mut memory = guest_memory();
         install_4k_page(&mut memory, linear, 0x8000, directory_flags, table_flags);
@@ -192,7 +194,13 @@ fn four_kib_read_sets_accessed_without_setting_dirty() {
     let linear = 0x0123_4567;
     let pde_address = 0x1000 + (linear >> 22) * 4;
     let pte_address = 0x2000 + ((linear >> 12) & 0x3ff) * 4;
-    install_4k_page(&mut memory, linear, 0x8000, WRITABLE | USER, WRITABLE | USER);
+    install_4k_page(
+        &mut memory,
+        linear,
+        0x8000,
+        WRITABLE | USER,
+        WRITABLE | USER,
+    );
     let mut system = paging_enabled(false);
 
     let physical = system
@@ -246,7 +254,9 @@ fn invalid_control_register_writes_fault_without_changing_registers() {
     );
     assert_eq!(system.cr0, old_cr0);
     // MOV CR0 ignores attempts to set reserved bits rather than raising #GP.
-    system.write_cr0(old_cr0 | (1 << 6)).expect("reserved CR0 bit is ignored");
+    system
+        .write_cr0(old_cr0 | (1 << 6))
+        .expect("reserved CR0 bit is ignored");
     assert_eq!(system.cr0, old_cr0);
 
     system
@@ -277,13 +287,27 @@ fn cr4_instructions_are_rejected_without_changing_i486_state() {
         let old_registers = registers.clone();
         let resolver = RealModeSegments;
         let error = {
-            let mut bus = CpuMemoryAccess::new(&mut memory, &resolver, &mut system,
-                AccessSite { opcode: 0, ip: 0, eflags: registers.eflags });
+            let mut bus = CpuMemoryAccess::new(
+                &mut memory,
+                &resolver,
+                &mut system,
+                AccessSite {
+                    opcode: 0,
+                    ip: 0,
+                    eflags: registers.eflags,
+                },
+            );
             let decoded = x86_decode::decode(&mut bus, 0, 0).unwrap();
             let instruction = x86_decode::normalize_system_instruction(decoded).unwrap();
             execute::execute_system(&mut registers, &mut bus, &instruction).unwrap_err()
         };
-        assert_eq!(error, CpuError::InvalidOpcode { opcode: 0x0f, ip: 0 });
+        assert_eq!(
+            error,
+            CpuError::InvalidOpcode {
+                opcode: 0x0f,
+                ip: 0
+            }
+        );
         assert_eq!(registers, old_registers);
         assert_eq!(system, old_system);
     }

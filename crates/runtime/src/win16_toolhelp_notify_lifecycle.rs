@@ -33,18 +33,26 @@ pub(super) struct Win16ToolhelpNotifyEventFrame {
     pub(super) termination_id: Option<u64>,
     /// Exact DLL-load continuation that owned a scoped event before its
     /// ToolHelp callback was published above the Module frame.
-    pub(super) module_entry_parent:
-        Option<super::toolhelp_notify::Win16ToolhelpModuleEntryParent>,
+    pub(super) module_entry_parent: Option<super::toolhelp_notify::Win16ToolhelpModuleEntryParent>,
 }
 
 impl Win16ToolhelpNotifyEventFrame {
     pub(super) fn retained_payload_buffer_count(&self) -> usize {
-        self.payload_buffers.iter().filter(|buffer| buffer.owns_guest_allocation()).count()
+        self.payload_buffers
+            .iter()
+            .filter(|buffer| buffer.owns_guest_allocation())
+            .count()
     }
 
     pub(super) fn code_references(&self) -> impl Iterator<Item = u32> + '_ {
-        self.registrations.iter().map(|registration| registration.callback.far_value())
-            .chain(self.active_call.iter().flat_map(Win16FarCallbackFrame::code_references))
+        self.registrations
+            .iter()
+            .map(|registration| registration.callback.far_value())
+            .chain(
+                self.active_call
+                    .iter()
+                    .flat_map(Win16FarCallbackFrame::code_references),
+            )
             .chain(self.module_root.map(|module| u32::from(module) << 16))
     }
 }

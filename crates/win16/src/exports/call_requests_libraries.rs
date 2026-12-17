@@ -1,7 +1,7 @@
 //! Export decoder arms owned by the Libraries API module group.
 
-use super::*;
 use super::super::{ExportLookupTarget, call_win16_multimedia};
+use super::*;
 
 pub(super) fn decode(
     descriptor: &Win16ExportDescriptor,
@@ -50,17 +50,22 @@ pub(super) fn decode(
         )));
     }
     if descriptor.id == Win16ExportId::DriverWinspool90Extdevicemode {
-        return Ok(Some(Win16ApiRequest::Printer(
-            decode_ext_device_mode(arguments, selectors, memory)?,
-        )));
+        return Ok(Some(Win16ApiRequest::Printer(decode_ext_device_mode(
+            arguments, selectors, memory,
+        )?)));
     }
     if let Some(request) = super::call_driver::decode(descriptor, arguments)? {
         return Ok(Some(Win16ApiRequest::Driver(request)));
     }
     if matches!(descriptor.module(), "OLECLI" | "OLESVR") {
         return super::super::call_ole1::decode_ole1(
-            descriptor.module(), descriptor.ordinal(), arguments, selectors, memory,
-        ).map(|request| request.map(Win16ApiRequest::Ole1));
+            descriptor.module(),
+            descriptor.ordinal(),
+            arguments,
+            selectors,
+            memory,
+        )
+        .map(|request| request.map(Win16ApiRequest::Ole1));
     }
     if descriptor.module().eq_ignore_ascii_case("WINNLS") {
         return super::super::call_winnls::decode(descriptor, arguments, selectors, memory)
@@ -153,9 +158,9 @@ pub(super) fn decode(
         | Win16ExportId::AuxGetDevCaps
         | Win16ExportId::AuxGetVolume
         | Win16ExportId::AuxSetVolume
-        | Win16ExportId::AuxOutMessage => Win16ApiRequest::Aux(
-            super::super::call_aux::decode(descriptor, arguments)?,
-        ),
+        | Win16ExportId::AuxOutMessage => {
+            Win16ApiRequest::Aux(super::super::call_aux::decode(descriptor, arguments)?)
+        }
         Win16ExportId::MmsystemMixerGetNumDevs
         | Win16ExportId::MmsystemMixerGetDevCaps
         | Win16ExportId::MmsystemMixerOpen
@@ -165,9 +170,9 @@ pub(super) fn decode(
         | Win16ExportId::MmsystemMixerGetId
         | Win16ExportId::MmsystemMixerGetLineControls
         | Win16ExportId::MmsystemMixerGetControlDetails
-        | Win16ExportId::MmsystemMixerSetControlDetails => Win16ApiRequest::Mixer(
-            super::super::call_mixer::decode(descriptor, arguments)?,
-        ),
+        | Win16ExportId::MmsystemMixerSetControlDetails => {
+            Win16ApiRequest::Mixer(super::super::call_mixer::decode(descriptor, arguments)?)
+        }
         Win16ExportId::MediaTimeGetSystemTime
         | Win16ExportId::MediaTimeGetDevCaps
         | Win16ExportId::MediaTimeBeginPeriod
@@ -185,9 +190,9 @@ pub(super) fn decode(
         | Win16ExportId::MmsystemJoySetCapture
         | Win16ExportId::MmsystemJoySetThreshold
         | Win16ExportId::MmsystemJoySetCalibration
-        | Win16ExportId::MmsystemJoyGetPosEx => Win16ApiRequest::Joystick(
-            super::super::call_joystick::decode(descriptor, arguments)?,
-        ),
+        | Win16ExportId::MmsystemJoyGetPosEx => {
+            Win16ApiRequest::Joystick(super::super::call_joystick::decode(descriptor, arguments)?)
+        }
         Win16ExportId::MediaIoOpen
         | Win16ExportId::MediaIoClose
         | Win16ExportId::MediaIoRead
@@ -243,9 +248,9 @@ pub(super) fn decode(
         | Win16ExportId::MidiInStop
         | Win16ExportId::MidiInReset
         | Win16ExportId::MidiInGetId
-        | Win16ExportId::MidiInMessage => Win16ApiRequest::Midi(
-            super::super::call_midi::decode(descriptor, &arguments)?,
-        ),
+        | Win16ExportId::MidiInMessage => {
+            Win16ApiRequest::Midi(super::super::call_midi::decode(descriptor, &arguments)?)
+        }
         Win16ExportId::MmsystemWaveOutGetNumDevs
         | Win16ExportId::MmsystemWaveOutGetDevCaps
         | Win16ExportId::MmsystemWaveOutGetErrorText
@@ -300,9 +305,9 @@ pub(super) fn decode(
         | Win16ExportId::SoundGetThresholdStatus
         | Win16ExportId::SoundSetVoiceThreshold
         | Win16ExportId::MultimediaSndPlaySound
-        | Win16ExportId::MultimediaPlaySound => Win16ApiRequest::Sound(
-            super::super::call_sound::decode(descriptor.id, arguments)?,
-        ),
+        | Win16ExportId::MultimediaPlaySound => {
+            Win16ApiRequest::Sound(super::super::call_sound::decode(descriptor.id, arguments)?)
+        }
         Win16ExportId::MciSendCommand
         | Win16ExportId::MciSendString
         | Win16ExportId::MciGetDeviceId
@@ -317,9 +322,9 @@ pub(super) fn decode(
         | Win16ExportId::MciSetYieldProc
         | Win16ExportId::MciGetDeviceIdFromElement
         | Win16ExportId::MciGetYieldProc
-        | Win16ExportId::MciGetCreatorTask => Win16ApiRequest::Mci(
-            super::super::call_mci::decode(descriptor, arguments, selectors, memory)?,
-        ),
+        | Win16ExportId::MciGetCreatorTask => Win16ApiRequest::Mci(super::super::call_mci::decode(
+            descriptor, arguments, selectors, memory,
+        )?),
         Win16ExportId::WinsockAccept
         | Win16ExportId::WinsockBind
         | Win16ExportId::WinsockCloseSocket
@@ -499,13 +504,11 @@ pub(super) fn decode(
         | Win16ExportId::ShellDragFinish
         | Win16ExportId::ShellDragQueryPoint
         | Win16ExportId::ShellFormatDrive => Win16ApiRequest::ShellDrop(
-            super::super::request::decode_shell_drop_export(
-                descriptor.ordinal(), &arguments,
-            )?,
+            super::super::request::decode_shell_drop_export(descriptor.ordinal(), &arguments)?,
         ),
-        Win16ExportId::ShellDriveType => Win16ApiRequest::ShellDrive(
-            super::super::request::decode_shell_drive_type(&arguments)?,
-        ),
+        Win16ExportId::ShellDriveType => {
+            Win16ApiRequest::ShellDrive(super::super::request::decode_shell_drive_type(&arguments)?)
+        }
         Win16ExportId::ToolhelpLocalInfo
         | Win16ExportId::ToolhelpLocalFirst
         | Win16ExportId::ToolhelpLocalNext
@@ -573,9 +576,14 @@ pub(super) fn decode(
         | Win16ExportId::ShellRegDeleteKey
         | Win16ExportId::ShellRegSetValue
         | Win16ExportId::ShellRegQueryValue
-        | Win16ExportId::ShellRegEnumKey => Win16ApiRequest::ShellRegistry(
-            Win16ShellRegistryRequest::decode_export(descriptor.id.ordinal(), &arguments, selectors, memory)?,
-        ),
+        | Win16ExportId::ShellRegEnumKey => {
+            Win16ApiRequest::ShellRegistry(Win16ShellRegistryRequest::decode_export(
+                descriptor.id.ordinal(),
+                &arguments,
+                selectors,
+                memory,
+            )?)
+        }
         Win16ExportId::Win87emFpMath => {
             return Err(Win16Error::UnsupportedRegisterContextExport);
         }

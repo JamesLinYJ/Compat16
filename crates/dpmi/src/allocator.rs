@@ -4,7 +4,7 @@ use std::convert::TryFrom;
 use guest_core::{GuestMemory, LinearAddr, MemoryError, OwnerId, PhysAddr};
 
 use crate::types::{
-    Allocation, ArenaBounds, DpmiError, DpmiHandle, DpmiMemoryStats, LinearMapping, DPMI_PAGE_SIZE,
+    Allocation, ArenaBounds, DPMI_PAGE_SIZE, DpmiError, DpmiHandle, DpmiMemoryStats, LinearMapping,
 };
 
 #[derive(Clone, Debug)]

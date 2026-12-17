@@ -15,17 +15,15 @@ use guest_core::{OwnerId, memory::Memory};
 use x86_cpu::Cpu;
 
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16ClassicDdeAckValue, Win16ClassicDdeAtom, Win16ClassicDdeCallbackSource,
-    Win16ClassicDdeConversationId, Win16ClassicDdeDeliveryKind,
-    Win16ClassicDdeGlobalBlock, Win16ClassicDdeMessage, Win16ClassicDdeOperationIdentity,
-    Win16ClassicDdeTransactionId, Win16ClassicDdeTransferId, Win16HostClassicDdeCall,
-    Win16HostClassicDdeCallbackReply, Win16HostClassicDdeCallbackResult,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ClassicDdeAckValue,
+    Win16ClassicDdeAtom, Win16ClassicDdeCallbackSource, Win16ClassicDdeConversationId,
+    Win16ClassicDdeDeliveryKind, Win16ClassicDdeGlobalBlock, Win16ClassicDdeMessage,
+    Win16ClassicDdeOperationIdentity, Win16ClassicDdeTransactionId, Win16ClassicDdeTransferId,
+    Win16HostClassicDdeCall, Win16HostClassicDdeCallbackReply, Win16HostClassicDdeCallbackResult,
     Win16HostClassicDdeCallbackStep, Win16HostClassicDdeConversationReceipt,
     Win16HostClassicDdeEndpoint, Win16HostClassicDdeEvent, Win16HostClassicDdePeer,
     Win16HostClassicDdePostReceipt, Win16HostClassicDdeResult,
-    Win16HostClassicDdeRetirementReceipt, Win16HostClassicDdeTarget,
-    Win16HostClassicDdeTerminal,
+    Win16HostClassicDdeRetirementReceipt, Win16HostClassicDdeTarget, Win16HostClassicDdeTerminal,
 };
 
 const WM_DDE_EXECUTE: u16 = 0x03e8;

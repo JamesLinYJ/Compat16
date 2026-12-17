@@ -9,9 +9,15 @@ use super::status;
 use super::value::{self, Number};
 
 pub(super) fn fpatan(state: &mut X87State) -> bool {
-    let Some(x_raw) = crate::x87::read_st(state, 0) else { return true; };
-    let Some(y_raw) = crate::x87::read_st(state, 1) else { return true; };
-    let Some((x, y)) = status::inputs(state, x_raw, y_raw) else { return true; };
+    let Some(x_raw) = crate::x87::read_st(state, 0) else {
+        return true;
+    };
+    let Some(y_raw) = crate::x87::read_st(state, 1) else {
+        return true;
+    };
+    let Some((x, y)) = status::inputs(state, x_raw, y_raw) else {
+        return true;
+    };
     if let Some(nan) = value::propagated_nan(&[x, y]) {
         finish(state, plain_result(nan, 0));
         return true;
@@ -88,7 +94,11 @@ fn atan2(x: super::value::Decoded, y: super::value::Decoded) -> (Option<Quad>, i
         (Number::NaN { .. }, _) | (_, Number::NaN { .. }) => return (None, 0, false),
         (Number::Infinity { .. }, Number::Infinity { .. }) => {
             let quarter = kernel::pi().scalbn(-2);
-            let acute = if x_negative { kernel::sub(kernel::pi(), quarter) } else { quarter };
+            let acute = if x_negative {
+                kernel::sub(kernel::pi(), quarter)
+            } else {
+                quarter
+            };
             return (Some(if y_negative { -acute } else { acute }), 0, true);
         }
         (Number::Infinity { .. }, Number::Finite(_)) => {
@@ -99,14 +109,26 @@ fn atan2(x: super::value::Decoded, y: super::value::Decoded) -> (Option<Quad>, i
             return (Some(signed_zero(y_negative)), 0, false);
         }
         (Number::Finite(_), Number::Infinity { .. }) => {
-            return (Some(if y_negative { -kernel::pi().scalbn(-1) } else { kernel::pi().scalbn(-1) }), 0, true);
+            return (
+                Some(if y_negative {
+                    -kernel::pi().scalbn(-1)
+                } else {
+                    kernel::pi().scalbn(-1)
+                }),
+                0,
+                true,
+            );
         }
         (Number::Finite(x_value), Number::Finite(y_value)) => {
             let x_zero = x_value.is_zero();
             let y_zero = y_value.is_zero();
             if y_zero {
                 if x_negative {
-                    let pi = if y_negative { -kernel::pi() } else { kernel::pi() };
+                    let pi = if y_negative {
+                        -kernel::pi()
+                    } else {
+                        kernel::pi()
+                    };
                     return (Some(pi), 0, true);
                 }
                 return (Some(signed_zero(y_negative)), 0, false);
@@ -127,7 +149,11 @@ fn atan2(x: super::value::Decoded, y: super::value::Decoded) -> (Option<Quad>, i
                     let pi = kernel::pi();
                     return (Some(if y_negative { -pi } else { pi }), 0, true);
                 }
-                return (Some(if y_negative { -ratio } else { ratio }), exponent_adjust, true);
+                return (
+                    Some(if y_negative { -ratio } else { ratio }),
+                    exponent_adjust,
+                    true,
+                );
             }
             let mut angle = acute;
             if x_negative {

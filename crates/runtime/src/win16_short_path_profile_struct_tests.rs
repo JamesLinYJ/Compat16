@@ -56,40 +56,120 @@ impl ProbeHost {
 }
 
 impl DosHost for ProbeHost {
-    fn read_stdin(&mut self, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn try_read_stdin(&mut self) -> Result<Option<u8>, DosHostError> { panic!("unexpected host call") }
-    fn write_stdout(&mut self, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn write_stderr(&mut self, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn flush_stdin(&mut self) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_create(&mut self, _path: &[u8], _attributes: u8) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_open(&mut self, _path: &[u8], _access: DosFileAccess) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_open_with_sharing(&mut self, _path: &[u8], _access: DosFileAccess, _sharing: DosFileSharing) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_duplicate(&mut self, _file: DosHostFile) -> Result<DosHostFile, DosHostError> { panic!("unexpected host call") }
-    fn file_close(&mut self, _file: DosHostFile) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_read(&mut self, _file: DosHostFile, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_write(&mut self, _file: DosHostFile, _input: &[u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_seek(&mut self, _file: DosHostFile, _offset: i32, _origin: DosSeekOrigin) -> Result<u32, DosHostError> { panic!("unexpected host call") }
-    fn file_set_len(&mut self, _file: DosHostFile, _length: u32) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_delete(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_create(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_remove(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_set_current(&mut self, _path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_get_current(&mut self, _drive: u8, _output: &mut [u8]) -> Result<usize, DosHostError> { panic!("unexpected host call") }
-    fn file_rename(&mut self, _old_path: &[u8], _new_path: &[u8]) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn file_get_attributes(&mut self, _path: &[u8]) -> Result<u8, DosHostError> { panic!("unexpected host call") }
-    fn file_set_attributes(&mut self, _path: &[u8], _attributes: u8) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn directory_search_open(&mut self, _directory: &[u8]) -> Result<DosHostSearch, DosHostError> { panic!("unexpected host call") }
-    fn directory_search_next(&mut self, _search: DosHostSearch) -> Result<Option<DosDirectoryEntry>, DosHostError> { panic!("unexpected host call") }
-    fn directory_search_close(&mut self, _search: DosHostSearch) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn guest_code_page(&self) -> text_codec::CodePage { text_codec::CodePage::CP437 }
-    fn current_drive(&self) -> u8 { panic!("unexpected host call") }
-    fn select_drive(&mut self, _drive: u8) -> Result<(), DosHostError> { panic!("unexpected host call") }
-    fn logical_drive_count(&self) -> u8 { panic!("unexpected host call") }
+    fn read_stdin(&mut self, _output: &mut [u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn try_read_stdin(&mut self) -> Result<Option<u8>, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn write_stdout(&mut self, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn write_stderr(&mut self, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn flush_stdin(&mut self) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_create(&mut self, _path: &[u8], _attributes: u8) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_open(
+        &mut self,
+        _path: &[u8],
+        _access: DosFileAccess,
+    ) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_open_with_sharing(
+        &mut self,
+        _path: &[u8],
+        _access: DosFileAccess,
+        _sharing: DosFileSharing,
+    ) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_duplicate(&mut self, _file: DosHostFile) -> Result<DosHostFile, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_close(&mut self, _file: DosHostFile) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_read(&mut self, _file: DosHostFile, _output: &mut [u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_write(&mut self, _file: DosHostFile, _input: &[u8]) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_seek(
+        &mut self,
+        _file: DosHostFile,
+        _offset: i32,
+        _origin: DosSeekOrigin,
+    ) -> Result<u32, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_set_len(&mut self, _file: DosHostFile, _length: u32) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_delete(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_create(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_remove(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_set_current(&mut self, _path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_get_current(
+        &mut self,
+        _drive: u8,
+        _output: &mut [u8],
+    ) -> Result<usize, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_rename(&mut self, _old_path: &[u8], _new_path: &[u8]) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_get_attributes(&mut self, _path: &[u8]) -> Result<u8, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn file_set_attributes(&mut self, _path: &[u8], _attributes: u8) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_open(&mut self, _directory: &[u8]) -> Result<DosHostSearch, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_next(
+        &mut self,
+        _search: DosHostSearch,
+    ) -> Result<Option<DosDirectoryEntry>, DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn directory_search_close(&mut self, _search: DosHostSearch) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn guest_code_page(&self) -> text_codec::CodePage {
+        text_codec::CodePage::CP437
+    }
+    fn current_drive(&self) -> u8 {
+        panic!("unexpected host call")
+    }
+    fn select_drive(&mut self, _drive: u8) -> Result<(), DosHostError> {
+        panic!("unexpected host call")
+    }
+    fn logical_drive_count(&self) -> u8 {
+        panic!("unexpected host call")
+    }
 }
 
 impl RuntimeHost for ProbeHost {
     fn win16_file_system(
-        &mut self, call: Win16HostFileSystemCall,
+        &mut self,
+        call: Win16HostFileSystemCall,
     ) -> Result<Win16HostFileSystemResult, RuntimeError> {
         match call.operation {
             Win16HostFileSystemOperation::NormalizePath { path, .. } => {
@@ -97,17 +177,25 @@ impl RuntimeHost for ProbeHost {
                 if self.missing {
                     return Ok(Win16HostFileSystemResult::NormalizedPath(None));
                 }
-                let components = path.components.into_iter().map(|component| component.text).collect();
-                Ok(Win16HostFileSystemResult::NormalizedPath(Some(Win16CanonicalPath {
-                    drive: path.drive,
-                    components,
-                })))
+                let components = path
+                    .components
+                    .into_iter()
+                    .map(|component| component.text)
+                    .collect();
+                Ok(Win16HostFileSystemResult::NormalizedPath(Some(
+                    Win16CanonicalPath {
+                        drive: path.drive,
+                        components,
+                    },
+                )))
             }
             Win16HostFileSystemOperation::ShortPath { path } => {
                 self.short_calls += 1;
                 assert_eq!(path.drive, b'C' - b'A');
                 assert_eq!(path.components, ["LONGFILE.TXT"]);
-                Ok(Win16HostFileSystemResult::ShortPath(self.short_path.clone()))
+                Ok(Win16HostFileSystemResult::ShortPath(
+                    self.short_path.clone(),
+                ))
             }
             _ => panic!("unexpected file-system operation"),
         }
@@ -143,14 +231,20 @@ impl RuntimeHost for ProbeHost {
         self.reads += 1;
         Ok(self.read_result.clone())
     }
-    fn epoch_seconds(&self) -> i64 { 0 }
+    fn epoch_seconds(&self) -> i64 {
+        0
+    }
     fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
         Err(RuntimeError::new(Kind::CompatibilityGap, "no key"))
     }
-    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> { Ok(()) }
+    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        Ok(())
+    }
 }
 impl crate::RuntimeDdeHost for ProbeHost {
-    fn win16_dde_abort(&mut self) -> crate::Win16DdeAbortReceipt { panic!("unexpected host call") }
+    fn win16_dde_abort(&mut self) -> crate::Win16DdeAbortReceipt {
+        panic!("unexpected host call")
+    }
 }
 impl crate::RuntimeMciHost for ProbeHost {}
 impl crate::RuntimeMidiHost for ProbeHost {}
@@ -169,18 +263,36 @@ fn loaded_runtime() -> Runtime {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\PROFILE.NE").unwrap();
     let state = runtime.win16.as_mut().unwrap();
     let owner = state.current_task_owner().unwrap();
-    state.kernel_file_system.seed_owner(owner, Win16CanonicalPath {
-        drive: b'C' - b'A',
-        components: vec!["WORK".into()],
-    }).unwrap();
+    state
+        .kernel_file_system
+        .seed_owner(
+            owner,
+            Win16CanonicalPath {
+                drive: b'C' - b'A',
+                components: vec!["WORK".into()],
+            },
+        )
+        .unwrap();
     runtime
 }
 
 fn place(runtime: &mut Runtime, bytes: &[u8]) -> SelectorRef {
-    runtime.memory.write_physical(PhysAddr(BASE), bytes).unwrap();
-    runtime.win16.as_mut().unwrap().selectors.alloc_block(
-        PhysAddr(BASE), bytes.len() as u32, AccessRights::read_write(), &runtime.memory,
-    ).unwrap()
+    runtime
+        .memory
+        .write_physical(PhysAddr(BASE), bytes)
+        .unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .selectors
+        .alloc_block(
+            PhysAddr(BASE),
+            bytes.len() as u32,
+            AccessRights::read_write(),
+            &runtime.memory,
+        )
+        .unwrap()
 }
 
 fn far(selector: SelectorRef, offset: u16) -> u32 {
@@ -205,8 +317,14 @@ fn gate(runtime: &mut Runtime, ordinal: u16, arguments: &[u8]) -> u16 {
     frame.extend_from_slice(&return_cs.to_le_bytes());
     frame.extend_from_slice(arguments);
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &frame).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &frame)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
@@ -217,26 +335,42 @@ fn gate(runtime: &mut Runtime, ordinal: u16, arguments: &[u8]) -> u16 {
 }
 
 fn assert_word(runtime: &Runtime, stack: u16, popped: u16, ax: u16) {
-    assert_eq!(runtime.cpu.regs.eax, (EAX_SENTINEL & 0xffff_0000) | u32::from(ax));
+    assert_eq!(
+        runtime.cpu.regs.eax,
+        (EAX_SENTINEL & 0xffff_0000) | u32::from(ax)
+    );
     assert_eq!(runtime.cpu.regs.edx, EDX_SENTINEL);
     assert_eq!(runtime.cpu.regs.sp(), stack + 4 + popped);
 }
 
 fn read_at(runtime: &Runtime, offset: usize, len: usize) -> Vec<u8> {
     let mut bytes = vec![0; len];
-    runtime.memory.read_physical(PhysAddr(BASE + offset as u32), &mut bytes).unwrap();
+    runtime
+        .memory
+        .read_physical(PhysAddr(BASE + offset as u32), &mut bytes)
+        .unwrap();
     bytes
 }
 
 #[test]
 fn get_short_path_name_is_a_ten_byte_word_pascal_export() {
     let descriptor = lookup_export(b"KERNEL", ExportLookupTarget::Ordinal(274)).unwrap();
-    assert_eq!(lookup_export(b"KERNEL", ExportLookupTarget::Name(b"GetShortPathName")), Some(descriptor));
+    assert_eq!(
+        lookup_export(b"KERNEL", ExportLookupTarget::Name(b"GetShortPathName")),
+        Some(descriptor)
+    );
     assert_eq!(descriptor.return_kind, Win16ReturnKind::Word);
-    assert_eq!(descriptor.calling_convention, ExportCallingConvention::Pascal);
-    assert_eq!(descriptor.stack_cleanup, Win16ExportStackCleanup::Fixed(StackCleanup {
-        callee_pop_bytes: 10, caller_pop_bytes: 0,
-    }));
+    assert_eq!(
+        descriptor.calling_convention,
+        ExportCallingConvention::Pascal
+    );
+    assert_eq!(
+        descriptor.stack_cleanup,
+        Win16ExportStackCleanup::Fixed(StackCleanup {
+            callee_pop_bytes: 10,
+            caller_pop_bytes: 0,
+        })
+    );
     assert_eq!(descriptor.parameters.len(), 3);
 }
 
@@ -249,11 +383,24 @@ fn get_short_path_name_writes_the_ansi_short_path_and_returns_its_length() {
     let path = far(selector, 0).to_le_bytes();
     let output = far(selector, 64).to_le_bytes();
     let capacity = 32_u16.to_le_bytes();
-    let stack = gate(&mut runtime, 274, &pascal_arguments(&[&path, &output, &capacity]));
+    let stack = gate(
+        &mut runtime,
+        274,
+        &pascal_arguments(&[&path, &output, &capacity]),
+    );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 10, SHORT.len() as u16);
     let mut expected = vec![0xA5; 32];
     expected[..SHORT.len()].copy_from_slice(SHORT);
@@ -272,11 +419,24 @@ fn get_short_path_name_reports_the_required_size_without_writing() {
     let path = far(selector, 0).to_le_bytes();
     let output = far(selector, 64).to_le_bytes();
     let capacity = 4_u16.to_le_bytes();
-    let stack = gate(&mut runtime, 274, &pascal_arguments(&[&path, &output, &capacity]));
+    let stack = gate(
+        &mut runtime,
+        274,
+        &pascal_arguments(&[&path, &output, &capacity]),
+    );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 10, (SHORT.len() + 1) as u16);
     assert_eq!(read_at(&runtime, 64, 32), vec![0xA5; 32]);
 }
@@ -289,11 +449,24 @@ fn get_short_path_name_null_or_missing_path_returns_zero() {
     let path = 0_u32.to_le_bytes();
     let output = far(selector, 64).to_le_bytes();
     let capacity = 32_u16.to_le_bytes();
-    let stack = gate(&mut runtime, 274, &pascal_arguments(&[&path, &output, &capacity]));
+    let stack = gate(
+        &mut runtime,
+        274,
+        &pascal_arguments(&[&path, &output, &capacity]),
+    );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 10, 0);
     assert_eq!(host.normalize_calls, 0);
     assert_eq!(read_at(&runtime, 64, 32), vec![0xA5; 32]);
@@ -305,12 +478,25 @@ fn get_short_path_name_null_or_missing_path_returns_zero() {
     let path = far(selector, 0).to_le_bytes();
     let output = far(selector, 64).to_le_bytes();
     let capacity = 32_u16.to_le_bytes();
-    let stack = gate(&mut runtime, 274, &pascal_arguments(&[&path, &output, &capacity]));
+    let stack = gate(
+        &mut runtime,
+        274,
+        &pascal_arguments(&[&path, &output, &capacity]),
+    );
     let mut host = ProbeHost::new();
     host.missing = true;
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 10, 0);
     assert_eq!(host.short_calls, 0);
     assert_eq!(read_at(&runtime, 64, 32), vec![0xA5; 32]);
@@ -323,11 +509,18 @@ fn private_profile_struct_exports_are_eighteen_byte_word_calls() {
         (407, &b"GetPrivateProfileStruct"[..]),
     ] {
         let descriptor = lookup_export(b"KERNEL", ExportLookupTarget::Ordinal(ordinal)).unwrap();
-        assert_eq!(lookup_export(b"KERNEL", ExportLookupTarget::Name(name)), Some(descriptor));
+        assert_eq!(
+            lookup_export(b"KERNEL", ExportLookupTarget::Name(name)),
+            Some(descriptor)
+        );
         assert_eq!(descriptor.return_kind, Win16ReturnKind::Word);
-        assert_eq!(descriptor.stack_cleanup, Win16ExportStackCleanup::Fixed(StackCleanup {
-            callee_pop_bytes: 18, caller_pop_bytes: 0,
-        }));
+        assert_eq!(
+            descriptor.stack_cleanup,
+            Win16ExportStackCleanup::Fixed(StackCleanup {
+                callee_pop_bytes: 18,
+                caller_pop_bytes: 0,
+            })
+        );
     }
 }
 
@@ -351,9 +544,18 @@ fn write_private_profile_struct_forwards_opaque_bytes_for_a_bare_ini_name() {
         &pascal_arguments(&[&section, &key, &data, &data_size, &filename]),
     );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 18, 1);
     assert_eq!(host.writes.len(), 1);
     let call = &host.writes[0];
@@ -382,9 +584,18 @@ fn write_private_profile_struct_null_key_does_not_read_the_payload() {
         &pascal_arguments(&[&section, &key, &data, &data_size, &filename]),
     );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 18, 1);
     assert!(host.writes[0].key.is_none());
     assert!(host.writes[0].data.is_none());
@@ -409,9 +620,18 @@ fn get_private_profile_struct_writes_only_when_the_host_accepts_the_bytes() {
     let stack = gate(&mut runtime, 407, &arguments);
     let mut host = ProbeHost::new();
     host.read_result = (true, vec![9, 8, 7, 6]);
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 18, 1);
     assert_eq!(read_at(&runtime, 32, 4), [9, 8, 7, 6]);
     assert_eq!(host.reads, 1);
@@ -430,9 +650,18 @@ fn get_private_profile_struct_writes_only_when_the_host_accepts_the_bytes() {
     );
     let mut host = ProbeHost::new();
     host.read_result = (false, Vec::new());
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 18, 0);
     assert_eq!(read_at(&runtime, 32, 4), [0xA5, 0xA5, 0xA5, 0xA5]);
 }
@@ -456,9 +685,18 @@ fn get_private_profile_struct_null_output_returns_false_without_the_host() {
         &pascal_arguments(&[&section, &key, &data, &data_size, &filename]),
     );
     let mut host = ProbeHost::new();
-    runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut host, 0,
-    ).unwrap();
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .dispatch(
+            &mut runtime.cpu,
+            &mut runtime.memory,
+            &mut runtime.dos,
+            &mut host,
+            0,
+        )
+        .unwrap();
     assert_word(&runtime, stack, 18, 0);
     assert_eq!(host.reads, 0);
 }

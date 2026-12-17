@@ -31,7 +31,10 @@ fn guest_address_failure_keeps_range_and_memory_limit() {
 
 #[test]
 fn memory_and_rollback_errors_are_readable_and_keep_typed_sources() {
-    let memory_error = MemoryError::OutOfBounds { address: 0x1234, length: 8 };
+    let memory_error = MemoryError::OutOfBounds {
+        address: 0x1234,
+        length: 8,
+    };
     let error = FormatError::GuestMemory(memory_error.clone());
     let text = error.to_string();
     assert!(text.contains("guest-memory access failed"));
@@ -39,14 +42,21 @@ fn memory_and_rollback_errors_are_readable_and_keep_typed_sources() {
     assert!(text.contains("8 bytes"));
     assert!(!text.contains("OutOfBounds"));
     assert!(!text.contains('{'));
-    assert!(std::error::Error::source(&error).unwrap().is::<MemoryError>());
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<MemoryError>()
+    );
 
     let rollback = FormatError::GuestMemoryRollback {
         failed_address: PhysAddr(0x0002_0000),
         primary_error: MemoryError::InvalidMapping,
         rollback_failures: vec![GuestMemoryRollbackFailure {
             address: PhysAddr(0x0000_1234),
-            error: MemoryError::ReadOnly { address: 0x1234, length: 4 },
+            error: MemoryError::ReadOnly {
+                address: 0x1234,
+                length: 4,
+            },
         }],
     };
     let text = rollback.to_string();
@@ -59,7 +69,11 @@ fn memory_and_rollback_errors_are_readable_and_keep_typed_sources() {
     assert!(!text.contains("InvalidMapping"));
     assert!(!text.contains("ReadOnly"));
     assert!(!text.contains('{'));
-    assert!(std::error::Error::source(&rollback).unwrap().is::<MemoryError>());
+    assert!(
+        std::error::Error::source(&rollback)
+            .unwrap()
+            .is::<MemoryError>()
+    );
 }
 
 #[test]

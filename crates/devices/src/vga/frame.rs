@@ -41,7 +41,10 @@ impl VgaFrameDecoder {
     }
 
     pub fn with_executor(work: SharedExecutor) -> Self {
-        Self { pixels: Vec::new(), work }
+        Self {
+            pixels: Vec::new(),
+            work,
+        }
     }
 
     /// Share the engine's executor before guest execution begins.
@@ -152,7 +155,13 @@ fn render_svga_into(
     let palette = (mode.bytes_per_pixel == 1).then(|| dac_palette(state));
     if let Some(work) = work {
         frame_parallel::render_svga_chunks(
-            work, state, mode, display_start, bytes_per_scanline, palette.as_ref(), pixels,
+            work,
+            state,
+            mode,
+            display_start,
+            bytes_per_scanline,
+            palette.as_ref(),
+            pixels,
         );
     } else {
         render_svga_rows(

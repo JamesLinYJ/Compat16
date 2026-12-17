@@ -7,17 +7,17 @@ use win16_abi::GlobalHandle;
 mod callbacks;
 #[path = "win16_dde_data_handles.rs"]
 mod data_handles;
-#[path = "win16_dde_handles.rs"]
-mod handles;
 #[path = "win16_dde_guest_block_retirement.rs"]
 mod guest_block_retirement;
-pub(crate) use guest_block_retirement::{
-    Win16DdeGuestBlockRetirementPhase, Win16DdeRetiredGuestBlock,
-};
+#[path = "win16_dde_handles.rs"]
+mod handles;
 use crate::win16_host_dde::{
     Win16DdeCallbackCall, Win16DdeCallbackReply, Win16HostDdeCallbackData,
     Win16HostDdeConversation, Win16HostDdeConversationList, Win16HostDdeData, Win16HostDdeInstance,
     Win16HostDdeString,
+};
+pub(crate) use guest_block_retirement::{
+    Win16DdeGuestBlockRetirementPhase, Win16DdeRetiredGuestBlock,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,7 +204,10 @@ impl Win16DdeState {
         self.has_callback_owners()
             || !self.retired_callback_tokens.is_empty()
             || !self.data_transfer_guards.is_empty()
-            || self.callback_data.values().any(|snapshots| !snapshots.is_empty())
+            || self
+                .callback_data
+                .values()
+                .any(|snapshots| !snapshots.is_empty())
             || !self.callback_string_references.is_empty()
     }
 
@@ -441,7 +444,9 @@ impl Win16DdeState {
     }
 
     pub fn callback_retirement_count_bound(&self) -> usize {
-        self.callback_routes.len().saturating_add(self.retired_callback_tokens.len())
+        self.callback_routes
+            .len()
+            .saturating_add(self.retired_callback_tokens.len())
     }
 
     pub fn access_block_count(&self) -> usize {

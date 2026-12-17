@@ -2,12 +2,14 @@
 
 use guest_core::memory::Memory;
 
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostMidiCall as HostCall, Win16HostMidiDirection as HostDirection,
-    Win16HostMidiResult as HostResult};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMidiCall as HostCall,
+    Win16HostMidiDirection as HostDirection, Win16HostMidiResult as HostResult,
+};
 
-use super::{MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOMEM,
-    MMSYSERR_NOERROR, Win16State};
+use super::{
+    MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOERROR, MMSYSERR_NOMEM, Win16State,
+};
 
 const MIDI_CACHE_ALL: u16 = 1;
 const MIDI_CACHE_BESTFIT: u16 = 2;
@@ -25,7 +27,11 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        let Some(device) = self.midi.device(guest_device, HostDirection::Output).copied() else {
+        let Some(device) = self
+            .midi
+            .device(guest_device, HostDirection::Output)
+            .copied()
+        else {
             return Ok(MMSYSERR_INVALHANDLE);
         };
         // Every documented output mode must have a writable guest lease before
@@ -43,26 +49,40 @@ impl Win16State {
         };
         let values = words(&bytes)?;
         let call = if drums {
-            HostCall::OutputCacheDrumPatches { device: device.host, patch: bank,
-                keys: values, flags }
+            HostCall::OutputCacheDrumPatches {
+                device: device.host,
+                patch: bank,
+                keys: values,
+                flags,
+            }
         } else {
-            HostCall::OutputCachePatches { device: device.host, bank,
-                patches: values, flags }
+            HostCall::OutputCachePatches {
+                device: device.host,
+                bank,
+                patches: values,
+                flags,
+            }
         };
         let response = host.win16_midi(call)?;
         let HostResult::PatchArray { result, values } = response else {
-            return Err(midi_invariant("MIDI patch-cache returned the wrong result shape"));
+            return Err(midi_invariant(
+                "MIDI patch-cache returned the wrong result shape",
+            ));
         };
         if patch_array_is_output(flags, result) {
-            if values.len() != 128 { return Err(midi_invariant(
-                "native MIDI patch-cache output did not return 128 entries")); }
+            if values.len() != 128 {
+                return Err(midi_invariant(
+                    "native MIDI patch-cache output did not return 128 entries",
+                ));
+            }
             for (destination, word) in bytes.chunks_exact_mut(2).zip(values) {
                 destination.copy_from_slice(&word.to_le_bytes());
             }
             range.commit(self, memory, &bytes)?;
         } else if !values.is_empty() {
             return Err(midi_invariant(
-                "MIDI patch-cache returned an array without a documented output result"));
+                "MIDI patch-cache returned an array without a documented output result",
+            ));
         }
         Ok(result)
     }
@@ -81,11 +101,20 @@ impl Win16State {
 }
 
 fn words(bytes: &[u8]) -> Result<Vec<u16>, RuntimeError> {
-    if bytes.len() != 256 { return Err(midi_invariant("Win16 MIDI patch array is not 128 words")); }
+    if bytes.len() != 256 {
+        return Err(midi_invariant("Win16 MIDI patch array is not 128 words"));
+    }
     let mut values = Vec::new();
-    values.try_reserve_exact(128).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 MIDI patch array", error))?;
-    for word in bytes.chunks_exact(2) { values.push(u16::from_le_bytes([word[0], word[1]])); }
+    values.try_reserve_exact(128).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 MIDI patch array",
+            error,
+        )
+    })?;
+    for word in bytes.chunks_exact(2) {
+        values.push(u16::from_le_bytes([word[0], word[1]]));
+    }
     Ok(values)
 }
 

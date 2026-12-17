@@ -1,7 +1,7 @@
 //! Fixed PE32 SYSTEM_INFO wire layout, independent of native pointer width.
 
-use zerocopy::{Immutable, IntoBytes, KnownLayout, Unaligned};
 use zerocopy::byteorder::{LittleEndian, U16, U32};
+use zerocopy::{Immutable, IntoBytes, KnownLayout, Unaligned};
 
 // These are the Windows SDK processor identifiers, not CPU model numbers.
 pub(super) const PROCESSOR_ARCHITECTURE_INTEL: u16 = 0;

@@ -7,8 +7,8 @@
 use guest_core::{GuestMemory, PhysAddr};
 
 use super::{
-    AccessRights, AllocationResizePolicy, Descriptor, SelectorRef, SelectorTable,
-    SELECTOR_SHIFT, Win16Error, selector_index,
+    AccessRights, AllocationResizePolicy, Descriptor, SELECTOR_SHIFT, SelectorRef, SelectorTable,
+    Win16Error, selector_index,
 };
 
 /// Canonical access/flag bytes for descriptors created by runtime services.
@@ -46,19 +46,32 @@ impl SelectorTable {
             return Err(Win16Error::InvalidRange);
         }
         let size = if source_descriptor.present {
-            let size = source_descriptor.limit.checked_add(1)
+            let size = source_descriptor
+                .limit
+                .checked_add(1)
                 .ok_or(Win16Error::InvalidRange)?;
-            self.check_range(source_descriptor.base, size, source_descriptor.rights, memory)?;
+            self.check_range(
+                source_descriptor.base,
+                size,
+                source_descriptor.rights,
+                memory,
+            )?;
             size
         } else {
             0
         };
 
         let mut references = Vec::new();
-        references.try_reserve_exact(1).map_err(|_| Win16Error::OutOfMemory)?;
-        let block_index = self.find_contiguous(1).ok_or(Win16Error::SelectorTableFull)?;
+        references
+            .try_reserve_exact(1)
+            .map_err(|_| Win16Error::OutOfMemory)?;
+        let block_index = self
+            .find_contiguous(1)
+            .ok_or(Win16Error::SelectorTableFull)?;
         let generation = self.next_generation;
-        let next_generation = generation.checked_add(1).ok_or(Win16Error::GenerationExhausted)?;
+        let next_generation = generation
+            .checked_add(1)
+            .ok_or(Win16Error::GenerationExhausted)?;
         let mut descriptor = source_descriptor;
         descriptor.generation = generation;
         descriptor.block_index = block_index;
@@ -67,7 +80,10 @@ impl SelectorTable {
         descriptor.block_size = size;
         descriptor.resize_policy = AllocationResizePolicy::PreserveDescriptorShape;
         self.entries[block_index] = Some(descriptor);
-        references.push(self.reference_for(block_index, 0).ok_or(Win16Error::StaleSelector)?);
+        references.push(
+            self.reference_for(block_index, 0)
+                .ok_or(Win16Error::StaleSelector)?,
+        );
         self.next_generation = next_generation;
         Ok(references)
     }
@@ -80,26 +96,33 @@ impl SelectorTable {
         memory: &impl GuestMemory,
     ) -> Result<Vec<SelectorRef>, Win16Error> {
         let count = usize::from(count);
-        if count == 0 { return Err(Win16Error::InvalidSize); }
-        self.check_range(
-            PhysAddr(0), 2, AccessRights::read_write(), memory,
-        )?;
-        let block_index = self.find_contiguous(count).ok_or(Win16Error::SelectorTableFull)?;
-        let generation_count = u64::try_from(count)
-            .map_err(|_| Win16Error::GenerationExhausted)?;
-        let next_generation = self.next_generation.checked_add(generation_count)
+        if count == 0 {
+            return Err(Win16Error::InvalidSize);
+        }
+        self.check_range(PhysAddr(0), 2, AccessRights::read_write(), memory)?;
+        let block_index = self
+            .find_contiguous(count)
+            .ok_or(Win16Error::SelectorTableFull)?;
+        let generation_count = u64::try_from(count).map_err(|_| Win16Error::GenerationExhausted)?;
+        let next_generation = self
+            .next_generation
+            .checked_add(generation_count)
             .ok_or(Win16Error::GenerationExhausted)?;
         let mut references = Vec::new();
-        references.try_reserve_exact(count).map_err(|_| Win16Error::OutOfMemory)?;
+        references
+            .try_reserve_exact(count)
+            .map_err(|_| Win16Error::OutOfMemory)?;
 
         let flags = canonical_access_flags(AccessRights::read_write());
         for index in 0..count {
             let slot = block_index + index;
-            let raw = u16::try_from(slot.checked_shl(SELECTOR_SHIFT as u32)
-                .ok_or(Win16Error::IdentityExhausted)?)
-                .map_err(|_| Win16Error::IdentityExhausted)?;
-            let generation = self.next_generation + u64::try_from(index)
-                .map_err(|_| Win16Error::GenerationExhausted)?;
+            let raw = u16::try_from(
+                slot.checked_shl(SELECTOR_SHIFT as u32)
+                    .ok_or(Win16Error::IdentityExhausted)?,
+            )
+            .map_err(|_| Win16Error::IdentityExhausted)?;
+            let generation = self.next_generation
+                + u64::try_from(index).map_err(|_| Win16Error::GenerationExhausted)?;
             self.entries[slot] = Some(Descriptor {
                 base: PhysAddr(0),
                 limit: 1,
@@ -113,7 +136,10 @@ impl SelectorTable {
                 block_size: 2,
                 present: true,
             });
-            references.push(self.reference_for(slot, 0).ok_or(Win16Error::StaleSelector)?);
+            references.push(
+                self.reference_for(slot, 0)
+                    .ok_or(Win16Error::StaleSelector)?,
+            );
             debug_assert_eq!(references.last().map(|entry| entry.raw().0), Some(raw));
         }
         self.next_generation = next_generation;
@@ -128,17 +154,23 @@ impl SelectorTable {
         memory: &impl GuestMemory,
     ) -> Result<SelectorRef, Win16Error> {
         let descriptor = self.validate(source)?;
-        if !descriptor.present { return Err(Win16Error::InvalidSelector); }
-        let size = descriptor.limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
+        if !descriptor.present {
+            return Err(Win16Error::InvalidSelector);
+        }
+        let size = descriptor
+            .limit
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?;
         // Toggling the descriptor type reinterprets the same R/W bit: a
         // writable data segment becomes readable code; read-only data becomes
         // execute-only code.
         let rights = AccessRights::new(descriptor.rights.writable(), false, true);
-        let alias = self.alloc_fixed_selector_descriptor(
-            descriptor.base, size, rights, memory,
-        )?;
+        let alias = self.alloc_fixed_selector_descriptor(descriptor.base, size, rights, memory)?;
         let index = usize::from(alias.raw().0 >> SELECTOR_SHIFT);
-        let target = self.entries.get_mut(index).and_then(Option::as_mut)
+        let target = self
+            .entries
+            .get_mut(index)
+            .and_then(Option::as_mut)
             .ok_or(Win16Error::StaleSelector)?;
         target.access_flags = descriptor.access_flags ^ 0x0008;
         Ok(alias)
@@ -174,7 +206,10 @@ impl SelectorTable {
             AccessRights::new(source_descriptor.rights.writable(), false, true)
         };
 
-        let size = source_descriptor.limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
+        let size = source_descriptor
+            .limit
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?;
         let length = usize::try_from(size).map_err(|_| Win16Error::InvalidRange)?;
         // Execute accesses ultimately read bytes from GuestMemory, including
         // execute-only code selectors; validate that backing range regardless
@@ -183,7 +218,9 @@ impl SelectorTable {
         self.check_range(source_descriptor.base, size, rights, memory)?;
 
         let destination_index = selector_index(destination.raw);
-        let target = self.entries.get_mut(destination_index)
+        let target = self
+            .entries
+            .get_mut(destination_index)
             .and_then(|entry| entry.as_mut())
             .ok_or(Win16Error::StaleSelector)?;
         *target = Descriptor {
@@ -222,10 +259,14 @@ impl SelectorTable {
         // Preserve the architecturally inert AVL bit. L, D/B, granularity,
         // upper descriptor, and system bits cannot be represented by this
         // 16-bit guest range model.
-        if value & !0x01ff != 0 { return Err(Win16Error::InvalidRange); }
+        if value & !0x01ff != 0 {
+            return Err(Win16Error::InvalidRange);
+        }
 
         let access_type = (value & 0x000f) as u8;
-        if access_type & 0x0004 != 0 { return Err(Win16Error::InvalidRange); }
+        if access_type & 0x0004 != 0 {
+            return Err(Win16Error::InvalidRange);
+        }
         let executable = access_type & 0x0008 != 0;
         let bit_one = access_type & 0x0002 != 0;
         let rights = if executable {
@@ -233,11 +274,17 @@ impl SelectorTable {
         } else {
             AccessRights::new(true, bit_one, false)
         };
-        let size = descriptor.limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
+        let size = descriptor
+            .limit
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?;
         self.check_range(descriptor.base, size, rights, memory)?;
 
         let index = usize::from(reference.raw().0 >> SELECTOR_SHIFT);
-        let target = self.entries.get_mut(index).and_then(Option::as_mut)
+        let target = self
+            .entries
+            .get_mut(index)
+            .and_then(Option::as_mut)
             .ok_or(Win16Error::StaleSelector)?;
         target.rights = rights;
         target.access_flags = 0x00f0 | (value & 0x010f);
@@ -254,12 +301,18 @@ impl SelectorTable {
     ) -> Result<(), Win16Error> {
         let descriptor = self.validate(reference)?;
         require_independent_descriptor(descriptor)?;
-        let size = descriptor.limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
+        let size = descriptor
+            .limit
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?;
         if descriptor.present {
             self.check_range(base, size, descriptor.rights, memory)?;
         }
         let index = usize::from(reference.raw().0 >> SELECTOR_SHIFT);
-        self.entries[index].as_mut().ok_or(Win16Error::StaleSelector)?.base = base;
+        self.entries[index]
+            .as_mut()
+            .ok_or(Win16Error::StaleSelector)?
+            .base = base;
         Ok(())
     }
 
@@ -271,13 +324,17 @@ impl SelectorTable {
     ) -> Result<(), Win16Error> {
         let descriptor = self.validate(reference)?;
         require_independent_descriptor(descriptor)?;
-        if limit > 0xffff { return Err(Win16Error::InvalidRange); }
+        if limit > 0xffff {
+            return Err(Win16Error::InvalidRange);
+        }
         let size = limit.checked_add(1).ok_or(Win16Error::InvalidRange)?;
         if descriptor.present {
             self.check_range(descriptor.base, size, descriptor.rights, memory)?;
         }
         let index = usize::from(reference.raw().0 >> SELECTOR_SHIFT);
-        let target = self.entries[index].as_mut().ok_or(Win16Error::StaleSelector)?;
+        let target = self.entries[index]
+            .as_mut()
+            .ok_or(Win16Error::StaleSelector)?;
         target.limit = limit;
         target.block_size = size;
         Ok(())

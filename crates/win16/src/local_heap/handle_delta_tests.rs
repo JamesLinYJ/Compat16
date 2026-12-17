@@ -2,8 +2,10 @@ use super::*;
 
 fn segment(size: usize) -> Vec<u8> {
     let mut bytes = vec![0; size];
-    prepare_local_heap_init(size, 0x10, (size - 1) as u16).unwrap()
-        .apply_to_slice(&mut bytes).unwrap();
+    prepare_local_heap_init(size, 0x10, (size - 1) as u16)
+        .unwrap()
+        .apply_to_slice(&mut bytes)
+        .unwrap();
     bytes
 }
 
@@ -44,7 +46,10 @@ fn local_handle_delta_small_heap_enables_real_movable_allocation() {
     assert_ne!(handle, 0);
     assert!(heap.size(handle).unwrap() >= 96);
     assert_ne!(heap.lock(handle).unwrap(), 0);
-    assert_eq!(heap.handle_tables(&heap.arenas().unwrap()).unwrap()[0].count, 1);
+    assert_eq!(
+        heap.handle_tables(&heap.arenas().unwrap()).unwrap()[0].count,
+        1
+    );
     assert_eq!(heap.unlock(handle), Ok(0));
     assert_eq!(heap.free(handle), Ok(0));
 }
@@ -58,7 +63,10 @@ fn local_handle_delta_only_changes_future_expansions_and_reuses_free_slots() {
     assert_ne!(first, 0);
     let original_table = heap.handle_tables(&heap.arenas().unwrap()).unwrap()[0];
     assert_eq!(heap.handle_delta(2), Ok(2));
-    assert_eq!(heap.handle_tables(&heap.arenas().unwrap()).unwrap(), vec![original_table]);
+    assert_eq!(
+        heap.handle_tables(&heap.arenas().unwrap()).unwrap(),
+        vec![original_table]
+    );
     let second = heap.alloc(LMEM_MOVEABLE, 8).unwrap();
     let third = heap.alloc(LMEM_MOVEABLE, 8).unwrap();
     assert_ne!(second, 0);
@@ -101,7 +109,10 @@ fn local_handle_delta_rejects_damaged_metadata_without_writes() {
         let offset = usize::from(heap.info) + HEAP_MAGIC_OFFSET;
         heap.dgroup[offset] ^= 1;
         let before = heap.dgroup.to_vec();
-        assert!(matches!(heap.handle_delta(delta), Err(LocalHeapError::CorruptHeapInfo { .. })));
+        assert!(matches!(
+            heap.handle_delta(delta),
+            Err(LocalHeapError::CorruptHeapInfo { .. })
+        ));
         assert!(heap.take_write_spans().is_empty());
         assert_eq!(heap.dgroup, before.as_slice());
     }

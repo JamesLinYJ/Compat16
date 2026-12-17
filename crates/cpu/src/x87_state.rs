@@ -201,6 +201,7 @@ impl X87State {
     }
 
     pub(crate) fn clear_exceptions(&mut self) {
-        self.status_word &= !(X87_EXCEPTION_FLAGS | X87_STACK_FAULT | X87_EXCEPTION_SUMMARY | X87_BUSY);
+        self.status_word &=
+            !(X87_EXCEPTION_FLAGS | X87_STACK_FAULT | X87_EXCEPTION_SUMMARY | X87_BUSY);
     }
 }

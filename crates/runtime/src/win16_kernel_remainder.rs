@@ -122,13 +122,19 @@ impl Win16State {
         let selector = if module == 0 {
             self.instance_selector.raw().0
         } else {
-            let Some(record) = self.modules.by_handle(module)
+            let Some(record) = self
+                .modules
+                .by_handle(module)
                 .and_then(|handle| self.modules.records.get(&handle))
-            else { return Ok(0); };
+            else {
+                return Ok(0);
+            };
             if record.builtin && matches!(record.name.as_slice(), b"USER" | b"GDI") {
                 return super::user_services_system::wow_system_heap_spaces();
             }
-            let Some(selector) = Self::module_local_heap_selector(record) else { return Ok(0); };
+            let Some(selector) = Self::module_local_heap_selector(record) else {
+                return Ok(0);
+            };
             selector
         };
         let Ok((_, mut bytes)) = self.local_segment(selector, false, memory) else {
@@ -138,11 +144,7 @@ impl Win16State {
             return Ok(0);
         };
         let free = heap.count_free().map_err(|error| {
-            RuntimeError::with_source(
-                Kind::GuestFault,
-                "read Win16 local heap free space",
-                error,
-            )
+            RuntimeError::with_source(Kind::GuestFault, "read Win16 local heap free space", error)
         })?;
         let size = heap.heap_size().map_err(|error| {
             RuntimeError::with_source(Kind::GuestFault, "read Win16 local heap size", error)
@@ -194,11 +196,7 @@ impl Win16State {
             }
         };
         let previous = heap.replace_notify(procedure).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::GuestFault,
-                "store Win16 LocalNotify procedure",
-                error,
-            )
+            RuntimeError::with_source(Kind::GuestFault, "store Win16 LocalNotify procedure", error)
         })?;
         let spans = heap.take_write_spans();
         drop(heap);
@@ -309,8 +307,12 @@ impl Win16State {
         // The Win32 thunks share checked decoding, not SHELL's NULL data or
         // Win3.1 status conversion. See kernel31/kernel.def and WKTBL2.H.
         let request = Win16ShellRegistryRequest::decode_kernel_export(
-            ordinal, arguments, &self.selectors, memory,
-        ).map_err(crate::runtime_error)?;
+            ordinal,
+            arguments,
+            &self.selectors,
+            memory,
+        )
+        .map_err(crate::runtime_error)?;
         self.shell_registry_native_status(request, memory, host)
     }
 }

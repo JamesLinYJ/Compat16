@@ -130,7 +130,9 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetViewportExt { dc })? {
-                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
+                    HostResult::Size { width, height } => {
+                        Ok(signed_pair(width, height).unwrap_or(0))
+                    }
                     _ => Err(wrong_result("GetViewportExt")),
                 }
             }
@@ -150,7 +152,9 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetWindowExt { dc })? {
-                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
+                    HostResult::Size { width, height } => {
+                        Ok(signed_pair(width, height).unwrap_or(0))
+                    }
                     _ => Err(wrong_result("GetWindowExt")),
                 }
             }

@@ -1,6 +1,6 @@
 //! Operand-aware MCI string NOTIFY classification.
 
-use runtime::{parse_win16_mci_command, RuntimeError, Win16MciCommandToken};
+use runtime::{RuntimeError, Win16MciCommandToken, parse_win16_mci_command};
 
 use super::keyword;
 

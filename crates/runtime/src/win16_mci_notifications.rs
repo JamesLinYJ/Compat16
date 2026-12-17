@@ -2,9 +2,8 @@
 
 use super::{Win16MciNotificationPost, Win16MciPendingNotification, Win16State};
 use crate::{
-    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16GuestNotification, Win16GuestNotificationTarget, Win16WindowOperation,
-    Win16WindowResult, Win16WindowStep,
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16GuestNotification,
+    Win16GuestNotificationTarget, Win16WindowOperation, Win16WindowResult, Win16WindowStep,
 };
 
 fn notification_error(message: &'static str) -> RuntimeError {
@@ -39,12 +38,17 @@ impl Win16State {
         }
 
         loop {
-            let event = self.mci.pending_notification.as_ref().map(|pending| pending.event).ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "MCI notification owner disappeared before its exact source ACK",
-                )
-            })?;
+            let event = self
+                .mci
+                .pending_notification
+                .as_ref()
+                .map(|pending| pending.event)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "MCI notification owner disappeared before its exact source ACK",
+                    )
+                })?;
             if event.source.id == 0
                 || event.source.id == u64::MAX
                 || event.source.generation == 0
@@ -60,16 +64,20 @@ impl Win16State {
             }
 
             let post = std::mem::replace(
-                &mut self.mci.pending_notification.as_mut().expect("MCI notification exists").post,
+                &mut self
+                    .mci
+                    .pending_notification
+                    .as_mut()
+                    .expect("MCI notification exists")
+                    .post,
                 Win16MciNotificationPost::ResolveTarget,
             );
             match post {
                 Win16MciNotificationPost::ResolveTarget => {
-                    let device_alias = self
-                        .mci
-                        .devices
-                        .iter()
-                        .find_map(|(guest, entry)| (entry.host == event.device).then_some(*guest));
+                    let device_alias =
+                        self.mci.devices.iter().find_map(|(guest, entry)| {
+                            (entry.host == event.device).then_some(*guest)
+                        });
                     let window_alias = self
                         .window_handles
                         .iter()
@@ -131,8 +139,7 @@ impl Win16State {
                                 || operation.kind
                                     != crate::Win16NativeWindowOperationKind::PostGuestNotification
                                 || proof.worker_generation == 0
-                                || proof.state
-                                    != crate::Win16NativeWindowOperationState::Returned
+                                || proof.state != crate::Win16NativeWindowOperationState::Returned
                             {
                                 set_post!(Win16MciNotificationPost::Unexpected {
                                     proof: Some(proof),
@@ -206,10 +213,9 @@ impl Win16State {
                     posted,
                 } => {
                     let operation = proof.operation;
-                    let readback = match host.win16_window_source_retirement(
-                        operation,
-                        proof.worker_generation,
-                    ) {
+                    let readback = match host
+                        .win16_window_source_retirement(operation, proof.worker_generation)
+                    {
                         Ok(readback) => readback,
                         Err(error) => {
                             set_post!(Win16MciNotificationPost::NormalProof {
@@ -298,9 +304,7 @@ impl Win16State {
                     }
                 }
                 Win16MciNotificationPost::TerminalFailure(failure) => {
-                    if let Err(error) =
-                        self.acknowledge_started_post_failure(&failure, host)
-                    {
+                    if let Err(error) = self.acknowledge_started_post_failure(&failure, host) {
                         set_post!(Win16MciNotificationPost::TerminalFailure(failure));
                         return Err(error);
                     }

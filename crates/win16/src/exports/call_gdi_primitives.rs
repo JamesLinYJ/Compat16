@@ -17,7 +17,8 @@ pub(super) fn decode(
     let request = match export {
         Win16ExportId::GdiGetNearestColor => {
             Win16ApiRequest::GdiText(super::Win16GdiTextRequest::GetNearestColor {
-                dc: word_argument(arguments, 0)?, color: dword_argument(arguments, 1)?,
+                dc: word_argument(arguments, 0)?,
+                color: dword_argument(arguments, 1)?,
             })
         }
         Win16ExportId::GdiGetBkColor => {

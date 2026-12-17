@@ -8,10 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::{
-    ControlTransfer, Cpu, CpuContext, CpuError, SegmentResolver,
-    system::DescriptorType,
-};
+use crate::{ControlTransfer, Cpu, CpuContext, CpuError, SegmentResolver, system::DescriptorType};
 use guest_core::GuestMemory;
 
 /// Selects whether a call boundary keeps callback x87 effects or restores the
@@ -79,15 +76,9 @@ impl std::fmt::Display for CpuCallResumeError {
             Self::GuestCallReturnNotCompleted => {
                 "the expected guest call return did not complete at this step boundary"
             }
-            Self::UnsupportedGuestTransfer => {
-                "a callback resume requires a completed RETF or IRET"
-            }
-            Self::PreparedStateChanged => {
-                "CPU state changed after continuation preparation"
-            }
-            Self::BoundarySequenceExhausted => {
-                "CPU instruction-boundary sequence is exhausted"
-            }
+            Self::UnsupportedGuestTransfer => "a callback resume requires a completed RETF or IRET",
+            Self::PreparedStateChanged => "CPU state changed after continuation preparation",
+            Self::BoundarySequenceExhausted => "CPU instruction-boundary sequence is exhausted",
             Self::LegacyContextAlreadyInitialized => {
                 "legacy continuation requires uninitialized architectural segment state"
             }
@@ -268,10 +259,8 @@ impl Cpu {
         self.validate_event_observer_guest_iret(saved)
             .map_err(CpuEventObserverCompletionError::Continuation)?;
 
-        let (stack_selector, stack_pointer) = faulting_stack.unwrap_or((
-            saved.saved.registers.ss,
-            saved.saved.registers.sp(),
-        ));
+        let (stack_selector, stack_pointer) =
+            faulting_stack.unwrap_or((saved.saved.registers.ss, saved.saved.registers.sp()));
         let stack_cache = if stack_selector == saved.saved.registers.ss {
             // The original SS cache may be unusable precisely because this
             // observer handles #SS. Restore that exact cache when the guest
@@ -294,8 +283,7 @@ impl Cpu {
         registers.set_sp(stack_pointer);
         system.segments[1] = stack_cache;
 
-        claim_ticket(&saved.consumed)
-            .map_err(CpuEventObserverCompletionError::Continuation)?;
+        claim_ticket(&saved.consumed).map_err(CpuEventObserverCompletionError::Continuation)?;
         self.regs = registers;
         self.system = system;
         Ok(())
@@ -352,9 +340,7 @@ impl Cpu {
     }
 
     /// Capture the exact caller CPU state before entering a guest callback.
-    pub fn capture_call_continuation(
-        &self,
-    ) -> Result<CpuCallContinuation, CpuCallResumeError> {
+    pub fn capture_call_continuation(&self) -> Result<CpuCallContinuation, CpuCallResumeError> {
         self.check_safe_resume_boundary()?;
         let saved = self.capture_context();
         validate_resume_context(&saved)?;
@@ -480,9 +466,7 @@ impl Cpu {
     }
 
     /// Capture an origin-bound ticket for a parked scheduler continuation.
-    pub fn capture_parked_continuation(
-        &self,
-    ) -> Result<CpuParkedContinuation, CpuCallResumeError> {
+    pub fn capture_parked_continuation(&self) -> Result<CpuParkedContinuation, CpuCallResumeError> {
         self.check_safe_resume_boundary()?;
         let saved = self.capture_context();
         validate_resume_context(&saved)?;
@@ -707,10 +691,7 @@ fn validate_resume_context_with_stack(
     if !require_valid_stack {
         let valid_stack_descriptor = matches!(
             stack.descriptor.descriptor_type,
-            DescriptorType::Data {
-                writable: true,
-                ..
-            }
+            DescriptorType::Data { writable: true, .. }
         );
         if stack.unusable
             || !stack.descriptor.present

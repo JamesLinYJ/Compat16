@@ -19,15 +19,23 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         let result = self.read_file_checked(file, buffer, count, word_limited, memory, host);
         host.observe_win16_io(&Win16IoEvent::Transfer {
-            operation: "read", file, buffer, requested: count,
+            operation: "read",
+            file,
+            buffer,
+            requested: count,
             result: result.as_ref().ok().copied(),
         });
         result
     }
 
     fn read_file_checked(
-        &mut self, file: u16, buffer: u32, count: i32, word_limited: bool,
-        memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        file: u16,
+        buffer: u32,
+        count: i32,
+        word_limited: bool,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         if let Some(owner) = self.tasks.current()
             && self.reject_network_print_hfile_io(owner, file)
@@ -54,14 +62,19 @@ impl Win16State {
         if count == 0 {
             return match host.win16_file_read(host_file, 0)? {
                 Some(bytes) if bytes.is_empty() => Ok(0),
-                Some(_) => Err(RuntimeError::new(Kind::InternalInvariant,
-                    "host Win16 zero-count file read returned data")),
+                Some(_) => Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "host Win16 zero-count file read returned data",
+                )),
                 None => Ok(u32::MAX),
             };
         }
 
         let length = count as usize;
-        let pointer = self.selectors.pointer_from_far(buffer).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(buffer)
+            .map_err(crate::runtime_error)?;
         // Capture the output ranges and rollback bytes before the native read
         // advances the file position; commit then needs no large allocation.
         let output = self.prepare_text_write(memory, pointer, length)?;
@@ -70,8 +83,10 @@ impl Win16State {
             return Ok(u32::MAX);
         };
         if bytes.len() > length {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "host Win16 file read exceeded the requested byte count"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "host Win16 file read exceeded the requested byte count",
+            ));
         }
         output.commit(memory, &bytes)?;
         Ok(bytes.len() as u32)
@@ -104,15 +119,23 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         let result = self.write_file_checked(file, buffer, count, segment_bounded, memory, host);
         host.observe_win16_io(&Win16IoEvent::Transfer {
-            operation: "write", file, buffer, requested: count,
+            operation: "write",
+            file,
+            buffer,
+            requested: count,
             result: result.as_ref().ok().copied(),
         });
         result
     }
 
     fn write_file_checked(
-        &mut self, file: u16, buffer: u32, count: i32, segment_bounded: bool,
-        memory: &Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        file: u16,
+        buffer: u32,
+        count: i32,
+        segment_bounded: bool,
+        memory: &Memory,
+        host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         if let Some(owner) = self.tasks.current()
             && self.network_print_hfile_is_owned(owner, file)
@@ -121,8 +144,11 @@ impl Win16State {
                 return Ok(u32::MAX);
             }
             let Some(bytes) = self.write_source_bytes(buffer, count, segment_bounded, memory)?
-            else { return Ok(u32::MAX); };
-            return Ok(self.write_network_print_hfile(owner, file, &bytes, host)?
+            else {
+                return Ok(u32::MAX);
+            };
+            return Ok(self
+                .write_network_print_hfile(owner, file, &bytes, host)?
                 .unwrap_or(u32::MAX));
         }
         let Some(host_file) = self.files.get(&file).copied() else {
@@ -132,12 +158,15 @@ impl Win16State {
             return Ok(u32::MAX);
         }
 
-        let Some(bytes) = self.write_source_bytes(buffer, count, segment_bounded, memory)?
-        else { return Ok(u32::MAX); };
+        let Some(bytes) = self.write_source_bytes(buffer, count, segment_bounded, memory)? else {
+            return Ok(u32::MAX);
+        };
         match host.win16_file_write(host_file, &bytes)? {
             Some(written) if written <= bytes.len() as u32 => Ok(written),
-            Some(_) => Err(RuntimeError::new(Kind::InternalInvariant,
-                "host Win16 file write exceeded the supplied byte count")),
+            Some(_) => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "host Win16 file write exceeded the supplied byte count",
+            )),
             None => Ok(u32::MAX),
         }
     }
@@ -147,47 +176,78 @@ impl Win16State {
     /// its starting selector. Programmer's Reference, Volume 2: that buffer
     /// cannot extend past the end of a segment. `_hwrite` is not bounded.
     fn write_source_bytes(
-        &self, buffer: u32, count: i32, segment_bounded: bool, memory: &Memory,
+        &self,
+        buffer: u32,
+        count: i32,
+        segment_bounded: bool,
+        memory: &Memory,
     ) -> Result<Option<Vec<u8>>, RuntimeError> {
         if count == 0 {
             return Ok(Some(Vec::new()));
         }
-        let pointer = self.selectors.pointer_from_far(buffer).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(buffer)
+            .map_err(crate::runtime_error)?;
         if segment_bounded && self.buffer_extends_past_segment(pointer, count as usize)? {
             return Ok(None);
         }
-        Ok(Some(self.read_text_bytes(memory, pointer, count as usize)?))
+        Ok(Some(self.read_text_bytes(
+            memory,
+            pointer,
+            count as usize,
+        )?))
     }
 
     fn buffer_extends_past_segment(
-        &self, pointer: win16_abi::SegmentedPointer, length: usize,
+        &self,
+        pointer: win16_abi::SegmentedPointer,
+        length: usize,
     ) -> Result<bool, RuntimeError> {
-        let descriptor = self.selectors.describe(pointer.selector()).map_err(crate::runtime_error)?;
-        let Ok(length) = u32::try_from(length) else { return Ok(true); };
-        let Some(end) = u32::from(pointer.offset()).checked_add(length) else { return Ok(true); };
+        let descriptor = self
+            .selectors
+            .describe(pointer.selector())
+            .map_err(crate::runtime_error)?;
+        let Ok(length) = u32::try_from(length) else {
+            return Ok(true);
+        };
+        let Some(end) = u32::from(pointer.offset()).checked_add(length) else {
+            return Ok(true);
+        };
         Ok(end > descriptor.limit.saturating_add(1))
     }
 
     pub(super) fn seek_file(
-        &self, file: u16, offset: i32, origin: u16, host: &mut impl RuntimeHost,
+        &self,
+        file: u16,
+        offset: i32,
+        origin: u16,
+        host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         // Programmer's Reference, Vol. 2, _llseek: nOrigin must be 0, 1, or 2.
         // Any other value fails and does not move the file pointer.
         let result = if origin > 2 {
             Ok(u32::MAX)
-        } else if self.tasks.current()
+        } else if self
+            .tasks
+            .current()
             .is_some_and(|owner| self.reject_network_print_hfile_io(owner, file))
         {
             Ok(u32::MAX)
         } else {
             match self.files.get(&file).copied() {
-                Some(native) => host.win16_file_seek(native, offset, origin)
+                Some(native) => host
+                    .win16_file_seek(native, offset, origin)
                     .map(|position| position.map_or(u32::MAX, |position| position as u32)),
                 None => Ok(u32::MAX),
             }
         };
         host.observe_win16_io(&Win16IoEvent::Seek {
-            operation: "seek", file, offset, origin, result: result.as_ref().ok().copied(),
+            operation: "seek",
+            file,
+            offset,
+            origin,
+            result: result.as_ref().ok().copied(),
         });
         result
     }
@@ -203,15 +263,23 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
         if count < 0 {
-            return Err(RuntimeError::new(Kind::InvalidInput,
-                "Win16 hmemcpy received a negative byte count"));
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "Win16 hmemcpy received a negative byte count",
+            ));
         }
         if count == 0 {
             return Ok(());
         }
 
-        let source = self.selectors.pointer_from_far(source).map_err(crate::runtime_error)?;
-        let destination = self.selectors.pointer_from_far(destination).map_err(crate::runtime_error)?;
+        let source = self
+            .selectors
+            .pointer_from_far(source)
+            .map_err(crate::runtime_error)?;
+        let destination = self
+            .selectors
+            .pointer_from_far(destination)
+            .map_err(crate::runtime_error)?;
         self.preflight_text_write(memory, destination, count as usize)?;
         let bytes = self.read_text_bytes(memory, source, count as usize)?;
         self.write_text_bytes(memory, destination, &bytes)
@@ -228,7 +296,10 @@ mod seek_origin_tests {
         let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\SEEK.NE").unwrap();
         let state = runtime.win16.as_mut().unwrap();
         for origin in [3_u16, 0x7fff, 0x8000, 0xffff] {
-            assert_eq!(state.seek_file(1, 4, origin, &mut NoHost).unwrap(), u32::MAX);
+            assert_eq!(
+                state.seek_file(1, 4, origin, &mut NoHost).unwrap(),
+                u32::MAX
+            );
         }
     }
 }

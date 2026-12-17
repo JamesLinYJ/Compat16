@@ -19,6 +19,6 @@ mod tests;
 
 pub use allocator::DpmiMemory;
 pub use types::{
-    Allocation, ArenaBounds, DpmiError, DpmiHandle, DpmiMemoryStats, LinearMapping,
-    ServiceDisposition, DPMI_PAGE_SIZE,
+    Allocation, ArenaBounds, DPMI_PAGE_SIZE, DpmiError, DpmiHandle, DpmiMemoryStats, LinearMapping,
+    ServiceDisposition,
 };

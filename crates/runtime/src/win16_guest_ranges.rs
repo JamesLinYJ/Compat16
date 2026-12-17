@@ -45,7 +45,8 @@ impl GuestOutputRange {
         start: SegmentedPointer,
         length: usize,
     ) -> Result<Self, RuntimeError> {
-        let chunks = resolve_chunks_with_selectors(selectors, memory, start, length, Access::Write)?;
+        let chunks =
+            resolve_chunks_with_selectors(selectors, memory, start, length, Access::Write)?;
         for chunk in &chunks {
             memory
                 .validate_read(chunk.address, chunk.length)
@@ -70,11 +71,21 @@ impl GuestOutputRange {
 
     pub(in crate::win16_runtime) fn try_clone(&self) -> Result<Self, RuntimeError> {
         let mut chunks = Vec::new();
-        chunks.try_reserve_exact(self.chunks.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "retain Win16 guest output-range identity", error))?;
+        chunks
+            .try_reserve_exact(self.chunks.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "retain Win16 guest output-range identity",
+                    error,
+                )
+            })?;
         chunks.extend_from_slice(&self.chunks);
-        Ok(Self { start: self.start, length: self.length, chunks })
+        Ok(Self {
+            start: self.start,
+            length: self.length,
+            chunks,
+        })
     }
 
     /// Reject conflicting bytes when two checked guest structures alias the
@@ -86,8 +97,10 @@ impl GuestOutputRange {
         other_bytes: &[u8],
     ) -> Result<(), RuntimeError> {
         if bytes.len() != self.length || other_bytes.len() != other.length {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "aliased Win16 output comparison does not cover both captured extents"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "aliased Win16 output comparison does not cover both captured extents",
+            ));
         }
         for first in &self.chunks {
             let first_start = u64::from(first.address.0);
@@ -97,15 +110,19 @@ impl GuestOutputRange {
                 let second_end = second_start + second.length as u64;
                 let start = first_start.max(second_start);
                 let end = first_end.min(second_end);
-                if start >= end { continue; }
+                if start >= end {
+                    continue;
+                }
                 let first_offset = first.logical_offset + (start - first_start) as usize;
                 let second_offset = second.logical_offset + (start - second_start) as usize;
                 let length = (end - start) as usize;
                 if bytes[first_offset..first_offset + length]
                     != other_bytes[second_offset..second_offset + length]
                 {
-                    return Err(RuntimeError::new(Kind::GuestFault,
-                        "Win16 output ranges alias with conflicting structure bytes"));
+                    return Err(RuntimeError::new(
+                        Kind::GuestFault,
+                        "Win16 output ranges alias with conflicting structure bytes",
+                    ));
                 }
             }
         }
@@ -126,7 +143,11 @@ impl GuestOutputRange {
         memory: &Memory,
     ) -> Result<(), RuntimeError> {
         let current = resolve_chunks_with_selectors(
-            selectors, memory, self.start, self.length, Access::Write,
+            selectors,
+            memory,
+            self.start,
+            self.length,
+            Access::Write,
         )?;
         if current != self.chunks {
             return Err(RuntimeError::new(
@@ -171,12 +192,16 @@ impl GuestOutputRange {
     ) -> Result<Vec<u8>, RuntimeError> {
         self.is_live_with_selectors(selectors, memory)?;
         let Some(end) = offset.checked_add(length) else {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 guest read exceeds its captured output range"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 guest read exceeds its captured output range",
+            ));
         };
         if end > self.length {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 guest read exceeds its captured output range"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 guest read exceeds its captured output range",
+            ));
         }
         let mut bytes = allocate_bytes(length)?;
         for chunk in &self.chunks {
@@ -184,14 +209,23 @@ impl GuestOutputRange {
             let chunk_end = chunk_start + chunk.length;
             let copy_start = chunk_start.max(offset);
             let copy_end = chunk_end.min(end);
-            if copy_start >= copy_end { continue; }
-            let in_chunk = u32::try_from(copy_start - chunk_start).map_err(|_|
-                RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 guest output chunk offset exceeded 32 bits"))?;
-            let address = PhysAddr(chunk.address.0.checked_add(in_chunk).ok_or_else(||
-                RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 guest output chunk address overflowed"))?);
-            memory.read(address, &mut bytes[copy_start - offset..copy_end - offset])
+            if copy_start >= copy_end {
+                continue;
+            }
+            let in_chunk = u32::try_from(copy_start - chunk_start).map_err(|_| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 guest output chunk offset exceeded 32 bits",
+                )
+            })?;
+            let address = PhysAddr(chunk.address.0.checked_add(in_chunk).ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 guest output chunk address overflowed",
+                )
+            })?);
+            memory
+                .read(address, &mut bytes[copy_start - offset..copy_end - offset])
                 .map_err(crate::runtime_error)?;
         }
         Ok(bytes)
@@ -217,18 +251,34 @@ impl GuestInputRange {
     ) -> Result<Self, RuntimeError> {
         let chunks = resolve_chunks(state, memory, start, length, Access::Read)?;
         for chunk in &chunks {
-            memory.validate_read(chunk.address, chunk.length).map_err(crate::runtime_error)?;
+            memory
+                .validate_read(chunk.address, chunk.length)
+                .map_err(crate::runtime_error)?;
         }
-        Ok(Self { start, length, chunks })
+        Ok(Self {
+            start,
+            length,
+            chunks,
+        })
     }
 
     pub(in crate::win16_runtime) fn try_clone(&self) -> Result<Self, RuntimeError> {
         let mut chunks = Vec::new();
-        chunks.try_reserve_exact(self.chunks.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "retain Win16 guest input-range identity", error))?;
+        chunks
+            .try_reserve_exact(self.chunks.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "retain Win16 guest input-range identity",
+                    error,
+                )
+            })?;
         chunks.extend_from_slice(&self.chunks);
-        Ok(Self { start: self.start, length: self.length, chunks })
+        Ok(Self {
+            start: self.start,
+            length: self.length,
+            chunks,
+        })
     }
 
     pub(in crate::win16_runtime) fn is_live(
@@ -238,11 +288,15 @@ impl GuestInputRange {
     ) -> Result<(), RuntimeError> {
         let current = resolve_chunks(state, memory, self.start, self.length, Access::Read)?;
         if current != self.chunks {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 input range changed selector identity while suspended"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 input range changed selector identity while suspended",
+            ));
         }
         for chunk in &current {
-            memory.validate_read(chunk.address, chunk.length).map_err(crate::runtime_error)?;
+            memory
+                .validate_read(chunk.address, chunk.length)
+                .map_err(crate::runtime_error)?;
         }
         Ok(())
     }
@@ -255,14 +309,22 @@ impl GuestInputRange {
     ) -> Result<Vec<u8>, RuntimeError> {
         self.is_live(state, memory)?;
         if length > self.length {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 guest read exceeds its captured input range"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 guest read exceeds its captured input range",
+            ));
         }
         let mut bytes = allocate_bytes(length)?;
         for chunk in &self.chunks {
-            if chunk.logical_offset >= length { break; }
+            if chunk.logical_offset >= length {
+                break;
+            }
             let count = chunk.length.min(length - chunk.logical_offset);
-            memory.read(chunk.address, &mut bytes[chunk.logical_offset..chunk.logical_offset + count])
+            memory
+                .read(
+                    chunk.address,
+                    &mut bytes[chunk.logical_offset..chunk.logical_offset + count],
+                )
                 .map_err(crate::runtime_error)?;
         }
         Ok(bytes)
@@ -294,7 +356,9 @@ impl fmt::Display for GuestOutputCommitFailure {
 }
 
 impl Error for GuestOutputCommitFailure {
-    fn source(&self) -> Option<&(dyn Error + 'static)> { Some(&self.primary) }
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.primary)
+    }
 }
 
 /// Preflights every guest destination and saves rollback bytes before the
@@ -394,8 +458,15 @@ fn commit_guest_write_iter<'a>(
     // Allocate failure storage before any guest byte changes. A failed rollback
     // must not require another allocation or prevent restoring earlier chunks.
     let mut rollback_errors = Vec::new();
-    rollback_errors.try_reserve_exact(chunks.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve guest output rollback diagnostics", error))?;
+    rollback_errors
+        .try_reserve_exact(chunks.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve guest output rollback diagnostics",
+                error,
+            )
+        })?;
     for index in 0..chunks.len() {
         if let Err(error) = memory.write(chunks[index].address, &chunks[index].bytes) {
             for written in (0..=index).rev() {
@@ -406,9 +477,14 @@ fn commit_guest_write_iter<'a>(
                 }
             }
             if !rollback_errors.is_empty() {
-                return Err(RuntimeError::with_source(Kind::InternalInvariant,
+                return Err(RuntimeError::with_source(
+                    Kind::InternalInvariant,
                     "guest output commit and rollback failed",
-                    GuestOutputCommitFailure { primary: error, rollbacks: rollback_errors }));
+                    GuestOutputCommitFailure {
+                        primary: error,
+                        rollbacks: rollback_errors,
+                    },
+                ));
             }
             return Err(
                 crate::runtime_error(error).with_context("committing host result to guest output")
@@ -437,8 +513,11 @@ fn resolve_chunks_with_selectors(
 ) -> Result<Vec<RangeChunk>, RuntimeError> {
     let mut chunks = Vec::new();
     if length == 0 {
-        let descriptor = selectors.describe(start.selector()).map_err(crate::runtime_error)?;
-        let address = selectors.translate(start, access, 0, memory)
+        let descriptor = selectors
+            .describe(start.selector())
+            .map_err(crate::runtime_error)?;
+        let address = selectors
+            .translate(start, access, 0, memory)
             .map_err(crate::runtime_error)?;
         chunks.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(
@@ -479,7 +558,8 @@ fn resolve_chunks_with_selectors(
                 )
             })? as usize;
         let count = available.min(length - consumed);
-        let address = selectors.translate(pointer, access, count, memory)
+        let address = selectors
+            .translate(pointer, access, count, memory)
             .map_err(crate::runtime_error)?;
         chunks.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(

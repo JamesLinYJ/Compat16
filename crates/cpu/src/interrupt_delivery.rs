@@ -153,16 +153,14 @@ impl Cpu {
         }
         self.normalize_model_eflags();
         match self.system.execution_mode(self.regs.eflags) {
-            Some(CpuExecutionMode::RealAddress) => {
-                self.enter_real_mode_interrupt_for_event(
-                    event.vector,
-                    event.source,
-                    event.saved_eip,
-                    event.instruction_ip,
-                    event.instruction_opcode,
-                    memory,
-                )
-            }
+            Some(CpuExecutionMode::RealAddress) => self.enter_real_mode_interrupt_for_event(
+                event.vector,
+                event.source,
+                event.saved_eip,
+                event.instruction_ip,
+                event.instruction_opcode,
+                memory,
+            ),
             Some(CpuExecutionMode::Protected | CpuExecutionMode::Virtual8086) => {
                 let model = self.model;
                 deliver_protected(self, event, memory, segments, model)
@@ -421,9 +419,7 @@ pub(crate) fn exception_event(error: &CpuError, default_ip: u32) -> Option<CpuEv
         }
         // `ip` points just beyond the architectural 15-byte decode window
         // for diagnostics. The fault restarts at the instruction boundary.
-        CpuError::InstructionTooLong { .. } => {
-            (13, Some(0), default_ip, EventSource::Fault)
-        }
+        CpuError::InstructionTooLong { .. } => (13, Some(0), default_ip, EventSource::Fault),
         _ => return None,
     };
     Some(CpuEvent {

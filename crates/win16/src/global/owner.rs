@@ -7,8 +7,12 @@ use super::{GlobalHandle, GlobalHeap, RawGuestHandle, Win16Error};
 pub struct GuestMemoryOwner(u16);
 
 impl GuestMemoryOwner {
-    pub const fn from_raw(raw: u16) -> Self { Self(raw) }
-    pub const fn raw(self) -> u16 { self.0 }
+    pub const fn from_raw(raw: u16) -> Self {
+        Self(raw)
+    }
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
 }
 
 impl GlobalHeap {
@@ -30,8 +34,10 @@ impl GlobalHeap {
         owner: GuestMemoryOwner,
     ) -> Result<(), Win16Error> {
         self.lookup(handle)?;
-        self.blocks_by_handle.get_mut(&handle.raw.0)
-            .ok_or(Win16Error::InvalidHandle)?.guest_owner = Some(owner);
+        self.blocks_by_handle
+            .get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?
+            .guest_owner = Some(owner);
         Ok(())
     }
 
@@ -42,14 +48,22 @@ impl GlobalHeap {
         owner: GuestMemoryOwner,
     ) -> Result<Vec<GlobalHandle>, Win16Error> {
         let mut handles = Vec::new();
-        handles.try_reserve_exact(self.blocks_by_handle.len())
+        handles
+            .try_reserve_exact(self.blocks_by_handle.len())
             .map_err(|_| Win16Error::OutOfMemory)?;
         for (&raw, block) in &self.blocks_by_handle {
-            if block.guest_owner != Some(owner) { continue; }
-            let generation = self.generations.get(&raw).copied()
+            if block.guest_owner != Some(owner) {
+                continue;
+            }
+            let generation = self
+                .generations
+                .get(&raw)
+                .copied()
                 .ok_or(Win16Error::InvalidHandle)?;
             handles.push(GlobalHandle {
-                raw: RawGuestHandle(raw), generation, heap_id: self.id,
+                raw: RawGuestHandle(raw),
+                generation,
+                heap_id: self.id,
             });
         }
         Ok(handles)

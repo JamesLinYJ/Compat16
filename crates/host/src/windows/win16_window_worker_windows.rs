@@ -61,7 +61,8 @@ pub(super) fn create_window(
         }
         (None, _) => std::ptr::null_mut(),
     };
-    let title = super::super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
+    let title =
+        super::super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = class
         .name
         .iter()
@@ -269,7 +270,9 @@ pub(super) fn create_window(
         windows_sys::Win32::UI::WindowsAndMessaging::CreateWindowExW(
             data.ex_style,
             class_name.as_ptr(),
-            title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+            title
+                .as_ref()
+                .map_or(std::ptr::null(), |text| text.as_ptr()),
             data.style,
             coordinates[0],
             coordinates[1],

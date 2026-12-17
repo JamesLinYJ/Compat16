@@ -8,9 +8,7 @@ use crate::pe32_execute::{Pe32CallBoundary, step_pe32_call};
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 use super::super::lifecycle_errors::finish_fault;
-use super::super::{
-    ActiveCall, Pe32ThunkDispatcher, aggregate_errors, environment,
-};
+use super::super::{ActiveCall, Pe32ThunkDispatcher, aggregate_errors, environment};
 use crate::pe32::Pe32CallCompletion;
 
 impl Pe32ThunkDispatcher {
@@ -97,10 +95,12 @@ impl Pe32ThunkDispatcher {
                         Err(error) => Err(error),
                     };
                     let failure = match (memory.storage_failure(), dispatched) {
-                        (Some(storage), Err(service)) => Some(crate::runtime_error(storage).with_cleanup(
-                            "PE32 guest storage failed during nested service dispatch",
-                            service,
-                        )),
+                        (Some(storage), Err(service)) => {
+                            Some(crate::runtime_error(storage).with_cleanup(
+                                "PE32 guest storage failed during nested service dispatch",
+                                service,
+                            ))
+                        }
                         (Some(storage), Ok(())) => Some(crate::runtime_error(storage)),
                         (None, Err(error)) => Some(error),
                         (None, Ok(())) => None,

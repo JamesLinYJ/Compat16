@@ -12,7 +12,10 @@ enum ProjectionState {
     Ready,
     Attempted,
     Failed(Arc<RuntimeError>),
-    Complete { value: u32, return_kind: Win16ReturnKind },
+    Complete {
+        value: u32,
+        return_kind: Win16ReturnKind,
+    },
 }
 
 /// Lives on the exact WindowOperationCompletion that owns the native result.
@@ -25,7 +28,9 @@ pub(in crate::win16_runtime) struct CommonDialogProjection {
 
 impl CommonDialogProjection {
     pub(in crate::win16_runtime) fn new() -> Self {
-        Self { state: ProjectionState::Ready }
+        Self {
+            state: ProjectionState::Ready,
+        }
     }
 }
 
@@ -40,12 +45,16 @@ pub(in crate::win16_runtime) fn finish_common_dialog_projection(
     match &projection.state {
         ProjectionState::Complete { value, return_kind } => return Ok((*value, *return_kind)),
         ProjectionState::Failed(cause) => {
-            return Err(super::super::callback_lifo::shared_runtime_error(Arc::clone(cause)));
+            return Err(super::super::callback_lifo::shared_runtime_error(
+                Arc::clone(cause),
+            ));
         }
-        ProjectionState::Attempted => return Err(RuntimeError::new(
-            crate::DiagnosticKind::InternalInvariant,
-            "common-dialog projection was re-entered while its first attempt remained unresolved",
-        )),
+        ProjectionState::Attempted => {
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "common-dialog projection was re-entered while its first attempt remained unresolved",
+            ));
+        }
         ProjectionState::Ready => {}
     }
 

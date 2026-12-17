@@ -1,18 +1,18 @@
 //! Implicit string and repeat-prefix instruction semantics.
 
-use x86_decoder::{Mnemonic, OpKind, Register};
 use guest_core::Registers;
+use x86_decoder::{Mnemonic, OpKind, Register};
 
-use super::super::{
-    alu_compute, apply_flags, read_register, read_segment, write_register, AluOp, CpuError, DF, TF,
-    ZF,
-};
 use super::super::memory_access::{
     AccessKind, AccessRequest, CpuBus, DataAlignment, DataBreakpointHits, LogicalSpan,
 };
 use super::super::memory_values::{read_prepared_width, write_prepared_width};
-use super::super::x86_decode::{NormalizedInstruction, Operand};
 use super::super::registers::SegmentRegister;
+use super::super::x86_decode::{NormalizedInstruction, Operand};
+use super::super::{
+    AluOp, CpuError, DF, TF, ZF, alu_compute, apply_flags, read_register, read_segment,
+    write_register,
+};
 use super::operand::error_at;
 
 pub(super) fn execute_string(
@@ -54,14 +54,20 @@ pub(super) fn execute_string(
         .iter()
         .take(usize::from(instruction.operand_count))
         .find_map(|operand| match operand {
-            Operand::Memory(reference) if reference.base == Register::SI || reference.base == Register::ESI => {
+            Operand::Memory(reference)
+                if reference.base == Register::SI || reference.base == Register::ESI =>
+            {
                 Some(reference.segment)
             }
             _ => None,
         })
         .unwrap_or(SegmentRegister::Ds);
     let repeated = instruction.repeated.is_some();
-    let mut remaining = if address32 { regs.ecx } else { u32::from(regs.cx()) };
+    let mut remaining = if address32 {
+        regs.ecx
+    } else {
+        u32::from(regs.cx())
+    };
     if repeated && remaining == 0 {
         return Ok((false, DataBreakpointHits::default()));
     }
@@ -77,8 +83,16 @@ pub(super) fn execute_string(
     };
 
     while iterations < budget && (!repeated || remaining != 0) && continue_by_flags {
-        let source_index = if address32 { regs.esi } else { u32::from(regs.si()) };
-        let destination_index = if address32 { regs.edi } else { u32::from(regs.di()) };
+        let source_index = if address32 {
+            regs.esi
+        } else {
+            u32::from(regs.si())
+        };
+        let destination_index = if address32 {
+            regs.edi
+        } else {
+            u32::from(regs.di())
+        };
         let accumulator = read_register(regs, 0, width);
         let source_span = LogicalSpan {
             register: source_segment,
@@ -108,9 +122,13 @@ pub(super) fn execute_string(
             0xae => ([destination_read, destination_read], 1),
             _ => return Err(error_at(instruction)),
         };
-        let mut accesses = bus.prepare_group(&requests[..request_count])?.into_accesses();
+        let mut accesses = bus
+            .prepare_group(&requests[..request_count])?
+            .into_accesses();
         if accesses.len() != request_count {
-            return Err(CpuError::InvalidMemoryAccessPlan { ip: bus.instruction_site().ip });
+            return Err(CpuError::InvalidMemoryAccessPlan {
+                ip: bus.instruction_site().ip,
+            });
         }
         match operation {
             0xa4 => {
@@ -171,10 +189,7 @@ pub(super) fn execute_string(
                 };
             }
         }
-        if (iteration_hits.enabled != 0 || regs.eflags & TF != 0)
-            && repeated
-            && remaining != 0
-        {
+        if (iteration_hits.enabled != 0 || regs.eflags & TF != 0) && repeated && remaining != 0 {
             break;
         }
     }

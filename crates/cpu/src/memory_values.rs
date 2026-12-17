@@ -2,7 +2,9 @@
 
 use crate::{
     CpuError,
-    memory_access::{AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan, PreparedAccess},
+    memory_access::{
+        AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan, PreparedAccess,
+    },
 };
 
 pub(crate) fn read_bytes(
@@ -91,9 +93,15 @@ fn checked_width(bus: &impl CpuBus, width: usize) -> Result<u8, CpuError> {
 }
 
 fn check_length(bus: &impl CpuBus, expected: usize, actual: usize) -> Result<(), CpuError> {
-    if expected == actual { Ok(()) } else { Err(invalid_plan(bus)) }
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(invalid_plan(bus))
+    }
 }
 
 fn invalid_plan(bus: &impl CpuBus) -> CpuError {
-    CpuError::InvalidMemoryAccessPlan { ip: bus.instruction_site().ip }
+    CpuError::InvalidMemoryAccessPlan {
+        ip: bus.instruction_site().ip,
+    }
 }

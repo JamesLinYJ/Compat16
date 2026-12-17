@@ -1,7 +1,7 @@
 //! Retryable completion of an already-returned classic-DDE guest callback.
 
-use super::*;
 use super::super::classic_dde_dispatch::ClassicDdeGuestCallbackFrame;
+use super::*;
 
 impl Win16State {
     pub(in crate::win16_runtime) fn finish_classic_dde_guest_callback(
@@ -43,14 +43,24 @@ impl Win16State {
             dde_invariant("classic DDE returned callback lost its retained finish phases")
         })?;
         if let Some(poll) = retained.cleanup_poll {
-            if self.classic_dde.operations.iter().any(|operation| operation.identity == poll) {
+            if self
+                .classic_dde
+                .operations
+                .iter()
+                .any(|operation| operation.identity == poll)
+            {
                 return self.service_classic_dde_operation(cpu, dos, memory, host);
             }
-            self.classic_dde.callbacks.last_mut().expect("retained frame was checked")
+            self.classic_dde
+                .callbacks
+                .last_mut()
+                .expect("retained frame was checked")
                 .cleanup_poll = None;
         }
         let prepared = self.classic_dde.callbacks.last().and_then(|frame| {
-            if !frame.binding_retired || frame.server_finish.is_some() { return None; }
+            if !frame.binding_retired || frame.server_finish.is_some() {
+                return None;
+            }
             match &frame.continuation.completion {
                 super::super::win16_ole1_server_callback::Ole1ServerCallbackCompletion::DdeExecute {
                     prepared_document, ..
@@ -59,7 +69,8 @@ impl Win16State {
             }
         });
         if let Some(proof) = prepared
-            && let Some(pending) = self.pending_ole1_release_for_endpoint(proof.owner, proof.endpoint)?
+            && let Some(pending) =
+                self.pending_ole1_release_for_endpoint(proof.owner, proof.endpoint)?
             && !pending.pending_events.is_empty()
         {
             if pending.worker_generation != proof.worker_generation
@@ -69,20 +80,32 @@ impl Win16State {
                     } if handle == proof.document && generation == proof.document_generation
                         && endpoint == proof.endpoint)
             {
-                return Err(dde_invariant("classic DDE callback cleanup changed its exact document release wait"));
+                return Err(dde_invariant(
+                    "classic DDE callback cleanup changed its exact document release wait",
+                ));
             }
             self.retain_classic_dde_pending_endpoint_poll(
-                proof.owner, proof.endpoint, &pending.pending_events,
+                proof.owner,
+                proof.endpoint,
+                &pending.pending_events,
             )?;
             let poll = self.begin_classic_dde_host_call(
-                Win16HostClassicDdeCall::Poll { owner: proof.owner, endpoint: proof.endpoint },
+                Win16HostClassicDdeCall::Poll {
+                    owner: proof.owner,
+                    endpoint: proof.endpoint,
+                },
                 ClassicDdeOperationOwner::PollEndpoint {
-                    owner: proof.owner, endpoint: proof.endpoint,
+                    owner: proof.owner,
+                    endpoint: proof.endpoint,
                     expected_event_ids: pending.pending_events,
                 },
-                None, host,
+                None,
+                host,
             )?;
-            self.classic_dde.callbacks.last_mut().expect("returned frame remains retained")
+            self.classic_dde
+                .callbacks
+                .last_mut()
+                .expect("returned frame remains retained")
                 .cleanup_poll = Some(poll);
             return Ok(false);
         }
@@ -106,7 +129,9 @@ impl Win16State {
             })?;
             if !frame.binding_retired {
                 if self.require_callback_top(CallbackKind::ClassicDde)? != frame.callback_id {
-                    return Err(dde_invariant("classic DDE returned callback changed its binding"));
+                    return Err(dde_invariant(
+                        "classic DDE returned callback changed its binding",
+                    ));
                 }
                 self.release_guest_far_callback_owner(&mut frame.guest_frame, dos, memory)?;
                 self.retire_callback_binding(CallbackKind::ClassicDde, frame.callback_id)?;
@@ -125,8 +150,15 @@ impl Win16State {
                 frame.server_finish = Some(finish);
             }
             self.apply_server_finish(
-                frame.server_finish.as_ref().expect("finish action was retained").clone(),
-                cpu, dos, memory, host,
+                frame
+                    .server_finish
+                    .as_ref()
+                    .expect("finish action was retained")
+                    .clone(),
+                cpu,
+                dos,
+                memory,
+                host,
             )
         })();
         if result.is_err() {

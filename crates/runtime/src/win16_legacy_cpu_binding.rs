@@ -3,37 +3,52 @@
 use std::{error::Error, fmt};
 
 use dos_kernel::DosKernel;
-use guest_core::{Registers, Selector};
 use guest_core::memory::{Memory, MemoryDomainSnapshot};
+use guest_core::{Registers, Selector};
 use win16_abi::{DescriptorInfo, SelectorRef, SelectorTable, Win16Error};
-use x86_cpu::{
-    LegacyBindingTransfer, LegacyCpuBinding, LegacyStackPointerTarget,
-};
+use x86_cpu::{LegacyBindingTransfer, LegacyCpuBinding, LegacyStackPointerTarget};
 
-use super::{Win16State, selector_ownership::{SelectorBackingIdentity, SelectorBackingLease}};
+use super::{
+    Win16State,
+    selector_ownership::{SelectorBackingIdentity, SelectorBackingLease},
+};
 use crate::{DiagnosticKind, RuntimeError};
 
 #[path = "win16_legacy_cpu_growth.rs"]
 mod growth;
 pub(super) use growth::{AutomaticDataOwner, LegacyCpuDataResizePlan};
-use growth::{
-    DataExtentReceipt, root_history_is_current, root_snapshot_is_authorized,
-};
+use growth::{DataExtentReceipt, root_history_is_current, root_snapshot_is_authorized};
 
 #[derive(Debug)]
 pub(super) enum Win16LegacyCpuBindingError {
-    Selector { segment: u8, source: Win16Error },
-    Runtime(RuntimeError),
-    MissingBacking { segment: u8 },
-    RootNotOwned { segment: u8, selector: u16 },
-    DescriptorChanged {
-        segment: u8, reference: SelectorRef,
-        saved: DescriptorInfo, current: DescriptorInfo,
+    Selector {
+        segment: u8,
+        source: Win16Error,
     },
-    UnmappedDataChanged { segment: u8 },
-    BackingChanged { segment: u8 },
+    Runtime(RuntimeError),
+    MissingBacking {
+        segment: u8,
+    },
+    RootNotOwned {
+        segment: u8,
+        selector: u16,
+    },
+    DescriptorChanged {
+        segment: u8,
+        reference: SelectorRef,
+        saved: DescriptorInfo,
+        current: DescriptorInfo,
+    },
+    UnmappedDataChanged {
+        segment: u8,
+    },
+    BackingChanged {
+        segment: u8,
+    },
     MemoryDomainChanged,
-    InvalidSegmentAccess { segment: u8 },
+    InvalidSegmentAccess {
+        segment: u8,
+    },
     InvalidTransfer,
 }
 
@@ -42,28 +57,56 @@ impl fmt::Display for Win16LegacyCpuBindingError {
         match self {
             Self::Selector { segment, source } => {
                 let name = ["CS", "SS", "DS", "ES", "FS", "GS"]
-                    .get(usize::from(*segment)).copied().unwrap_or("unknown");
+                    .get(usize::from(*segment))
+                    .copied()
+                    .unwrap_or("unknown");
                 write!(f, "legacy CPU {name} selector cannot be retained: {source}")
             }
             Self::Runtime(error) => fmt::Display::fmt(error, f),
-            Self::MissingBacking { segment } => write!(f, "legacy CPU segment {segment} has no retained backing"),
+            Self::MissingBacking { segment } => {
+                write!(f, "legacy CPU segment {segment} has no retained backing")
+            }
             Self::RootNotOwned { segment, selector } => {
                 let name = ["CS", "SS", "DS", "ES", "FS", "GS"]
-                    .get(usize::from(*segment)).copied().unwrap_or("unknown");
-                write!(f, "legacy CPU {name} selector 0x{selector:04X} has no frame-owned lease")
-            },
-            Self::DescriptorChanged { segment, reference, saved, current } => {
-                write!(f, "legacy CPU segment {segment} descriptor changed: selector={:04X}, generation={}, ",
-                    reference.raw().0, reference.generation())?;
+                    .get(usize::from(*segment))
+                    .copied()
+                    .unwrap_or("unknown");
+                write!(
+                    f,
+                    "legacy CPU {name} selector 0x{selector:04X} has no frame-owned lease"
+                )
+            }
+            Self::DescriptorChanged {
+                segment,
+                reference,
+                saved,
+                current,
+            } => {
+                write!(
+                    f,
+                    "legacy CPU segment {segment} descriptor changed: selector={:04X}, generation={}, ",
+                    reference.raw().0,
+                    reference.generation()
+                )?;
                 write_descriptor(f, "saved", saved)?;
                 f.write_str("; ")?;
                 write_descriptor(f, "current", current)
-            },
-            Self::UnmappedDataChanged { segment } => write!(f, "legacy CPU data segment {segment} changed after it was saved as unmapped"),
-            Self::BackingChanged { segment } => write!(f, "legacy CPU segment {segment} backing changed"),
+            }
+            Self::UnmappedDataChanged { segment } => write!(
+                f,
+                "legacy CPU data segment {segment} changed after it was saved as unmapped"
+            ),
+            Self::BackingChanged { segment } => {
+                write!(f, "legacy CPU segment {segment} backing changed")
+            }
             Self::MemoryDomainChanged => f.write_str("legacy CPU guest memory domain changed"),
-            Self::InvalidSegmentAccess { segment } => write!(f, "legacy CPU segment {segment} cannot satisfy its code or stack role"),
-            Self::InvalidTransfer => f.write_str("legacy CPU register transfer proof is inconsistent"),
+            Self::InvalidSegmentAccess { segment } => write!(
+                f,
+                "legacy CPU segment {segment} cannot satisfy its code or stack role"
+            ),
+            Self::InvalidTransfer => {
+                f.write_str("legacy CPU register transfer proof is inconsistent")
+            }
         }
     }
 }
@@ -78,13 +121,35 @@ impl Error for Win16LegacyCpuBindingError {
     }
 }
 
-fn write_descriptor(f: &mut fmt::Formatter<'_>, label: &str, descriptor: &DescriptorInfo) -> fmt::Result {
-    write!(f, "{label} base={:08X}, limit={:08X}, rights={}{}{}, segment={}/{}, present={}",
-        descriptor.base.0, descriptor.limit,
-        if descriptor.rights.readable() { 'R' } else { '-' },
-        if descriptor.rights.writable() { 'W' } else { '-' },
-        if descriptor.rights.executable() { 'X' } else { '-' },
-        descriptor.segment_index, descriptor.segment_count, descriptor.present)
+fn write_descriptor(
+    f: &mut fmt::Formatter<'_>,
+    label: &str,
+    descriptor: &DescriptorInfo,
+) -> fmt::Result {
+    write!(
+        f,
+        "{label} base={:08X}, limit={:08X}, rights={}{}{}, segment={}/{}, present={}",
+        descriptor.base.0,
+        descriptor.limit,
+        if descriptor.rights.readable() {
+            'R'
+        } else {
+            '-'
+        },
+        if descriptor.rights.writable() {
+            'W'
+        } else {
+            '-'
+        },
+        if descriptor.rights.executable() {
+            'X'
+        } else {
+            '-'
+        },
+        descriptor.segment_index,
+        descriptor.segment_count,
+        descriptor.present
+    )
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -234,14 +299,27 @@ impl Win16State {
                 Err(Win16Error::InvalidSelector) if (2..=5).contains(&slot) => {
                     // These raw words are saved in the register frame but do
                     // not acquire selector or backing ownership.
-                    capture_unmapped_data_snapshot(&self.selectors, raw)
-                        .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
+                    capture_unmapped_data_snapshot(&self.selectors, raw).map_err(|source| {
+                        Win16LegacyCpuBindingError::Selector {
+                            segment: slot as u8,
+                            source,
+                        }
+                    })?;
                     continue;
                 }
-                Err(source) => return Err(Win16LegacyCpuBindingError::Selector { segment: slot as u8, source }),
+                Err(source) => {
+                    return Err(Win16LegacyCpuBindingError::Selector {
+                        segment: slot as u8,
+                        source,
+                    });
+                }
             };
-            let descriptor = self.selectors.describe(reference)
-                .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
+            let descriptor = self.selectors.describe(reference).map_err(|source| {
+                Win16LegacyCpuBindingError::Selector {
+                    segment: slot as u8,
+                    source,
+                }
+            })?;
             if allow_faulting_stack && slot == 1 {
                 if !descriptor.present || !descriptor.rights.writable() {
                     return Err(Win16LegacyCpuBindingError::InvalidSegmentAccess {
@@ -254,33 +332,61 @@ impl Win16State {
             if let Some(existing) = owner.roots.iter().find(|root| root.reference == reference) {
                 if existing.descriptor != descriptor {
                     return Err(Win16LegacyCpuBindingError::DescriptorChanged {
-                        segment: slot as u8, reference, saved: existing.descriptor, current: descriptor,
+                        segment: slot as u8,
+                        reference,
+                        saved: existing.descriptor,
+                        current: descriptor,
                     });
                 }
                 if !root_history_is_current(existing) {
-                    return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+                    return Err(Win16LegacyCpuBindingError::BackingChanged {
+                        segment: slot as u8,
+                    });
                 }
                 continue;
             }
-            let backing = self.selector_backing_lease(reference, dos, memory)
+            let backing = self
+                .selector_backing_lease(reference, dos, memory)
                 .map_err(Win16LegacyCpuBindingError::Runtime)?
-                .ok_or(Win16LegacyCpuBindingError::MissingBacking { segment: slot as u8 })?;
-            owner.roots.try_reserve(1).map_err(|source| Win16LegacyCpuBindingError::Runtime(
-                RuntimeError::with_source(DiagnosticKind::ResourceExhausted,
-                    "reserve legacy CPU segment owner", source)))?;
-            let lease = self.retain_legacy_cpu_selector_backing(
-                reference, backing, descriptor.base,
-                descriptor.limit.checked_add(1).ok_or_else(|| Win16LegacyCpuBindingError::InvalidSegmentAccess { segment: slot as u8 })?,
-                dos, memory,
-            ).map_err(Win16LegacyCpuBindingError::Runtime)?
-                .ok_or(Win16LegacyCpuBindingError::MissingBacking { segment: slot as u8 })?;
+                .ok_or(Win16LegacyCpuBindingError::MissingBacking {
+                    segment: slot as u8,
+                })?;
+            owner.roots.try_reserve(1).map_err(|source| {
+                Win16LegacyCpuBindingError::Runtime(RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "reserve legacy CPU segment owner",
+                    source,
+                ))
+            })?;
+            let lease = self
+                .retain_legacy_cpu_selector_backing(
+                    reference,
+                    backing,
+                    descriptor.base,
+                    descriptor.limit.checked_add(1).ok_or_else(|| {
+                        Win16LegacyCpuBindingError::InvalidSegmentAccess {
+                            segment: slot as u8,
+                        }
+                    })?,
+                    dos,
+                    memory,
+                )
+                .map_err(Win16LegacyCpuBindingError::Runtime)?
+                .ok_or(Win16LegacyCpuBindingError::MissingBacking {
+                    segment: slot as u8,
+                })?;
             let retained_identity = lease.identity();
             owner.roots.push(OwnedSelectorRoot {
-                reference, descriptor, backing: retained_identity, lease,
+                reference,
+                descriptor,
+                backing: retained_identity,
+                lease,
                 growths: Vec::new(),
             });
             if retained_identity != backing {
-                return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+                return Err(Win16LegacyCpuBindingError::BackingChanged {
+                    segment: slot as u8,
+                });
             }
         }
         Ok(())
@@ -300,10 +406,7 @@ impl Win16State {
     }
 
     /// Applies only preallocated receipts after selector/heap commit.
-    pub(super) fn commit_legacy_cpu_data_resize(
-        &mut self,
-        plan: LegacyCpuDataResizePlan,
-    ) {
+    pub(super) fn commit_legacy_cpu_data_resize(&mut self, plan: LegacyCpuDataResizePlan) {
         growth::commit(self, plan)
     }
 
@@ -328,10 +431,17 @@ impl<'a> Win16LegacyCpuBinding<'a> {
         memory: &'a Memory,
         owner: &'a Win16LegacyCpuBindingOwner,
     ) -> Self {
-        Self { state, memory, owner }
+        Self {
+            state,
+            memory,
+            owner,
+        }
     }
 
-    fn capture_proof(&self, registers: &Registers) -> Result<Win16LegacyCpuBindingProof, Win16LegacyCpuBindingError> {
+    fn capture_proof(
+        &self,
+        registers: &Registers,
+    ) -> Result<Win16LegacyCpuBindingProof, Win16LegacyCpuBindingError> {
         if !self.memory.domain_matches(&self.owner.domain) {
             return Err(Win16LegacyCpuBindingError::MemoryDomainChanged);
         }
@@ -341,86 +451,216 @@ impl<'a> Win16LegacyCpuBinding<'a> {
                 Ok(reference) => reference,
                 Err(Win16Error::InvalidSelector) if (2..=5).contains(&slot) => {
                     let segment = capture_unmapped_data_proof(&self.state.selectors, slot, raw)
-                        .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
+                        .map_err(|source| Win16LegacyCpuBindingError::Selector {
+                            segment: slot as u8,
+                            source,
+                        })?;
                     segments[slot] = Some(segment);
                     continue;
                 }
-                Err(source) => return Err(Win16LegacyCpuBindingError::Selector { segment: slot as u8, source }),
+                Err(source) => {
+                    return Err(Win16LegacyCpuBindingError::Selector {
+                        segment: slot as u8,
+                        source,
+                    });
+                }
             };
-            let descriptor = self.state.selectors.describe(reference)
-                .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
+            let descriptor = self.state.selectors.describe(reference).map_err(|source| {
+                Win16LegacyCpuBindingError::Selector {
+                    segment: slot as u8,
+                    source,
+                }
+            })?;
             validate_segment(slot, descriptor, registers)?;
-            let root = self.owner.roots.iter().find(|root| root.reference == reference)
-                .ok_or(Win16LegacyCpuBindingError::RootNotOwned { segment: slot as u8, selector: raw })?;
+            let root = self
+                .owner
+                .roots
+                .iter()
+                .find(|root| root.reference == reference)
+                .ok_or(Win16LegacyCpuBindingError::RootNotOwned {
+                    segment: slot as u8,
+                    selector: raw,
+                })?;
             if root.descriptor != descriptor {
                 return Err(Win16LegacyCpuBindingError::DescriptorChanged {
-                    segment: slot as u8, reference, saved: root.descriptor, current: descriptor,
+                    segment: slot as u8,
+                    reference,
+                    saved: root.descriptor,
+                    current: descriptor,
                 });
             }
             if !root_history_is_current(root) {
-                return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+                return Err(Win16LegacyCpuBindingError::BackingChanged {
+                    segment: slot as u8,
+                });
             }
             self.validate_backing(slot, root)?;
             segments[slot] = Some(SegmentProof::Live(SegmentRootProof {
-                reference, descriptor, backing: root.backing,
+                reference,
+                descriptor,
+                backing: root.backing,
             }));
         }
         Ok(Win16LegacyCpuBindingProof {
-            registers: registers.clone(), domain: self.owner.domain.clone(), segments,
+            registers: registers.clone(),
+            domain: self.owner.domain.clone(),
+            segments,
         })
     }
 
-    fn validate_backing(&self, slot: usize, root: &OwnedSelectorRoot) -> Result<(), Win16LegacyCpuBindingError> {
+    fn validate_backing(
+        &self,
+        slot: usize,
+        root: &OwnedSelectorRoot,
+    ) -> Result<(), Win16LegacyCpuBindingError> {
         if root.lease.identity() != root.backing {
-            return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+            return Err(Win16LegacyCpuBindingError::BackingChanged {
+                segment: slot as u8,
+            });
         }
-        let size = root.descriptor.limit.checked_add(1)
-            .ok_or(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 })?;
+        let size = root.descriptor.limit.checked_add(1).ok_or(
+            Win16LegacyCpuBindingError::BackingChanged {
+                segment: slot as u8,
+            },
+        )?;
         let start = u64::from(root.descriptor.base.0);
-        let end = start.checked_add(u64::from(size))
-            .ok_or(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 })?;
+        let end = start.checked_add(u64::from(size)).ok_or(
+            Win16LegacyCpuBindingError::BackingChanged {
+                segment: slot as u8,
+            },
+        )?;
         let live = match (&root.backing, &root.lease) {
-            (SelectorBackingIdentity::GlobalHeap { allocation, module, .. }, SelectorBackingLease::GlobalHeap { allocation: held, module: held_module, .. }) if allocation == held && module == held_module => {
-                let info = self.state.heap.info(*allocation).map_err(|e| Win16LegacyCpuBindingError::Runtime(crate::runtime_error(e)))?;
-                let count = self.state.heap.selector_alias_count(*allocation).map_err(|e| Win16LegacyCpuBindingError::Runtime(crate::runtime_error(e)))?;
+            (
+                SelectorBackingIdentity::GlobalHeap {
+                    allocation, module, ..
+                },
+                SelectorBackingLease::GlobalHeap {
+                    allocation: held,
+                    module: held_module,
+                    ..
+                },
+            ) if allocation == held && module == held_module => {
+                let info =
+                    self.state.heap.info(*allocation).map_err(|e| {
+                        Win16LegacyCpuBindingError::Runtime(crate::runtime_error(e))
+                    })?;
+                let count = self
+                    .state
+                    .heap
+                    .selector_alias_count(*allocation)
+                    .map_err(|e| Win16LegacyCpuBindingError::Runtime(crate::runtime_error(e)))?;
                 let block_start = u64::from(info.base.0);
                 let block_end = block_start.checked_add(u64::from(info.size)).unwrap_or(0);
-                let module_root_live = (*module).is_none_or(|module| self.state.modules.records
-                    .get(&module).is_some_and(|record| record.continuation_owner_refs != 0));
-                !info.discarded && count != 0 && module_root_live
-                    && start >= block_start && end <= block_end
+                let module_root_live = (*module).is_none_or(|module| {
+                    self.state
+                        .modules
+                        .records
+                        .get(&module)
+                        .is_some_and(|record| record.continuation_owner_refs != 0)
+                });
+                !info.discarded
+                    && count != 0
+                    && module_root_live
+                    && start >= block_start
+                    && end <= block_end
             }
-            (SelectorBackingIdentity::Dos { extent, primary }, SelectorBackingLease::Dos { lease, extent: held, primary: held_primary }) if extent == held && primary == held_primary && lease.extent() == *extent => {
-                primary.is_none_or(|primary| self.state.selectors.reference_including_unbacked(primary.raw()).ok() == Some(primary))
-            }
-            (SelectorBackingIdentity::ModuleImage { module, primary, base, size: image_size, .. }, SelectorBackingLease::ModuleImage { module: held_module, primary: held_primary, base: held_base, size: held_size, .. }) if module == held_module && primary == held_primary && base == held_base && image_size == held_size => {
+            (
+                SelectorBackingIdentity::Dos { extent, primary },
+                SelectorBackingLease::Dos {
+                    lease,
+                    extent: held,
+                    primary: held_primary,
+                },
+            ) if extent == held && primary == held_primary && lease.extent() == *extent => primary
+                .is_none_or(|primary| {
+                    self.state
+                        .selectors
+                        .reference_including_unbacked(primary.raw())
+                        .ok()
+                        == Some(primary)
+                }),
+            (
+                SelectorBackingIdentity::ModuleImage {
+                    module,
+                    primary,
+                    base,
+                    size: image_size,
+                    ..
+                },
+                SelectorBackingLease::ModuleImage {
+                    module: held_module,
+                    primary: held_primary,
+                    base: held_base,
+                    size: held_size,
+                    ..
+                },
+            ) if module == held_module
+                && primary == held_primary
+                && base == held_base
+                && image_size == held_size =>
+            {
                 let Some(record) = self.state.modules.records.get(module) else {
-                    return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+                    return Err(Win16LegacyCpuBindingError::BackingChanged {
+                        segment: slot as u8,
+                    });
                 };
-                let (head, live_base, live_size) = self.state.selectors.allocation_range(*primary)
-                    .map_err(|e| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source: e })?;
+                let (head, live_base, live_size) = self
+                    .state
+                    .selectors
+                    .allocation_range(*primary)
+                    .map_err(|e| Win16LegacyCpuBindingError::Selector {
+                        segment: slot as u8,
+                        source: e,
+                    })?;
                 // Retired modules remain physically present while this exact
                 // frame lease contributes a continuation owner root.
                 record.continuation_owner_refs != 0
-                    && head == *primary && live_base == *base && live_size == *image_size
+                    && head == *primary
+                    && live_base == *base
+                    && live_size == *image_size
                     && start >= u64::from(base.0)
-                    && u64::from(base.0).checked_add(u64::from(*image_size)).is_some_and(|image_end| end <= image_end)
+                    && u64::from(base.0)
+                        .checked_add(u64::from(*image_size))
+                        .is_some_and(|image_end| end <= image_end)
             }
-            (SelectorBackingIdentity::FirmwareRom { primary, base, size: rom_size }, SelectorBackingLease::FirmwareRom { .. }) => {
-                root.reference == *primary && root.descriptor.base == *base && size == *rom_size
-                    && self.state.firmware_rom_identity_is_live(root.backing, self.memory)
+            (
+                SelectorBackingIdentity::FirmwareRom {
+                    primary,
+                    base,
+                    size: rom_size,
+                },
+                SelectorBackingLease::FirmwareRom { .. },
+            ) => {
+                root.reference == *primary
+                    && root.descriptor.base == *base
+                    && size == *rom_size
+                    && self
+                        .state
+                        .firmware_rom_identity_is_live(root.backing, self.memory)
             }
-            (SelectorBackingIdentity::RuntimeArena(arena), SelectorBackingLease::RuntimeArena { lease }) if *arena == lease.identity() => {
-                self.state.runtime_arena_backing.lease_is_live(
-                    lease, root.reference, &self.state.selectors, self.memory,
-                ).map_err(Win16LegacyCpuBindingError::Runtime)?
-            }
+            (
+                SelectorBackingIdentity::RuntimeArena(arena),
+                SelectorBackingLease::RuntimeArena { lease },
+            ) if *arena == lease.identity() => self
+                .state
+                .runtime_arena_backing
+                .lease_is_live(lease, root.reference, &self.state.selectors, self.memory)
+                .map_err(Win16LegacyCpuBindingError::Runtime)?,
             _ => false,
         };
-        if live { Ok(()) } else { Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 }) }
+        if live {
+            Ok(())
+        } else {
+            Err(Win16LegacyCpuBindingError::BackingChanged {
+                segment: slot as u8,
+            })
+        }
     }
 
-    fn validate_proof(&self, proof: &Win16LegacyCpuBindingProof) -> Result<(), Win16LegacyCpuBindingError> {
+    fn validate_proof(
+        &self,
+        proof: &Win16LegacyCpuBindingProof,
+    ) -> Result<(), Win16LegacyCpuBindingError> {
         if proof.domain != self.owner.domain || !self.memory.domain_matches(&proof.domain) {
             return Err(Win16LegacyCpuBindingError::MemoryDomainChanged);
         }
@@ -433,39 +673,75 @@ impl<'a> Win16LegacyCpuBinding<'a> {
                 SegmentProof::Live(root) => {
                     // Visible selector bits retain the caller's low-bit alias;
                     // SelectorTable owns canonicalization and generation checks.
-                    let live_reference = self.state.selectors.reference_including_unbacked(Selector(raw))
-                        .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
+                    let live_reference = self
+                        .state
+                        .selectors
+                        .reference_including_unbacked(Selector(raw))
+                        .map_err(|source| Win16LegacyCpuBindingError::Selector {
+                            segment: slot as u8,
+                            source,
+                        })?;
                     if live_reference != root.reference {
-                        return Err(Win16LegacyCpuBindingError::Selector { segment: slot as u8, source: Win16Error::StaleSelector });
-                    }
-                    let held = self.owner.roots.iter().find(|held| held.reference == root.reference)
-                        .ok_or(Win16LegacyCpuBindingError::RootNotOwned { segment: slot as u8, selector: root.reference.raw().0 })?;
-                    let descriptor = self.state.selectors.describe(root.reference)
-                        .map_err(|source| Win16LegacyCpuBindingError::Selector { segment: slot as u8, source })?;
-                    if descriptor != held.descriptor {
-                        return Err(Win16LegacyCpuBindingError::DescriptorChanged {
-                            segment: slot as u8, reference: root.reference,
-                            saved: held.descriptor, current: descriptor,
+                        return Err(Win16LegacyCpuBindingError::Selector {
+                            segment: slot as u8,
+                            source: Win16Error::StaleSelector,
                         });
                     }
-                    if !root_snapshot_is_authorized(
-                        held, root.descriptor, root.backing,
-                    ) {
+                    let held = self
+                        .owner
+                        .roots
+                        .iter()
+                        .find(|held| held.reference == root.reference)
+                        .ok_or(Win16LegacyCpuBindingError::RootNotOwned {
+                            segment: slot as u8,
+                            selector: root.reference.raw().0,
+                        })?;
+                    let descriptor =
+                        self.state
+                            .selectors
+                            .describe(root.reference)
+                            .map_err(|source| Win16LegacyCpuBindingError::Selector {
+                                segment: slot as u8,
+                                source,
+                            })?;
+                    if descriptor != held.descriptor {
+                        return Err(Win16LegacyCpuBindingError::DescriptorChanged {
+                            segment: slot as u8,
+                            reference: root.reference,
+                            saved: held.descriptor,
+                            current: descriptor,
+                        });
+                    }
+                    if !root_snapshot_is_authorized(held, root.descriptor, root.backing) {
                         if root.descriptor != held.descriptor {
                             return Err(Win16LegacyCpuBindingError::DescriptorChanged {
-                                segment: slot as u8, reference: root.reference,
-                                saved: root.descriptor, current: held.descriptor,
+                                segment: slot as u8,
+                                reference: root.reference,
+                                saved: root.descriptor,
+                                current: held.descriptor,
                             });
                         }
-                        return Err(Win16LegacyCpuBindingError::BackingChanged { segment: slot as u8 });
+                        return Err(Win16LegacyCpuBindingError::BackingChanged {
+                            segment: slot as u8,
+                        });
                     }
                     self.validate_backing(slot, held)?;
                 }
-                SegmentProof::UnmappedData { raw: saved_raw, slot: saved_slot, snapshot } => {
-                    if !(2..=5).contains(&slot) || *saved_slot as usize != slot || *saved_raw != raw {
+                SegmentProof::UnmappedData {
+                    raw: saved_raw,
+                    slot: saved_slot,
+                    snapshot,
+                } => {
+                    if !(2..=5).contains(&slot) || *saved_slot as usize != slot || *saved_raw != raw
+                    {
                         return Err(Win16LegacyCpuBindingError::InvalidTransfer);
                     }
-                    validate_unmapped_data_snapshot(&self.state.selectors, *saved_raw, slot, *snapshot)?;
+                    validate_unmapped_data_snapshot(
+                        &self.state.selectors,
+                        *saved_raw,
+                        slot,
+                        *snapshot,
+                    )?;
                 }
             }
         }
@@ -531,7 +807,10 @@ fn capture_unmapped_data_snapshot(
                 // means the selector changed between the two observations.
                 return Err(Win16Error::StaleSelector);
             }
-            Ok(UnmappedDataSnapshot::InstalledUnbacked { reference, descriptor })
+            Ok(UnmappedDataSnapshot::InstalledUnbacked {
+                reference,
+                descriptor,
+            })
         }
         Err(Win16Error::InvalidSelector) => Ok(UnmappedDataSnapshot::Absent),
         Err(error) => Err(error),
@@ -547,7 +826,11 @@ fn capture_unmapped_data_proof(
         return Err(Win16Error::InvalidSelector);
     }
     let snapshot = capture_unmapped_data_snapshot(selectors, raw)?;
-    Ok(SegmentProof::UnmappedData { raw, slot: slot as u8, snapshot })
+    Ok(SegmentProof::UnmappedData {
+        raw,
+        slot: slot as u8,
+        snapshot,
+    })
 }
 
 fn validate_unmapped_data_snapshot(
@@ -556,28 +839,56 @@ fn validate_unmapped_data_snapshot(
     slot: usize,
     expected: UnmappedDataSnapshot,
 ) -> Result<(), Win16LegacyCpuBindingError> {
-    let current = capture_unmapped_data_snapshot(selectors, raw)
-        .map_err(|_| Win16LegacyCpuBindingError::UnmappedDataChanged { segment: slot as u8 })?;
+    let current = capture_unmapped_data_snapshot(selectors, raw).map_err(|_| {
+        Win16LegacyCpuBindingError::UnmappedDataChanged {
+            segment: slot as u8,
+        }
+    })?;
     if current == expected {
         Ok(())
     } else {
-        Err(Win16LegacyCpuBindingError::UnmappedDataChanged { segment: slot as u8 })
+        Err(Win16LegacyCpuBindingError::UnmappedDataChanged {
+            segment: slot as u8,
+        })
     }
 }
 
 fn visible_segments(registers: &Registers) -> [u16; 6] {
-    [registers.cs, registers.ss, registers.ds, registers.es, registers.fs, registers.gs]
+    [
+        registers.cs,
+        registers.ss,
+        registers.ds,
+        registers.es,
+        registers.fs,
+        registers.gs,
+    ]
 }
 
-fn validate_segment(slot: usize, descriptor: DescriptorInfo, registers: &Registers) -> Result<(), Win16LegacyCpuBindingError> {
+fn validate_segment(
+    slot: usize,
+    descriptor: DescriptorInfo,
+    registers: &Registers,
+) -> Result<(), Win16LegacyCpuBindingError> {
     let valid = match slot {
-        0 => descriptor.present && descriptor.rights.executable()
-            && u32::from(registers.ip()) <= descriptor.limit,
-        1 => descriptor.present && descriptor.rights.writable()
-            && u32::from(registers.sp()) <= descriptor.limit,
+        0 => {
+            descriptor.present
+                && descriptor.rights.executable()
+                && u32::from(registers.ip()) <= descriptor.limit
+        }
+        1 => {
+            descriptor.present
+                && descriptor.rights.writable()
+                && u32::from(registers.sp()) <= descriptor.limit
+        }
         _ => descriptor.present,
     };
-    if valid { Ok(()) } else { Err(Win16LegacyCpuBindingError::InvalidSegmentAccess { segment: slot as u8 }) }
+    if valid {
+        Ok(())
+    } else {
+        Err(Win16LegacyCpuBindingError::InvalidSegmentAccess {
+            segment: slot as u8,
+        })
+    }
 }
 
 #[cfg(test)]

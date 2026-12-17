@@ -1,8 +1,8 @@
 use super::super::events::{decode_character, decode_key, decode_mouse};
+use graphics::{HostEvent, MouseButton, WindowHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SYSKEYUP,
 };
-use graphics::{HostEvent, MouseButton, WindowHandle};
 
 fn window() -> WindowHandle {
     WindowHandle::from_raw(17).unwrap()

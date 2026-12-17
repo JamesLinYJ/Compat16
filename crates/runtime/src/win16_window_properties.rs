@@ -9,11 +9,13 @@
 //! EnumPropsA contract. Win16 `HANDLE` data remains an opaque WORD; the host
 //! stores it in a private sidecar rather than exposing the native HANDLE.
 
-use guest_core::{memory::Memory, Registers};
+use super::{Win16State, windows::WindowReturn};
+use crate::{
+    RuntimeError, RuntimeHost, Win16HostPropertyName, Win16WindowCall, Win16WindowOperation,
+    Win16WindowTarget,
+};
+use guest_core::{Registers, memory::Memory};
 use win16_abi::{Win16ReturnKind, Win16WindowPropertyName, Win16WindowPropertyRequest};
-use super::{windows::WindowReturn, Win16State};
-use crate::{RuntimeError, RuntimeHost, Win16HostPropertyName, Win16WindowCall,
-    Win16WindowOperation, Win16WindowTarget};
 
 const MAX_PROPERTY_NAME_BYTES: usize = 255;
 
@@ -38,43 +40,87 @@ impl Win16State {
         match request {
             Request::Set { window, name, data } => {
                 let Some(name) = host_name(name) else {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Word);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
                 };
-                self.begin_property_call(registers, memory, host,
+                self.begin_property_call(
+                    registers,
+                    memory,
+                    host,
                     Win16WindowCall::SetWindowProperty {
-                        window: self.property_window_target(window), name, data,
-                    }, WindowPropertyReturn::Set, return_to)
+                        window: self.property_window_target(window),
+                        name,
+                        data,
+                    },
+                    WindowPropertyReturn::Set,
+                    return_to,
+                )
             }
             Request::Get { window, name } => {
                 let Some(name) = host_name(name) else {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Word);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
                 };
-                self.begin_property_call(registers, memory, host,
+                self.begin_property_call(
+                    registers,
+                    memory,
+                    host,
                     Win16WindowCall::GetWindowProperty {
-                        window: self.property_window_target(window), name,
-                    }, WindowPropertyReturn::Get, return_to)
+                        window: self.property_window_target(window),
+                        name,
+                    },
+                    WindowPropertyReturn::Get,
+                    return_to,
+                )
             }
             Request::Remove { window, name } => {
                 let Some(name) = host_name(name) else {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Word);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
                 };
-                self.begin_property_call(registers, memory, host,
+                self.begin_property_call(
+                    registers,
+                    memory,
+                    host,
                     Win16WindowCall::RemoveWindowProperty {
-                        window: self.property_window_target(window), name,
-                    }, WindowPropertyReturn::Remove, return_to)
-            }
-            Request::Enum { window, callback } => {
-                self.begin_property_call(registers, memory, host,
-                    Win16WindowCall::EnumWindowProperties {
                         window: self.property_window_target(window),
-                    }, WindowPropertyReturn::Enum {
-                        procedure: callback,
-                        guest_window: window,
-                    }, return_to)
+                        name,
+                    },
+                    WindowPropertyReturn::Remove,
+                    return_to,
+                )
             }
+            Request::Enum { window, callback } => self.begin_property_call(
+                registers,
+                memory,
+                host,
+                Win16WindowCall::EnumWindowProperties {
+                    window: self.property_window_target(window),
+                },
+                WindowPropertyReturn::Enum {
+                    procedure: callback,
+                    guest_window: window,
+                },
+                return_to,
+            ),
         }
     }
 
@@ -101,12 +147,13 @@ impl Win16State {
         if guest == 0 {
             Win16WindowTarget::Null
         } else {
-            self.window_handles.get(&guest).copied()
+            self.window_handles
+                .get(&guest)
+                .copied()
                 .map(Win16WindowTarget::Mapped)
                 .unwrap_or(Win16WindowTarget::Invalid)
         }
     }
-
 }
 
 pub(super) fn host_name(name: Win16WindowPropertyName) -> Option<Win16HostPropertyName> {
@@ -114,9 +161,10 @@ pub(super) fn host_name(name: Win16WindowPropertyName) -> Option<Win16HostProper
         Win16WindowPropertyName::Atom(0) => return None,
         Win16WindowPropertyName::Atom(atom) => Win16HostPropertyName::Atom(atom),
         Win16WindowPropertyName::String(bytes)
-            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES || bytes.contains(&0) => {
-                return None;
-            }
+            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES || bytes.contains(&0) =>
+        {
+            return None;
+        }
         Win16WindowPropertyName::String(bytes) => Win16HostPropertyName::String(bytes),
     })
 }

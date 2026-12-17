@@ -73,12 +73,12 @@ impl Win16State {
                 result.transaction_result,
                 continuation.outputs.transaction_result.as_ref(),
             ) {
-                (true, true, Some(_), Some(_)) | (true, false, None, None)
-                | (false, true, None, Some(_)) | (false, false, None, None) => {}
+                (true, true, Some(_), Some(_))
+                | (true, false, None, None)
+                | (false, true, None, Some(_))
+                | (false, false, None, None) => {}
                 (false, _, Some(_), _) => {
-                    return Err(invariant(
-                        "failed DDE transaction published pdwResult",
-                    ));
+                    return Err(invariant("failed DDE transaction published pdwResult"));
                 }
                 (true, true, _, _) => {
                     return Err(invariant(
@@ -129,7 +129,6 @@ impl Win16State {
 }
 
 impl super::DdeCompletionAccess<'_> {
-
     pub(super) fn commit_failed_transaction_result(
         &self,
         continuation: &Win16DdeContinuation,
@@ -152,9 +151,7 @@ impl super::DdeCompletionAccess<'_> {
                     continuation.outputs.transaction_result.as_ref(),
                 ) {
                     (true, None, Some(_)) | (false, None, None) => Ok(()),
-                    (_, Some(_), _) => Err(invariant(
-                        "failed DDE transaction published pdwResult",
-                    )),
+                    (_, Some(_), _) => Err(invariant("failed DDE transaction published pdwResult")),
                     (_, _, _) => Err(invariant(
                         "failed DDE transaction result capture does not match its request",
                     )),
@@ -196,9 +193,13 @@ impl super::DdeCompletionAccess<'_> {
             return self.retry_dde_guest_block_retirements();
         }
         if let Some(guard) = continuation.data_transfer_guard {
-            let receipt = result.data_transfer.as_ref().expect("validated transfer receipt");
+            let receipt = result
+                .data_transfer
+                .as_ref()
+                .expect("validated transfer receipt");
             super::super::transfer::settle_transfer_guard(
-                self.dde, guard,
+                self.dde,
+                guard,
                 crate::Win16DdeNativeTransferGuardSource::NativeCompletion(receipt.outcome),
                 self.dde_retired_guest_blocks,
             )?;
@@ -206,15 +207,19 @@ impl super::DdeCompletionAccess<'_> {
         continuation.mark_transfer_settled(result);
         self.retry_dde_guest_block_retirements()
     }
-
 }
 
 pub(in crate::win16_runtime) fn validate_normal_transfer_receipt(
     continuation: &Win16DdeContinuation,
     result: &Win16HostDdeResult,
 ) -> Result<(), RuntimeError> {
-    validate_transfer_receipt(&continuation.request, continuation.instance,
-        continuation.data_transfer_guard, continuation.outputs.transaction_result.is_some(), result)
+    validate_transfer_receipt(
+        &continuation.request,
+        continuation.instance,
+        continuation.data_transfer_guard,
+        continuation.outputs.transaction_result.is_some(),
+        result,
+    )
 }
 
 pub(in crate::win16_runtime) fn validate_transfer_receipt(
@@ -225,18 +230,31 @@ pub(in crate::win16_runtime) fn validate_transfer_receipt(
     result: &Win16HostDdeResult,
 ) -> Result<(), RuntimeError> {
     match (request, guard, result.data_transfer) {
-        (Win16DdeRequest::ClientTransaction {
-            data: win16_abi::Win16DdeTransactionData::DataHandle(guest), ..
-        }, Some(guard), Some(receipt))
-            if *guest == guard.guest_data && receipt.token == guard.host_data
-                && instance == Some(guard.owner) =>
+        (
+            Win16DdeRequest::ClientTransaction {
+                data: win16_abi::Win16DdeTransactionData::DataHandle(guest),
+                ..
+            },
+            Some(guard),
+            Some(receipt),
+        ) if *guest == guard.guest_data
+            && receipt.token == guard.host_data
+            && instance == Some(guard.owner) =>
         {
             validate_transaction_transfer_result(request, transaction_output, result)
         }
-        (Win16DdeRequest::ClientTransaction {
-            data: win16_abi::Win16DdeTransactionData::DataHandle(_), ..
-        }, _, _) | (_, Some(_), _) | (_, _, Some(_)) => Err(invariant(
-            "DDE transfer receipt does not match its exact request and input owner")),
+        (
+            Win16DdeRequest::ClientTransaction {
+                data: win16_abi::Win16DdeTransactionData::DataHandle(_),
+                ..
+            },
+            _,
+            _,
+        )
+        | (_, Some(_), _)
+        | (_, _, Some(_)) => Err(invariant(
+            "DDE transfer receipt does not match its exact request and input owner",
+        )),
         (_, None, None) => Ok(()),
     }
 }
@@ -287,7 +305,10 @@ fn validate_transaction_transfer_result(
         ));
     }
     if !*entered_native {
-        if *succeeded || result.transaction_result.is_some() || result.dde_error == dde_error::NO_ERROR {
+        if *succeeded
+            || result.transaction_result.is_some()
+            || result.dde_error == dde_error::NO_ERROR
+        {
             return Err(invariant(
                 "preflight DDE transaction returned native-only outputs",
             ));
@@ -318,9 +339,7 @@ fn validate_transaction_transfer_result(
             transaction_output,
         ) {
             (true, None, true) | (false, None, false) => Ok(()),
-            (_, Some(_), _) => Err(invariant(
-                "failed DDE transaction published pdwResult",
-            )),
+            (_, Some(_), _) => Err(invariant("failed DDE transaction published pdwResult")),
             (_, _, _) => Err(invariant(
                 "DDE transaction result capture does not match its request",
             )),

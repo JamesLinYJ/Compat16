@@ -149,9 +149,11 @@ impl BiosKeyboard {
                     // Filtering an enhanced-only word can free a slot for a
                     // staged producer that the full guest queue had deferred.
                     if ring.is_empty() && self.pending.get_mut().has_queue_edits() {
-                        self.pending.get_mut().publish_ring(&mut ring, memory, |slot, key| {
-                            self.queue[slot] = Some(key);
-                        })?;
+                        self.pending
+                            .get_mut()
+                            .publish_ring(&mut ring, memory, |slot, key| {
+                                self.queue[slot] = Some(key);
+                            })?;
                     }
                     let slot = usize::from(ring.head - ring.start) / 2;
                     let raw = if checking {

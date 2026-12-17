@@ -479,20 +479,37 @@ fn message_with_invocation(
         Win16HostMessage::DdeTerminate { peer } => {
             let Some(frame) = live else { return Ok(None) };
             if frame.native_message_context != Some(NativeCallbackContext::DdeTerminate { peer })
-                || frame.l_param != 0 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND) {
-                return Ok(None);
-            }
-            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
-        }
-        Win16HostMessage::DdeInitiate { client: peer, atoms }
-        | Win16HostMessage::DdeInitiateAck { server: peer, atoms } => {
-            let Some(frame) = live else { return Ok(None); };
-            if frame.native_message_context != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || frame.l_param != 0
                 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
             {
                 return Ok(None);
             }
-            invoke_message(invocation, hwnd, frame.message, frame.w_param, frame.l_param)
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
+        }
+        Win16HostMessage::DdeInitiate {
+            client: peer,
+            atoms,
+        }
+        | Win16HostMessage::DdeInitiateAck {
+            server: peer,
+            atoms,
+        } => {
+            let Some(frame) = live else {
+                return Ok(None);
+            };
+            if frame.native_message_context
+                != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
+            {
+                return Ok(None);
+            }
+            invoke_message(
+                invocation,
+                hwnd,
+                frame.message,
+                frame.w_param,
+                frame.l_param,
+            )
         }
         Win16HostMessage::DragListNotification(notification) => {
             let Some(frame) = live else {
@@ -807,7 +824,12 @@ fn message_with_invocation(
             // a system WM_SETTINGCHANGE can retain the original SPI action.
             let native_w = live.map_or(0, |frame| frame.w_param);
             super::win16_setting_messages::invoke(
-                state, invocation, hwnd, kind, native_w, name.as_deref(),
+                state,
+                invocation,
+                hwnd,
+                kind,
+                native_w,
+                name.as_deref(),
             )?
         }
         Win16HostMessage::SetText(text) => {
@@ -1228,7 +1250,8 @@ fn default_creation(
         },
         None => std::ptr::null_mut(),
     };
-    let title = super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
+    let title =
+        super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = state
         .borrow()
         .text_codec
@@ -1256,7 +1279,9 @@ fn default_creation(
         y: i32::from(data.y),
         x: i32::from(data.x),
         style: data.style as i32,
-        lpszName: title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+        lpszName: title
+            .as_ref()
+            .map_or(std::ptr::null(), |text| text.as_ptr()),
         lpszClass: class_name.as_ptr(),
         dwExStyle: data.ex_style,
     };

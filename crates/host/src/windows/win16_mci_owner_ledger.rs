@@ -64,14 +64,10 @@ impl MciNotificationLedger {
                 "MCI notification route has a zero or reserved shared source ID",
             ));
         }
-        let exact_open = allow_new_device
-            && native_device.is_none()
-            && device.is_none()
-            && source_id.is_some();
-        let exact_existing = !allow_new_device
-            && native_device.is_some()
-            && device.is_some()
-            && source_id.is_some();
+        let exact_open =
+            allow_new_device && native_device.is_none() && device.is_none() && source_id.is_some();
+        let exact_existing =
+            !allow_new_device && native_device.is_some() && device.is_some() && source_id.is_some();
         if !exact_open && !exact_existing {
             return Err(RuntimeError::new(
                 Kind::CompatibilityGap,
@@ -184,19 +180,24 @@ impl MciNotificationLedger {
 
     pub(super) fn source_snapshot(
         &self,
-    ) -> Result<(
-        Vec<Win16HostMciNotificationRouteOwner>,
-        Vec<Win16HostMciNotification>,
-        Vec<Arc<RuntimeError>>,
-    ), RuntimeError> {
+    ) -> Result<
+        (
+            Vec<Win16HostMciNotificationRouteOwner>,
+            Vec<Win16HostMciNotification>,
+            Vec<Arc<RuntimeError>>,
+        ),
+        RuntimeError,
+    > {
         let mut routes = Vec::new();
-        routes.try_reserve_exact(self.pending_count).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "snapshot exact MCI notification route owners before producer barrier",
-                error,
-            )
-        })?;
+        routes
+            .try_reserve_exact(self.pending_count)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "snapshot exact MCI notification route owners before producer barrier",
+                    error,
+                )
+            })?;
         let mut append_route = |route: &NotificationRoute| {
             routes.push(Win16HostMciNotificationRouteOwner {
                 notification: route.id,
@@ -218,13 +219,15 @@ impl MciNotificationLedger {
         routes.sort_unstable_by_key(|route| route.notification);
 
         let mut events = Vec::new();
-        events.try_reserve_exact(self.events.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "snapshot exact queued MCI notifications before producer barrier",
-                error,
-            )
-        })?;
+        events
+            .try_reserve_exact(self.events.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "snapshot exact queued MCI notifications before producer barrier",
+                    error,
+                )
+            })?;
         events.extend(self.events.iter().copied());
 
         let retained_optional = usize::from(self.worker_wait_failure.is_some())
@@ -245,7 +248,11 @@ impl MciNotificationLedger {
                 error,
             )
         })?;
-        causes.extend(self.failed_callbacks.iter().map(|failure| Arc::clone(&failure.cause)));
+        causes.extend(
+            self.failed_callbacks
+                .iter()
+                .map(|failure| Arc::clone(&failure.cause)),
+        );
         causes.extend(self.wake_failures.iter().cloned());
         causes.extend(self.worker_wait_failure.iter().cloned());
         causes.extend(self.worker_wait_wake_failure.iter().cloned());
@@ -377,8 +384,7 @@ impl MciNotificationLedger {
         };
         if removed {
             self.pending_count = self.pending_count.saturating_sub(1);
-            self.by_device
-                .retain(|_, routes| !routes.is_empty());
+            self.by_device.retain(|_, routes| !routes.is_empty());
         }
         removed
     }
@@ -482,10 +488,7 @@ impl MciNotificationLedger {
         });
     }
 
-    pub(super) fn retire_failed_open_callback(
-        &mut self,
-        id: Win16HostMciNotificationId,
-    ) {
+    pub(super) fn retire_failed_open_callback(&mut self, id: Win16HostMciNotificationId) {
         if self
             .failed_callbacks
             .iter()
@@ -500,14 +503,8 @@ impl MciNotificationLedger {
             .retain(|failure| failure.id != Some(id));
     }
 
-    pub(super) fn quarantine_unbound_open(
-        &mut self,
-        id: Win16HostMciNotificationId,
-    ) {
-        if self
-            .events
-            .iter()
-            .any(|event| event.id == id)
+    pub(super) fn quarantine_unbound_open(&mut self, id: Win16HostMciNotificationId) {
+        if self.events.iter().any(|event| event.id == id)
             || self
                 .failed_callbacks
                 .iter()

@@ -781,7 +781,8 @@ pub(super) fn decode_packed_message(
                 atom_leases.push(lease);
             }
             let bytes = wire::snapshot_global_block(handle)?;
-            let (options, wire_format) = runtime::Win16ClassicDdeAdviseOptions::decode_block(&bytes)?;
+            let (options, wire_format) =
+                runtime::Win16ClassicDdeAdviseOptions::decode_block(&bytes)?;
             globals_after_positive_ack.push(handle);
             Ok(Win16ClassicDdeMessage::Advise {
                 item,

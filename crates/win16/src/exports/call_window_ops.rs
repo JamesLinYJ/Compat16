@@ -14,23 +14,23 @@ pub(super) fn decode(
     memory: &impl GuestMemory,
 ) -> Result<Win16ApiRequest, Win16Error> {
     let request = match id {
-        Win16ExportId::UserCreateCaret => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::CreateCaret {
+        Win16ExportId::UserCreateCaret => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::CreateCaret {
                 window: word_argument(arguments, 0)?,
                 bitmap: word_argument(arguments, 1)?,
                 width: word_argument(arguments, 2)? as i16,
                 height: word_argument(arguments, 3)? as i16,
-            }),
-        ),
-        Win16ExportId::UserDestroyCaret => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::DestroyCaret),
-        ),
-        Win16ExportId::UserSetCaretPos => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::SetCaretPos {
+            },
+        )),
+        Win16ExportId::UserDestroyCaret => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::DestroyCaret,
+        )),
+        Win16ExportId::UserSetCaretPos => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::SetCaretPos {
                 x: word_argument(arguments, 0)? as i16,
                 y: word_argument(arguments, 1)? as i16,
-            }),
-        ),
+            },
+        )),
         Win16ExportId::UserHideCaret | Win16ExportId::UserShowCaret => {
             let window = word_argument(arguments, 0)?;
             let request = if id == Win16ExportId::UserHideCaret {
@@ -40,11 +40,11 @@ pub(super) fn decode(
             };
             Win16ApiRequest::User(super::Win16UserRequest::Window(request))
         }
-        Win16ExportId::UserGetCaretPos => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::GetCaretPos {
+        Win16ExportId::UserGetCaretPos => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::GetCaretPos {
                 point: dword_argument(arguments, 0)?,
-            }),
-        ),
+            },
+        )),
         Win16ExportId::UserGetWindowPlacement | Win16ExportId::UserSetWindowPlacement => {
             let window = word_argument(arguments, 0)?;
             let placement = dword_argument(arguments, 1)?;
@@ -61,11 +61,11 @@ pub(super) fn decode(
                 y: word_argument(arguments, 1)? as i16,
             }),
         ),
-        Win16ExportId::UserClipCursor => Win16ApiRequest::User(
-            super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::ClipCursor {
+        Win16ExportId::UserClipCursor => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
+            super::Win16UserGeometryRequest::ClipCursor {
                 rect: dword_argument(arguments, 0)?,
-            }),
-        ),
+            },
+        )),
         Win16ExportId::UserGetClipCursor => Win16ApiRequest::User(
             super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::GetClipCursor {
                 rect: dword_argument(arguments, 0)?,
@@ -92,11 +92,11 @@ pub(super) fn decode(
                 window: word_argument(arguments, 0)?,
             },
         )),
-        Win16ExportId::UserArrangeIconicWindows => Win16ApiRequest::User(super::Win16UserRequest::Window(
-            super::Win16UserWindowRequest::ArrangeIconicWindows {
+        Win16ExportId::UserArrangeIconicWindows => Win16ApiRequest::User(
+            super::Win16UserRequest::Window(super::Win16UserWindowRequest::ArrangeIconicWindows {
                 window: word_argument(arguments, 0)?,
-            },
-        )),
+            }),
+        ),
         Win16ExportId::UserCascadeChildWindows | Win16ExportId::UserTileChildWindows => {
             let parent = word_argument(arguments, 0)?;
             let flags = word_argument(arguments, 1)?;
@@ -134,7 +134,8 @@ pub(super) fn decode(
             };
             Win16ApiRequest::User(super::Win16UserRequest::Window(
                 super::Win16UserWindowRequest::UnregisterClass {
-                    class_name, instance: word_argument(arguments, 1)?,
+                    class_name,
+                    instance: word_argument(arguments, 1)?,
                 },
             ))
         }
@@ -327,17 +328,17 @@ pub(super) fn decode(
                 command: word_argument(arguments, 1)?,
             },
         )),
-        Win16ExportId::UserGetTopWindow => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::GetTopWindow {
+        Win16ExportId::UserGetTopWindow => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::GetTopWindow {
                 window: word_argument(arguments, 0)?,
-            }),
-        ),
-        Win16ExportId::UserGetNextWindow => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::GetNextWindow {
+            },
+        )),
+        Win16ExportId::UserGetNextWindow => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::GetNextWindow {
                 window: word_argument(arguments, 0)?,
                 direction: word_argument(arguments, 1)?,
-            }),
-        ),
+            },
+        )),
         Win16ExportId::UserShowOwnedPopups => Win16ApiRequest::User(
             super::Win16UserRequest::Window(super::Win16UserWindowRequest::ShowOwnedPopups {
                 window: word_argument(arguments, 0)?,
@@ -354,10 +355,11 @@ pub(super) fn decode(
                 window: word_argument(arguments, 0)?,
             },
         )),
-        Win16ExportId::UserWindowFromDC => Win16ApiRequest::User(
-            super::Win16UserRequest::Window(super::Win16UserWindowRequest::WindowFromDC {
+        Win16ExportId::UserWindowFromDC => Win16ApiRequest::User(super::Win16UserRequest::Window(
+            super::Win16UserWindowRequest::WindowFromDC {
                 dc: word_argument(arguments, 0)?,
-            })),
+            },
+        )),
         Win16ExportId::UserGetDesktopWindow => Win16ApiRequest::User(
             super::Win16UserRequest::Window(super::Win16UserWindowRequest::GetDesktopWindow),
         ),
@@ -392,11 +394,13 @@ pub(super) fn decode(
                 super::Win16UserGeometryRequest::WindowFromPoint { x, y },
             ))
         }
-        Win16ExportId::UserBeginDeferWindowPos => Win16ApiRequest::User(
-            super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::BeginDeferWindowPos {
-                count: word_argument(arguments, 0)? as i16,
-            }),
-        ),
+        Win16ExportId::UserBeginDeferWindowPos => {
+            Win16ApiRequest::User(super::Win16UserRequest::Geometry(
+                super::Win16UserGeometryRequest::BeginDeferWindowPos {
+                    count: word_argument(arguments, 0)? as i16,
+                },
+            ))
+        }
         Win16ExportId::UserDeferWindowPos => Win16ApiRequest::User(
             super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::DeferWindowPos {
                 batch: word_argument(arguments, 0)?,
@@ -439,31 +443,37 @@ pub(super) fn decode(
                 rect: dword_argument(arguments, 0)?,
             },
         )),
-        Win16ExportId::UserSetRectEmpty => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
-            super::Win16UserGeometryRequest::SetRectEmpty { rect: dword_argument(arguments, 0)? },
-        )),
+        Win16ExportId::UserSetRectEmpty => Win16ApiRequest::User(
+            super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::SetRectEmpty {
+                rect: dword_argument(arguments, 0)?,
+            }),
+        ),
         Win16ExportId::UserCopyRect => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
             super::Win16UserGeometryRequest::CopyRect {
-                destination: dword_argument(arguments, 0)?, source: dword_argument(arguments, 1)?,
+                destination: dword_argument(arguments, 0)?,
+                source: dword_argument(arguments, 1)?,
             },
         )),
         Win16ExportId::UserUnionRect => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
             super::Win16UserGeometryRequest::UnionRect {
                 destination: dword_argument(arguments, 0)?,
-                source1: dword_argument(arguments, 1)?, source2: dword_argument(arguments, 2)?,
+                source1: dword_argument(arguments, 1)?,
+                source2: dword_argument(arguments, 2)?,
             },
         )),
         Win16ExportId::UserEqualRect => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
             super::Win16UserGeometryRequest::EqualRect {
-                source1: dword_argument(arguments, 0)?, source2: dword_argument(arguments, 1)?,
+                source1: dword_argument(arguments, 0)?,
+                source2: dword_argument(arguments, 1)?,
             },
         )),
-        Win16ExportId::UserSubtractRect => Win16ApiRequest::User(super::Win16UserRequest::Geometry(
-            super::Win16UserGeometryRequest::SubtractRect {
+        Win16ExportId::UserSubtractRect => Win16ApiRequest::User(
+            super::Win16UserRequest::Geometry(super::Win16UserGeometryRequest::SubtractRect {
                 destination: dword_argument(arguments, 0)?,
-                source1: dword_argument(arguments, 1)?, source2: dword_argument(arguments, 2)?,
-            },
-        )),
+                source1: dword_argument(arguments, 1)?,
+                source2: dword_argument(arguments, 2)?,
+            }),
+        ),
         Win16ExportId::UserPtInRect => {
             let (x, y) = unpack_point(dword_argument(arguments, 1)?);
             Win16ApiRequest::User(super::Win16UserRequest::Geometry(

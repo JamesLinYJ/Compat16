@@ -1,10 +1,10 @@
 //! GetCharWidth's selected-font query, with explicit guest character decoding.
 
 use runtime::{RuntimeError, Win16GdiServicesResult as ResultValue, Win16HostDc};
-use windows_sys::Win32::Graphics::Gdi::GetCharWidthW;
 use windows_sys::Win32::Globalization::{
     IsDBCSLeadByteEx, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
 };
+use windows_sys::Win32::Graphics::Gdi::GetCharWidthW;
 
 use super::super::{guest_text::GuestTextCodec, win16_gdi::Win16Dcs};
 use super::allocate_defaulted;
@@ -15,7 +15,10 @@ pub(super) fn execute(
     first: u16,
     last: u16,
 ) -> Result<ResultValue, RuntimeError> {
-    let failure = || ResultValue::CharWidths { success: false, entries: Vec::new() };
+    let failure = || ResultValue::CharWidths {
+        success: false,
+        entries: Vec::new(),
+    };
     // A Win16 int FAR* can contain at most 32768 results. Check independently
     // at the host boundary, before either conversion or output allocation.
     if first > last || usize::from(last - first) + 1 > 0x8000 {
@@ -43,10 +46,20 @@ pub(super) fn execute(
         // SAFETY: The lease pins the native HDC throughout all runs. Each
         // run maps to exactly output.len() consecutive UTF-16 code units;
         // the writable host slice has one native INT for every code unit.
-        unsafe { GetCharWidthW(dc_use.native(), u32::from(first), u32::from(last), output.as_mut_ptr()) != 0 }
+        unsafe {
+            GetCharWidthW(
+                dc_use.native(),
+                u32::from(first),
+                u32::from(last),
+                output.as_mut_ptr(),
+            ) != 0
+        }
     });
     Ok(if success {
-        ResultValue::CharWidths { success: true, entries: widths }
+        ResultValue::CharWidths {
+            success: true,
+            entries: widths,
+        }
     } else {
         failure()
     })
@@ -61,7 +74,11 @@ fn guest_character_range(codec: GuestTextCodec, first: u16, last: u16) -> Option
     wide.try_reserve_exact(count).ok()?;
     for code in first..=last {
         let encoded = code.to_be_bytes();
-        let bytes = if code <= u16::from(u8::MAX) { &encoded[1..] } else { &encoded[..] };
+        let bytes = if code <= u16::from(u8::MAX) {
+            &encoded[1..]
+        } else {
+            &encoded[..]
+        };
         // Microsoft KB244046 specifies numeric DBCS character codes as
         // (lead << 8) | trail for GetCharWidth and related Win32 APIs:
         // https://ftp.zx.net.nz/pub/archive/ftp.microsoft.com/MISC/KB/en-us/244/046.HTM
@@ -84,8 +101,14 @@ fn guest_character_range(codec: GuestTextCodec, first: u16, last: u16) -> Option
         // Reject invalid encodings and unsupported strict-conversion pages;
         // do not infer a default-glyph contract for malformed guest codes.
         let converted = unsafe {
-            MultiByteToWideChar(codec.code_page(), MB_ERR_INVALID_CHARS,
-                bytes.as_ptr(), bytes.len() as i32, character.as_mut_ptr(), 2)
+            MultiByteToWideChar(
+                codec.code_page(),
+                MB_ERR_INVALID_CHARS,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+                character.as_mut_ptr(),
+                2,
+            )
         };
         if converted != 1 {
             return None;

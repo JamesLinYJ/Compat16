@@ -73,7 +73,11 @@ impl DosKernel {
                 return Ok(self.fcb_failure(regs, DosErrorCode::NoMoreFiles));
             }
             let identity = match self.fcb_searches.insert(
-                self.psp_segment, memory.caller_id(), drive + 1, pattern, records,
+                self.psp_segment,
+                memory.caller_id(),
+                drive + 1,
+                pattern,
+                records,
             ) {
                 Ok(identity) => identity,
                 Err(error) => return Ok(self.fcb_failure(regs, error.code)),

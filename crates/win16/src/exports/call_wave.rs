@@ -5,8 +5,8 @@ use super::request::{
     Win16WaveControl as Control, Win16WaveDirection as Direction, Win16WaveParameter as Parameter,
     Win16WaveRequest as Request,
 };
-use crate::{Win16Argument, Win16Error};
 use super::{Win16ExportDescriptor, Win16ExportId};
+use crate::{Win16Argument, Win16Error};
 
 pub(super) fn decode(
     descriptor: &Win16ExportDescriptor,

@@ -17,7 +17,8 @@ impl Win16State {
         let Some(task) = self.live_toolhelp_notify_task(requested_task)? else {
             return Ok(0);
         };
-        self.toolhelp_notify.register(task, callback, flags, &self.selectors, memory)
+        self.toolhelp_notify
+            .register(task, callback, flags, &self.selectors, memory)
     }
 
     pub(in crate::win16_runtime) fn toolhelp_notify_unregister(
@@ -36,11 +37,20 @@ impl Win16State {
         } else {
             requested_task
         };
-        let owner = self.task_handles.iter().find_map(|(owner, handle)|
-            (*handle == task).then_some(*owner));
-        let Some(owner) = owner else { return Ok(None); };
-        let Ok(info) = self.tasks.info(owner) else { return Ok(None); };
-        if matches!(info.state, win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited) {
+        let owner = self
+            .task_handles
+            .iter()
+            .find_map(|(owner, handle)| (*handle == task).then_some(*owner));
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let Ok(info) = self.tasks.info(owner) else {
+            return Ok(None);
+        };
+        if matches!(
+            info.state,
+            win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited
+        ) {
             return Ok(None);
         }
         Ok(Some(task))
@@ -64,13 +74,17 @@ impl Win16State {
         for event in retired {
             if let Err(error) = self.discard_toolhelp_notify_event(event) {
                 failure = Some(match failure {
-                    Some(primary) => primary.with_cleanup(
-                        "multiple Win16 ToolHelp task-retirement failures", error),
+                    Some(primary) => primary
+                        .with_cleanup("multiple Win16 ToolHelp task-retirement failures", error),
                     None => error,
                 });
             }
         }
-        if let Some(error) = failure { Err(error) } else { Ok(()) }
+        if let Some(error) = failure {
+            Err(error)
+        } else {
+            Ok(())
+        }
     }
 
     pub(in crate::win16_runtime) fn clear_toolhelp_callbacks_after_task_end(
@@ -89,17 +103,23 @@ impl Win16State {
         while let Some(event) = self.toolhelp_notify.pop_any_pending() {
             if let Err(error) = self.discard_toolhelp_notify_event(event) {
                 failure = Some(match failure {
-                    Some(primary) => primary.with_cleanup(
-                        "multiple Win16 ToolHelp terminal-cleanup failures", error),
+                    Some(primary) => primary
+                        .with_cleanup("multiple Win16 ToolHelp terminal-cleanup failures", error),
                     None => error,
                 });
             }
         }
         self.toolhelp_notify.clear();
-        if let Some(error) = failure { Err(error) } else { Ok(()) }
+        if let Some(error) = failure {
+            Err(error)
+        } else {
+            Ok(())
+        }
     }
 
-    pub(in crate::win16_runtime) fn toolhelp_notify_code_references(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(in crate::win16_runtime) fn toolhelp_notify_code_references(
+        &self,
+    ) -> impl Iterator<Item = u32> + '_ {
         self.toolhelp_notify.code_references()
     }
 }

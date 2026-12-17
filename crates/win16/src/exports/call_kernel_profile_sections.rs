@@ -2,11 +2,11 @@
 
 use guest_core::GuestMemory;
 
+use super::Win16ExportDescriptor;
 use super::call::call_helpers::{
     checked_output_buffer, dword_argument, read_nullable_far_string, word_argument,
 };
 use super::request::Win16KernelProfileSectionRequest;
-use super::Win16ExportDescriptor;
 use crate::{SelectorTable, Win16Argument, Win16Error};
 
 /// Decode the profile-section family without depending on the top-level request enum.
@@ -81,7 +81,8 @@ fn read_output_buffer(
         capacity,
         selectors,
         memory,
-    ).map(Some)
+    )
+    .map(Some)
 }
 
 fn read_far_multistring(

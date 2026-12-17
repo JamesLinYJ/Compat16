@@ -257,7 +257,9 @@ impl Win16State {
                 "Win16 shell identity result does not match its reserved operation kind",
             ));
         }
-        if kind == ExternalApplicationKind::Activation { record.explicit_refs = 1; }
+        if kind == ExternalApplicationKind::Activation {
+            record.explicit_refs = 1;
+        }
         external.state = state;
         record.state = ModuleState::Ready;
         Ok(())
@@ -322,9 +324,14 @@ impl Win16State {
     }
 
     pub(super) fn external_module_usage(
-        &self, identity: u16, process: Win16HostProcess, running: bool,
+        &self,
+        identity: u16,
+        process: Win16HostProcess,
+        running: bool,
     ) -> u16 {
-        let Some(record) = self.modules.records.get(&identity) else { return 0; };
+        let Some(record) = self.modules.records.get(&identity) else {
+            return 0;
+        };
         let exact_process = record.external_application.as_ref().is_some_and(|external|
             matches!(external.state, ExternalApplicationState::ProcessStarted { process: current }
                 if current == process));
@@ -333,32 +340,63 @@ impl Win16State {
         // or task cleanup; the lease count is separate from process liveness.
         if running && exact_process && record.state == ModuleState::Ready {
             record.explicit_refs
-        } else { 0 }
+        } else {
+            0
+        }
     }
 
     pub(super) fn finish_external_module_release(
-        &mut self, handle: u16, process: Option<Win16HostProcess>, released: bool,
+        &mut self,
+        handle: u16,
+        process: Option<Win16HostProcess>,
+        released: bool,
     ) -> Result<u16, RuntimeError> {
-        let record = self.modules.records.get(&handle).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "FreeModule lost its retained program identity"))?;
-        let expected = match record.external_application.as_ref().map(|external| &external.state) {
+        let record = self.modules.records.get(&handle).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "FreeModule lost its retained program identity",
+            )
+        })?;
+        let expected = match record
+            .external_application
+            .as_ref()
+            .map(|external| &external.state)
+        {
             Some(ExternalApplicationState::ProcessStarted { process }) => Some(Some(*process)),
             Some(ExternalApplicationState::NativeActivationReceipt) => Some(None),
             _ => None,
         };
-        if record.state != ModuleState::Unloading || record.explicit_refs != 1 || expected != Some(process) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "FreeModule program lease changed before checked completion"));
+        if record.state != ModuleState::Unloading
+            || record.explicit_refs != 1
+            || expected != Some(process)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "FreeModule program lease changed before checked completion",
+            ));
         }
-        let record = self.modules.records.get_mut(&handle).expect("validated program identity");
+        let record = self
+            .modules
+            .records
+            .get_mut(&handle)
+            .expect("validated program identity");
         if !released {
             record.state = ModuleState::Ready;
             return Ok(0);
         }
-        release_selector_ledger(&mut self.selectors,
-            &mut record.external_application.as_mut().expect("validated external record")
-                .selector_reservations, Some(handle))?;
-        self.modules.records.remove(&handle).expect("released exact program identity");
+        release_selector_ledger(
+            &mut self.selectors,
+            &mut record
+                .external_application
+                .as_mut()
+                .expect("validated external record")
+                .selector_reservations,
+            Some(handle),
+        )?;
+        self.modules
+            .records
+            .remove(&handle)
+            .expect("released exact program identity");
         Ok(1)
     }
 

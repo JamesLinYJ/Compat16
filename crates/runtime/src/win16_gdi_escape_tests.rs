@@ -605,7 +605,14 @@ fn escape_start_doc_copies_the_counted_name_and_opens_the_first_page() {
         let return_to = prepare(&mut runtime, dc, 10, counted, output, output | 16);
         dispatch(&mut runtime, &mut host).unwrap();
         assert_return(&runtime, return_to, expected);
-        assert!(runtime.win16.as_ref().unwrap().guest_gdi.print_document_open(dc));
+        assert!(
+            runtime
+                .win16
+                .as_ref()
+                .unwrap()
+                .guest_gdi
+                .print_document_open(dc)
+        );
         assert_eq!(
             host.calls,
             [
@@ -1325,15 +1332,13 @@ fn escape_next_band_follows_a_new_document_after_abort_doc_or_end_doc() {
         dispatch(&mut runtime, &mut host).unwrap();
         assert_return(&runtime, return_to, 1);
         assert_eq!(&read_output(&runtime, rect)[..8], &page_rect(2400, 3000));
-        assert!(
-            !host.calls.iter().any(|call| matches!(
-                call,
-                Operation::Print {
-                    operation: Win16PrintOperation::EndPage,
-                    ..
-                }
-            ))
-        );
+        assert!(!host.calls.iter().any(|call| matches!(
+            call,
+            Operation::Print {
+                operation: Win16PrintOperation::EndPage,
+                ..
+            }
+        )));
         assert_eq!(
             &host.calls[host.calls.len() - 2..],
             [
