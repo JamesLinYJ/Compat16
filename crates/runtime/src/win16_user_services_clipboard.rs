@@ -32,6 +32,9 @@ const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 pub(super) enum GuestClipboardOwnership {
     TransferredToClipboard { placement_sequence: Option<NonZeroU32> },
     BorrowedFromClipboard,
+    /// `CF_PRIVATEFIRST`..=`CF_PRIVATELAST`. The owner frees this HGLOBAL,
+    /// normally from `WM_DESTROYCLIPBOARD`. EmptyClipboard must not.
+    CallerRetained { placement_sequence: Option<NonZeroU32> },
 }
 
 impl GuestClipboardOwnership {
@@ -41,7 +44,13 @@ impl GuestClipboardOwnership {
                 "retiring guest HGLOBAL transferred to the native clipboard",
             Self::BorrowedFromClipboard =>
                 "retiring guest copy of native clipboard data",
+            Self::CallerRetained { .. } =>
+                "forgetting caller-owned private clipboard HGLOBAL",
         }
+    }
+
+    pub(super) fn system_frees(self) -> bool {
+        !matches!(self, Self::CallerRetained { .. })
     }
 }
 
@@ -77,8 +86,13 @@ impl GuestClipboardState {
         identity: Option<GlobalHandle>,
     ) -> bool {
         let Some(identity) = identity else { return false; };
+        // Caller-retained private formats stay owned by the guest. GlobalFree
+        // from WM_DESTROYCLIPBOARD must succeed; retirement then only forgets
+        // the record. System-owned entries still block that free.
         self.entries.values().chain(self.retired.iter().map(|owner| &owner.entry)).any(|entry|
-            entry.handle == Some(handle) && entry.identity == Some(identity))
+            entry.ownership.system_frees()
+                && entry.handle == Some(handle)
+                && entry.identity == Some(identity))
     }
 
     fn get(&self, format: u16) -> Option<&GuestClipboardEntry> {
@@ -220,9 +234,9 @@ impl Win16State {
             Request::Owner => (ClipboardOperation::Owner, ClipboardCompletion::Plain),
             Request::SetData { format, handle } => {
                 if handle != 0 && !is_global_clipboard_format(format) {
-                    // Private and CF_GDIOBJ-range formats have special native
-                    // ownership rules that this global-copy bridge does not
-                    // manage. Do not claim an unsafe transfer.
+                    // Bitmap, palette, metafile, and owner-display handles are
+                    // not HGLOBALs. Returning a copied global would claim a
+                    // transfer this bridge does not perform.
                     return Ok(Prepared::immediate(0, return_kind));
                 }
                 let identity = self.global_handles.get(&handle).copied();
@@ -294,9 +308,9 @@ impl Win16State {
                     reserved_retirements: ClipboardRetirementReservation::default() },
             ),
             Request::GetPriorityFormat { formats, count } => {
-                if count < 0 || usize::try_from(count).unwrap_or(usize::MAX) != formats.len() {
+                let Some(formats) = priority_query_formats(formats, count) else {
                     return Ok(Prepared::immediate(0xffff, return_kind));
-                }
+                };
                 (ClipboardOperation::GetPriorityFormat { formats }, ClipboardCompletion::Plain)
             }
             Request::SetViewer { viewer } => {
@@ -433,8 +447,14 @@ impl Win16State {
                 if !succeeded { return Ok(0); }
                 let replacement = GuestClipboardEntry {
                     handle, identity,
-                    ownership: GuestClipboardOwnership::TransferredToClipboard {
-                        placement_sequence: confirmed_sequence,
+                    ownership: if caller_retains_clipboard_memory(format) {
+                        GuestClipboardOwnership::CallerRetained {
+                            placement_sequence: confirmed_sequence,
+                        }
+                    } else {
+                        GuestClipboardOwnership::TransferredToClipboard {
+                            placement_sequence: confirmed_sequence,
+                        }
                     },
                     bytes,
                     native_sequence: sequence,
@@ -596,13 +616,36 @@ impl Win16State {
     }
 }
 
-/// The private and CF_GDIOBJ ranges have special ownership rules that need a
-/// separate lifetime bridge. Keep the supported path to standard and
-/// registered formats whose data can be copied as global-memory bytes.
+/// Bitmap, palette, metafile, owner-display, and `CF_GDIOBJFIRST`..=`CF_GDIOBJLAST`
+/// (0x0300..=0x03FF) handles are not HGLOBALs this bridge can copy.
+/// `CF_PRIVATEFIRST`..=`CF_PRIVATELAST` (0x0200..=0x02FF) are caller-owned HGLOBALs.
 fn is_global_clipboard_format(format: u16) -> bool {
     // Zero is the enumeration sentinel. CF_UNICODETEXT and CF_LOCALE are
     // private to the native text adapter and have no Win3.1 global view.
-    !matches!(format, 0 | 2 | 3 | 9 | 13 | 14 | 16 | 0x80 | 0x82 | 0x83 | 0x8e | 0x0200..=0x03ff)
+    // CF_GDIOBJFIRST..=CF_GDIOBJLAST (0x0300..=0x03FF) are GDI object handles
+    // deleted via DeleteObject on EmptyClipboard, not GlobalAlloc blocks.
+    !matches!(format, 0 | 2 | 3 | 9 | 13 | 14 | 16 | 0x80 | 0x82 | 0x83 | 0x8e | 0x0300..=0x03ff)
+}
+
+/// Private clipboard formats (`CF_PRIVATEFIRST`..=`CF_PRIVATELAST`) stay
+/// allocated until the owner frees them, normally from `WM_DESTROYCLIPBOARD`.
+fn caller_retains_clipboard_memory(format: u16) -> bool {
+    (0x0200..=0x02ff).contains(&format)
+}
+
+/// `GetPriorityClipboardFormat` returns NULL when the clipboard is empty and
+/// -1 when it holds data in none of the listed formats. A negative count names
+/// no entries, so it uses that same pair of results. The caller's array is
+/// left unread. A non-negative count that does not match the copied words is
+/// not a documented success and stays -1.
+fn priority_query_formats(formats: Vec<u16>, count: i16) -> Option<Vec<u16>> {
+    if count < 0 {
+        return Some(Vec::new());
+    }
+    if usize::try_from(count).unwrap_or(usize::MAX) != formats.len() {
+        return None;
+    }
+    Some(formats)
 }
 
 /// Windows 3.1 `CF_TEXT` (1) and `CF_OEMTEXT` (7). The HGLOBAL may be larger
@@ -627,9 +670,14 @@ fn clipboard_payload_matches(
     } else {
         // SetClipboardData copies our bytes into a GMEM_ZEROINIT allocation.
         // GlobalSize on readback can include padding beyond that copy.
-        matches!(ownership, GuestClipboardOwnership::TransferredToClipboard {
-            placement_sequence: Some(placed),
-        } if placed == observed)
+        matches!(
+            ownership,
+            GuestClipboardOwnership::TransferredToClipboard {
+                placement_sequence: Some(placed),
+            } | GuestClipboardOwnership::CallerRetained {
+                placement_sequence: Some(placed),
+            } if placed == observed
+        )
             && retrieved.strip_prefix(stored).is_some_and(|tail| tail.iter().all(|&byte| byte == 0))
     }
 }

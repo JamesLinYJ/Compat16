@@ -222,3 +222,92 @@ fn clipboard_text_native_storage_ids_and_enumeration_sentinel_are_not_guest_glob
     }
     assert_eq!(state.global_free(handle).unwrap(), 0);
 }
+
+#[test]
+fn private_formats_round_trip_as_caller_owned_memory() {
+    assert!(is_global_clipboard_format(0x0200));
+    assert!(is_global_clipboard_format(0x02ff));
+    assert!(caller_retains_clipboard_memory(0x0200));
+    assert!(caller_retains_clipboard_memory(0x02ff));
+    assert!(!caller_retains_clipboard_memory(0x01ff));
+    assert!(!caller_retains_clipboard_memory(0x0300));
+}
+
+#[test]
+fn gdi_object_range_remains_excluded_from_global_clipboard_formats() {
+    assert!(!is_global_clipboard_format(0x0300));
+    assert!(!is_global_clipboard_format(0x03ff));
+    assert!(!caller_retains_clipboard_memory(0x0300));
+    assert!(!caller_retains_clipboard_memory(1));
+    for format in [0, 2, 3, 9, 13, 14, 16, 0x80, 0x82, 0x83, 0x8e] {
+        assert!(!is_global_clipboard_format(format));
+    }
+}
+
+#[test]
+fn negative_priority_count_is_an_empty_list() {
+    assert_eq!(priority_query_formats(vec![1, 7], -1), Some(Vec::new()));
+    assert_eq!(priority_query_formats(vec![1], i16::MIN), Some(Vec::new()));
+    assert_eq!(priority_query_formats(Vec::new(), 0), Some(Vec::new()));
+    assert_eq!(priority_query_formats(vec![1, 8], 2), Some(vec![1, 8]));
+    assert_eq!(priority_query_formats(vec![1], 2), None);
+}
+
+#[test]
+fn private_format_preserves_padded_handle_allows_owner_free_and_forgets_on_empty() {
+    let mut runtime = fixture();
+    let payload = [0x41, 0, 0x7f];
+    let handle = {
+        let state = runtime.win16.as_mut().unwrap();
+        state.allocate_clipboard_global(&payload, &mut runtime.memory, &mut NoHost).unwrap()
+    };
+    assert_ne!(handle, 0);
+    let identity = runtime.win16.as_ref().unwrap().global_handles[&handle];
+    assert_eq!(
+        call(
+            &mut runtime,
+            ClipboardRequest::SetData { format: 0x0200, handle },
+            ClipboardOperation::SetData {
+                format: 0x0200,
+                data: Win16HostClipboardData::GlobalMemory(payload.to_vec()),
+            },
+            Some(31),
+            ClipboardResult::SetData(true),
+        ),
+        u32::from(handle)
+    );
+    // Same-sequence readback with GMEM_ZEROINIT padding preserves the caller's HGLOBAL.
+    assert_eq!(
+        call(
+            &mut runtime,
+            ClipboardRequest::GetData { format: 0x0200 },
+            ClipboardOperation::GetData { format: 0x0200 },
+            Some(31),
+            ClipboardResult::Data(Some(Win16HostClipboardData::GlobalMemory(
+                vec![0x41, 0, 0x7f, 0, 0, 0]
+            ))),
+        ),
+        u32::from(handle)
+    );
+    // Caller-retained private handles are freeable by the owner (e.g. WM_DESTROYCLIPBOARD).
+    {
+        let state = runtime.win16.as_mut().unwrap();
+        assert!(!state.clipboard_state.owns_identity(handle, Some(identity)));
+        assert_eq!(state.global_free(handle).unwrap(), 0);
+        assert!(!state.global_handles.contains_key(&handle));
+    }
+    // EmptyClipboard forgets the caller-retained entry cleanly without double-freeing.
+    assert_eq!(
+        call(
+            &mut runtime,
+            ClipboardRequest::Empty,
+            ClipboardOperation::Empty,
+            Some(32),
+            ClipboardResult::Bool(true),
+        ),
+        1
+    );
+    let state = runtime.win16.as_ref().unwrap();
+    assert!(state.clipboard_state.retired.is_empty());
+    assert_eq!(state.clipboard_state.reserved_retired, 0);
+}
