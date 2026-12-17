@@ -61,6 +61,10 @@ impl Win16State {
                     return Ok(SP_ERROR16);
                 }
                 self.guest_gdi.set_print_document_open(guest_dc, true);
+                // A new job has no published band. Escape and the exported
+                // StartDoc share this path, so a band left by the previous
+                // job cannot eject the new page.
+                self.guest_gdi.clear_next_band(guest_dc);
                 // Win32 returns a job ID. The Windows 3.1 SDK (vol. 2, p. 914)
                 // specifies a positive int for success and SP_ERROR for failure.
                 Ok(value.min(i32::from(i16::MAX)) as u32)
@@ -107,6 +111,10 @@ impl Win16State {
                     )
                 {
                     self.guest_gdi.set_print_document_open(guest_dc, false);
+                    // Exported EndDoc and AbortDoc close the job here and do
+                    // not pass through the Escape wrappers. Drop the band so
+                    // the next document's first NEXTBAND publishes the page.
+                    self.guest_gdi.clear_next_band(guest_dc);
                 }
                 Ok(status)
             }
