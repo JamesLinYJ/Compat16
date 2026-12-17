@@ -703,24 +703,47 @@ fn string_open_publishes_the_committed_guest_id() {
         } if command == b"play 1"
     ));
 
+    let before_unmapped = host.calls.len();
+    fill(&mut runtime, 0, 0x5A, 4);
     place(&mut runtime, 0x70, b"play 9");
-    host.enqueue(string_receipt(vec![0; 4], false));
-    let (ax, _) = send_string(&mut runtime, &mut host, selector, 0x70, 0, 4);
-    assert_eq!(ax, 0);
-    assert!(matches!(
-        &host.calls[3],
-        Win16HostMciCall::SendString {
-            command,
-            resolved_device: None,
-            ..
-        } if command == b"play 9"
-    ));
+    let (ax, dx) = send_string(&mut runtime, &mut host, selector, 0x70, 0, 4);
+    assert_eq!((ax, dx), (MCIERR_INVALID_DEVICE_ID, 0));
+    assert_eq!(host.calls.len(), before_unmapped);
+    read_at(&runtime, 0, &mut buffer);
+    assert_eq!(buffer[0], 0);
 
     let calls = host.calls.len();
     place(&mut runtime, 0x90, b"1");
     let (ax, dx) = invoke(&mut runtime, &mut host, 703, &[&dword(far(selector, 0x90))]);
     assert_eq!((ax, dx), (1, DX_WORD));
     assert_eq!(host.calls.len(), calls);
+
+    place(&mut runtime, 0x80, b"close 1");
+    host.enqueue(Win16HostMciResult {
+        return_value: 0,
+        output: Win16HostMciOutput::StringCommand {
+            bytes: vec![0; 4],
+            opened: None,
+            closed: Some(DEVICE),
+            closed_all: false,
+            unsupported_owner: false,
+        },
+    });
+    let (ax, dx) = send_string(&mut runtime, &mut host, selector, 0x80, 0, 4);
+    assert_eq!((ax, dx), (0, 0));
+    assert!(matches!(
+        &host.calls[before_unmapped],
+        Win16HostMciCall::SendString {
+            command,
+            resolved_device: Some(DEVICE),
+            ..
+        } if command == b"close 1"
+    ));
+
+    let after_close = host.calls.len();
+    let (ax, dx) = send_string(&mut runtime, &mut host, selector, 0x60, 0, 4);
+    assert_eq!((ax, dx), (MCIERR_INVALID_DEVICE_ID, 0));
+    assert_eq!(host.calls.len(), after_close);
 }
 
 #[test]

@@ -274,11 +274,18 @@ pub(super) fn prepare(
                     None => return Ok(immediate(MCIERR_NO_WINDOW)),
                 }
             };
+            let resolved_device = match resolved_string_device(state, &tokens) {
+                StringDeviceTarget::Mapped(device) => Some(device),
+                StringDeviceTarget::ByName => None,
+                StringDeviceTarget::InvalidNumericId => {
+                    return Ok(immediate(MCIERR_INVALID_DEVICE_ID));
+                }
+            };
             Win16HostMciCall::SendString {
                 command: command.clone(),
                 output_capacity: (output.far != 0).then_some(output.capacity),
                 callback_target,
-                resolved_device: resolved_string_device(state, &tokens),
+                resolved_device,
             }
         }
         Win16MciRequest::GetDeviceId { name, .. } => {
@@ -354,11 +361,18 @@ pub(super) fn prepare(
                 // consumed below and projected to guest BOOL FALSE.
                 return Ok(immediate(MCIERR_UNSUPPORTED_FUNCTION));
             }
+            let resolved_device = match resolved_string_device(state, &tokens) {
+                StringDeviceTarget::Mapped(device) => Some(device),
+                StringDeviceTarget::ByName => None,
+                StringDeviceTarget::InvalidNumericId => {
+                    return Ok(immediate(MCIERR_INVALID_DEVICE_ID));
+                }
+            };
             Win16HostMciCall::SendString {
                 command: command.clone(),
                 output_capacity: None,
                 callback_target: None,
-                resolved_device: resolved_string_device(state, &tokens),
+                resolved_device,
             }
         }
         Win16MciRequest::FreeCommandResource { .. } => {
@@ -469,21 +483,36 @@ fn decimal_guest_device(state: &Win16State, bytes: &[u8]) -> Option<u16> {
     state.resolve_mci_device(guest).map(|_| guest)
 }
 
+enum StringDeviceTarget {
+    Mapped(Win16HostMciDevice),
+    ByName,
+    InvalidNumericId,
+}
+
 fn resolved_string_device(
     state: &Win16State,
     tokens: &[Win16MciCommandToken],
-) -> Option<Win16HostMciDevice> {
-    let verb = tokens.first()?;
-    // OPEN's second token is a device type or element, not an open alias.
-    if keyword(verb, b"open") {
-        return None;
+) -> StringDeviceTarget {
+    let Some(verb) = tokens.first() else {
+        return StringDeviceTarget::ByName;
+    };
+    // OPEN, SYSINFO, and SOUND do not take an open device ID as their second token.
+    if keyword(verb, b"open") || keyword(verb, b"sysinfo") || keyword(verb, b"sound") {
+        return StringDeviceTarget::ByName;
     }
-    let token = tokens.get(1)?;
-    if token.quoted {
-        return None;
+    let Some(token) = tokens.get(1) else {
+        return StringDeviceTarget::ByName;
+    };
+    if token.quoted || token.bytes.is_empty() || !token.bytes.iter().all(u8::is_ascii_digit) {
+        return StringDeviceTarget::ByName;
     }
-    let guest = decimal_guest_device(state, &token.bytes)?;
-    state.resolve_mci_device(guest).map(|entry| entry.host)
+    let Some(guest) = decimal_guest_device(state, &token.bytes) else {
+        return StringDeviceTarget::InvalidNumericId;
+    };
+    match state.resolve_mci_device(guest) {
+        Some(entry) => StringDeviceTarget::Mapped(entry.host),
+        None => StringDeviceTarget::InvalidNumericId,
+    }
 }
 
 fn command_target(state: &Win16State, guest: u16, message: u16) -> Option<Win16HostMciTarget> {

@@ -230,15 +230,18 @@ fn send_string(
 ) -> Result<Win16HostMciResult, RuntimeError> {
     // The guest command names the id string OPEN published. WinMM still
     // addresses the device by its native id.
-    let command = match resolved_device {
+    let (command, resolved) = match resolved_device {
         Some(device) => {
             let (native_id, _) = context.state.native_id(device)?;
-            rewrite_guest_device_token(command, native_id)?
+            (
+                rewrite_guest_device_token(command, native_id)?,
+                Some((native_id, device)),
+            )
         }
-        None => owned_bytes(command)?,
+        None => (owned_bytes(command)?, None),
     };
     let command = command.as_slice();
-    let action = analyze_string_action(context, command)?;
+    let action = analyze_string_action(context, command, resolved)?;
     let open_alias_z = match &action {
         MciStringAction::Open(Some(alias)) => {
             // Allocate and validate the exact alias lookup string before OPEN
@@ -282,13 +285,17 @@ fn send_string(
         MciStringAction::Close { native, device } => (*native, *device, false),
         MciStringAction::CloseAll => (None, None, false),
         MciStringAction::Other => {
-            let native = if notify {
-                string_device_id(command, context.state.text_codec)?
+            if let Some((native, device)) = resolved.filter(|_| notify) {
+                (Some(native), Some(device), false)
             } else {
-                None
-            };
-            let device = native.and_then(|native| context.state.existing_identity(native));
-            (native, device, false)
+                let native = if notify {
+                    string_device_id(command, context.state.text_codec)?
+                } else {
+                    None
+                };
+                let device = native.and_then(|native| context.state.existing_identity(native));
+                (native, device, false)
+            }
         }
     };
     let notification_source_id = retirement::string_notification_source_id(
@@ -373,7 +380,7 @@ fn send_string(
             Some(native_id) => Some(native_id),
             None => {
                 if let Some(id) = notification {
-                    cancel_notification(context, id);
+                    quarantine_unbound_open_notification(context, id);
                 }
                 return Err(RuntimeError::new(
                     Kind::HostFailure,
@@ -579,6 +586,7 @@ enum MciStringAction {
 fn analyze_string_action(
     context: &MciNativeContext,
     command: &[u8],
+    resolved: Option<(u32, runtime::Win16HostMciDevice)>,
 ) -> Result<MciStringAction, RuntimeError> {
     let tokens = match parse_win16_mci_command(command)? {
         Ok(tokens) => tokens,
@@ -611,6 +619,12 @@ fn analyze_string_action(
         };
         if keyword(name, b"all") {
             return Ok(MciStringAction::CloseAll);
+        }
+        if let Some((native, device)) = resolved {
+            return Ok(MciStringAction::Close {
+                native: Some(native),
+                device: Some(device),
+            });
         }
         let native = string_device_id_by_name(&name.bytes, context.state.text_codec)?;
         let device = native.and_then(|native| context.state.existing_identity(native));
