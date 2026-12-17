@@ -376,3 +376,90 @@ fn global_unlock_reaps_a_library_freed_while_its_dgroup_was_locked() {
     assert!(state.selectors.reference(Selector(data_selector)).is_err());
     assert!(state.selectors.reference(Selector(code_selector)).is_err());
 }
+
+#[test]
+fn retired_library_cannot_relock_and_freed_segment_is_not_hijacked() {
+    let mut runtime = stock();
+    let (library, data_selector, freed_selector) = {
+        let state = runtime.win16.as_mut().unwrap();
+        let header = ModuleAllocation::allocate(
+            &mut state.heap, &mut state.selectors, &mut runtime.memory, 64, false,
+        ).unwrap();
+        let data = ModuleAllocation::allocate(
+            &mut state.heap, &mut state.selectors, &mut runtime.memory, 128, false,
+        ).unwrap();
+        let freed = ModuleAllocation::allocate(
+            &mut state.heap, &mut state.selectors, &mut runtime.memory, 64, false,
+        ).unwrap();
+        let data_selector = data.selector.raw().0;
+        let freed_selector = freed.selector.raw().0;
+        let library = header.selector.raw().0;
+        let mut definition = state.modules.records[&state.modules.main].definition.clone().unwrap();
+        definition.header.automatic_data_segment = 2;
+        definition.header.flags &= !0x8000;
+        definition.segments.iter_mut().find(|segment| segment.number == 1).unwrap().flags |=
+            NE_SEGMENT_DISCARDABLE;
+        let mut loaded = state.modules.records[&state.modules.main].loaded.clone().unwrap();
+        loaded.code_entry = None;
+        let mut seg1 = loaded.segments.iter().find(|segment| segment.number == 1).unwrap().clone();
+        let mut seg2 = loaded.segments.iter().find(|segment| segment.number == 2).unwrap().clone();
+        seg1.selector = freed.selector.raw();
+        seg1.memory_size = 64;
+        seg2.selector = data.selector.raw();
+        seg2.memory_size = 128;
+        loaded.segments = vec![seg1, seg2];
+        state.loaded_segment_handles.insert(freed_selector, freed_selector);
+        state.loaded_segment_handles.insert(data_selector, data_selector);
+        state.modules.records.insert(library, ModuleRecord {
+            handle: library,
+            instance: library,
+            path: b"RETIRED.DLL".to_vec(),
+            name: b"RETIRED".to_vec(),
+            builtin: false,
+            pinned: false,
+            explicit_refs: 0,
+            continuation_owner_refs: 0,
+            state: ModuleState::Ready,
+            deps: Vec::new(),
+            definition: Some(definition),
+            loaded: Some(loaded),
+            image: Vec::new(),
+            allocations: vec![header, data, freed],
+            builtin_data_selector: None,
+            builtin_data_exports: None,
+            external_application: None,
+            wep_called: false,
+            resources_retirement_deferred: false,
+        });
+        assert_ne!(state.global_lock(data_selector, &runtime.memory).unwrap(), 0);
+        // Simulate partial retirement: the unlocked segment was released while
+        // the locked DGROUP keeps the retired record resident.
+        let freed_alloc = state.modules.records.get_mut(&library).unwrap().allocations.pop().unwrap();
+        state.loaded_segment_handles.remove(&freed_selector);
+        let _ = state.free_runtime_global_on_teardown(freed_alloc.handle).unwrap();
+        state.modules.records.get_mut(&library).unwrap().state = ModuleState::Retired;
+        (library, data_selector, freed_selector)
+    };
+
+    let state = runtime.win16.as_mut().unwrap();
+    // A retired library's still-resident segment cannot be newly locked, while
+    // GlobalFlags and GlobalUnlock continue to observe and release its lock.
+    assert_eq!(state.global_lock(data_selector, &runtime.memory).unwrap(), 0);
+    assert_eq!(state.kernel_global_flags(data_selector) & 0xff, 1);
+
+    // The retired library's already-freed segment must not match loaded.segments.
+    assert_eq!(state.kernel_global_flags(freed_selector), u32::from(GMEM_INVALID_HANDLE));
+
+    // Reusing the freed selector for a new GlobalAlloc must not be hijacked as a
+    // non-heap module segment.
+    let reused = state.global_alloc_at_selector(
+        0x0000, 64, freed_selector, &mut runtime.memory, &mut NoHost,
+    ).unwrap();
+    assert_eq!(reused, freed_selector);
+    assert_eq!(state.kernel_global_flags(reused), 0);
+    assert_ne!(state.global_lock(reused, &runtime.memory).unwrap(), 0);
+    assert!(!state.module_segment_locks.contains_key(&reused));
+    assert_eq!(state.global_unlock(reused).unwrap(), 1);
+    assert_eq!(state.global_unlock(data_selector).unwrap(), 0);
+    assert!(state.modules.records.contains_key(&library));
+}

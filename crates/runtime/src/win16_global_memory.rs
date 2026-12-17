@@ -190,7 +190,7 @@ impl Win16State {
             return u32::from(block.fix_count.saturating_add(block.wire_count)
                 .min(GMEM_LOCKCOUNT_MASK));
         }
-        if let Some(target) = self.module_global_target(guest_handle) {
+        if let Some(target) = self.module_global_target(guest_handle, true) {
             return u32::from(self.module_global_flags(&target));
         }
         let Some(identity) = self.global_handles.get(&guest_handle).copied() else {
@@ -816,7 +816,7 @@ impl Win16State {
         if self.task_handles.values().any(|handle| *handle == guest_handle) {
             return Ok(u32::from(guest_handle) << 16);
         }
-        if let Some(target) = self.module_global_target(guest_handle) {
+        if let Some(target) = self.module_global_target(guest_handle, false) {
             return self.lock_module_global_target(&target);
         }
         if self.dos_global_blocks.contains_key(&guest_handle) {
@@ -856,7 +856,7 @@ impl Win16State {
         if self.dos_global_blocks.contains_key(&guest_handle) {
             return Ok(1);
         }
-        if let Some(target) = self.module_global_target(guest_handle) {
+        if let Some(target) = self.module_global_target(guest_handle, true) {
             return self.unlock_module_global_target(&target);
         }
         let Some(&handle) = self.global_handles.get(&guest_handle) else { return Ok(0); };
@@ -966,7 +966,12 @@ impl Win16State {
             return Ok(u16::from(target.fixed_unlock));
         }
         if let Some(identity) = target.allocation {
-            let before = self.heap.info(identity).map_err(crate::runtime_error)?.lock_count;
+            let before = match self.heap.info(identity) {
+                Ok(info) => info.lock_count,
+                Err(Win16Error::InvalidHandle | Win16Error::StaleHandle) => return Ok(0),
+                Err(error) => return Err(crate::runtime_error(error).with_context(
+                    "inspecting a Win16 module-segment GlobalLock")),
+            };
             return match self.heap.global_unlock(identity) {
                 Ok(remaining) => {
                     let after = self.heap.info(identity).map_err(crate::runtime_error)?.lock_count;
@@ -1011,12 +1016,15 @@ impl Win16State {
     /// for discardable segments. Other protected-mode objects keep a pointer
     /// without a GlobalLock count. A retired module's still-resident segment
     /// remains unlockable.
-    fn module_global_target(&self, input: u16) -> Option<ModuleGlobalTarget> {
+    fn module_global_target(&self, input: u16, include_retired: bool) -> Option<ModuleGlobalTarget> {
         if input == 0 {
             return None;
         }
         if let Some(owner) = self.modules.by_handle(input) {
             return self.module_record_global_target(owner, input, false);
+        }
+        if !include_retired {
+            return None;
         }
         self.modules.records.iter().find_map(|(&handle, record)| {
             (record.state == ModuleState::Retired)
@@ -1067,6 +1075,9 @@ impl Win16State {
         let allocation = record.allocations.iter()
             .find(|allocation| allocation.selector.raw().0 == segment.selector.0)
             .map(|allocation| allocation.handle);
+        if allocation.is_none() && (retired_segment_only || owner != self.modules.main) {
+            return None;
+        }
         Some(ModuleGlobalTarget {
             selector: segment.selector.0,
             allocation,
