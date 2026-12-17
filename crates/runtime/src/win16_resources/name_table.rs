@@ -15,7 +15,7 @@ pub(super) fn resolve<'a>(
         return Ok((resource_type, name));
     }
     for ty in &module.resource_types {
-        if ty.id != NeResourceId::Numeric(15) { continue; }
+        if !matches!(ty.id, NeResourceId::Numeric(id) if id & 0x7fff == 15) { continue; }
         for table in &ty.resources {
             let Some(bytes) = image.get(table.file_offset..)
                 .and_then(|tail| tail.get(..table.byte_length)) else { continue; };
@@ -61,7 +61,7 @@ fn matches_field(
     host: &mut impl RuntimeHost,
 ) -> Result<bool, RuntimeError> {
     match requested {
-        LookupId::Number(id) => Ok(encoded & 0x8000 == 0 && spelling.is_empty() && encoded == id),
+        LookupId::Number(id) => Ok(encoded & 0x8000 == 0 && spelling.is_empty() && encoded == (id & 0x7fff)),
         LookupId::Name(name) if encoded & 0x8000 != 0 =>
             Ok(host.win16_ansi_compare(name, spelling, true)? == 0),
         _ => Ok(false),

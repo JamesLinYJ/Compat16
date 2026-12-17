@@ -655,7 +655,7 @@ fn resource_id_matches(
     host: &mut impl RuntimeHost,
 ) -> Result<bool, RuntimeError> {
     match (stored, requested) {
-        (NeResourceId::Numeric(value), LookupId::Number(id)) => Ok(*value == id),
+        (NeResourceId::Numeric(value), LookupId::Number(id)) => Ok(*value & 0x7fff == id & 0x7fff),
         (NeResourceId::Name(value), LookupId::Name(name)) =>
             Ok(host.win16_ansi_compare(name, value, true)? == 0),
         _ => Ok(false),
@@ -697,3 +697,7 @@ fn is_resource_capacity_error(error: &win16_abi::Win16Error) -> bool {
 #[cfg(test)]
 #[path = "win16_resource_metadata_tests.rs"]
 mod metadata_tests;
+
+#[cfg(test)]
+#[path = "win16_resource_lookup_tests.rs"]
+mod lookup_tests;
