@@ -226,12 +226,11 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         // Programmer's Reference, Vol. 2, _llseek: nOrigin must be 0, 1, or 2.
         // Any other value fails and does not move the file pointer.
-        let result = if origin > 2 {
-            Ok(u32::MAX)
-        } else if self
-            .tasks
-            .current()
-            .is_some_and(|owner| self.reject_network_print_hfile_io(owner, file))
+        let result = if origin > 2
+            || self
+                .tasks
+                .current()
+                .is_some_and(|owner| self.reject_network_print_hfile_io(owner, file))
         {
             Ok(u32::MAX)
         } else {

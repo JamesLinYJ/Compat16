@@ -22,7 +22,7 @@ use super::win16_window_worker::WorkerState;
 
 thread_local! {
     static CARET_BITMAPS: RefCell<BTreeMap<Win16HostGdiObject, Option<usize>>> =
-        RefCell::new(BTreeMap::new());
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Publish the operation's resolved bitmap tokens for the caret call.

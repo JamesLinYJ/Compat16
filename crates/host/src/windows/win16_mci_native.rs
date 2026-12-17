@@ -775,13 +775,13 @@ fn rollback_string_open(
     };
     match close_string_alias(alias, context.state.text_codec) {
         Ok(code) => {
-            if code != 0 {
-                if let Err(error) = retain(alias) {
-                    return MciStringCloseOutcome {
-                        result: Some(code),
-                        failure: Some(error),
-                    };
-                }
+            if code != 0
+                && let Err(error) = retain(alias)
+            {
+                return MciStringCloseOutcome {
+                    result: Some(code),
+                    failure: Some(error),
+                };
             }
             MciStringCloseOutcome {
                 result: Some(code),

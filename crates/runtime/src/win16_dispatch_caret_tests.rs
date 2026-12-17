@@ -458,7 +458,7 @@ fn caret_bitmap_gap_does_not_replace_the_existing_native_caret() {
 #[test]
 fn caret_create_from_a_retained_bitmap_handle() {
     let mut runtime = fixture();
-    let token = Win16HostGdiObject(0xC4_7E_B17);
+    let token = Win16HostGdiObject(0x0C47_EB17);
     let bitmap = runtime
         .win16
         .as_mut()

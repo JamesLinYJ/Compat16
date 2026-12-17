@@ -1,9 +1,57 @@
 //! Win16 resource ordinal masking, NULL handler restore, and discarded-slot reload.
 
-use super::super::test_support::{NoHost, tiny_ne_executable};
+use super::super::test_support::{NoHost, reject_dos_host_calls, tiny_ne_executable};
 use super::*;
 use crate::Runtime;
+use devices::{keyboard::KeyStroke, video::ConsoleSnapshot};
+use dos_kernel::{
+    DosDirectoryEntry, DosFileAccess, DosFileSharing, DosHost, DosHostError, DosHostFile,
+    DosHostSearch, DosSeekOrigin,
+};
 use formats::{NeResource, NeResourceType};
+
+struct AnsiHost;
+
+reject_dos_host_calls!(AnsiHost);
+
+impl RuntimeHost for AnsiHost {
+    fn win16_ansi_compare(
+        &mut self,
+        left: &[u8],
+        right: &[u8],
+        ignore_case: bool,
+    ) -> Result<i16, RuntimeError> {
+        let order = if ignore_case {
+            left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase())
+        } else {
+            left.cmp(right)
+        };
+        Ok(match order {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        })
+    }
+    fn epoch_seconds(&self) -> i64 {
+        panic!("unexpected host call")
+    }
+    fn read_bios_key(&mut self) -> Result<KeyStroke, RuntimeError> {
+        panic!("unexpected host call")
+    }
+    fn render_text(&mut self, _screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
+        panic!("unexpected host call")
+    }
+}
+
+impl crate::RuntimeDdeHost for AnsiHost {
+    fn win16_dde_abort(&mut self) -> crate::Win16DdeAbortReceipt {
+        panic!("unexpected host call")
+    }
+}
+
+impl crate::RuntimeMciHost for AnsiHost {}
+impl crate::RuntimeMidiHost for AnsiHost {}
+impl crate::RuntimeNetbiosHost for AnsiHost {}
 
 fn runtime_with_resources() -> (Runtime, u16, u16) {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\RES.NE").unwrap();
@@ -84,7 +132,7 @@ fn ordinal_lookup_and_name_table_match_low_15_bits() {
                 module,
                 &Win16ResourceName::Name(b"custom".to_vec()),
                 &Win16ResourceName::Id(10 | 0x8000),
-                &mut NoHost,
+                &mut AnsiHost,
             )
             .unwrap(),
         expected_info

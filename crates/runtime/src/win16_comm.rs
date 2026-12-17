@@ -310,11 +310,11 @@ impl Win16State {
         }
         let host_len = data.len() - usize::from(pushed.is_some());
         let viewed = interpret_comm_read(&dcb, &data, host_len, already_eof);
-        if !viewed.bytes.is_empty() {
-            if let Err(error) = self.write_guest(memory, buffer, viewed.bytes) {
-                self.restore_unget(id, pushed);
-                return Err(error);
-            }
+        if !viewed.bytes.is_empty()
+            && let Err(error) = self.write_guest(memory, buffer, viewed.bytes)
+        {
+            self.restore_unget(id, pushed);
+            return Err(error);
         }
         if viewed.eof
             && let Some(port) = self.comm_ports.ports.get_mut(&id)
@@ -807,7 +807,7 @@ fn interpret_comm_read<'a>(
         let returned = prefix
             .iter()
             .position(|byte| *byte == dcb[21])
-            .map_or(prefix.len(), |index| index);
+            .unwrap_or(prefix.len());
         return CommReadView {
             bytes: &prefix[..returned],
             eof: true,

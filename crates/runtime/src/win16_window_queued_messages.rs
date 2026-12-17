@@ -697,10 +697,9 @@ mod tests {
 
         assert_eq!(state.global_free(handle).unwrap(), 0);
         let reused = state
-            .global_alloc_at_selector(
+            .global_alloc(
                 0x0000,
                 32,
-                handle,
                 &mut runtime.memory,
                 &mut super::super::super::test_support::NoHost,
             )

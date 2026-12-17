@@ -233,15 +233,15 @@ pub(crate) fn locate_library_file(
     {
         return Ok(Some(path));
     }
-    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")? {
-        if let Some(path) = search_existing_task_directory(
+    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")?
+        && let Some(path) = search_existing_task_directory(
             filesystem,
             task_path,
             trim_path_quotes(&configured),
             &wide,
-        )? {
-            return Ok(Some(path));
-        }
+        )?
+    {
+        return Ok(Some(path));
     }
     if let Some(path) =
         search_existing_directory(GetSystemDirectoryW, "read Windows system directory", &wide)?
@@ -253,19 +253,18 @@ pub(crate) fn locate_library_file(
         Err(error) if error.kind() == Kind::InvalidInput => Vec::new(),
         Err(error) => return Err(error),
     };
-    if let Some(directory) = application_directory(&application_path)? {
-        if let Some(path) =
+    if let Some(directory) = application_directory(&application_path)?
+        && let Some(path) =
             search_existing_task_directory(filesystem, task_path, &directory, &wide)?
-        {
-            return Ok(Some(path));
-        }
+    {
+        return Ok(Some(path));
     }
-    if let Some(path_env) = std::env::var_os("PATH") {
-        if let Some(path) = search_path_with(&path_env, |directory| {
+    if let Some(path_env) = std::env::var_os("PATH")
+        && let Some(path) = search_path_with(&path_env, |directory| {
             search_existing_task_directory(filesystem, task_path, directory, &wide)
-        })? {
-            return Ok(Some(path));
-        }
+        })?
+    {
+        return Ok(Some(path));
     }
     Ok(None)
 }
@@ -422,6 +421,17 @@ fn font_metadata_unavailable(error: &io::Error) -> bool {
     ) || error.raw_os_error() == Some(5)
 }
 
+fn task_file_error(error: io::Error, operation: &'static str) -> CandidateError {
+    match error.raw_os_error() {
+        Some(code) => classify_candidate_path_error(code as u32, operation),
+        None => CandidateError::Host(RuntimeError::with_source(
+            Kind::HostFailure,
+            operation,
+            error,
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::font_metadata_unavailable;
@@ -448,16 +458,5 @@ mod tests {
             std::io::ErrorKind::AlreadyExists,
             "font file",
         )));
-    }
-}
-
-fn task_file_error(error: io::Error, operation: &'static str) -> CandidateError {
-    match error.raw_os_error() {
-        Some(code) => classify_candidate_path_error(code as u32, operation),
-        None => CandidateError::Host(RuntimeError::with_source(
-            Kind::HostFailure,
-            operation,
-            error,
-        )),
     }
 }

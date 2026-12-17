@@ -612,11 +612,12 @@ struct MessageBoxEscapeFilter {
 }
 
 thread_local! {
-    static MESSAGE_BOX_ESCAPE: RefCell<MessageBoxEscapeFilter> =
+    static MESSAGE_BOX_ESCAPE: RefCell<MessageBoxEscapeFilter> = const {
         RefCell::new(MessageBoxEscapeFilter {
             hook: std::ptr::null_mut(),
             eat_escape: Vec::new(),
-        });
+        })
+    };
 }
 
 struct MessageBoxEscapeGuard;
@@ -702,9 +703,7 @@ fn begin_message_box_escape_filter(
 
 fn should_eat_escape(code: i32, l_param: isize) -> bool {
     let filter_code = u32::try_from(code).unwrap_or(u32::MAX);
-    if code < 0
-        || (filter_code != MSGF_DIALOGBOX as u32 && filter_code != MSGF_MESSAGEBOX as u32)
-        || l_param == 0
+    if code < 0 || (filter_code != MSGF_DIALOGBOX && filter_code != MSGF_MESSAGEBOX) || l_param == 0
     {
         return false;
     }
@@ -716,7 +715,7 @@ fn should_eat_escape(code: i32, l_param: isize) -> bool {
     // SAFETY: WH_MSGFILTER passes a pointer to the MSG Windows is filtering.
     // That pointer is valid for this call and is not a guest address.
     let message = unsafe { &*(l_param as *const MSG) };
-    message.message == WM_KEYDOWN as u32 && message.wParam == VK_ESCAPE as usize
+    message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE as usize
 }
 
 // SAFETY: Windows calls this function with the system ABI in its signature.

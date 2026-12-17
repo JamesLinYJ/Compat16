@@ -220,7 +220,7 @@ fn movable_nondiscardable_code_segment_does_not_count() {
     );
     assert_eq!(state.kernel_global_flags(selector), 0);
     assert_eq!(state.global_unlock(handle).unwrap(), 0);
-    assert!(state.module_segment_locks.get(&selector).is_none());
+    assert!(!state.module_segment_locks.contains_key(&selector));
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn discardable_code_segment_counts_and_reports_discardable() {
         state.kernel_global_flags(handle),
         u32::from(GMEM_DISCARDABLE_FLAG)
     );
-    assert!(state.module_segment_locks.get(&selector).is_none());
+    assert!(!state.module_segment_locks.contains_key(&selector));
 }
 
 #[test]
@@ -685,7 +685,7 @@ fn retired_library_cannot_relock_and_freed_segment_is_not_hijacked() {
         );
         // Simulate partial retirement: the unlocked segment was released while
         // the locked DGROUP keeps the retired record resident.
-        let freed_alloc = state
+        let mut freed_alloc = state
             .modules
             .records
             .get_mut(&library)
@@ -694,8 +694,8 @@ fn retired_library_cannot_relock_and_freed_segment_is_not_hijacked() {
             .pop()
             .unwrap();
         state.loaded_segment_handles.remove(&freed_selector);
-        let _ = state
-            .free_runtime_global_on_teardown(freed_alloc.handle)
+        freed_alloc
+            .release_in_place(&mut state.heap, &mut state.selectors)
             .unwrap();
         state.modules.records.get_mut(&library).unwrap().state = ModuleState::Retired;
         (library, data_selector, freed_selector)
@@ -719,7 +719,7 @@ fn retired_library_cannot_relock_and_freed_segment_is_not_hijacked() {
     // Reusing the freed selector for a new GlobalAlloc must not be hijacked as a
     // non-heap module segment.
     let reused = state
-        .global_alloc_at_selector(0x0000, 64, freed_selector, &mut runtime.memory, &mut NoHost)
+        .global_alloc(0x0000, 64, &mut runtime.memory, &mut NoHost)
         .unwrap();
     assert_eq!(reused, freed_selector);
     assert_eq!(state.kernel_global_flags(reused), 0);

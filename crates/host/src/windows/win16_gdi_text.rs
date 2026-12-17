@@ -205,7 +205,7 @@ pub(super) fn ext_text_out(
     // The guest spacing option is one INT per byte. Native `ETO_PDY` would
     // read a second INT per glyph and walk off that array, so the draw keeps
     // the single advances and clears only that pair-layout bit.
-    let native_options = options & !u32::from(ETO_PDY);
+    let native_options = options & !ETO_PDY;
     // SAFETY: The HDC lease, UTF-16 string, optional copied RECT, and remapped
     // spacing array are owned and remain live for the synchronous GDI call.
     Ok(unsafe {
