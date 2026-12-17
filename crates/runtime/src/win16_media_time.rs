@@ -1,5 +1,7 @@
 //! Synchronous timer queries and balanced WinMM period references.
 
+use crate::invocation::GuestIo;
+
 use compat_services::win16_multimedia::{
     TIME_BYTES, TIME_MIDI, TIME_MS, TIME_PERIODIC, TIME_SAMPLES, TIME_SMPTE, TIMERR_NOCANDO,
     TIMERR_STRUCT,
@@ -145,7 +147,14 @@ impl Win16State {
                 procedure,
                 user,
                 flags,
-            } => self.media_time_set_event(delay, resolution, procedure, user, flags, memory, host),
+            } => self.media_time_set_event(
+                delay,
+                resolution,
+                procedure,
+                user,
+                flags,
+                GuestIo { memory, host },
+            ),
             Win16MediaTimeRequest::KillEvent { timer } => self.media_time_kill_event(timer, host),
         }
     }
@@ -157,9 +166,10 @@ impl Win16State {
         procedure: u32,
         user: u32,
         flags: u16,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         // SDK 3.1 publishes only TIME_ONESHOT (0) and TIME_PERIODIC. A null
         // procedure cannot be called, so both cases use the documented NULL id.
         if procedure == 0 || (flags != 0 && flags != TIME_PERIODIC) {

@@ -263,10 +263,10 @@ impl Win16State {
     }
 
     fn validate_callback_retirement_complete(&self) -> Result<(), RuntimeError> {
-        if !self.window_callbacks.is_empty() {
-            if let Some(error) = self.retained_window_payload_error() {
-                return Err(super::callback_lifo::shared_runtime_error(error));
-            }
+        if !self.window_callbacks.is_empty()
+            && let Some(error) = self.retained_window_payload_error()
+        {
+            return Err(super::callback_lifo::shared_runtime_error(error));
         }
         if !self.callback_kinds.is_empty()
             || self.global_notify.has_active_frames()

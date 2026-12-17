@@ -1,5 +1,7 @@
 //! Exact owner-bound progression of native USER and DDE window steps.
 
+use crate::invocation::{GuestIo, Win16Call, WindowCallbackTarget};
+
 use super::*;
 
 impl Win16State {
@@ -276,7 +278,7 @@ impl Win16State {
                     };
                     let creation_data = match &message {
                         Win16HostMessage::Creation { data, .. } => Some(data),
-                        _ => retained_creation_data.as_ref(),
+                        _ => retained_creation_data.as_deref(),
                     };
                     let mdi_child_creation = match &message {
                         Win16HostMessage::MdiChildCreation { data, .. } => Some(data),
@@ -319,18 +321,21 @@ impl Win16State {
                         }
                     );
                     self.begin_host_window_callback(
-                        registers,
-                        memory,
-                        host,
-                        operation_id,
-                        callback,
-                        native,
-                        window,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
+                        WindowCallbackTarget {
+                            operation_id,
+                            callback,
+                            native_window: native,
+                            window,
+                        },
                         procedure,
                         message,
                         creation.as_ref(),
-                        source,
-                        destroyed,
+                        (source, destroyed),
                     )?;
                     return Ok(());
                 }
@@ -352,20 +357,26 @@ impl Win16State {
                         }
                     );
                     self.begin_host_procedure_callback(
-                        registers,
-                        memory,
-                        host,
-                        operation_id,
-                        callback,
-                        native,
-                        window,
-                        address,
-                        instance,
-                        super::callback_entry::WindowProcedureSource::NativeSubclass(root),
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
+                        WindowCallbackTarget {
+                            operation_id,
+                            callback,
+                            native_window: native,
+                            window,
+                        },
+                        callback_entry::ProcedureBinding {
+                            address,
+                            instance,
+                            procedure_source:
+                                super::callback_entry::WindowProcedureSource::NativeSubclass(root),
+                        },
                         message,
                         None,
-                        source,
-                        destroyed,
+                        (source, destroyed),
                     )?;
                     return Ok(());
                 }
@@ -392,9 +403,11 @@ impl Win16State {
                         continue;
                     }
                     if self.begin_dialog_callback(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         operation_id,
                         callback,
                         native,
@@ -447,17 +460,16 @@ impl Win16State {
                 } => {
                     self.validate_native_window_callback_owner(operation_id, callback, source)?;
                     if self.begin_host_timer_callback(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         callback,
-                        window,
-                        host_timer_id,
-                        guest_w_param,
-                        guest_l_param,
+                        (window, host_timer_id),
+                        (guest_w_param, guest_l_param),
                         time,
-                        operation_id,
-                        source,
+                        (operation_id, source),
                     )? {
                         return Ok(());
                     }
@@ -480,15 +492,16 @@ impl Win16State {
                 } => {
                     self.validate_native_window_callback_owner(operation_id, callback, source)?;
                     self.retain_window_property_callback(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         callback,
                         window,
                         name,
                         data,
-                        operation_id,
-                        source,
+                        (operation_id, source),
                     )?;
                     return Ok(());
                 }
@@ -503,14 +516,11 @@ impl Win16State {
                     self.validate_native_window_callback_owner(operation_id, callback, source)?;
                     self.retain_metafile_callback(
                         registers,
-                        memory,
-                        host,
+                        GuestIo { memory, host },
                         callback,
                         dc,
-                        record,
-                        object_count,
-                        operation_id,
-                        source,
+                        (record, object_count),
+                        (operation_id, source),
                     )?;
                     return Ok(());
                 }

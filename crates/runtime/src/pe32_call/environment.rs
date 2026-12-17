@@ -1,3 +1,12 @@
+pub(crate) struct Pe32InitialSelectors {
+    pub code_selector: u16,
+    pub stack_selector: u16,
+    pub data_selector: u16,
+    pub es_selector: Option<u16>,
+    pub fs_selector: Option<u16>,
+    pub gs_selector: Option<u16>,
+}
+
 use std::ops::Range;
 
 use guest_core::{MemoryError, PhysAddr, memory::Memory};
@@ -123,19 +132,22 @@ pub(crate) struct Pe32GuestExecutionEnvironment {
 }
 
 impl Pe32GuestExecutionEnvironment {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         segments: Vec<Pe32SegmentMapping>,
         executable_ranges: Vec<Pe32GuestCodeRange>,
-        code_selector: u16,
-        stack_selector: u16,
-        data_selector: u16,
-        es_selector: Option<u16>,
-        fs_selector: Option<u16>,
-        gs_selector: Option<u16>,
+        selectors: Pe32InitialSelectors,
         stack: Pe32GuestStackRange,
         return_gate_offset: u32,
     ) -> Self {
+        let Pe32InitialSelectors {
+            code_selector,
+            stack_selector,
+            data_selector,
+            es_selector,
+            fs_selector,
+            gs_selector,
+        } = selectors;
+
         Self {
             segments,
             executable_ranges,

@@ -171,7 +171,6 @@ fn dispatch_dos3call(
                         host,
                     )
                     .map_err(runtime_error)?;
-                drop(address_space);
                 state.finish_file_cdr_dos_operation(file_cdr_notice, &runtime.cpu.regs, &action)?;
                 action
             }

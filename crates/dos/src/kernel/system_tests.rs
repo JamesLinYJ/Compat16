@@ -140,9 +140,11 @@ fn corrupted_mcb_is_rejected_before_file_create_side_effect() {
     expected_header[0] = b'X';
     memory.put(real_address(psp - 1, 0).0, b"X");
 
-    let mut regs = Registers::default();
-    regs.eax = 0x0000_3c00;
-    regs.ds = psp;
+    let mut regs = Registers {
+        eax: 0x0000_3c00,
+        ds: psp,
+        ..Default::default()
+    };
     regs.set_dx(0x0200);
     let before = regs.clone();
     let result = dos.interrupt(0x21, &mut regs, &mut memory, &mut host);

@@ -15,7 +15,12 @@ pub(super) fn decode_nddeapi(
         100 => Win16NddeRequest::ShareAdd {
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             level: word(arguments, 1)?,
-            info: read_sized(dword(arguments, 2)?, dword(arguments, 3)?, selectors, memory)?,
+            info: read_sized(
+                dword(arguments, 2)?,
+                dword(arguments, 3)?,
+                selectors,
+                memory,
+            )?,
             declared_size: dword(arguments, 3)?,
         },
         101 => Win16NddeRequest::ShareDelete {
@@ -26,7 +31,12 @@ pub(super) fn decode_nddeapi(
         102 => Win16NddeRequest::ShareEnum {
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             level: word(arguments, 1)?,
-            output: output_buffer(dword(arguments, 2)?, dword(arguments, 3)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 2)?,
+                dword(arguments, 3)?,
+                selectors,
+                memory,
+            )?,
             entries_read: checked_output(dword(arguments, 4)?, 4, selectors, memory)?,
             total_entries: checked_output(dword(arguments, 5)?, 4, selectors, memory)?,
         },
@@ -34,7 +44,12 @@ pub(super) fn decode_nddeapi(
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             share: read_nullable_z(dword(arguments, 1)?, selectors, memory)?,
             level: word(arguments, 2)?,
-            output: output_buffer(dword(arguments, 3)?, dword(arguments, 4)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 3)?,
+                dword(arguments, 4)?,
+                selectors,
+                memory,
+            )?,
             entries_read: checked_output(dword(arguments, 5)?, 4, selectors, memory)?,
             total_entries: checked_output(dword(arguments, 6)?, 4, selectors, memory)?,
         },
@@ -42,38 +57,85 @@ pub(super) fn decode_nddeapi(
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             share: read_nullable_z(dword(arguments, 1)?, selectors, memory)?,
             level: word(arguments, 2)?,
-            info: read_sized(dword(arguments, 3)?, dword(arguments, 4)?, selectors, memory)?,
+            info: read_sized(
+                dword(arguments, 3)?,
+                dword(arguments, 4)?,
+                selectors,
+                memory,
+            )?,
             declared_size: dword(arguments, 4)?,
             reserved: word(arguments, 5)?,
         },
         105 => Win16NddeRequest::GetClientInfo {
             level: word(arguments, 0)?,
-            client_name: output_buffer(dword(arguments, 1)?, dword(arguments, 2)?, selectors, memory)?,
-            user_name: output_buffer(dword(arguments, 3)?, dword(arguments, 4)?, selectors, memory)?,
+            client_name: output_buffer(
+                dword(arguments, 1)?,
+                dword(arguments, 2)?,
+                selectors,
+                memory,
+            )?,
+            user_name: output_buffer(
+                dword(arguments, 3)?,
+                dword(arguments, 4)?,
+                selectors,
+                memory,
+            )?,
         },
         106 => Win16NddeRequest::GetNodeName {
-            output: output_buffer(dword(arguments, 0)?, dword(arguments, 1)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 0)?,
+                dword(arguments, 1)?,
+                selectors,
+                memory,
+            )?,
         },
         107 => Win16NddeRequest::GetErrorString {
             error: word(arguments, 0)?,
-            output: output_buffer(dword(arguments, 1)?, dword(arguments, 2)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 1)?,
+                dword(arguments, 2)?,
+                selectors,
+                memory,
+            )?,
         },
         108 => Win16NddeRequest::ConnectionEnum {
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             share: read_nullable_z(dword(arguments, 1)?, selectors, memory)?,
             user: dword(arguments, 2)?,
             level: word(arguments, 3)?,
-            output: output_buffer(dword(arguments, 4)?, dword(arguments, 5)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 4)?,
+                dword(arguments, 5)?,
+                selectors,
+                memory,
+            )?,
             entries_read: checked_output(dword(arguments, 6)?, 4, selectors, memory)?,
             total_entries: checked_output(dword(arguments, 7)?, 4, selectors, memory)?,
         },
-        109 => Win16NddeRequest::IsValidShareName(read_nullable_z(dword(arguments, 0)?, selectors, memory)?),
-        110 => Win16NddeRequest::IsValidPassword(read_nullable_z(dword(arguments, 0)?, selectors, memory)?),
-        111 => Win16NddeRequest::IsValidTopic(read_nullable_z(dword(arguments, 0)?, selectors, memory)?),
+        109 => Win16NddeRequest::IsValidShareName(read_nullable_z(
+            dword(arguments, 0)?,
+            selectors,
+            memory,
+        )?),
+        110 => Win16NddeRequest::IsValidPassword(read_nullable_z(
+            dword(arguments, 0)?,
+            selectors,
+            memory,
+        )?),
+        111 => Win16NddeRequest::IsValidTopic(read_nullable_z(
+            dword(arguments, 0)?,
+            selectors,
+            memory,
+        )?),
         112 => Win16NddeRequest::SessionEnum {
             server: read_nullable_z(dword(arguments, 0)?, selectors, memory)?,
             level: word(arguments, 1)?,
-            output: output_buffer(dword(arguments, 2)?, dword(arguments, 3)?, selectors, memory)?,
+            output: output_buffer(
+                dword(arguments, 2)?,
+                dword(arguments, 3)?,
+                selectors,
+                memory,
+            )?,
             entries_read: checked_output(dword(arguments, 4)?, 4, selectors, memory)?,
             total_entries: checked_output(dword(arguments, 5)?, 4, selectors, memory)?,
         },
@@ -96,7 +158,9 @@ pub(super) fn decode_netapi(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16NetworkAdminRequest>, Win16Error> {
-    if ordinal != 249 { return Ok(None); }
+    if ordinal != 249 {
+        return Ok(None);
+    }
     let server = read_nullable_z(dword(arguments, 0)?, selectors, memory)?;
     let level = word(arguments, 1)?;
     let output_pointer = dword(arguments, 2)?;
@@ -104,7 +168,10 @@ pub(super) fn decode_netapi(
     let output = output_buffer(output_pointer, capacity, selectors, memory)?;
     let bytes_read_output = checked_output(dword(arguments, 4)?, 4, selectors, memory)?;
     Ok(Some(Win16NetworkAdminRequest::NetWkstaGetInfo {
-        server, level, output, bytes_read_output,
+        server,
+        level,
+        output,
+        bytes_read_output,
     }))
 }
 
@@ -115,10 +182,21 @@ fn output_buffer(
     memory: &impl GuestMemory,
 ) -> Result<Win16NetworkAdminBuffer, Win16Error> {
     if far_pointer == 0 && capacity == 0 {
-        return Ok(Win16NetworkAdminBuffer { far_pointer, capacity });
+        return Ok(Win16NetworkAdminBuffer {
+            far_pointer,
+            capacity,
+        });
     }
-    checked_output(far_pointer, usize::try_from(capacity).map_err(|_| Win16Error::InvalidRange)?, selectors, memory)?;
-    Ok(Win16NetworkAdminBuffer { far_pointer, capacity })
+    checked_output(
+        far_pointer,
+        usize::try_from(capacity).map_err(|_| Win16Error::InvalidRange)?,
+        selectors,
+        memory,
+    )?;
+    Ok(Win16NetworkAdminBuffer {
+        far_pointer,
+        capacity,
+    })
 }
 
 fn read_sized(
@@ -127,8 +205,15 @@ fn read_sized(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Vec<u8>, Win16Error> {
-    if size == 0 { return Ok(Vec::new()); }
-    read_bytes(far_pointer, usize::try_from(size).map_err(|_| Win16Error::InvalidRange)?, selectors, memory)
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    read_bytes(
+        far_pointer,
+        usize::try_from(size).map_err(|_| Win16Error::InvalidRange)?,
+        selectors,
+        memory,
+    )
 }
 
 fn read_nullable_z(
@@ -136,8 +221,16 @@ fn read_nullable_z(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Vec<u8>>, Win16Error> {
-    if far_pointer == 0 { return Ok(None); }
-    crate::strings::read_ansi_z(selectors, memory, far_pointer, crate::exports::MAX_WIN16_STRING_BYTES).map(Some)
+    if far_pointer == 0 {
+        return Ok(None);
+    }
+    crate::strings::read_ansi_z(
+        selectors,
+        memory,
+        far_pointer,
+        crate::exports::MAX_WIN16_STRING_BYTES,
+    )
+    .map(Some)
 }
 
 fn checked_output(

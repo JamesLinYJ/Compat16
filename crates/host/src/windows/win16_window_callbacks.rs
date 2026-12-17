@@ -1,5 +1,17 @@
 //! Native WndProc marshalling and suspended-callback continuations.
 
+pub(super) struct CallbackWindow {
+    pub hwnd: HWND,
+    pub identity: NativeWindowIdentity,
+    pub host_class: Option<runtime::Win16HostClass>,
+}
+
+pub(super) struct NativeMessage {
+    pub message: u32,
+    pub w_param: WPARAM,
+    pub l_param: LPARAM,
+}
+
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -113,14 +125,14 @@ fn dispatch_window_proc(
         && !super::win16_guest_notifications::is_carrier_message(hwnd, message, w_param, l_param);
     let Some(state) = worker_context() else {
         if is_native_drop {
-            let _owner = NativeDropOwner::raw(w_param as usize, native_drop_consumed);
+            let _owner = NativeDropOwner::raw(w_param, native_drop_consumed);
             return 0;
         }
         // SAFETY: DefWindowProcW receives the window-procedure arguments for this message. Pointer parameters stay live for the call.
         return unsafe { DefWindowProcW(hwnd, message, w_param, l_param) };
     };
     let queued_drop_claim = if is_native_drop {
-        match claim_queued_drop_callback(&state, hwnd, w_param as usize) {
+        match claim_queued_drop_callback(&state, hwnd, w_param) {
             Ok(NativeDropCallbackResolution::Unqueued) => None,
             Ok(NativeDropCallbackResolution::ExactLive(claim)) => Some(claim),
             Ok(NativeDropCallbackResolution::StaleLease(claim)) => {
@@ -150,7 +162,7 @@ fn dispatch_window_proc(
     let mut native_drop_owner = if is_native_drop {
         Some(match queued_drop_claim {
             Some(claim) => NativeDropOwner::queued(claim, native_drop_consumed),
-            None => NativeDropOwner::raw(w_param as usize, native_drop_consumed),
+            None => NativeDropOwner::raw(w_param, native_drop_consumed),
         })
     } else {
         None
@@ -176,20 +188,22 @@ fn dispatch_window_proc(
             let creation = route.data.mdi.creation;
             return dispatch_guest_callback_with_mdi(
                 &state,
-                hwnd,
-                route.identity,
-                Some(class),
-                message,
-                w_param,
-                l_param,
-                0,
-                Some(creation),
+                CallbackWindow {
+                    hwnd,
+                    identity: route.identity,
+                    host_class: Some(class),
+                },
+                NativeMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                (0, Some(creation)),
                 Win16HostMessage::MdiChildCreation {
                     non_client: message == WM_NCCREATE,
                     data: route.data,
                 },
-                None,
-                None,
+                (None, None),
                 Some(route.callback_mdi_struct),
             );
         }
@@ -259,17 +273,19 @@ fn dispatch_window_proc(
     {
         return dispatch_guest_callback(
             &state,
-            hwnd,
-            identity,
-            None,
-            u32::from(guest_message),
-            0,
-            0,
-            0,
-            None,
+            CallbackWindow {
+                hwnd,
+                identity,
+                host_class: None,
+            },
+            NativeMessage {
+                message: u32::from(guest_message),
+                w_param: 0,
+                l_param: 0,
+            },
+            (0, None),
             payload,
-            None,
-            None,
+            (None, None),
         );
     }
     if super::win16_guest_notifications::is_carrier_message(hwnd, message, w_param, l_param) {
@@ -284,17 +300,19 @@ fn dispatch_window_proc(
         ) {
             Ok(Some(notification)) => dispatch_guest_callback(
                 &state,
-                hwnd,
-                identity,
-                host_class,
-                message,
-                w_param,
-                l_param,
-                0,
-                None,
+                CallbackWindow {
+                    hwnd,
+                    identity,
+                    host_class,
+                },
+                NativeMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                (0, None),
                 Win16HostMessage::GuestNotification(notification),
-                None,
-                None,
+                (None, None),
             ),
             Ok(None) => 0,
             Err(error) => {
@@ -319,17 +337,19 @@ fn dispatch_window_proc(
         )) => {
             return dispatch_guest_callback(
                 &state,
-                hwnd,
-                identity,
-                host_class,
-                message,
-                w_param,
-                l_param,
-                0,
-                None,
+                CallbackWindow {
+                    hwnd,
+                    identity,
+                    host_class,
+                },
+                NativeMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                (0, None),
                 Win16HostMessage::FindReplaceNotification(notification),
-                None,
-                None,
+                (None, None),
             );
         }
         Err(error) => {
@@ -792,17 +812,19 @@ fn dispatch_window_proc(
     };
     dispatch_guest_callback(
         &state,
-        hwnd,
-        identity,
-        host_class,
-        message,
-        callback_w_param,
-        callback_l_param,
-        creation_cookie,
-        creation_id,
+        CallbackWindow {
+            hwnd,
+            identity,
+            host_class,
+        },
+        NativeMessage {
+            message,
+            w_param: callback_w_param,
+            l_param: callback_l_param,
+        },
+        (creation_cookie, creation_id),
         translated,
-        original_nonclient_position,
-        original_native_high_flags,
+        (original_nonclient_position, original_native_high_flags),
     )
 }
 
@@ -810,7 +832,7 @@ pub(super) fn snapshot_native_drop_files(
     drop: HDROP,
     codec: GuestTextCodec,
 ) -> Result<Win16HostDropFiles, RuntimeError> {
-    let copied = (|| {
+    (|| {
         if drop.is_null() {
             return Err(RuntimeError::new(
                 Kind::InvalidInput,
@@ -878,7 +900,7 @@ pub(super) fn snapshot_native_drop_files(
                 ));
             }
             wide.truncate(length as usize);
-            let encoded = codec.from_wide(&wide)?;
+            let encoded = codec.encode_from_utf16(&wide)?;
             if encoded.used_default_char == Some(true) {
                 return Err(RuntimeError::new(
                     Kind::CompatibilityGap,
@@ -922,8 +944,7 @@ pub(super) fn snapshot_native_drop_files(
             },
             in_client_area,
         })
-    })();
-    copied
+    })()
 }
 
 /// RAII owner for the transferred native HDROP. Drop also runs during panic
@@ -1032,50 +1053,68 @@ fn worker_context() -> Option<Rc<RefCell<WorkerState>>> {
 
 fn dispatch_guest_callback(
     state: &Rc<RefCell<WorkerState>>,
-    hwnd: HWND,
-    identity: NativeWindowIdentity,
-    host_class: Option<runtime::Win16HostClass>,
-    message: u32,
-    w_param: WPARAM,
-    l_param: LPARAM,
-    creation_cookie: usize,
-    creation: Option<Win16CreationId>,
+    target: CallbackWindow,
+    params: NativeMessage,
+    (creation_cookie, creation): (usize, Option<Win16CreationId>),
     payload: Win16HostMessage,
-    original_nonclient_position: Option<*mut WINDOWPOS>,
-    original_native_high_flags: Option<u32>,
+    (original_nonclient_position, original_native_high_flags): (
+        Option<*mut WINDOWPOS>,
+        Option<u32>,
+    ),
 ) -> LRESULT {
-    dispatch_guest_callback_with_mdi(
-        state,
+    let CallbackWindow {
         hwnd,
         identity,
         host_class,
+    } = target;
+    let NativeMessage {
         message,
         w_param,
         l_param,
-        creation_cookie,
-        creation,
+    } = params;
+
+    dispatch_guest_callback_with_mdi(
+        state,
+        CallbackWindow {
+            hwnd,
+            identity,
+            host_class,
+        },
+        NativeMessage {
+            message,
+            w_param,
+            l_param,
+        },
+        (creation_cookie, creation),
         payload,
-        original_nonclient_position,
-        original_native_high_flags,
+        (original_nonclient_position, original_native_high_flags),
         None,
     )
 }
 
 fn dispatch_guest_callback_with_mdi(
     state: &Rc<RefCell<WorkerState>>,
-    hwnd: HWND,
-    identity: NativeWindowIdentity,
-    host_class: Option<runtime::Win16HostClass>,
-    message: u32,
-    w_param: WPARAM,
-    l_param: LPARAM,
-    creation_cookie: usize,
-    creation: Option<Win16CreationId>,
+    target: CallbackWindow,
+    params: NativeMessage,
+    (creation_cookie, creation): (usize, Option<Win16CreationId>),
     payload: Win16HostMessage,
-    original_nonclient_position: Option<*mut WINDOWPOS>,
-    original_native_high_flags: Option<u32>,
+    (original_nonclient_position, original_native_high_flags): (
+        Option<*mut WINDOWPOS>,
+        Option<u32>,
+    ),
     mdi_create_struct: Option<usize>,
 ) -> LRESULT {
+    let CallbackWindow {
+        hwnd,
+        identity,
+        host_class,
+    } = target;
+    let NativeMessage {
+        message,
+        w_param,
+        l_param,
+    } = params;
+
     let guest_owned_drop_files = matches!(
         &payload,
         Win16HostMessage::DropFiles(_) | Win16HostMessage::QueuedDropFiles(_),
@@ -1145,9 +1184,11 @@ fn dispatch_guest_callback_with_mdi(
         identity.window,
         hwnd,
         active.id,
-        message,
-        w_param,
-        l_param,
+        NativeMessage {
+            message,
+            w_param,
+            l_param,
+        },
         &payload,
     );
     let live = LiveCallback {
@@ -1194,7 +1235,7 @@ fn dispatch_guest_callback_with_mdi(
             operation_id: runtime::Win16HostWindowOperationId(active.id),
             callback,
             creation,
-            creation_data,
+            creation_data: creation_data.map(Box::new),
             window: identity.window,
             class,
             message: payload,
@@ -1282,8 +1323,7 @@ fn dispatch_guest_callback_with_mdi(
                 l_param,
                 w_param,
                 Some((identity.window, hwnd)),
-                original_nonclient_position,
-                original_native_high_flags,
+                (original_nonclient_position, original_native_high_flags),
                 &reply,
             ) {
                 fail_worker(
@@ -1399,11 +1439,15 @@ pub(super) fn native_callback_context(
     parent: Win16HostWindow,
     parent_hwnd: HWND,
     operation: u64,
-    message: u32,
-    w_param: WPARAM,
-    l_param: LPARAM,
+    params: NativeMessage,
     payload: &Win16HostMessage,
 ) -> Option<NativeCallbackContext> {
+    let NativeMessage {
+        message,
+        w_param,
+        l_param,
+    } = params;
+
     match (message, payload) {
         (super::win16_public_dde::TERMINATE, Win16HostMessage::DdeTerminate { peer }) => {
             Some(NativeCallbackContext::DdeTerminate { peer: *peer })
@@ -1455,8 +1499,7 @@ pub(super) fn native_callback_context(
                 parent_hwnd,
                 operation,
                 message,
-                w_param,
-                l_param,
+                (w_param, l_param),
                 notification,
             )
         }

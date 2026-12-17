@@ -1,5 +1,19 @@
 //! Native adapters for the extended Win16 common-control family.
 
+struct ToolbarCreation<'a> {
+    style: u32,
+    parent: runtime::Win16HostWindow,
+    id: u16,
+    bitmap_count: i16,
+    bitmap: Win16HostToolbarBitmap,
+    buttons: &'a [runtime::Win16HostToolbarButton],
+    button_width: i16,
+    button_height: i16,
+    bitmap_width: i16,
+    bitmap_height: i16,
+    guest_button_size: u16,
+}
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ptr;
@@ -56,17 +70,19 @@ pub(super) fn execute(
         } => create_toolbar(
             state,
             toolbar_bitmap_leases,
-            style,
-            parent,
-            id,
-            bitmap_count,
-            bitmap,
-            &buttons,
-            button_width,
-            button_height,
-            bitmap_width,
-            bitmap_height,
-            guest_button_size,
+            ToolbarCreation {
+                style,
+                parent,
+                id,
+                bitmap_count,
+                bitmap,
+                buttons: &buttons,
+                button_width,
+                button_height,
+                bitmap_width,
+                bitmap_height,
+                guest_button_size,
+            },
         ),
         Operation::MenuHelpResolve {
             message,
@@ -83,8 +99,7 @@ pub(super) fn execute(
             message,
             w_param,
             flags,
-            main_menu,
-            selected_menu,
+            (main_menu, selected_menu),
             menu_id_offset,
             &popup_ids,
         ),
@@ -155,22 +170,25 @@ fn create_header_window(
     create_result(state, hwnd)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn create_toolbar(
     state: &Rc<RefCell<WorkerState>>,
     toolbar_bitmap_leases: &mut BTreeMap<Win16HostGdiObject, Option<Win16BitmapLease>>,
-    style: u32,
-    parent: runtime::Win16HostWindow,
-    id: u16,
-    bitmap_count: i16,
-    bitmap: Win16HostToolbarBitmap,
-    buttons: &[runtime::Win16HostToolbarButton],
-    button_width: i16,
-    button_height: i16,
-    bitmap_width: i16,
-    bitmap_height: i16,
-    guest_button_size: u16,
+    creation: ToolbarCreation<'_>,
 ) -> Result<ResultValue, RuntimeError> {
+    let ToolbarCreation {
+        style,
+        parent,
+        id,
+        bitmap_count,
+        bitmap,
+        buttons,
+        button_width,
+        button_height,
+        bitmap_width,
+        bitmap_height,
+        guest_button_size,
+    } = creation;
+
     let Some(parent_hwnd) = super::super::win16_window_identity::resolve_user_window(state, parent)
     else {
         return Ok(created(None, None));
@@ -570,8 +588,10 @@ fn resolve_menu_help(
     message: u16,
     w_param: u16,
     flags: u16,
-    main_menu: Option<runtime::Win16HostMenu>,
-    selected_menu: Option<runtime::Win16HostMenu>,
+    (main_menu, selected_menu): (
+        Option<runtime::Win16HostMenu>,
+        Option<runtime::Win16HostMenu>,
+    ),
     menu_id_offset: u16,
     popup_ids: &[(u16, runtime::Win16HostMenu)],
 ) -> Result<ResultValue, RuntimeError> {

@@ -304,14 +304,13 @@ impl Win16MediaServicesState {
         }
         let mut candidate = self.next_mmio_alias.max(1);
         for _ in 0..=u16::MAX {
-            if !self.mmio_handles.contains_key(&candidate) {
-                self.mmio_handles.insert(
-                    candidate,
-                    Win16MmioFile {
-                        native: handle,
-                        open_flags,
-                    },
-                );
+            if let std::collections::btree_map::Entry::Vacant(e) =
+                self.mmio_handles.entry(candidate)
+            {
+                e.insert(Win16MmioFile {
+                    native: handle,
+                    open_flags,
+                });
                 self.next_mmio_alias = candidate.wrapping_add(1).max(1);
                 return Some(candidate);
             }
@@ -418,15 +417,12 @@ impl Win16MediaServicesState {
     pub(crate) fn retire_all(&mut self, host: &mut impl RuntimeHost) -> Result<(), RuntimeError> {
         let mut first_error = None;
         let mut after = 0_u16;
-        loop {
-            let Some((guest, handle)) = self
-                .mmio_handles
-                .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
-                .next()
-                .map(|(guest, file)| (*guest, file.native))
-            else {
-                break;
-            };
+        while let Some((guest, handle)) = self
+            .mmio_handles
+            .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+            .next()
+            .map(|(guest, file)| (*guest, file.native))
+        {
             after = guest;
             // A failed flush or allocation release still owns its guest buffer.
             // Keep the native file open so task cleanup can retry without data loss.

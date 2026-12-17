@@ -1,4 +1,6 @@
 //! Windows 3.1 Programmer's Reference, volume 3, WM_WININICHANGE and WM_DEVMODECHANGE.
+use crate::invocation::GuestMessage;
+
 use super::MessageOutput;
 use crate::win16_runtime::message_calls::{SendMessagePreparation, prepare_send_message};
 use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
@@ -41,11 +43,10 @@ fn setting_change_preserves_name_nullness_and_ansi_bytes_in_window_and_dialog_ca
                 &mut NoHost,
             )
             .unwrap();
-            let SendMessagePreparation::Prepared {
-                operation: Win16WindowOperation::Send { window, message },
-                ..
-            } = send
-            else {
+            let SendMessagePreparation::Prepared(request) = send else {
+                panic!("expected a prepared message")
+            };
+            let Win16WindowOperation::Send { window, message } = request.operation else {
                 panic!("setting notification must use synchronous typed delivery");
             };
             assert_eq!(window, receiver);
@@ -79,9 +80,11 @@ fn setting_change_preserves_name_nullness_and_ansi_bytes_in_window_and_dialog_ca
                 let (default, output) = state
                     .translate_window_message(
                         target,
-                        kind.message_id(),
-                        0,
-                        dialog.l_param,
+                        GuestMessage {
+                            message: kind.message_id(),
+                            w_param: 0,
+                            l_param: dialog.l_param,
+                        },
                         &mut runtime.memory,
                         &mut NoHost,
                         retained_procedure,
@@ -180,14 +183,13 @@ fn synchronous_setting_broadcast_snapshots_the_guest_name_before_delivery() {
                 .selectors
                 .write(&mut runtime.memory, ptr, b"X\0")
                 .unwrap();
-            let SendMessagePreparation::Prepared {
-                operation:
-                    Win16WindowOperation::MessageCall(crate::Win16MessageCall::SendSettingBroadcast {
-                        kind: sent,
-                        name,
-                    }),
-                ..
-            } = prepared
+            let SendMessagePreparation::Prepared(request) = prepared else {
+                panic!("expected a prepared message")
+            };
+            let Win16WindowOperation::MessageCall(crate::Win16MessageCall::SendSettingBroadcast {
+                kind: sent,
+                name,
+            }) = request.operation
             else {
                 panic!("expected an owned synchronous broadcast")
             };

@@ -1,5 +1,7 @@
 //! Stream close and prepared-header retirement share one native unprepare path.
 
+use crate::invocation::GuestIo;
+
 use std::{error::Error, fmt};
 
 use guest_core::{Registers, memory::Memory};
@@ -25,12 +27,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(stream) = self.acm.handle(guest, Win16HostAcmObjectKind::Stream) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let flags = acm_dword(call, 1)?;
         let mut headers = Vec::new();
@@ -92,7 +89,7 @@ impl Win16State {
                     Err(error) if error.kind() == Kind::GuestFault => None,
                     Err(error) if error.kind() == Kind::InvalidInput => {
                         all_headers_published = false;
-                        unprepare_failure.get_or_insert(u32::from(MMSYSERR_INVALPARAM));
+                        unprepare_failure.get_or_insert(MMSYSERR_INVALPARAM);
                         continue;
                     }
                     Err(error) => {
@@ -105,7 +102,13 @@ impl Win16State {
                 None
             };
             let outcome = match unprepare_prepared_header(
-                self, guest, header_far, stream, prepared, current, 0, memory, host,
+                self,
+                guest,
+                header_far,
+                stream,
+                (prepared, current),
+                0,
+                GuestIo { memory, host },
             ) {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -201,12 +204,7 @@ impl Win16State {
             .acm
             .handle(guest_stream, Win16HostAcmObjectKind::Stream)
         else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let header_far = acm_far(call, 1)?;
         let flags = acm_dword(call, 2)?;
@@ -233,7 +231,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -245,7 +243,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -258,11 +256,9 @@ impl Win16State {
             guest_stream,
             header_far,
             stream,
-            prepared,
-            current,
+            (prepared, current),
             flags,
-            memory,
-            host,
+            GuestIo { memory, host },
         )?;
         if let Some(error) = outcome.publication_failure {
             return Err(error);
@@ -282,12 +278,12 @@ fn unprepare_prepared_header(
     guest_stream: u16,
     header_far: u32,
     stream: Win16HostAcmHandle,
-    prepared: PreparedAcmHeader,
-    current: Option<Vec<u8>>,
+    (prepared, current): (PreparedAcmHeader, Option<Vec<u8>>),
     flags: u32,
-    memory: &mut Memory,
-    host: &mut impl RuntimeHost,
+    io: GuestIo<'_, impl crate::RuntimeHost>,
 ) -> Result<UnprepareOutcome, RuntimeError> {
+    let GuestIo { memory, host } = io;
+
     let key = (guest_stream, header_far);
     if let PreparedAcmHeaderPhase::NativeRetiredPendingGuestPublication(pending) = &prepared.phase {
         let result = pending.native_result;

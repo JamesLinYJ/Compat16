@@ -1,4 +1,6 @@
 /target/
 /dist/
 /.dev/
+/verification/tear/target/
+/verification/tear/.tear-failures/
 *.pdb

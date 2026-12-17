@@ -582,7 +582,7 @@ fn job_devmode_pointer(
         || address
             .checked_add(size_of::<DEVMODEW>())
             .is_none_or(|last| last > end)
-        || address % align_of::<DEVMODEW>() != 0
+        || !address.is_multiple_of(align_of::<DEVMODEW>())
     {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -661,7 +661,7 @@ fn job_data_type(storage: &[usize], used_bytes: u32) -> Result<NetworkJobDataTyp
         || address
             .checked_add(size_of::<u16>())
             .is_none_or(|last| last > end)
-        || address % align_of::<u16>() != 0
+        || !address.is_multiple_of(align_of::<u16>())
     {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,

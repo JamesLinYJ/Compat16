@@ -1,5 +1,7 @@
 //! Retryable MCI guest-return, CPU-restore, and native-resume phases.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use guest_core::memory::Memory;
 use std::sync::Arc;
 
@@ -618,11 +620,15 @@ pub(super) fn retry_pending(
                     state,
                     request,
                     result,
-                    &mut cpu.regs,
-                    memory,
-                    host,
-                    return_to,
-                    return_kind,
+                    Win16Call {
+                        registers: &mut cpu.regs,
+                        memory,
+                        host,
+                    },
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                 ) {
                     return Err(record_pending_failure(state, cause));
                 }

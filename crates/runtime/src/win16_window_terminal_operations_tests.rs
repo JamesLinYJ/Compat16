@@ -1,5 +1,7 @@
 //! Cancellation of an in-progress CreateWindow with a nested rejected begin.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use super::{WindowOperationLifecycle, WindowTerminalRetirementStep as Step};
 use crate::win16_runtime::{
     execute::Win16TaskExecutionEnded,
@@ -243,14 +245,18 @@ fn rejected_nested_begin(forwarded: bool) -> (Runtime, Host) {
             .as_mut()
             .unwrap()
             .begin_call_window_proc(
-                &mut runtime.cpu.regs,
-                &mut runtime.memory,
-                &mut host,
+                Win16Call {
+                    registers: &mut runtime.cpu.regs,
+                    memory: &mut runtime.memory,
+                    host: &mut host,
+                },
                 procedure,
                 window,
-                WM_NCCREATE,
-                0,
-                l_param,
+                GuestMessage {
+                    message: WM_NCCREATE,
+                    w_param: 0,
+                    l_param,
+                },
                 return_to,
             )
             .unwrap();

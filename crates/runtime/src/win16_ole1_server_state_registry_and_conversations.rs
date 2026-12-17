@@ -1,17 +1,33 @@
+pub(in crate::win16_runtime) struct ServerRegistration {
+    pub class_name: Vec<u8>,
+    pub class_atom: u16,
+    pub executable_atom: u16,
+    pub server_far: u32,
+    pub instance: u16,
+    pub use_mode: Ole1ServerUse,
+    pub endpoint: Win16HostClassicDdeEndpoint,
+    pub endpoint_worker_generation: u64,
+    pub registered_server_value: Vec<u8>,
+}
+
 impl Ole1ServerState {
     pub(crate) fn register_server(
         &mut self,
         owner: OwnerId,
-        class_name: Vec<u8>,
-        class_atom: u16,
-        executable_atom: u16,
-        server_far: u32,
-        instance: u16,
-        use_mode: Ole1ServerUse,
-        endpoint: Win16HostClassicDdeEndpoint,
-        endpoint_worker_generation: u64,
-        registered_server_value: Vec<u8>,
+        registration: ServerRegistration,
     ) -> Result<Ole1ServerHandle, Ole1Status> {
+        let ServerRegistration {
+            class_name,
+            class_atom,
+            executable_atom,
+            server_far,
+            instance,
+            use_mode,
+            endpoint,
+            endpoint_worker_generation,
+            registered_server_value,
+        } = registration;
+
         if self
             .servers
             .values()
@@ -65,8 +81,7 @@ impl Ole1ServerState {
         &mut self,
         owner: OwnerId,
         server: Ole1ServerHandle,
-        endpoint: Win16HostClassicDdeEndpoint,
-        endpoint_worker_generation: u64,
+        (endpoint, endpoint_worker_generation): (Win16HostClassicDdeEndpoint, u64),
         name: Vec<u8>,
         document_atom: u16,
         server_document_far: Option<u32>,

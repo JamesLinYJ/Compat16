@@ -6,8 +6,7 @@ impl Win16State {
         callback_id: super::CallbackFrameId,
         host_frame: crate::Win16HostDdeCallbackFrame,
         operation: crate::Win16HostDdeOperation,
-        owner: crate::Win16HostDdeOwner,
-        worker_generation: u64,
+        (owner, worker_generation): (crate::Win16HostDdeOwner, u64),
         callback_return_frame: crate::Win16HostDdeCallbackFrame,
         transfer: x86_cpu::ControlTransfer,
     ) -> Result<(), RuntimeError> {
@@ -140,8 +139,7 @@ impl Win16State {
                     callback_id,
                     host_frame,
                     operation,
-                    owner,
-                    worker_generation,
+                    (owner, worker_generation),
                     std::sync::Arc::clone(proof),
                     result.clone(),
                 ),
@@ -218,16 +216,15 @@ impl Win16State {
                 ));
             }
         }
-        if let Win16HostDdeStep::Callback(callback) = follow_up.completed_step.as_ref().unwrap() {
-            if !callback.has_valid_identity()
+        if let Win16HostDdeStep::Callback(callback) = follow_up.completed_step.as_ref().unwrap()
+            && (!callback.has_valid_identity()
                 || callback.parent != Some(operation)
                 || callback.owner != owner
-                || callback.worker_generation != worker_generation
-            {
-                return Err(invariant(
-                    "DDE follow-up emitted a child callback for a different operation owner",
-                ));
-            }
+                || callback.worker_generation != worker_generation)
+        {
+            return Err(invariant(
+                "DDE follow-up emitted a child callback for a different operation owner",
+            ));
         }
         Ok(())
     }
@@ -304,8 +301,7 @@ impl Win16State {
         callback_id: super::CallbackFrameId,
         host_frame: crate::Win16HostDdeCallbackFrame,
         operation: crate::Win16HostDdeOperation,
-        owner: crate::Win16HostDdeOwner,
-        worker_generation: u64,
+        (owner, worker_generation): (crate::Win16HostDdeOwner, u64),
         proof: std::sync::Arc<crate::Win16DdeSourceRetiredProof>,
         result: crate::Win16HostDdeResult,
     ) -> Result<(), RuntimeError> {

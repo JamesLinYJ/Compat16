@@ -847,20 +847,20 @@ impl Win16State {
         };
 
         if let Err(error) = change(&mut self.selectors, memory) {
-            if let Some(lease) = acquired {
-                if let Err(cleanup) = self.release_selector_lease(&lease, dos, memory) {
-                    let mut entry = match previous_record.take() {
-                        Some(entry) => entry,
-                        None => selector_ownership::SelectorBackingEntry {
-                            reference,
-                            leases: pending_leases,
-                        },
-                    };
-                    entry.leases.push(lease);
-                    self.selector_backing_leases.insert(raw, entry);
-                    return Err(crate::runtime_error(error)
-                        .with_cleanup("releasing a speculative selector retarget lease", cleanup));
-                }
+            if let Some(lease) = acquired
+                && let Err(cleanup) = self.release_selector_lease(&lease, dos, memory)
+            {
+                let mut entry = match previous_record.take() {
+                    Some(entry) => entry,
+                    None => selector_ownership::SelectorBackingEntry {
+                        reference,
+                        leases: pending_leases,
+                    },
+                };
+                entry.leases.push(lease);
+                self.selector_backing_leases.insert(raw, entry);
+                return Err(crate::runtime_error(error)
+                    .with_cleanup("releasing a speculative selector retarget lease", cleanup));
             }
             if let Some(entry) = previous_record.take()
                 && !entry.leases.is_empty()
@@ -926,9 +926,7 @@ impl Win16State {
                 self.mapls_bases.remove(&entry.base);
             }
             entry.base = base.0;
-            if !self.mapls_bases.contains_key(&entry.base) {
-                self.mapls_bases.insert(entry.base, raw);
-            }
+            self.mapls_bases.entry(entry.base).or_insert(raw);
         }
         Ok(true)
     }

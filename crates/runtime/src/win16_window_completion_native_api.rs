@@ -146,10 +146,10 @@ fn finish_user_control(
     use super::operation_frame::UserFamilyProjectionPhase as Phase;
     use crate::Win16HostDialogControlResult as ResultValue;
 
-    if let Some(value) = owner.value {
-        if owner.phase == Phase::Complete || owner.phase == Phase::ReturnReady {
-            return Ok(value);
-        }
+    if let Some(value) = owner.value
+        && (owner.phase == Phase::Complete || owner.phase == Phase::ReturnReady)
+    {
+        return Ok(value);
     }
     match (output, result) {
         (

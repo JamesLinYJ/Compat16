@@ -18,7 +18,7 @@ impl Win16WaveHost {
             failures.push(error.with_context("close SOUND-owned WAVE and PlaySound resources"));
         }
         for device in self.devices.drain(..) {
-            let owner_thread = device.owner_thread.clone();
+            let owner_thread = device.owner_thread;
             retired::retain(device, owner_thread, None);
         }
         if let Err(error) = retired::retry_current_thread() {

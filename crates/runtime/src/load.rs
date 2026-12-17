@@ -18,13 +18,15 @@ const ENV_SEGMENT: u16 = dos_kernel::SYSTEM_SEGMENT + (dos_kernel::SYSTEM_BYTES 
 const CONVENTIONAL_END: u32 = 0xa0000;
 
 impl Runtime {
-    /// Required backing size for the current DOS/Win16 memory-layout policy.
+    /// Fixed backing size, including the DPMI extension. Process-owned RAM
+    /// can defer materializing that extension until a client actually enters.
     pub fn memory_size_for_image(image: &[u8]) -> u32 {
-        if parse_ne(image).is_ok() {
+        let base = if parse_ne(image).is_ok() {
             crate::win16_runtime::PE32_MEMORY_END
         } else {
             DEFAULT_MEMORY_SIZE
-        }
+        };
+        base + crate::dpmi_host::EXTENSION_BYTES
     }
 
     pub fn load(
@@ -137,9 +139,10 @@ impl Runtime {
                 }
                 memory
             }
-            None => Memory::with_size(required_size).map_err(runtime_error)?,
+            None => Memory::with_size(required_size - crate::dpmi_host::EXTENSION_BYTES)
+                .map_err(runtime_error)?,
         };
-        let mut arenas = PhysicalArenaMap::new(memory.len()).map_err(runtime_error)?;
+        let mut arenas = PhysicalArenaMap::new(required_size).map_err(runtime_error)?;
         let system_start = u32::from(dos_kernel::SYSTEM_SEGMENT) * 16;
         let system_end = system_start + dos_kernel::SYSTEM_BYTES as u32;
         arenas
@@ -255,6 +258,7 @@ impl Runtime {
                 RuntimeError::with_source(Kind::InternalInvariant, "install XMS firmware", error)
             })?;
         crate::interrupts::install_service_entries(&mut memory)?;
+        crate::dpmi_host::install(&mut memory)?;
         let mut ports = MachinePorts::with_vga(vga);
         crate::hardware_interrupts::initialize(&mut memory, &mut ports)?;
         let mut dos = dos_kernel::DosKernel::new(psp_segment);
@@ -345,8 +349,7 @@ impl Runtime {
                 win16_main_path,
                 &mut dos,
                 &mut memory,
-                pe32_region,
-                win16_region,
+                (pe32_region, win16_region),
             )?;
             (Some(state), registers)
         } else {
@@ -363,6 +366,7 @@ impl Runtime {
             port_clock: DeviceClock::new(),
             xms,
             arenas,
+            dpmi: None,
             instructions: 0,
             rendered_video_version,
             rendered_graphics_version: None,

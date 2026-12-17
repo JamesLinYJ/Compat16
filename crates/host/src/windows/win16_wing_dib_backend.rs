@@ -51,7 +51,7 @@ fn create_section(
         return Ok(None);
     };
     let Some(object) =
-        objects.adopt_dib_section(created.bitmap, std::sync::Arc::clone(&created.owner))?
+        objects.adopt_dib_section(created.bitmap, std::rc::Rc::clone(&created.owner))?
     else {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -94,6 +94,19 @@ fn recommend_format() -> Result<Option<[u8; 40]>, RuntimeError> {
     };
 
     Ok(Some(
-        BitmapInfoHeaderWire::new(40, 1, 1, 1, bits, 0, 0, 0, 0, 0, 0).into_bytes(),
+        BitmapInfoHeaderWire::new(crate::windows::win16_wing_dib_header::BitmapHeaderFields {
+            size: 40,
+            width: 1,
+            height: 1,
+            planes: 1,
+            bit_count: bits,
+            compression: 0,
+            image_size: 0,
+            x_pixels_per_meter: 0,
+            y_pixels_per_meter: 0,
+            colors_used: 0,
+            colors_important: 0,
+        })
+        .into_bytes(),
     ))
 }

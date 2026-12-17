@@ -4,6 +4,8 @@
 //! copied records are serialized into guest-owned memory one at a time; the
 //! normal instruction loop executes every guest callback and nested API call.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use guest_core::{OwnerId, Registers};
@@ -62,16 +64,15 @@ impl Win16State {
 
     pub(super) fn begin_enum_objects(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         dc: u16,
         object_type: i16,
-        callback: u32,
-        parameter: i32,
+        (callback, parameter): (u32, i32),
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let record_bytes = match object_type {
             1 => LOGPEN16_SIZE,
             2 => LOGBRUSH16_SIZE,
@@ -300,9 +301,7 @@ impl Win16State {
         let saved = frame.saved.clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &[
                 Win16FarCallbackArgument::GuestPointer {
@@ -498,9 +497,7 @@ impl Win16State {
                 ended,
                 CallbackKind::GdiObject,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.object_callbacks

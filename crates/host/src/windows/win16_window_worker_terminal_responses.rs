@@ -1,5 +1,11 @@
 //! Own terminal responses until their native worker has actually retired.
 
+struct WorkerQuiescence {
+    operation_stack_empty: bool,
+    callback_stack_empty: bool,
+    modal_scope_stack_empty: bool,
+}
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
@@ -67,9 +73,11 @@ pub(super) fn send_terminal_results(
             worker_generation,
             request_id,
             proof.clone(),
-            quiescence.operation_stack_empty,
-            quiescence.callback_stack_empty,
-            quiescence.modal_scope_stack_empty,
+            WorkerQuiescence {
+                operation_stack_empty: quiescence.operation_stack_empty,
+                callback_stack_empty: quiescence.callback_stack_empty,
+                modal_scope_stack_empty: quiescence.modal_scope_stack_empty,
+            },
         );
         let _ = waiter.send(result);
     }
@@ -81,10 +89,14 @@ fn terminal_result(
     worker_generation: u64,
     request_id: u64,
     proof: Option<TerminalProofSnapshot>,
-    operation_stack_empty: bool,
-    callback_stack_empty: bool,
-    modal_scope_stack_empty: bool,
+    stacks: WorkerQuiescence,
 ) -> ShutdownResult {
+    let WorkerQuiescence {
+        operation_stack_empty,
+        callback_stack_empty,
+        modal_scope_stack_empty,
+    } = stacks;
+
     let mut errors = errors;
     if worker_generation == 0 || request_id == 0 {
         errors.push(Arc::new(RuntimeError::new(

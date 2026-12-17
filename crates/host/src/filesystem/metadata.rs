@@ -80,7 +80,7 @@ fn local_system_time(
     // dynamic rules and the user's dynamic-DST setting for the selected zone.
     // https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times
     // https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-systemtimetotzspecificlocaltimeex
-    let converted = if zone.DynamicDaylightTimeDisabled || zone.TimeZoneKeyName[0] == 0 {
+    let converted = if zone.DynamicDaylightTimeDisabled != 0 || zone.TimeZoneKeyName[0] == 0 {
         // Explicitly fixed/custom settings have no year-specific history to
         // resolve. Use their supplied transitions (zero months disable DST).
         // Ex still looks up a registry key even when dynamic DST is disabled.
@@ -128,7 +128,7 @@ fn dos_to_file_time(
 ) -> Result<FILETIME, DosHostError> {
     let local = unpack_dos_time(time, date)?;
     let mut utc = SYSTEMTIME::default();
-    let converted = if zone.DynamicDaylightTimeDisabled || zone.TimeZoneKeyName[0] == 0 {
+    let converted = if zone.DynamicDaylightTimeDisabled != 0 || zone.TimeZoneKeyName[0] == 0 {
         let fixed = fixed_time_zone(zone);
         // SAFETY: Inputs and output are initialized, disjoint ABI structures.
         unsafe { TzSpecificLocalTimeToSystemTime(&fixed, &local, &mut utc) }

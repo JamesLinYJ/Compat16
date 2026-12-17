@@ -44,7 +44,7 @@ impl Win16State {
             let entry = &mut self.queued_drop_files[index];
             if entry.window != receipt.window
                 || self.global_handles.get(&entry.guest_handle).copied() != Some(entry.allocation)
-                || self.global_selectors.get(&entry.guest_handle).is_none()
+                || !self.global_selectors.contains_key(&entry.guest_handle)
             {
                 return Err(RuntimeError::new(
                     Kind::InternalInvariant,
@@ -479,7 +479,7 @@ impl Win16State {
                     || entry.files != queued.files
                     || self.global_handles.get(&entry.guest_handle).copied()
                         != Some(entry.allocation)
-                    || self.global_selectors.get(&entry.guest_handle).is_none()
+                    || !self.global_selectors.contains_key(&entry.guest_handle)
                 {
                     return Err(RuntimeError::new(
                         Kind::InternalInvariant,
@@ -836,14 +836,13 @@ impl Win16State {
     ) -> RuntimeError {
         match self.global_free(guest_handle) {
             Ok(0) => {
-                if let Some(allocation) = allocation {
-                    if let Some(frame) = self
+                if let Some(allocation) = allocation
+                    && let Some(frame) = self
                         .window_callbacks
                         .last_mut()
                         .filter(|frame| frame.guest_drop_global == Some(allocation))
-                    {
-                        frame.guest_drop_global = None;
-                    }
+                {
+                    frame.guest_drop_global = None;
                 }
                 primary
             }

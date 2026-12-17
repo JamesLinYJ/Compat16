@@ -371,7 +371,7 @@ impl AlignedBytes {
 
     fn read_u32_at(&self, offset: usize) -> Option<u32> {
         let field_end = offset.checked_add(size_of::<u32>())?;
-        if offset % size_of::<u32>() != 0 || field_end > self.byte_length {
+        if !offset.is_multiple_of(size_of::<u32>()) || field_end > self.byte_length {
             return None;
         }
         self.words.get(offset / size_of::<u32>()).copied()

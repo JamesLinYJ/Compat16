@@ -102,7 +102,7 @@ impl GuestTextCodec {
     /// Convert exactly these guest bytes; no implicit terminator is consumed
     /// or appended. Empty input is handled without passing a zero length to
     /// the Windows API.
-    pub(in crate::windows) fn to_wide(&self, source: &[u8]) -> Result<Vec<u16>, RuntimeError> {
+    pub(in crate::windows) fn to_wide(self, source: &[u8]) -> Result<Vec<u16>, RuntimeError> {
         let mut wide = Vec::new();
         self.to_wide_into(source, &mut wide)?;
         Ok(wide)
@@ -111,7 +111,7 @@ impl GuestTextCodec {
     /// Replace an owned scratch buffer with the exact conversion. A failed
     /// conversion leaves it empty, and its capacity remains reusable.
     pub(in crate::windows) fn to_wide_into(
-        &self,
+        self,
         source: &[u8],
         wide: &mut Vec<u16>,
     ) -> Result<(), RuntimeError> {
@@ -119,7 +119,7 @@ impl GuestTextCodec {
     }
 
     fn to_wide_buffer(
-        &self,
+        self,
         source: &[u8],
         wide: &mut Vec<u16>,
         terminated: bool,
@@ -206,7 +206,7 @@ impl GuestTextCodec {
     /// A mapping that Windows cannot describe as independent characters is a
     /// compatibility gap; plain `to_wide` still supports that code page.
     pub(in crate::windows) fn to_wide_with_ranges(
-        &self,
+        self,
         source: &[u8],
     ) -> Result<(Vec<u16>, Vec<GuestTextSpan>), RuntimeError> {
         let mut wide = Vec::new();
@@ -215,7 +215,7 @@ impl GuestTextCodec {
     }
 
     pub(in crate::windows) fn to_wide_with_ranges_into(
-        &self,
+        self,
         source: &[u8],
         wide: &mut Vec<u16>,
     ) -> Result<Vec<GuestTextSpan>, RuntimeError> {
@@ -228,7 +228,7 @@ impl GuestTextCodec {
         }
 
         self.require_single_or_double_byte_ranges()?;
-        sbcs_dbcs_spans(self, source, wide)
+        sbcs_dbcs_spans(&self, source, wide)
     }
 
     fn require_single_or_double_byte_ranges(&self) -> Result<(), RuntimeError> {
@@ -274,14 +274,14 @@ impl GuestTextCodec {
     /// Convert a present guest string and append one host UTF-16 NUL. Pass
     /// `None` through the caller's `Option::map` to keep absent distinct from
     /// `Some(&[])`, which becomes a one-unit empty C string.
-    pub(in crate::windows) fn to_wide_z(&self, source: &[u8]) -> Result<Vec<u16>, RuntimeError> {
+    pub(in crate::windows) fn to_wide_z(self, source: &[u8]) -> Result<Vec<u16>, RuntimeError> {
         let mut wide = Vec::new();
         self.to_wide_z_into(source, &mut wide)?;
         Ok(wide)
     }
 
     pub(in crate::windows) fn to_wide_z_into(
-        &self,
+        self,
         source: &[u8],
         wide: &mut Vec<u16>,
     ) -> Result<(), RuntimeError> {
@@ -293,16 +293,16 @@ impl GuestTextCodec {
     /// pages that expose it; `used_default_char` reports only the API's single
     /// aggregate flag, not which characters changed or whether best-fit
     /// mappings occurred on pages that require zero flags.
-    pub(in crate::windows) fn from_wide(
+    pub(in crate::windows) fn encode_from_utf16(
         &self,
         source: &[u16],
     ) -> Result<GuestTextEncoding, RuntimeError> {
-        self.from_wide_in_buffer(source, Vec::new())
+        self.encode_from_utf16_in_buffer(source, Vec::new())
     }
 
     /// Reuse an owned guest output allocation while preserving its exact byte
     /// count and the converter's default-character indication.
-    pub(in crate::windows) fn from_wide_in_buffer(
+    pub(in crate::windows) fn encode_from_utf16_in_buffer(
         &self,
         source: &[u16],
         bytes: Vec<u8>,
@@ -315,15 +315,15 @@ impl GuestTextCodec {
     /// complete UTF-16 scalar boundaries. Each candidate size is measured by
     /// the same Windows code-page converter that emits the final bytes, so
     /// DBCS/UTF-8 sequences are never cut at an assumed byte width.
-    pub(in crate::windows) fn from_wide_bounded(
+    pub(in crate::windows) fn encode_from_utf16_bounded(
         &self,
         source: &[u16],
         byte_capacity: usize,
     ) -> Result<BoundedGuestTextEncoding, RuntimeError> {
-        self.from_wide_bounded_in_buffer(source, byte_capacity, Vec::new())
+        self.encode_from_utf16_bounded_in_buffer(source, byte_capacity, Vec::new())
     }
 
-    pub(in crate::windows) fn from_wide_bounded_in_buffer(
+    pub(in crate::windows) fn encode_from_utf16_bounded_in_buffer(
         &self,
         source: &[u16],
         byte_capacity: usize,
@@ -586,8 +586,7 @@ fn sbcs_dbcs_spans(
             append_verified_span(
                 codec,
                 source,
-                guest_start,
-                guest_end,
+                (guest_start, guest_end),
                 wide,
                 &mut wide_cursor,
                 &mut spans,
@@ -615,8 +614,7 @@ fn sbcs_dbcs_spans(
             append_verified_span(
                 codec,
                 source,
-                guest_start,
-                next_offset,
+                (guest_start, next_offset),
                 wide,
                 &mut wide_cursor,
                 &mut spans,
@@ -637,8 +635,7 @@ fn sbcs_dbcs_spans(
 fn append_verified_span(
     codec: &GuestTextCodec,
     source: &[u8],
-    guest_start: usize,
-    guest_end: usize,
+    (guest_start, guest_end): (usize, usize),
     wide: &[u16],
     wide_cursor: &mut usize,
     spans: &mut Vec<GuestTextSpan>,

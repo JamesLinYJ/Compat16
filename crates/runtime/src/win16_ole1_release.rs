@@ -70,7 +70,7 @@ impl Win16Ole1ClientDocuments {
                         && client_far != 0
                         && release_method_matches(expected_release_method, evidence.method)
                         && release_object
-                            .map_or(true, |object| canonical_in(aliases, object) == canonical) =>
+                            .is_none_or(|object| canonical_in(aliases, object) == canonical) =>
                     {
                         let needs_registration = self.owner_of(evidence.object_far).is_none();
                         let proxy_matches = proxy_id.is_none_or(|proxy_id| {
@@ -100,7 +100,7 @@ impl Win16Ole1ClientDocuments {
                         } else {
                             document.objects.contains(&canonical)
                                 && self.client_for_object(evidence.object_far) == Some(client_far)
-                                && proxy_id.map_or(true, |proxy_id| {
+                                && proxy_id.is_none_or(|proxy_id| {
                                     self.proxy_for_object(evidence.object_far) == Some(proxy_id)
                                 })
                         };
@@ -141,10 +141,10 @@ impl Win16Ole1ClientDocuments {
                     }
                     _ => None,
                 };
-                if let Some(candidate) = candidate {
-                    if target.replace(candidate).is_some() {
-                        return None;
-                    }
+                if let Some(candidate) = candidate
+                    && target.replace(candidate).is_some()
+                {
+                    return None;
                 }
             }
         }
@@ -200,13 +200,11 @@ impl Win16Ole1ClientDocuments {
                             && pending_proxy == Some(proxy_id)
                             && client_far == binding.client_far
                             && object_matches
-                        {
-                            if creation
+                            && creation
                                 .replace((pending_id, initiating_callback_id))
                                 .is_some()
-                            {
-                                return None;
-                            }
+                        {
+                            return None;
                         }
                     }
                 }
@@ -216,9 +214,7 @@ impl Win16Ole1ClientDocuments {
             }
             // A completed creation binding remains associated with its exact
             // object; only a pending Release on that object can match now.
-            let Some((owner, bound_object)) = binding.object else {
-                return None;
-            };
+            let (owner, bound_object) = binding.object?;
             if self.owner_of(object_far) != Some((owner, bound_object))
                 || canonical_in(&self.protocol_aliases, bound_object)
                     != canonical_in(&self.protocol_aliases, object_far)
@@ -254,10 +250,10 @@ impl Win16Ole1ClientDocuments {
                     }
                     _ => None,
                 };
-                if let Some(candidate) = candidate {
-                    if generation.replace(candidate).is_some() {
-                        return None;
-                    }
+                if let Some(candidate) = candidate
+                    && generation.replace(candidate).is_some()
+                {
+                    return None;
                 }
             }
         }
@@ -328,15 +324,14 @@ impl Win16Ole1ClientDocuments {
             async_busy,
             ..
         } = &mut operation
+            && release_object.is_none()
         {
-            if release_object.is_none() {
-                *release_object = Some(evidence.object_far);
-                if let Some(command) = *async_busy_command_on_return {
-                    *async_busy = Some(Win16Ole1AsyncBusyOwner {
-                        object_far: evidence.object_far,
-                        command,
-                    });
-                }
+            *release_object = Some(evidence.object_far);
+            if let Some(command) = *async_busy_command_on_return {
+                *async_busy = Some(Win16Ole1AsyncBusyOwner {
+                    object_far: evidence.object_far,
+                    command,
+                });
             }
         }
 

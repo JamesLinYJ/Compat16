@@ -326,7 +326,7 @@ fn wide_to_ansi(wide: &[u16], codec: GuestTextCodec) -> Result<Vec<u8>, RuntimeE
             "native BSTR exceeds the bounded UTF-16 unit count",
         ));
     }
-    let encoded = codec.from_wide(wide)?;
+    let encoded = codec.encode_from_utf16(wide)?;
     if encoded.bytes.len() > MAX_NATIVE_BSTR_UNITS * 4 {
         return Err(RuntimeError::new(
             Kind::ResourceExhausted,

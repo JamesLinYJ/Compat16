@@ -4,6 +4,8 @@
 //! installed as native Windows function pointers. Native queue/timer ownership
 //! remains with the USER worker; this module owns only the Win16 ABI mapping.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use std::collections::BTreeMap;
 
 use guest_core::{Registers, memory::Memory};
@@ -69,7 +71,19 @@ impl Win16State {
                     l_param,
                 },
             )) => self.begin_dialog_item_message(
-                registers, memory, host, dialog, id, message, w_param, l_param, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                dialog,
+                id,
+                GuestMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::SendMessage {
@@ -89,15 +103,12 @@ impl Win16State {
                             value,
                             return_kind,
                         ),
-                    SendMessagePreparation::Prepared {
-                        operation,
-                        continuation,
-                    } => self.begin_window_operation(
+                    SendMessagePreparation::Prepared(prepared) => self.begin_window_operation(
                         registers,
                         memory,
                         host,
-                        operation,
-                        continuation,
+                        prepared.operation,
+                        prepared.continuation,
                         return_to,
                     ),
                 }
@@ -314,7 +325,16 @@ impl Win16State {
                     callback,
                 },
             )) => self.begin_user_timer(
-                registers, memory, host, window, timer_id, interval, callback, false, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, timer_id),
+                interval,
+                callback,
+                false,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::SetSystemTimer {
@@ -324,16 +344,43 @@ impl Win16State {
                     callback,
                 },
             )) => self.begin_user_timer(
-                registers, memory, host, window, timer_id, interval, callback, true, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, timer_id),
+                interval,
+                callback,
+                true,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::KillTimer { window, timer_id },
-            )) => self
-                .begin_user_kill_timer(registers, memory, host, window, timer_id, false, return_to),
+            )) => self.begin_user_kill_timer(
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                window,
+                timer_id,
+                false,
+                return_to,
+            ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::KillSystemTimer { window, timer_id },
-            )) => self
-                .begin_user_kill_timer(registers, memory, host, window, timer_id, true, return_to),
+            )) => self.begin_user_kill_timer(
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                window,
+                timer_id,
+                true,
+                return_to,
+            ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::SetFocus { window },
             )) => self.begin_focus_capture(registers, memory, host, window, true, return_to),
@@ -529,7 +576,18 @@ impl Win16State {
                 // Execute the FAR procedure on the guest CPU using the checked
                 // reentrant WndProc stack contract.
                 self.begin_call_window_proc(
-                    registers, memory, host, procedure, window, message, w_param, l_param,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
+                    procedure,
+                    window,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     return_to,
                 )
             }
@@ -706,16 +764,19 @@ impl Win16State {
 
     fn begin_user_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        window: u16,
-        timer_id: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        (window, timer_id): (u16, u16),
         interval: u16,
         callback: u32,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let Some(native_window) = self
             .window_handles
             .get(&window)
@@ -733,18 +794,26 @@ impl Win16State {
                 );
             }
             return self.begin_set_timer(
-                registers, memory, host, window, None, timer_id, interval, callback, system,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, None),
+                (timer_id, interval),
+                callback,
+                system,
                 return_to,
             );
         };
         self.begin_set_timer(
-            registers,
-            memory,
-            host,
-            window,
-            Some(native_window),
-            timer_id,
-            interval,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            (window, Some(native_window)),
+            (timer_id, interval),
             callback,
             system,
             return_to,
@@ -753,14 +822,18 @@ impl Win16State {
 
     fn begin_user_kill_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         timer_id: u16,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let Some(registration) = self.timers.get(window, timer_id, system) else {
             return self.complete_return(
                 registers,
@@ -801,17 +874,19 @@ impl Win16State {
 
     fn begin_set_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        guest_window: u16,
-        native_window: Option<crate::Win16HostWindow>,
-        requested_id: u16,
-        interval: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        (guest_window, native_window): (u16, Option<crate::Win16HostWindow>),
+        (requested_id, interval): (u16, u16),
         callback: u32,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         if callback != 0 {
             self.check_guest_procedure(callback, memory)?;
         }

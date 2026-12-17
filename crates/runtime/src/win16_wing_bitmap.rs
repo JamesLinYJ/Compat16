@@ -439,10 +439,10 @@ impl Win16State {
                 )
             })?;
         self.preflight_wing_bitmap(&snapshot, memory)?;
-        if snapshot.phase == Phase::Live || snapshot.phase == Phase::Provisioning {
-            if !self.hide_wing_bitmap_selector(index, &snapshot, host)? {
-                return Ok(0);
-            }
+        if (snapshot.phase == Phase::Live || snapshot.phase == Phase::Provisioning)
+            && !self.hide_wing_bitmap_selector(index, &snapshot, host)?
+        {
+            return Ok(0);
         }
         let snapshot = self
             .wing_bitmaps

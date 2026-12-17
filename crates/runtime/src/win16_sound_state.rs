@@ -251,17 +251,17 @@ impl Win16State {
             .active
             .as_ref()
             .is_some_and(|active| active.stop_confirmed);
-        if let Some(event) = host.poll_win16_sound()? {
-            if event.playback == token {
-                self.consume_sound_position(
-                    memory,
-                    host,
-                    event.frames_played,
-                    event.complete || stop_confirmed,
-                    event.result,
-                )?;
-                return Ok(());
-            }
+        if let Some(event) = host.poll_win16_sound()?
+            && event.playback == token
+        {
+            self.consume_sound_position(
+                memory,
+                host,
+                event.frames_played,
+                event.complete || stop_confirmed,
+                event.result,
+            )?;
+            return Ok(());
         }
         match host.win16_sound(Op::PlaybackPosition { playback: token })? {
             ResultValue::PlaybackPosition {
@@ -337,7 +337,7 @@ impl Win16State {
             for (voice, rendered) in sound.voices.iter_mut().zip(active.snapshots.iter_mut()) {
                 voice
                     .consume_rendered_prefix(rendered, frames_played)
-                    .map_err(|error| snapshot_runtime_error(error))?;
+                    .map_err(snapshot_runtime_error)?;
             }
         }
         if complete {
@@ -428,26 +428,26 @@ impl Win16State {
             }
         }
 
-        if self.sound.active.is_none() {
-            if let Some(session) = self.sound.session {
-                match host.win16_sound(Op::CloseSound { session }) {
-                    Ok(ResultValue::SoundClosed { result: 0 }) => {
-                        self.sound.session = None;
-                        self.sound.voices.clear();
-                    }
-                    Ok(ResultValue::SoundClosed { result }) => remember_sound_failure(
-                        &mut failures,
-                        native_sound_failure("native SOUND session close", u32::from(result)),
-                    ),
-                    Ok(_) => remember_sound_failure(
-                        &mut failures,
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "SOUND close returned the wrong host result",
-                        ),
-                    ),
-                    Err(error) => remember_sound_failure(&mut failures, error),
+        if self.sound.active.is_none()
+            && let Some(session) = self.sound.session
+        {
+            match host.win16_sound(Op::CloseSound { session }) {
+                Ok(ResultValue::SoundClosed { result: 0 }) => {
+                    self.sound.session = None;
+                    self.sound.voices.clear();
                 }
+                Ok(ResultValue::SoundClosed { result }) => remember_sound_failure(
+                    &mut failures,
+                    native_sound_failure("native SOUND session close", u32::from(result)),
+                ),
+                Ok(_) => remember_sound_failure(
+                    &mut failures,
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "SOUND close returned the wrong host result",
+                    ),
+                ),
+                Err(error) => remember_sound_failure(&mut failures, error),
             }
         }
 
@@ -522,32 +522,32 @@ impl Win16State {
         if self.sound.active.is_none() && self.sound.session.is_none() {
             self.sound.voices.clear();
         }
-        if self.sound.active.is_none() && self.sound.session.is_none() {
-            if let Some(word) = self.sound.threshold_word.clone() {
-                let result = if word.selector.is_some() {
-                    self.free_global_on_teardown(word.handle, word.allocation)
-                } else {
-                    self.free_global_on_teardown_without_primary(word.handle, word.allocation)
-                };
-                match result {
-                    Ok(GlobalTeardownResult::Freed) => self.sound.threshold_word = None,
-                    Ok(retained @ GlobalTeardownResult::Retained { .. }) => {
-                        let error =
-                            retained
-                                .retained_error("SOUND threshold")
-                                .unwrap_or_else(|| {
-                                    RuntimeError::new(
-                                        Kind::InternalInvariant,
-                                        "SOUND teardown lost its retained result diagnostic",
-                                    )
-                                });
-                        let error = self.sound.remember_threshold_retirement_failure(error);
-                        remember_sound_failure(&mut failures, error);
-                    }
-                    Err(error) => {
-                        let error = self.sound.remember_threshold_retirement_failure(error);
-                        remember_sound_failure(&mut failures, error);
-                    }
+        if self.sound.active.is_none()
+            && self.sound.session.is_none()
+            && let Some(word) = self.sound.threshold_word.clone()
+        {
+            let result = if word.selector.is_some() {
+                self.free_global_on_teardown(word.handle, word.allocation)
+            } else {
+                self.free_global_on_teardown_without_primary(word.handle, word.allocation)
+            };
+            match result {
+                Ok(GlobalTeardownResult::Freed) => self.sound.threshold_word = None,
+                Ok(retained @ GlobalTeardownResult::Retained { .. }) => {
+                    let error = retained
+                        .retained_error("SOUND threshold")
+                        .unwrap_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "SOUND teardown lost its retained result diagnostic",
+                            )
+                        });
+                    let error = self.sound.remember_threshold_retirement_failure(error);
+                    remember_sound_failure(&mut failures, error);
+                }
+                Err(error) => {
+                    let error = self.sound.remember_threshold_retirement_failure(error);
+                    remember_sound_failure(&mut failures, error);
                 }
             }
         }

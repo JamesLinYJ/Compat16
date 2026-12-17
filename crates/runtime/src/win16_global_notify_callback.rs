@@ -1,4 +1,6 @@
 //! Checked guest entry, API return and terminal ownership for GlobalNotify.
+use crate::invocation::GuestExecution;
+
 use super::*;
 use x86_cpu::{CallEffectPolicy, CallResumeBoundary};
 
@@ -18,9 +20,7 @@ impl Win16State {
         entry.ds = entry.ss;
         entry.es = entry.ss;
         let call = self.enter_guest_far_callback_checked_with_registers(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure.far_value(),
             &[Win16FarCallbackArgument::Word(handle)],
             Win16FarCallbackConvention::Pascal,
@@ -204,9 +204,7 @@ impl Win16State {
                 ended,
                 CallbackKind::GlobalNotify,
                 id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut call,
             );
             self.global_notify

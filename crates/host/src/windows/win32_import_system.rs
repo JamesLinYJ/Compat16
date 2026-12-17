@@ -382,8 +382,7 @@ impl Win32ImportSystem {
                         Err(primary) => {
                             return Err(self.compensate_unpublished_reference(
                                 id,
-                                raw,
-                                path,
+                                (raw, path),
                                 owner,
                                 fresh_owners,
                                 primary,
@@ -412,8 +411,7 @@ impl Win32ImportSystem {
                         Err(primary) => {
                             return Err(self.compensate_unpublished_reference(
                                 id,
-                                raw,
-                                path,
+                                (raw, path),
                                 owner,
                                 fresh_owners,
                                 primary,
@@ -447,8 +445,7 @@ impl Win32ImportSystem {
                 // SAFETY: this balances the LoadLibraryExW reference above.
                 Err(self.compensate_unpublished_reference(
                     id,
-                    raw,
-                    Vec::new(),
+                    (raw, Vec::new()),
                     owner,
                     fresh_owners,
                     primary,

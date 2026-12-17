@@ -40,7 +40,7 @@ fn dc_bitblt_obeys_clip_and_supports_self_overlap() {
     }
     gdi.set_clip_rect(dc, Some(crate::Rect::new(0, 1, 1, 4)))
         .unwrap();
-    gdi.bit_blt(dc, 0, 1, dc, 0, 0, 1, 3, RasterOp::SrcCopy)
+    gdi.bit_blt(dc, (0, 1), dc, (0, 0), (1, 3), RasterOp::SrcCopy)
         .unwrap();
     assert_eq!(
         gdi.bitmap_surface(bitmap)

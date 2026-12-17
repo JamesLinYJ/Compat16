@@ -52,22 +52,23 @@ fn push_callback(
     state.window_callbacks.push(WindowCallbackFrame::guest(
         crate::win16_runtime::CallbackFrameId(1),
         saved,
-        GuestWindowPayload {
-            message,
-            w_param,
-            l_param,
-            allocation: None,
-            output: None,
-            callback_dc: None,
-            command_control: None,
-            command_parent: None,
-            common_dialog_request: None,
-        },
-        None,
+        (
+            GuestWindowPayload {
+                message,
+                w_param,
+                l_param,
+                allocation: None,
+                output: None,
+                callback_dc: None,
+                command_control: None,
+                command_parent: None,
+                common_dialog_request: None,
+            },
+            None,
+        ),
         0,
         WindowClassRoot::Unresolved,
-        None,
-        None,
+        (None, None),
         WindowCallbackContinuation::HostDialog {
             callback: Win16HostCallback(7),
             native_window: native,
@@ -122,7 +123,7 @@ fn default_message(prepared: Win16UserFamilyPreparation) -> Win16HostMessage {
                     ..
                 }),
             ..
-        } => message,
+        } => *message,
         _ => panic!("DefDlgProc was not forwarded for the active callback"),
     }
 }

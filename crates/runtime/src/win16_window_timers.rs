@@ -5,7 +5,7 @@
 //! generation or a guest-post sidecar; native function pointers never cross
 //! this boundary.
 
-use guest_core::{Registers, memory::Memory};
+use crate::invocation::Win16Call;
 
 use super::super::window_payloads::GuestWindowPayload;
 use super::{
@@ -26,18 +26,19 @@ impl Win16State {
     /// sidecar whose LPARAM is a guest FAR value.
     pub(in crate::win16_runtime) fn begin_host_timer_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl crate::RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         callback: Win16HostCallback,
-        host_window: Option<Win16HostWindow>,
-        host_timer_id: Option<u64>,
-        guest_w_param: u16,
-        guest_l_param: u32,
+        (host_window, host_timer_id): (Option<Win16HostWindow>, Option<u64>),
+        (guest_w_param, guest_l_param): (u16, u32),
         time: u32,
-        operation_id: Win16HostWindowOperationId,
-        source: Win16NativeCallbackSource,
+        (operation_id, source): (Win16HostWindowOperationId, Win16NativeCallbackSource),
     ) -> Result<bool, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let (guest_window, guest_timer_id, timer_proc, window_proc, guest_message) =
             if let Some(host_timer_id) = host_timer_id {
                 let Some((guest_window, guest_timer_id, registration)) =

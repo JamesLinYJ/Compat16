@@ -182,7 +182,7 @@ pub(in crate::win16_runtime) enum Ole1ServerGuestCallbackFinish {
     /// its revoking parent server.
     GuestCallback {
         plan: Ole1ServerGuestCallbackPlan,
-        continuation: Ole1ServerDdeContinuation,
+        continuation: Box<Ole1ServerDdeContinuation>,
     },
     /// Keep the release cascade alive while the dispatcher drains the exact
     /// mailbox EventIds that prevent endpoint retirement.
@@ -206,7 +206,7 @@ pub(in crate::win16_runtime) enum Ole1ServerDdeHostContinuation {
     TerminateResponse {
         event: Win16HostClassicDdeEvent,
         target: super::win16_ole1_server_state::Ole1TerminationTarget,
-        callback_step: Option<Win16HostClassicDdeCallbackStep>,
+        callback_step: Option<Arc<Win16HostClassicDdeCallbackStep>>,
     },
     EventAcknowledgement {
         event: Win16HostClassicDdeEvent,
@@ -476,7 +476,7 @@ pub(in crate::win16_runtime) fn finish_ole1_server_dde_host_call(
             }
             let disposition = state.begin_release_after_terminate(
                 event,
-                callback_step.as_ref().map(|step| Arc::new(step.clone())),
+                callback_step.clone(),
                 *target,
                 memory,
                 host,

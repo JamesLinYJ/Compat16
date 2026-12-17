@@ -2,6 +2,12 @@
 //! references into the version-1 semantic IR; generators consume only that IR.
 //! Declaration defaults reconstruct consumed declaration metadata, never callability.
 
+type NormalizedManifest = (
+    Catalog,
+    BTreeMap<String, Group>,
+    BTreeMap<String, SharedTypes>,
+);
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
@@ -324,11 +330,7 @@ pub(super) fn normalize(
     root: Root,
     group_files: BTreeMap<String, CompactGroup>,
     type_files: BTreeMap<String, CompactTypes>,
-) -> Result<(
-    Catalog,
-    BTreeMap<String, Group>,
-    BTreeMap<String, SharedTypes>,
-)> {
+) -> Result<NormalizedManifest> {
     if root.version != AUTHORING_VERSION {
         return Err(error("catalog.toml", "unsupported schema version"));
     }
@@ -516,24 +518,20 @@ pub(super) fn normalize(
                 .as_ref()
                 .and_then(|call| call.convention)
                 .unwrap_or(defaults.convention);
-            let declaration_type =
-                export
-                    .decl
-                    .declaration_type
-                    .unwrap_or_else(|| match export.kind {
-                        Kind::Function => match convention {
-                            CallingConvention::Pascal => DeclarationType::Pascal,
-                            CallingConvention::Cdecl => DeclarationType::Cdecl,
-                            CallingConvention::Stdcall => DeclarationType::Stdcall,
-                            CallingConvention::Varargs => DeclarationType::Varargs,
-                            CallingConvention::Thiscall => DeclarationType::Thiscall,
-                            CallingConvention::Unknown => DeclarationType::Unknown,
-                        },
-                        Kind::Stub => DeclarationType::Stub,
-                        Kind::Variable => DeclarationType::Variable,
-                        Kind::Equate => DeclarationType::Equate,
-                        Kind::Extern | Kind::Forward => DeclarationType::Extern,
-                    });
+            let declaration_type = export.decl.declaration_type.unwrap_or(match export.kind {
+                Kind::Function => match convention {
+                    CallingConvention::Pascal => DeclarationType::Pascal,
+                    CallingConvention::Cdecl => DeclarationType::Cdecl,
+                    CallingConvention::Stdcall => DeclarationType::Stdcall,
+                    CallingConvention::Varargs => DeclarationType::Varargs,
+                    CallingConvention::Thiscall => DeclarationType::Thiscall,
+                    CallingConvention::Unknown => DeclarationType::Unknown,
+                },
+                Kind::Stub => DeclarationType::Stub,
+                Kind::Variable => DeclarationType::Variable,
+                Kind::Equate => DeclarationType::Equate,
+                Kind::Extern | Kind::Forward => DeclarationType::Extern,
+            });
             let attributes = export.decl.attributes.unwrap_or(defaults.attributes);
             let explicit_arguments = export.decl.args.is_some();
             let mut arguments = Vec::new();
@@ -610,7 +608,7 @@ pub(super) fn normalize(
                 &location,
             )?;
             let declaration_abi = if matches!(export.kind, Kind::Function | Kind::Stub) {
-                let knowledge = export.decl.knowledge.unwrap_or_else(|| {
+                let knowledge = export.decl.knowledge.unwrap_or({
                     if matches!(export.kind, Kind::Stub) {
                         SignatureKnowledge::Unknown
                     } else {

@@ -2,6 +2,8 @@
 //! SendDlgItemMessage. It may translate or validate guest-owned payloads and
 //! report compatibility gaps, but it does not begin or send a native request.
 
+use crate::invocation::GuestMessage;
+
 use guest_core::memory::Memory;
 use win16_abi::Win16ReturnKind;
 
@@ -18,10 +20,12 @@ pub(in crate::win16_runtime) enum SendMessagePreparation {
         value: u32,
         return_kind: Win16ReturnKind,
     },
-    Prepared {
-        operation: Win16WindowOperation,
-        continuation: WindowReturn,
-    },
+    Prepared(Box<PreparedSendMessage>),
+}
+
+pub(in crate::win16_runtime) struct PreparedSendMessage {
+    pub operation: Win16WindowOperation,
+    pub continuation: WindowReturn,
 }
 
 pub(in crate::win16_runtime) fn prepare_send_message(
@@ -79,18 +83,28 @@ pub(in crate::win16_runtime) fn prepare_send_message(
         let mdi_client =
             matches!(endpoint, crate::Win16MdiEndpoint::Client).then_some((guest_window, window));
         let Some((payload, output)) = state.translate_mdi_message(
-            endpoint, mdi_client, message, w_param, l_param, memory, host,
+            endpoint,
+            mdi_client,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
+            memory,
+            host,
         )?
         else {
             return Ok(immediate_zero());
         };
-        return Ok(SendMessagePreparation::Prepared {
-            operation: Win16WindowOperation::Send {
-                window,
-                message: payload,
+        return Ok(SendMessagePreparation::Prepared(Box::new(
+            PreparedSendMessage {
+                operation: Win16WindowOperation::Send {
+                    window,
+                    message: payload,
+                },
+                continuation: WindowReturn::Message { output },
             },
-            continuation: WindowReturn::Message { output },
-        });
+        )));
     }
 
     // Preserve the original Win16 control ABI for a guest subclass. Its call
@@ -99,19 +113,21 @@ pub(in crate::win16_runtime) fn prepare_send_message(
         let Some(&window) = state.window_handles.get(&guest_window) else {
             return Ok(immediate_zero());
         };
-        return Ok(SendMessagePreparation::Prepared {
-            operation: Win16WindowOperation::Send {
-                window,
-                message: crate::Win16HostMessage::GuestOpaque {
-                    message,
-                    w_param,
-                    l_param,
+        return Ok(SendMessagePreparation::Prepared(Box::new(
+            PreparedSendMessage {
+                operation: Win16WindowOperation::Send {
+                    window,
+                    message: crate::Win16HostMessage::GuestOpaque {
+                        message,
+                        w_param,
+                        l_param,
+                    },
+                },
+                continuation: WindowReturn::Message {
+                    output: super::super::messages::MessageOutput::None,
                 },
             },
-            continuation: WindowReturn::Message {
-                output: super::super::messages::MessageOutput::None,
-            },
-        });
+        )));
     }
     if message >= super::WM_USER
         && !state.window_procedures.contains_key(&guest_window)
@@ -122,9 +138,11 @@ pub(in crate::win16_runtime) fn prepare_send_message(
             if identity.family != crate::Win16HostControlFamily::Static {
                 let payload = state.prepare_control_message(
                     guest_window,
-                    message,
-                    w_param,
-                    l_param,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     None,
                     identity,
                     memory,
@@ -136,13 +154,15 @@ pub(in crate::win16_runtime) fn prepare_send_message(
                 let Some(&window) = state.window_handles.get(&guest_window) else {
                     return Ok(immediate_zero());
                 };
-                return Ok(SendMessagePreparation::Prepared {
-                    operation: Win16WindowOperation::Send {
-                        window,
-                        message: payload,
+                return Ok(SendMessagePreparation::Prepared(Box::new(
+                    PreparedSendMessage {
+                        operation: Win16WindowOperation::Send {
+                            window,
+                            message: payload,
+                        },
+                        continuation: WindowReturn::Message { output },
                     },
-                    continuation: WindowReturn::Message { output },
-                });
+                )));
             }
         } else {
             host.report_diagnostic(&crate::Diagnostic::warning(crate::DiagnosticKind::CompatibilityGap,
@@ -167,17 +187,19 @@ pub(in crate::win16_runtime) fn prepare_send_message(
             // HICON16 is a guest token; an unknown value is not a native HICON.
             return Ok(immediate_zero());
         };
-        return Ok(SendMessagePreparation::Prepared {
-            operation: Win16WindowOperation::StaticIcon {
-                window,
-                procedure: None,
-                operation,
+        return Ok(SendMessagePreparation::Prepared(Box::new(
+            PreparedSendMessage {
+                operation: Win16WindowOperation::StaticIcon {
+                    window,
+                    procedure: None,
+                    operation,
+                },
+                continuation: WindowReturn::Icon {
+                    window: guest_window,
+                    message,
+                },
             },
-            continuation: WindowReturn::Icon {
-                window: guest_window,
-                message,
-            },
-        });
+        )));
     }
 
     if super::super::messages::is_window_text_message(message)
@@ -203,9 +225,11 @@ pub(in crate::win16_runtime) fn prepare_send_message(
         };
         let Some((payload, output)) = state.translate_window_message(
             guest_window,
-            message,
-            w_param,
-            l_param,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
             memory,
             host,
             false,
@@ -213,13 +237,15 @@ pub(in crate::win16_runtime) fn prepare_send_message(
         else {
             return Ok(immediate_zero());
         };
-        return Ok(SendMessagePreparation::Prepared {
-            operation: Win16WindowOperation::Send {
-                window,
-                message: payload,
+        return Ok(SendMessagePreparation::Prepared(Box::new(
+            PreparedSendMessage {
+                operation: Win16WindowOperation::Send {
+                    window,
+                    message: payload,
+                },
+                continuation: WindowReturn::Message { output },
             },
-            continuation: WindowReturn::Message { output },
-        });
+        )));
     }
 
     let Some((target, parameter, guest_class)) =
@@ -248,10 +274,10 @@ fn prepared_message_call(call: Win16MessageCall) -> SendMessagePreparation {
             return_kind: Win16ReturnKind::Dword,
         },
     };
-    SendMessagePreparation::Prepared {
+    SendMessagePreparation::Prepared(Box::new(PreparedSendMessage {
         operation: Win16WindowOperation::MessageCall(call),
         continuation: WindowReturn::MessageCall(continuation),
-    }
+    }))
 }
 
 fn immediate_zero() -> SendMessagePreparation {
@@ -263,6 +289,7 @@ fn immediate_zero() -> SendMessagePreparation {
 
 #[cfg(test)]
 mod tests {
+    use crate::invocation::GuestMessage;
     use crate::win16_runtime::messages::MessageOutput;
     use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
     use crate::{
@@ -290,9 +317,11 @@ mod tests {
         let (message, output) = state
             .translate_window_message(
                 child,
-                WM_CHILDACTIVATE,
-                0,
-                0,
+                GuestMessage {
+                    message: WM_CHILDACTIVATE,
+                    w_param: 0,
+                    l_param: 0,
+                },
                 &mut runtime.memory,
                 &mut NoHost,
                 false,

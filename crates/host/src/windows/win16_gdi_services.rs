@@ -692,7 +692,7 @@ fn guest_character_from_wide(
     codec: super::guest_text::GuestTextCodec,
     character: u16,
 ) -> Option<u16> {
-    let encoded = codec.from_wide(&[character]).ok()?;
+    let encoded = codec.encode_from_utf16(&[character]).ok()?;
     if encoded.used_default_char == Some(true) {
         return None;
     }

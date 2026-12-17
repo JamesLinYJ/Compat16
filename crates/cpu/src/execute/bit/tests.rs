@@ -34,13 +34,14 @@ impl GuestMemory for Ram {
             .0
             .checked_add(length as u32)
             .ok_or(MemoryError::AddressOverflow)?;
-        if let Some(rejected) = self.rejected_write {
-            if address.0 <= rejected && rejected < end {
-                return Err(MemoryError::ReadOnly {
-                    address: rejected,
-                    length: 1,
-                });
-            }
+        if let Some(rejected) = self.rejected_write
+            && address.0 <= rejected
+            && rejected < end
+        {
+            return Err(MemoryError::ReadOnly {
+                address: rejected,
+                length: 1,
+            });
         }
         Ok(())
     }
@@ -150,9 +151,11 @@ fn negative_register_bit_offset_selects_the_previous_memory_element() {
 #[test]
 fn negative_register_bit_offset_uses_address_size_override_for_32_bit_memory() {
     let mut ram = Ram::new(0x20000);
-    let mut regs = Registers::default();
-    regs.ebx = 0x1_0000;
-    regs.ecx = u32::MAX;
+    let mut regs = Registers {
+        ebx: 0x1_0000,
+        ecx: u32::MAX,
+        ..Default::default()
+    };
     // The signed bit displacement selects the preceding dword, within 64 KiB.
     ram.put(0xfffc, &0x8000_0001_u32.to_le_bytes());
     let decoded = instruction(&[0x66, 0x67, 0x0f, 0xb3, 0x0b], &mut ram); // BTR dword [EBX],ECX
@@ -218,8 +221,10 @@ fn bit_scans_leave_destination_undefined_value_untouched_for_zero_source() {
 #[test]
 fn bsr_with_operand_size_override_writes_a_32_bit_index() {
     let mut ram = Ram::new(0x10000);
-    let mut regs = Registers::default();
-    regs.ecx = 0x8000_0000;
+    let mut regs = Registers {
+        ecx: 0x8000_0000,
+        ..Default::default()
+    };
     let decoded = instruction(&[0x66, 0x0f, 0xbd, 0xc1], &mut ram); // BSR EAX,ECX
 
     run_bit_scan(&mut regs, &mut ram, &decoded).unwrap();

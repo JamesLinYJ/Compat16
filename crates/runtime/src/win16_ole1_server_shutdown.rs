@@ -223,12 +223,11 @@ impl super::Win16State {
                     },
                 ));
             }
-            if let Ole1ServerShutdownTarget::Release(release_target) = target {
-                if let Some(pending) =
+            if let Ole1ServerShutdownTarget::Release(release_target) = target
+                && let Some(pending) =
                     self.pending_release_events_for_shutdown(owner, release_target)?
-                {
-                    return Ok(Ole1ServerShutdownStep::HostContinuation(pending));
-                }
+            {
+                return Ok(Ole1ServerShutdownStep::HostContinuation(pending));
             }
             self.finish_ole1_callback(cpu, dos, memory, host)?;
             return Ok(Ole1ServerShutdownStep::HostAdvanced);
@@ -466,16 +465,16 @@ impl super::Win16State {
             .owner_servers(owner)
             .next()
             .map(|(handle, server)| (handle, server.documents.is_empty()));
-        if let Some((handle, documents_empty)) = first_server {
-            if documents_empty {
-                match self.ole1_server_state.server_release_target(owner, handle) {
-                    Ok(target) => {
-                        return self
-                            .advance_owner_release_target(owner, target, cpu, dos, memory, host);
-                    }
-                    Err(super::super::win16_ole1_server_state::OLE_WAIT_FOR_RELEASE) => {}
-                    Err(status) => return Err(invariant("select OLE1 server Release", status)),
+        if let Some((handle, documents_empty)) = first_server
+            && documents_empty
+        {
+            match self.ole1_server_state.server_release_target(owner, handle) {
+                Ok(target) => {
+                    return self
+                        .advance_owner_release_target(owner, target, cpu, dos, memory, host);
                 }
+                Err(super::super::win16_ole1_server_state::OLE_WAIT_FOR_RELEASE) => {}
+                Err(status) => return Err(invariant("select OLE1 server Release", status)),
             }
         }
 

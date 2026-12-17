@@ -197,7 +197,8 @@ pub(super) fn execute(
                         ));
                     }
                     let codec = state.borrow().text_codec;
-                    let encoded = codec.from_wide_bounded(&wide[..count], guest_capacity - 1)?;
+                    let encoded =
+                        codec.encode_from_utf16_bounded(&wide[..count], guest_capacity - 1)?;
                     guest_count = u32::try_from(encoded.bytes.len()).map_err(|error| {
                         RuntimeError::with_source(
                             runtime::DiagnosticKind::InternalInvariant,
@@ -366,7 +367,7 @@ pub(super) fn execute(
                         "native DlgDirListW output has no NUL terminator",
                     ));
                 };
-                let encoded = codec.from_wide_bounded(
+                let encoded = codec.encode_from_utf16_bounded(
                     &buffer[..end],
                     usize::from(path_capacity).saturating_sub(1),
                 )?;
@@ -420,8 +421,8 @@ pub(super) fn execute(
                 // Native output is a NUL-terminated string, including an
                 // empty string for a one-byte destination.
                 let codec = state.borrow().text_codec;
-                let encoded =
-                    codec.from_wide_bounded(&wide[..end], guest_capacity.saturating_sub(1))?;
+                let encoded = codec
+                    .encode_from_utf16_bounded(&wide[..end], guest_capacity.saturating_sub(1))?;
                 bytes = encoded.bytes;
                 bytes.push(0);
             } else {

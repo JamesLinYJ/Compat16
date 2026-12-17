@@ -128,19 +128,23 @@ pub struct DosKernel {
     pub(super) break_check_enabled: bool,
     pub(super) pending_input: Option<u8>,
     pub(super) last_exit_code: u8,
+    /// AH=4Dh consumes the previous child's status independently of whether
+    /// this process itself will return via AH=31h.
+    pub(super) last_exit_resident: bool,
+    stay_resident: bool,
 }
 
 /// A failed child start retains its partial DOS owner so runtime can close
 /// every host duplicate and free its DOS blocks before reporting the DOS code.
 #[derive(Debug)]
 pub struct DosChildProcessFailure {
-    child: DosKernel,
+    child: Box<DosKernel>,
     error: DosError,
 }
 
 impl DosChildProcessFailure {
     pub fn into_parts(self) -> (DosKernel, DosError) {
-        (self.child, self.error)
+        (*self.child, self.error)
     }
 }
 
@@ -192,6 +196,8 @@ impl DosKernel {
             break_check_enabled: false,
             pending_input: None,
             last_exit_code: 0,
+            last_exit_resident: false,
+            stay_resident: false,
         }
     }
 
@@ -209,7 +215,10 @@ impl DosKernel {
     ) -> Result<Self, DosChildProcessFailure> {
         let mut child = Self::child_allocation_owner(parent, child_psp_segment);
         if let Err(error) = child.begin_child_process(parent, host) {
-            return Err(DosChildProcessFailure { child, error });
+            return Err(DosChildProcessFailure {
+                child: Box::new(child),
+                error,
+            });
         }
         Ok(child)
     }
@@ -555,10 +564,10 @@ impl DosKernel {
             .filter(|key| key.psp_segment == psp_segment)
             .collect();
         for key in keys {
-            if let Some(state) = self.searches.get(&key).copied() {
-                if host.directory_search_close(state.host_search).is_ok() {
-                    self.searches.remove(&key);
-                }
+            if let Some(state) = self.searches.get(&key).copied()
+                && host.directory_search_close(state.host_search).is_ok()
+            {
+                self.searches.remove(&key);
             }
         }
         self.fcb_searches.release_psp(psp_segment);
@@ -616,9 +625,56 @@ impl DosKernel {
         }
     }
 
-    /// Return from a synchronously executed child process. Child searches,
-    /// host file identities, and MCBs are released; DOS-global state is copied
-    /// back to the suspended parent and AH=4Dh is prepared with `exit_code`.
+    /// AH=31h residents retain their guest MCBs and XMS owner. An abort still
+    /// tears down unfinished children, even after a failed resident return.
+    pub fn stays_resident(&self) -> bool {
+        self.stay_resident
+    }
+
+    /// Terminate a real-mode resident with no outstanding host file tokens.
+    /// DOS 3+ keeps at least six paragraphs, which include the PSP vectors.
+    /// DX counts the PSP block only. Never grow it or resize a borrowed PSP.
+    pub(super) fn terminate_resident(
+        &mut self,
+        regs: &mut Registers,
+        memory: &mut impl DosCallAddressSpace,
+    ) -> Result<DosAction, DosError> {
+        if memory.caller_id() != DosCallerId::REAL_MODE
+            || self.psp_segment != self.jft_owner_psp
+            || self.handles.values().any(|h| matches!(h, Handle::File(_)))
+            || !self.orphan_file_handles.is_empty()
+            || !self.searches.is_empty()
+            || self.jft_storage.is_some()
+            || !self.retired_jft_storage.is_empty()
+        {
+            // Native file lifetimes would have to survive returning to the
+            // parent. Do not silently close or transfer such resources.
+            self.failure(regs, DosHostError::new(DosErrorCode::InvalidFunction));
+            return Ok(DosAction::Continue);
+        }
+        let psp = self.jft_owner_psp;
+        let requested = regs.dx().max(6);
+        if !self.mcb_chain(memory)?.iter().any(|mcb| {
+            mcb.segment.checked_add(1) == Some(psp) && mcb.owner() == psp && mcb.size() >= requested
+        }) {
+            self.failure(regs, DosHostError::new(DosErrorCode::InvalidMemoryBlock));
+            return Ok(DosAction::Continue);
+        }
+        let mut resize = regs.clone();
+        resize.es = psp;
+        resize.set_bx(requested);
+        self.resize_memory(&mut resize, memory)?;
+        if resize.carry() {
+            regs.set_ax(resize.ax());
+            regs.set_carry(true);
+            return Ok(DosAction::Continue);
+        }
+        self.stay_resident = true;
+        Ok(DosAction::Exit(regs.al()))
+    }
+
+    /// Return from a synchronous child. Release its transient resources,
+    /// merge DOS-global state and prepare the parent's one-shot AH=4Dh status.
     pub fn finish_child_process(
         &mut self,
         parent: &mut DosKernel,
@@ -668,7 +724,9 @@ impl DosKernel {
         self.close_all_handles_checked(host)
             .map_err(DosError::HostOperation)?;
         self.release_jft_storage(memory)?;
-        self.free_process_blocks(memory, allocation_owner_psp)?;
+        if !self.stay_resident || exit_code.is_none() {
+            self.free_process_blocks(memory, allocation_owner_psp)?;
+        }
 
         parent.mcb_head = self.mcb_head;
         parent.system_tables = self.system_tables;
@@ -692,6 +750,7 @@ impl DosKernel {
         }
         if let Some(exit_code) = exit_code {
             parent.last_exit_code = exit_code;
+            parent.last_exit_resident = self.stay_resident;
         }
         Ok(())
     }

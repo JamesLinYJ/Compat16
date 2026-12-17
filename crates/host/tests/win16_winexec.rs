@@ -1,5 +1,11 @@
 //! Real NE programs run through a complete native package; no GUI input.
 
+// A merged HKCR enumeration index is valid only until the next change to
+// the root. Guard all fixtures that add or remove a Software\Classes child,
+// including their cleanup, while leaving unrelated tests parallel.
+#[cfg(windows)]
+static CLASSES_ROOT_FIXTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[path = "win16_winexec/image.rs"]
 mod image;
 

@@ -76,7 +76,7 @@ impl CreationHost {
             operation_id: Win16HostWindowOperationId(self.native.0),
             callback: Win16HostCallback(if non_client { 1 } else { 2 }),
             creation: Some(creation),
-            creation_data: Some(data.clone()),
+            creation_data: Some(Box::new(data.clone())),
             window: self.native,
             class: data.class,
             message,

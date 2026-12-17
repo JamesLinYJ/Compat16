@@ -845,7 +845,7 @@ fn console_calls_echo_poll_and_preserve_polled_input() {
     let mut host = TestHost::default();
     let mut memory = TestMemory::new();
     let mut regs = Registers::default();
-    host.input.extend([b'Z', b'Q']);
+    host.input.extend(*b"ZQ");
     set_ah(&mut regs, 0x01);
     assert_eq!(
         dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
@@ -872,8 +872,10 @@ fn dollar_string_is_bounded_and_keeps_embedded_nul() {
     let mut host = TestHost::default();
     let mut memory = TestMemory::new();
     memory.put(0x10100, b"a\0b$");
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_dx(0x0100);
     set_ah(&mut regs, 0x09);
     dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
@@ -1047,8 +1049,10 @@ fn create_write_seek_read_close_and_delete_use_host_files() {
     let mut memory = TestMemory::new();
     memory.put(0x10100, b"C:\\TEST.DAT\0");
     memory.put(0x10300, b"abc");
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_dx(0x0100);
     regs.set_cx(0);
     set_ah(&mut regs, 0x3c);
@@ -1106,8 +1110,10 @@ fn invalid_read_buffer_does_not_advance_host_file() {
     let mut memory = TestMemory::new();
     memory.put(0x10100, b"x.bin\0");
     let file = host.file_create(b"x.bin", 0).unwrap();
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_dx(0x0100);
     set_ah(&mut regs, 0x3d);
     dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
@@ -1161,8 +1167,10 @@ fn zero_capacity_buffered_input_preserves_count_and_input() {
     dos.pending_input = Some(b'p');
     let mut memory = TestMemory::new();
     memory.put(0x10100, &[0, 0xa5]);
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_dx(0x0100);
     regs.set_ah(0x0a);
 
@@ -1185,8 +1193,10 @@ fn flush_then_zero_capacity_buffered_input_needs_no_output_space() {
     dos.pending_input = Some(b'p');
     let mut memory = TestMemory::new();
     // Only the maximum-length byte is mapped.
-    let mut regs = Registers::default();
-    regs.ds = 0x1fff;
+    let mut regs = Registers {
+        ds: 0x1fff,
+        ..Default::default()
+    };
     regs.set_dx(0x000f);
     regs.set_ax(0x0c0a);
 
@@ -1204,11 +1214,13 @@ fn flush_then_zero_capacity_buffered_input_needs_no_output_space() {
 fn buffered_input_checks_full_guest_output_before_consuming_console_input() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
-    host.input.extend([b'x', b'\r']);
+    host.input.extend(*b"x\r");
     let mut memory = TestMemory::new();
     memory.put(0x1_fffe, &[1]);
-    let mut regs = Registers::default();
-    regs.ds = 0x1fff;
+    let mut regs = Registers {
+        ds: 0x1fff,
+        ..Default::default()
+    };
     regs.set_dx(0x000e);
     set_ah(&mut regs, 0x0a);
     assert!(matches!(
@@ -1248,8 +1260,10 @@ fn psp_dta_drive_exit_and_unsupported_calls_are_explicit() {
     let mut dos = DosKernel::new(0x1234);
     let mut host = TestHost::default();
     let mut memory = TestMemory::new();
-    let mut regs = Registers::default();
-    regs.ds = 0x2222;
+    let mut regs = Registers {
+        ds: 0x2222,
+        ..Default::default()
+    };
     regs.set_dx(0x3333);
     set_ah(&mut regs, 0x1a);
     dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
@@ -1300,27 +1314,53 @@ fn psp_dta_drive_exit_and_unsupported_calls_are_explicit() {
 }
 
 #[test]
+fn absent_long_filename_services_return_the_short_name_fallback_signal() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    for subfunction in [0x4e, 0x60, 0xa0] {
+        let mut regs = Registers {
+            eax: 0x1234_7100 | subfunction,
+            ds: 0xffff,
+            edx: 0xffff,
+            eflags: 0x246,
+            ..Default::default()
+        };
+        let mut expected = regs.clone();
+        expected.set_ax(0x7100);
+        expected.set_carry(true);
+        assert_eq!(
+            dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+                .unwrap(),
+            DosAction::Continue
+        );
+        assert_eq!(regs, expected);
+    }
+}
+
+#[test]
 fn interrupt_vector_services_use_ivt_and_preserve_unmentioned_state() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
     let mut memory = TestMemory::new();
-    let mut regs = Registers::default();
-    regs.eax = 0x1234_00ff;
-    regs.ebx = 0x5678_9abc;
-    regs.ecx = 0x1357_2468;
-    regs.edx = 0x9abc_def0;
-    regs.esi = 0x1122_3344;
-    regs.edi = 0x5566_7788;
-    regs.ebp = 0x99aa_bbcc;
-    regs.esp = 0xddee_ff00;
-    regs.eip = 0x3141_5926;
-    regs.eflags = 0x0000_0ad7;
-    regs.cs = 0x1111;
-    regs.ds = 0x2222;
-    regs.es = 0x3333;
-    regs.ss = 0x4444;
-    regs.fs = 0x5555;
-    regs.gs = 0x6666;
+    let mut regs = Registers {
+        eax: 0x1234_00ff,
+        ebx: 0x5678_9abc,
+        ecx: 0x1357_2468,
+        edx: 0x9abc_def0,
+        esi: 0x1122_3344,
+        edi: 0x5566_7788,
+        ebp: 0x99aa_bbcc,
+        esp: 0xddee_ff00,
+        eip: 0x3141_5926,
+        eflags: 0x0000_0ad7,
+        cs: 0x1111,
+        ds: 0x2222,
+        es: 0x3333,
+        ss: 0x4444,
+        fs: 0x5555,
+        gs: 0x6666,
+    };
 
     set_ah(&mut regs, 0x25);
     let before_set = regs.clone();
@@ -1345,13 +1385,15 @@ fn interrupt_vector_services_reject_short_ivt_memory_before_mutation() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
     let mut memory = TestMemory(vec![0xa5; 0x3ff]);
-    let mut regs = Registers::default();
-    regs.eax = 0x4321_00ff;
-    regs.ebx = 0x8765_4321;
-    regs.edx = 0x1234_5678;
-    regs.eflags = 0x0000_0ad7;
-    regs.ds = 0x1111;
-    regs.es = 0x2222;
+    let mut regs = Registers {
+        eax: 0x4321_00ff,
+        ebx: 0x8765_4321,
+        edx: 0x1234_5678,
+        eflags: 0x0000_0ad7,
+        ds: 0x1111,
+        es: 0x2222,
+        ..Default::default()
+    };
 
     set_ah(&mut regs, 0x25);
     let before_set = regs.clone();
@@ -1377,8 +1419,10 @@ fn directory_attributes_rename_and_current_directory_use_host_operations() {
     let mut dos = DosKernel::new(0x1000);
     let mut host = TestHost::default();
     let mut memory = TestMemory::new();
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
 
     memory.put(0x10100, b"C:\\WORK\0");
     regs.set_dx(0x0100);
@@ -1558,6 +1602,53 @@ fn cp936_trail_backslash_does_not_split_a_dos_search_path() {
     assert_eq!(&pattern.name[..2], folded);
     assert_eq!(&pattern.name[2..], b"      ");
     assert_eq!(&pattern.extension, b"TXT");
+}
+
+#[test]
+fn resident_exit_cannot_grow_or_reassign_the_program_block() {
+    let mut dos = DosKernel::new(0x1000);
+    let mut host = TestHost::default();
+    let mut memory = TestMemory::new();
+    let mut regs = Registers {
+        es: 0x1000,
+        ..Default::default()
+    };
+    regs.set_ax(0x4a00);
+    regs.set_bx(0x20);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+        .unwrap();
+    assert!(!regs.carry());
+    let initial = memory.0.clone();
+    for (psp, keep) in [(0x1000, 0x21), (0x1001, 0x10)] {
+        regs.set_ax(0x5000);
+        regs.set_bx(psp);
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+            .unwrap();
+        regs.set_ax(0x3142);
+        regs.set_dx(keep);
+        assert_eq!(
+            dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+                .unwrap(),
+            DosAction::Continue
+        );
+        assert!(regs.carry());
+        assert!(!dos.stays_resident());
+        assert_eq!(memory.0, initial);
+    }
+    regs.set_ax(0x5000);
+    regs.set_bx(0x1000);
+    dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+        .unwrap();
+    regs.set_ax(0x3142);
+    regs.set_dx(0);
+    assert_eq!(
+        dos.interrupt(0x21, &mut regs, &mut memory, &mut host)
+            .unwrap(),
+        DosAction::Exit(0x42)
+    );
+    assert!(dos.stays_resident());
+    let chain = dos.mcb_chain(&mut memory).unwrap();
+    assert_eq!((chain[0].owner(), chain[0].size()), (0x1000, 6));
 }
 
 #[test]
@@ -1791,7 +1882,7 @@ fn character_input_follows_forced_duplicate_without_consuming_console_cache() {
         dos.handles.insert(3, Handle::File(source));
         assert!(dos.file_table.register_open(3, 2).is_some());
         dos.pending_input = Some(b'p');
-        host.input.extend([b'q']);
+        host.input.extend(*b"q");
         let mut regs = Registers::default();
         regs.set_ax(0x4600);
         regs.set_bx(3);

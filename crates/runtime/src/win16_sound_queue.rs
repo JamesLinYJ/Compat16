@@ -193,7 +193,7 @@ impl VoiceQueue {
 
     pub(super) fn set_note(&mut self, voice: i16, value: i16, length: i16, dots: i16) -> u16 {
         let _ = voice;
-        if value < 0 || value > 84 {
+        if !(0..=84).contains(&value) {
             return S_SERBDNT;
         }
         if length <= 0 {
@@ -272,15 +272,13 @@ impl VoiceQueue {
                 .entries
                 .back()
                 .is_some_and(|record| matches!(&record.entry, QueueEntry::Accent(_)))
-        {
-            if let Some(QueueRecord {
+            && let Some(QueueRecord {
                 entry: QueueEntry::Accent(previous),
                 ..
             }) = self.entries.back_mut()
-            {
-                *previous = accent;
-                return 0;
-            }
+        {
+            *previous = accent;
+            return 0;
         }
         // SDK 3.0 gives SetVoiceAccent the same one-slot sync reservation.
         self.push_with_reserved_slots(QueueEntry::Accent(accent), 1)
@@ -422,7 +420,7 @@ impl VoiceQueue {
                             played,
                             accent.volume,
                         )?;
-                        append_silence(&mut render.samples, u64::from(total) - played)?;
+                        append_silence(&mut render.samples, total - played)?;
                     }
                 }
                 QueueEntry::Tone {
@@ -583,7 +581,7 @@ fn tone_frames(ticks: u16) -> Result<u64, u16> {
     // A local historical renderer comparison treats two ticks as 5 ms and rounds an
     // odd tick count up to that granularity; retain it only as a renderer
     // approximation, not as a Microsoft timing guarantee.
-    let quanta = (u64::from(ticks) + 1) / 2;
+    let quanta = u64::from(ticks).div_ceil(2);
     quanta
         .checked_mul(5)
         .and_then(|milliseconds| milliseconds.checked_mul(u64::from(PCM_RATE / 1_000)))

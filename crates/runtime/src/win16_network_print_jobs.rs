@@ -3,6 +3,8 @@
 //! Win16 HFILE/job IDs are guest WORD values. They map to opaque host spool
 //! tokens here; no Windows handle, pointer, or DWORD job ID enters guest RAM.
 
+type ReservedPrintJob = (u16, Win16HostSpoolJob, Vec<u8>, Option<Vec<u8>>);
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::{align_of, offset_of, size_of};
 
@@ -261,7 +263,7 @@ impl Win16NetworkPrintJobs {
     pub(crate) fn reserve_close_job(
         &mut self,
         guest_hfile: u16,
-    ) -> Result<(u16, Win16HostSpoolJob, Vec<u8>, Option<Vec<u8>>), RuntimeError> {
+    ) -> Result<ReservedPrintJob, RuntimeError> {
         let (host_job, reserved_job_id, queue, closed_queue_name) = {
             let record = self.open_jobs.get(&guest_hfile).ok_or_else(|| {
                 RuntimeError::new(Kind::InvalidInput, "invalid Win16 network print HFILE")

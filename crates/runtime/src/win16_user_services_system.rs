@@ -108,7 +108,7 @@ fn sysmodal_window(state: &mut super::Win16State) -> u16 {
 /// backgrounds and WM_CTLCOLOR. No GDI object is allocated.
 fn sys_color_brush(index: i16) -> u16 {
     if (0..=WIN16_LAST_SYS_COLOR).contains(&index) {
-        u16::from(index as u16) + 1
+        (index as u16) + 1
     } else {
         0
     }

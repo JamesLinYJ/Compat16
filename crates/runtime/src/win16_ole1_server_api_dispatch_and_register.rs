@@ -1,14 +1,19 @@
+use crate::invocation::{GuestExecution, GuestIo, ReturnSite};
+
 impl Win16State {
     pub(super) fn begin_ole1_server_request(
         &mut self,
         request: Win16Ole1Request,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let owner = self.current_task_owner()?;
         if let Win16Ole1Request::SavedServerDoc { document } = &request {
             return self.begin_saved_server_document_api(owner, *document, cpu, return_to);
@@ -24,11 +29,21 @@ impl Win16State {
             );
         }
         if let Win16Ole1Request::RevokeServer { server } = &request {
-            return self.begin_revoke_server_api(owner, *server, cpu, dos, memory, host, return_to);
+            return self.begin_revoke_server_api(
+                owner,
+                *server,
+                GuestExecution { cpu, dos, memory },
+                host,
+                return_to,
+            );
         }
         if let Win16Ole1Request::RevokeServerDoc { document } = &request {
             return self.begin_revoke_server_document_api(
-                owner, *document, cpu, dos, memory, host, return_to,
+                owner,
+                *document,
+                GuestExecution { cpu, dos, memory },
+                host,
+                return_to,
             );
         }
         let status = match request {
@@ -43,10 +58,10 @@ impl Win16State {
                 class_name_far,
                 server_far,
                 output_far,
-                instance,
-                use_mode,
-                memory,
-                host,
+                (instance,
+                use_mode),
+                GuestIo { memory,
+                host },
             )?,
             Win16Ole1Request::BlockServer { server } => {
                 self.ole1_server_state
@@ -60,9 +75,9 @@ impl Win16State {
                 owner,
                 server,
                 blocked_output_far,
-                cpu,
+                GuestExecution { cpu,
                 dos,
-                memory,
+                memory },
                 host,
             )?,
             Win16Ole1Request::RegisterServerDoc {
@@ -76,8 +91,8 @@ impl Win16State {
                 document_name_far,
                 server_document_far,
                 output_far,
-                memory,
-                host,
+                GuestIo { memory,
+                host },
             )?,
             Win16Ole1Request::RenameServerDoc {
                 document,
@@ -113,7 +128,8 @@ impl Win16State {
                 ));
             }
         };
-        self.ole1_server_state.acknowledge_committed_sync_source(host);
+        self.ole1_server_state
+            .acknowledge_committed_sync_source(host);
         self.complete_return(
             &mut cpu.regs,
             return_to.0,
@@ -214,9 +230,7 @@ impl Win16State {
             bytes: 4,
         }];
         let entered = self.enter_server_api_callback(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             return_to,
             release,
             args,
@@ -244,11 +258,11 @@ impl Win16State {
         class_name_far: u32,
         server_far: u32,
         output_far: u32,
-        instance: u16,
-        use_mode: u16,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        (instance, use_mode): (u16, u16),
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let use_mode = match Ole1ServerUse::from_guest_word(use_mode) {
             Ok(use_mode) => use_mode,
             Err(status) => return Ok(u32::from(status)),
@@ -294,7 +308,8 @@ impl Win16State {
             return Ok(u32::from(OLE_ERROR_MEMORY));
         }
 
-        let endpoint_result = create_endpoint_checked(&mut self.ole1_server_state, owner, None, host);
+        let endpoint_result =
+            create_endpoint_checked(&mut self.ole1_server_state, owner, None, host);
         let endpoint_result = match endpoint_result {
             Ok(result) => result,
             Err(primary) => {
@@ -325,15 +340,17 @@ impl Win16State {
         };
         let handle = match self.ole1_server_state.register_server(
             owner,
-            class_name,
-            class_atom,
-            executable_atom,
-            server_far,
-            instance,
-            use_mode,
-            endpoint,
-            endpoint_worker_generation,
-            registration.registry_value,
+            crate::win16_runtime::win16_ole1_server_state::ServerRegistration {
+                class_name,
+                class_atom,
+                executable_atom,
+                server_far,
+                instance,
+                use_mode,
+                endpoint,
+                endpoint_worker_generation,
+                registered_server_value: registration.registry_value,
+            },
         ) {
             Ok(handle) => handle,
             Err(status) => {
@@ -387,9 +404,10 @@ impl Win16State {
         document_name_far: u32,
         server_document_far: u32,
         output_far: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let server_handle = Ole1ServerHandle::from_guest_long(server_long as u32);
         let Some(server) = self.ole1_server_state.server(owner, server_handle) else {
             return Ok(u32::from(OLE_ERROR_HANDLE));
@@ -403,10 +421,10 @@ impl Win16State {
             Ok(_) => return Ok(u32::from(OLE_ERROR_NAME)),
             Err(error) => return Ok(u32::from(wire_status_or_runtime(error)?)),
         };
-        if server_document_far != 0 {
-            if let Err(error) = self.checked_server_input_pointer(server_document_far, 4, memory) {
-                return Ok(u32::from(wire_status_or_runtime(error)?));
-            }
+        if server_document_far != 0
+            && let Err(error) = self.checked_server_input_pointer(server_document_far, 4, memory)
+        {
+            return Ok(u32::from(wire_status_or_runtime(error)?));
         }
         // OLESERVERDOC is often zero-initialized when registered and receives
         // its vtable afterward. Check only the interface storage here; the
@@ -415,15 +433,17 @@ impl Win16State {
             Ok(pointer) => pointer,
             Err(error) => return Ok(u32::from(wire_status_or_runtime(error)?)),
         };
-        let atom = match host.win16_global_add_atom(crate::Win16HostAtomName::String(&name)) {
-            Ok(atom) => atom,
-            Err(error) => return Err(error),
-        };
+        let atom = host.win16_global_add_atom(crate::Win16HostAtomName::String(&name))?;
         if atom == 0 {
             return Ok(u32::from(OLE_ERROR_MEMORY));
         }
         let server_worker_generation = server.endpoint_worker_generation;
-        let endpoint_result = create_endpoint_checked(&mut self.ole1_server_state, owner, Some(server_endpoint), host);
+        let endpoint_result = create_endpoint_checked(
+            &mut self.ole1_server_state,
+            owner,
+            Some(server_endpoint),
+            host,
+        );
         let endpoint_result = match endpoint_result {
             Ok(result) => result,
             Err(primary) => {
@@ -455,8 +475,7 @@ impl Win16State {
         let document = match self.ole1_server_state.register_document(
             owner,
             server_handle,
-            endpoint,
-            endpoint_worker_generation,
+            (endpoint, endpoint_worker_generation),
             name,
             atom,
             (server_document_far != 0).then_some(server_document_far),

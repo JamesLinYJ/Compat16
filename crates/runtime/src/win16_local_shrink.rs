@@ -128,8 +128,8 @@ impl Win16State {
             AutomaticDataOwner::Library { allocation, .. } => Some((allocation, 1)),
             AutomaticDataOwner::Main { .. } => None,
         };
-        if let Some((allocation, baseline)) = allocation_pin {
-            if self
+        if let Some((allocation, baseline)) = allocation_pin
+            && (self
                 .heap
                 .page_lock_count(allocation)
                 .map_err(crate::runtime_error)?
@@ -138,10 +138,9 @@ impl Win16State {
                     .heap
                     .internal_pin_count(allocation)
                     .map_err(crate::runtime_error)?
-                    != baseline
-            {
-                return Ok(None);
-            }
+                    != baseline)
+        {
+            return Ok(None);
         }
         let targets = match self
             .selectors

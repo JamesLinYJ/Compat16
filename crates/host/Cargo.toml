@@ -30,13 +30,14 @@ cap-std.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zerocopy.workspace = true
-sha2 = "=0.10.9"
-tempfile = "=3.23.0"
+sha2 = "=0.11.3"
+tempfile = "=3.27.0"
 
 [target.'cfg(windows)'.dev-dependencies]
 compat16-jit = { path = "../jit" }
 
 [build-dependencies]
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 windows-bindgen.workspace = true
 
 [lints]

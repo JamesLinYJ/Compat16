@@ -202,7 +202,7 @@ pub(super) fn native_wide_z_to_guest(
     let converted = state
         .borrow()
         .text_codec
-        .from_wide_bounded(&wide_buffer[..end], guest_byte_capacity)?;
+        .encode_from_utf16_bounded(&wide_buffer[..end], guest_byte_capacity)?;
     Ok(TextProjection {
         bytes: converted.bytes,
         truncated: converted.truncated,
@@ -281,7 +281,7 @@ fn native_wide_multisz_to_guest_with_codec(
             break;
         }
         let room_for_text = guest_byte_capacity.saturating_sub(bytes.len().saturating_add(2));
-        let encoded = codec.from_wide_bounded(&remaining[..length], room_for_text)?;
+        let encoded = codec.encode_from_utf16_bounded(&remaining[..length], room_for_text)?;
         used_default_char |= encoded.used_default_char == Some(true);
         truncated |= encoded.truncated;
         if encoded.truncated && encoded.bytes.is_empty() && !bytes.is_empty() {
@@ -416,7 +416,7 @@ fn native_custom_filter_to_guest_with_codec(
         let text_capacity =
             guest_byte_capacity.saturating_sub(bytes.len().saturating_add(terminators_left));
         let encoded =
-            codec.from_wide_bounded(&wide_buffer[start..start + length], text_capacity)?;
+            codec.encode_from_utf16_bounded(&wide_buffer[start..start + length], text_capacity)?;
         truncated |= encoded.truncated;
         used_default_char |= encoded.used_default_char == Some(true);
         bytes.extend_from_slice(&encoded.bytes);
@@ -465,7 +465,7 @@ fn native_wide_prefix_guest_bytes_with_codec(
     description: &'static str,
 ) -> Result<usize, RuntimeError> {
     let converted = codec
-        .from_wide(wide_prefix)
+        .encode_from_utf16(wide_prefix)
         .map_err(|error| RuntimeError::with_source(Kind::CompatibilityGap, description, error))?;
     Ok(converted.bytes.len())
 }
@@ -615,7 +615,7 @@ fn native_wide_devnames_to_guest_with_codec(
 ) -> Result<(Vec<u8>, bool), RuntimeError> {
     if bytes.len() < DEVNAMES_HEADER_BYTES
         || bytes.len() > MAX_NATIVE_DEVNAMES_BYTES
-        || bytes.len() % 2 != 0
+        || !bytes.len().is_multiple_of(2)
     {
         return Err(RuntimeError::new(
             Kind::HostFailure,
@@ -623,7 +623,9 @@ fn native_wide_devnames_to_guest_with_codec(
         ));
     }
     let units = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect::<Vec<_>>();
     let offsets = [
@@ -657,7 +659,7 @@ fn native_wide_devnames_to_guest_with_codec(
                 )
             })?
             + start;
-        let encoded = codec.from_wide(&units[start..end])?;
+        let encoded = codec.encode_from_utf16(&units[start..end])?;
         converted_offsets[index] = u16::try_from(guest.len()).map_err(|error| {
             RuntimeError::with_source(
                 Kind::ResourceExhausted,

@@ -41,10 +41,7 @@ impl WindowWorker {
                 )),
             };
         }
-        let response = match self.canonical_abort_response.wait_for_response() {
-            Ok(response) => response,
-            Err(receive_failure) => return Err(receive_failure),
-        };
+        let response = self.canonical_abort_response.wait_for_response()?;
         Ok(response)
     }
 

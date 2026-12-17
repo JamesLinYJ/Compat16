@@ -147,21 +147,21 @@ impl DdeCompletionAccess<'_> {
             Win16DdeCallbackOrigin::WindowWait { .. }
             | Win16DdeCallbackOrigin::GuestExecution { .. } => None,
         };
-        if let Some(operation) = operation {
-            if let Some(continuation) = continuation {
-                match continuation.host_operation() {
-                    Some(owner) if owner == operation => {
-                        if continuation.normal_completion_phase(operation).is_some() {
-                            continuation.mark_normal_callback_retired(operation)?;
-                        }
+        if let Some(operation) = operation
+            && let Some(continuation) = continuation
+        {
+            match continuation.host_operation() {
+                Some(owner) if owner == operation => {
+                    if continuation.normal_completion_phase(operation).is_some() {
+                        continuation.mark_normal_callback_retired(operation)?;
                     }
-                    Some(_) => {
-                        return Err(invariant(
-                            "DDE callback retirement continuation belongs to another native operation",
-                        ));
-                    }
-                    None => {}
                 }
+                Some(_) => {
+                    return Err(invariant(
+                        "DDE callback retirement continuation belongs to another native operation",
+                    ));
+                }
+                None => {}
             }
         }
         self.commit_dde_callback_frame_retirement(ticket)
@@ -371,10 +371,10 @@ impl DdeCompletionAccess<'_> {
         &mut self,
         returned_data: Option<u32>,
     ) -> Result<(), RuntimeError> {
-        if let Some(frame) = self.dde_callbacks.last_mut() {
-            if frame.pending_returned_data.is_none() {
-                frame.pending_returned_data = returned_data;
-            }
+        if let Some(frame) = self.dde_callbacks.last_mut()
+            && frame.pending_returned_data.is_none()
+        {
+            frame.pending_returned_data = returned_data;
         }
 
         if let Some((raw, mut locked)) = self.dde_callbacks.last().and_then(|frame| {

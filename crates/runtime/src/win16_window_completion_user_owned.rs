@@ -187,29 +187,27 @@ fn result_matches(
     completion: &FamilyCompletion,
     result: &Win16HostUserServiceResult,
 ) -> bool {
-    match (family, completion, result) {
+    matches!(
+        (family, completion, result),
         (
             OwnedFamily::DialogCreate,
             FamilyCompletion::DialogCreate { modal: true, .. },
             Win16HostUserServiceResult::Dialog(crate::Win16HostDialogResult::ModalResult(_)),
-        ) => true,
-        (
+        ) | (
             OwnedFamily::DialogCreate,
             FamilyCompletion::DialogCreate { modal: false, .. },
             Win16HostUserServiceResult::Dialog(crate::Win16HostDialogResult::Created { .. }),
-        ) => true,
-        (
+        ) | (
             OwnedFamily::Clipboard,
             FamilyCompletion::Clipboard(
                 ClipboardCompletion::Empty { .. }
-                | ClipboardCompletion::FormatAvailable { .. }
-                | ClipboardCompletion::SetData { .. }
-                | ClipboardCompletion::GetData { .. },
+                    | ClipboardCompletion::FormatAvailable { .. }
+                    | ClipboardCompletion::SetData { .. }
+                    | ClipboardCompletion::GetData { .. },
             ),
             Win16HostUserServiceResult::Clipboard(_),
-        ) => true,
-        _ => false,
-    }
+        )
+    )
 }
 
 fn clone_owned_continuation(

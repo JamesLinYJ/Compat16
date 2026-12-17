@@ -741,10 +741,10 @@ pub(super) fn finish_message_call(
     use crate::win16_host_message_calls::{DdeScalarPost, Win16MessageCallContinuation as Call};
     use MessageCallProjectionPhase as Phase;
 
-    if let Some(cached) = *value {
-        if *phase == Phase::Complete {
-            return Ok(cached);
-        }
+    if let Some(cached) = *value
+        && *phase == Phase::Complete
+    {
+        return Ok(cached);
     }
     if *phase == Phase::Ready {
         let projected = match (continuation, result) {
@@ -777,9 +777,14 @@ pub(super) fn finish_message_call(
                         .iter()
                         .any(|hwnd| access.window_handles.get(hwnd) == Some(client))
                 {
-                    access
-                        .posted_dde_requests
-                        .record(*kind, *owner, *client, *server, *item, *format, *id)?;
+                    access.posted_dde_requests.record(
+                        *kind,
+                        *owner,
+                        (*client, *server),
+                        *item,
+                        *format,
+                        *id,
+                    )?;
                 }
                 (u32::from(transfer.is_some()), Win16ReturnKind::Word)
             }
@@ -887,7 +892,7 @@ pub(super) fn finish_message_call(
                         access.selectors,
                         memory,
                         range,
-                        state,
+                        state.as_slice(),
                     )?;
                     *phase = Phase::OutputCommitted;
                 }
@@ -912,25 +917,23 @@ pub(super) fn finish_message_call(
                     y,
                 },
             ) => {
-                if *in_send {
-                    if let (Some(range), Some(hwnd)) = (output, *window) {
-                        let bytes = win16_abi::Msg16 {
-                            hwnd,
-                            message: *message,
-                            w_param: *w_param,
-                            l_param: *l_param,
-                            time: *time,
-                            pt: win16_abi::Point16 { x: *x, y: *y },
-                        }
-                        .encode();
-                        super::super::guest_ranges::commit_guest_output_with_selectors(
-                            access.selectors,
-                            memory,
-                            range,
-                            &bytes,
-                        )?;
-                        *phase = Phase::OutputCommitted;
+                if *in_send && let (Some(range), Some(hwnd)) = (output, *window) {
+                    let bytes = win16_abi::Msg16 {
+                        hwnd,
+                        message: *message,
+                        w_param: *w_param,
+                        l_param: *l_param,
+                        time: *time,
+                        pt: win16_abi::Point16 { x: *x, y: *y },
                     }
+                    .encode();
+                    super::super::guest_ranges::commit_guest_output_with_selectors(
+                        access.selectors,
+                        memory,
+                        range,
+                        &bytes,
+                    )?;
+                    *phase = Phase::OutputCommitted;
                 }
                 (u32::from(*in_send), Win16ReturnKind::Word)
             }
@@ -1242,21 +1245,20 @@ pub(super) fn finish_window_call(
     use crate::Win16WindowCallOutput as Output;
     use crate::Win16WindowCallResult as ResultValue;
     use WindowCallProjectionPhase as Phase;
-    if !owner.geometry_result_observed {
-        if let (
+    if !owner.geometry_result_observed
+        && let (
             Output::WindowRect {
                 api, guest_window, ..
             },
             ResultValue::Rect(Some(rect)),
         ) = (&call.output, result)
-        {
-            host.observe_win16_io(&crate::Win16IoEvent::WindowRectResult {
-                api,
-                window: *guest_window,
-                rect: *rect,
-            });
-            owner.geometry_result_observed = true;
-        }
+    {
+        host.observe_win16_io(&crate::Win16IoEvent::WindowRectResult {
+            api,
+            window: *guest_window,
+            rect: *rect,
+        });
+        owner.geometry_result_observed = true;
     }
     if owner.phase == Phase::Ready {
         let value = match (&call.output, result) {

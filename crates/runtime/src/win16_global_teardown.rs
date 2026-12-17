@@ -12,52 +12,22 @@ use crate::{DiagnosticKind as Kind, RuntimeError};
 /// teardown. DDE and callback completions can compose this view beside their
 /// own continuation borrow without cloning or taking the whole Win16State.
 pub(super) struct GlobalMemoryTeardownAccess<'a> {
-    heap: &'a mut GlobalHeap,
-    selectors: &'a mut SelectorTable,
-    selector_backing_leases: &'a mut BTreeMap<u16, selector_ownership::SelectorBackingEntry>,
-    modules: &'a mut BTreeMap<u16, ModuleRecord>,
-    global_handles: &'a mut BTreeMap<u16, GlobalHandle>,
-    global_selectors: &'a mut BTreeMap<u16, SelectorRef>,
-    discarded_handles: &'a mut BTreeSet<u16>,
-    allocated_selector_aliases: &'a mut BTreeMap<u16, SelectorRef>,
-    api_allocated_selectors: &'a mut BTreeMap<u16, SelectorRef>,
-    mapls_selectors: &'a mut BTreeMap<u16, selector_ownership::MapLsEntry>,
-    mapls_bases: &'a mut BTreeMap<u32, u16>,
-    module_reap_pending: &'a mut bool,
+    pub(super) heap: &'a mut GlobalHeap,
+    pub(super) selectors: &'a mut SelectorTable,
+    pub(super) selector_backing_leases:
+        &'a mut BTreeMap<u16, selector_ownership::SelectorBackingEntry>,
+    pub(super) modules: &'a mut BTreeMap<u16, ModuleRecord>,
+    pub(super) global_handles: &'a mut BTreeMap<u16, GlobalHandle>,
+    pub(super) global_selectors: &'a mut BTreeMap<u16, SelectorRef>,
+    pub(super) discarded_handles: &'a mut BTreeSet<u16>,
+    pub(super) allocated_selector_aliases: &'a mut BTreeMap<u16, SelectorRef>,
+    pub(super) api_allocated_selectors: &'a mut BTreeMap<u16, SelectorRef>,
+    pub(super) mapls_selectors: &'a mut BTreeMap<u16, selector_ownership::MapLsEntry>,
+    pub(super) mapls_bases: &'a mut BTreeMap<u32, u16>,
+    pub(super) module_reap_pending: &'a mut bool,
 }
 
 impl<'a> GlobalMemoryTeardownAccess<'a> {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn from_parts(
-        heap: &'a mut GlobalHeap,
-        selectors: &'a mut SelectorTable,
-        selector_backing_leases: &'a mut BTreeMap<u16, selector_ownership::SelectorBackingEntry>,
-        modules: &'a mut BTreeMap<u16, ModuleRecord>,
-        global_handles: &'a mut BTreeMap<u16, GlobalHandle>,
-        global_selectors: &'a mut BTreeMap<u16, SelectorRef>,
-        discarded_handles: &'a mut BTreeSet<u16>,
-        allocated_selector_aliases: &'a mut BTreeMap<u16, SelectorRef>,
-        api_allocated_selectors: &'a mut BTreeMap<u16, SelectorRef>,
-        mapls_selectors: &'a mut BTreeMap<u16, selector_ownership::MapLsEntry>,
-        mapls_bases: &'a mut BTreeMap<u32, u16>,
-        module_reap_pending: &'a mut bool,
-    ) -> Self {
-        Self {
-            heap,
-            selectors,
-            selector_backing_leases,
-            modules,
-            global_handles,
-            global_selectors,
-            discarded_handles,
-            allocated_selector_aliases,
-            api_allocated_selectors,
-            mapls_selectors,
-            mapls_bases,
-            module_reap_pending,
-        }
-    }
-
     /// Reborrow selector metadata for a sequential checked guest-memory step.
     pub(super) fn selectors(&self) -> &SelectorTable {
         self.selectors
@@ -374,19 +344,19 @@ impl<'a> GlobalMemoryTeardownAccess<'a> {
 
 impl Win16State {
     pub(super) fn global_memory_teardown_access(&mut self) -> GlobalMemoryTeardownAccess<'_> {
-        GlobalMemoryTeardownAccess::from_parts(
-            &mut self.heap,
-            &mut self.selectors,
-            &mut self.selector_backing_leases,
-            &mut self.modules.records,
-            &mut self.global_handles,
-            &mut self.global_selectors,
-            &mut self.discarded_handles,
-            &mut self.allocated_selector_aliases,
-            &mut self.api_allocated_selectors,
-            &mut self.mapls_selectors,
-            &mut self.mapls_bases,
-            &mut self.module_reap_pending,
-        )
+        GlobalMemoryTeardownAccess {
+            heap: &mut self.heap,
+            selectors: &mut self.selectors,
+            selector_backing_leases: &mut self.selector_backing_leases,
+            modules: &mut self.modules.records,
+            global_handles: &mut self.global_handles,
+            global_selectors: &mut self.global_selectors,
+            discarded_handles: &mut self.discarded_handles,
+            allocated_selector_aliases: &mut self.allocated_selector_aliases,
+            api_allocated_selectors: &mut self.api_allocated_selectors,
+            mapls_selectors: &mut self.mapls_selectors,
+            mapls_bases: &mut self.mapls_bases,
+            module_reap_pending: &mut self.module_reap_pending,
+        }
     }
 }

@@ -13,6 +13,8 @@
 //! Ordinary pre-commit failures preserve the cell; failures after releasing
 //! old ownership are fatal invariant failures rather than fictional rollback.
 
+use crate::invocation::{AutomationStorage, AutomationView};
+
 use std::collections::BTreeSet;
 
 use compat_services::automation::{
@@ -35,12 +37,16 @@ pub(super) fn safe_array_put_element(
     array_far: u32,
     indices_far: u32,
     input_far: u32,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(AutomationInterfaceAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if array_far == 0 || indices_far == 0 {
         return Err(AutomationFailure::HResult(E_INVALIDARG));
     }
@@ -109,9 +115,11 @@ pub(super) fn safe_array_put_element(
             old,
             &protected,
             heap,
-            selectors,
-            memory,
-            owner,
+            AutomationView {
+                selectors,
+                memory,
+                owner,
+            },
             &mut reject,
         )?;
     }
@@ -147,10 +155,12 @@ pub(super) fn safe_array_put_element(
             let copied = clone_variant(
                 state,
                 source,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 &mut reject,
                 0,
             )?;
@@ -181,18 +191,22 @@ pub(super) fn safe_array_put_element(
                 old,
                 &protected,
                 heap,
-                selectors,
-                memory,
-                owner,
+                AutomationView {
+                    selectors,
+                    memory,
+                    owner,
+                },
                 &mut reject,
             )?;
             release_variant(
                 state,
                 old,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 &mut reject,
                 &mut BTreeSet::new(),
             )

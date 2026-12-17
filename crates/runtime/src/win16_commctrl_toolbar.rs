@@ -1,5 +1,17 @@
 //! Checked conversion of the packed Win16 toolbar request into owned host data.
 
+pub(super) struct ToolbarRequest {
+    pub parent: u16,
+    pub style: u32,
+    pub id: u16,
+    pub bitmap_count_word: u16,
+    pub bitmap_instance: u16,
+    pub bitmap_resource: u16,
+    pub buttons_far: u32,
+    pub button_count_word: u16,
+    pub dimensions: (i16, i16, i16, i16, u16),
+}
+
 use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::Access;
 use zerocopy::byteorder::little_endian::I16;
@@ -26,21 +38,24 @@ struct ToolbarButton16Wire {
 const _: () = assert!(core::mem::size_of::<ToolbarButton16Wire>() == BUTTON16_SIZE);
 
 impl Win16State {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_toolbar(
         &self,
         memory: &Memory,
-        parent: u16,
-        style: u32,
-        id: u16,
-        bitmap_count_word: u16,
-        bitmap_instance: u16,
-        bitmap_resource: u16,
-        buttons_far: u32,
-        button_count_word: u16,
-        dimensions: (i16, i16, i16, i16, u16),
+        request: ToolbarRequest,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<Operation>, RuntimeError> {
+        let ToolbarRequest {
+            parent,
+            style,
+            id,
+            bitmap_count_word,
+            bitmap_instance,
+            bitmap_resource,
+            buttons_far,
+            button_count_word,
+            dimensions,
+        } = request;
+
         let bitmap_count = i16::from_le_bytes(bitmap_count_word.to_le_bytes());
         let button_count = i16::from_le_bytes(button_count_word.to_le_bytes());
         if bitmap_count < 0 || button_count < 0 {
@@ -159,7 +174,7 @@ impl Win16State {
                 error,
             )
         })?;
-        for chunk in bytes.chunks_exact(BUTTON16_SIZE) {
+        for chunk in bytes.as_chunks::<BUTTON16_SIZE>().0 {
             let wire = ToolbarButton16Wire::read_from_bytes(chunk).map_err(|_| {
                 RuntimeError::new(
                     Kind::InternalInvariant,

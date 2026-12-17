@@ -63,10 +63,10 @@ impl NetworkAsyncState {
         };
         let generation =
             reserve_socket_error_generation(self.sockets.get_mut(&socket).ok_or(WSAENOTSOCK)?)?;
-        if let Some(notice) = notice {
-            if let Some(state) = self.sockets.get_mut(&socket) {
-                state.connect_notice = Some(notice);
-            }
+        if let Some(notice) = notice
+            && let Some(state) = self.sockets.get_mut(&socket)
+        {
+            state.connect_notice = Some(notice);
         }
 
         // A zero SO_ERROR while select still reports a pending connect is a
@@ -221,10 +221,10 @@ impl NetworkAsyncState {
         };
 
         let mut socket_state = self.sockets.get(&route.socket).copied().unwrap_or_default();
-        if let Some(terminal) = socket_state.connect_result {
-            if terminal.event_pending {
-                return Ok(());
-            }
+        if let Some(terminal) = socket_state.connect_result
+            && terminal.event_pending
+        {
+            return Ok(());
         }
         if socket_state.connect_pending && socket_state.socket_error_read.is_some() {
             return Ok(());
@@ -239,20 +239,12 @@ impl NetworkAsyncState {
         write_set.fd_count = 1;
         except_set.fd_array[0] = raw;
         except_set.fd_count = 1;
-        let mut timeout = TIMEVAL {
+        let timeout = TIMEVAL {
             tv_sec: 0,
             tv_usec: 0,
         };
         // SAFETY: select reads and writes caller-owned fd sets that stay live for the call.
-        let result = unsafe {
-            select(
-                0,
-                &mut read_set,
-                &mut write_set,
-                &mut except_set,
-                &mut timeout,
-            )
-        };
+        let result = unsafe { select(0, &mut read_set, &mut write_set, &mut except_set, &timeout) };
         if result == SOCKET_ERROR {
             let code = crate::windows::win32_safe::wsa_last_error();
             if code == WSAENOTSOCK {
@@ -320,8 +312,8 @@ impl NetworkAsyncState {
                 state.connect_notice = None;
                 state.connect_result = Some(terminal);
             }
-            if notice.is_some() {
-                self.publish_cached_connect(notice.expect("checked notice").route, terminal)?;
+            if let Some(notice) = notice {
+                self.publish_cached_connect(notice.route, terminal)?;
                 return Ok(());
             }
             socket_state = self.sockets.get(&route.socket).copied().unwrap_or_default();
@@ -528,11 +520,11 @@ impl NetworkAsyncState {
             current.armed &= !FD_CONNECT_16;
             current.next_sequence = next_sequence;
         }
-        if let Some(state) = self.sockets.get_mut(&route.socket) {
-            if let Some(mut cached) = state.connect_result {
-                cached.event_pending = true;
-                state.connect_result = Some(cached);
-            }
+        if let Some(state) = self.sockets.get_mut(&route.socket)
+            && let Some(mut cached) = state.connect_result
+        {
+            cached.event_pending = true;
+            state.connect_result = Some(cached);
         }
         self.sync_poll_demand();
         Ok(())
@@ -647,7 +639,7 @@ fn connect_ready(raw: SOCKET) -> Result<bool, i32> {
     writable.fd_count = 1;
     exceptional.fd_array[0] = raw;
     exceptional.fd_count = 1;
-    let mut timeout = TIMEVAL {
+    let timeout = TIMEVAL {
         tv_sec: 0,
         tv_usec: 0,
     };
@@ -658,7 +650,7 @@ fn connect_ready(raw: SOCKET) -> Result<bool, i32> {
             std::ptr::null_mut(),
             &mut writable,
             &mut exceptional,
-            &mut timeout,
+            &timeout,
         )
     };
     if result == SOCKET_ERROR {

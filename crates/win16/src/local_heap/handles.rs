@@ -158,7 +158,7 @@ impl LocalHeap<'_> {
                     .ok_or(LocalHeapError::CorruptHandleTable {
                         offset: usize::from(table.start),
                     })?;
-            if handle >= first_entry && handle < end && (handle - first_entry) % 4 == 0 {
+            if handle >= first_entry && handle < end && (handle - first_entry).is_multiple_of(4) {
                 return self.read_entry(usize::from(handle)).map(Some);
             }
         }

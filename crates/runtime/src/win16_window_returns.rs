@@ -16,7 +16,7 @@ pub(in crate::win16_runtime) enum WindowReturn {
         kind: DdeDispatchKind,
         receipt: crate::Win16ClassicDdeTransferId,
     },
-    Dde(super::super::runtime_dde::Win16DdeContinuation),
+    Dde(Box<super::super::runtime_dde::Win16DdeContinuation>),
     UpdateRegion(super::super::user_services_update_region::Win16UpdateContinuation),
     ScrollBar(super::super::scroll_bar::Win16ScrollBarContinuation),
     UserCursorAccelerator(
@@ -80,7 +80,7 @@ pub(in crate::win16_runtime) enum WindowReturn {
     },
     UserFamily(Win16UserFamilyContinuation),
     CommonControls(super::super::commctrl::Win16CommonControlsContinuation),
-    CommonDialog(super::super::commdlg::Win16CommonDialogContinuation),
+    CommonDialog(Box<super::super::commdlg::Win16CommonDialogContinuation>),
     KernelDiagnostics(super::super::kernel_diagnostics::Win16KernelDiagnosticContinuation),
     ShellExecution(super::super::compat_shell_execution::Win16ShellExecutionContinuation),
     Paint {

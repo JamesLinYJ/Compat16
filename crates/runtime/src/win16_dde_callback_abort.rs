@@ -1,5 +1,7 @@
 //! Exact runtime cancellation after the native DDE owner supplies its receipt.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use x86_cpu::Cpu;
@@ -121,9 +123,7 @@ impl Win16State {
                     ended,
                     super::CallbackKind::Dde,
                     callback_id,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     &mut active,
                 );
                 if let Err(error) = aborted {

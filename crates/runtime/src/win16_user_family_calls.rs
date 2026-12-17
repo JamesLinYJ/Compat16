@@ -47,21 +47,21 @@ impl Win16State {
                     value,
                     return_kind,
                 )?;
-                if let Some(observation) = window_creation_observation {
-                    if host.win16_service_trace_enabled() {
-                        host.observe_win16_io(&crate::Win16IoEvent::WindowCreation {
-                            api: observation.api,
-                            phase: crate::Win16WindowCreationPhase::GuestApiCompleted,
-                            native_return: observation.native_api_return,
-                            preflight_rejection: observation.preflight_rejection,
-                            class_instance: observation.class_instance,
-                            window_class: observation.window_class.as_ref(),
-                            live_window: observation.live_window,
-                            guest_window: observation.guest_window,
-                            dialog_ncdestroy_observed: observation.dialog_ncdestroy_observed,
-                            dialog_template: observation.dialog_template.as_ref(),
-                        });
-                    }
+                if let Some(observation) = window_creation_observation
+                    && host.win16_service_trace_enabled()
+                {
+                    host.observe_win16_io(&crate::Win16IoEvent::WindowCreation {
+                        api: observation.api,
+                        phase: crate::Win16WindowCreationPhase::GuestApiCompleted,
+                        native_return: observation.native_api_return,
+                        preflight_rejection: observation.preflight_rejection,
+                        class_instance: observation.class_instance,
+                        window_class: observation.window_class.as_ref(),
+                        live_window: observation.live_window,
+                        guest_window: observation.guest_window,
+                        dialog_ncdestroy_observed: observation.dialog_ncdestroy_observed,
+                        dialog_template: observation.dialog_template.as_ref(),
+                    });
                 }
                 Ok(result)
             }
@@ -73,7 +73,7 @@ impl Win16State {
                 memory,
                 host,
                 Win16WindowOperation::UserService(operation),
-                WindowReturn::UserFamily(continuation),
+                WindowReturn::UserFamily(*continuation),
                 return_to,
             ),
         }

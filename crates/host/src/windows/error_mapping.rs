@@ -37,6 +37,41 @@ pub(crate) fn os_error(error: io::Error) -> DosHostError {
     };
     DosHostError::with_source(code, error)
 }
+pub(super) fn last_error() -> DosHostError {
+    os_error(io::Error::last_os_error())
+}
+pub(crate) fn invalid(code: DosErrorCode) -> DosHostError {
+    DosHostError::new(code)
+}
+
+pub(super) fn console_input_runtime_error(
+    context: &'static str,
+    error: DosHostError,
+) -> RuntimeError {
+    let kind = if error.code == DosErrorCode::InsufficientMemory {
+        Kind::ResourceExhausted
+    } else {
+        Kind::HostFailure
+    };
+    RuntimeError::with_source(kind, context, error)
+}
+
+pub(super) fn vga_runtime_error(error: VgaWindowError) -> RuntimeError {
+    let kind = match &error {
+        VgaWindowError::AllocationFailed
+        | VgaWindowError::Graphics(graphics::GraphicsError::AllocationFailed)
+        | VgaWindowError::Windowing(crate::windowing::WindowingError::AllocationFailed)
+        | VgaWindowError::Windowing(crate::windowing::WindowingError::IdentifierExhausted) => {
+            Kind::ResourceExhausted
+        }
+        VgaWindowError::InvalidDimensions
+        | VgaWindowError::PixelCount { .. }
+        | VgaWindowError::InvalidRgbPixel { .. }
+        | VgaWindowError::Graphics(_) => Kind::InternalInvariant,
+        _ => Kind::HostFailure,
+    };
+    RuntimeError::with_source(kind, "VGA display", error)
+}
 
 #[cfg(test)]
 mod tests {
@@ -73,39 +108,4 @@ mod tests {
             );
         }
     }
-}
-pub(super) fn last_error() -> DosHostError {
-    os_error(io::Error::last_os_error())
-}
-pub(crate) fn invalid(code: DosErrorCode) -> DosHostError {
-    DosHostError::new(code)
-}
-
-pub(super) fn console_input_runtime_error(
-    context: &'static str,
-    error: DosHostError,
-) -> RuntimeError {
-    let kind = if error.code == DosErrorCode::InsufficientMemory {
-        Kind::ResourceExhausted
-    } else {
-        Kind::HostFailure
-    };
-    RuntimeError::with_source(kind, context, error)
-}
-
-pub(super) fn vga_runtime_error(error: VgaWindowError) -> RuntimeError {
-    let kind = match &error {
-        VgaWindowError::AllocationFailed
-        | VgaWindowError::Graphics(graphics::GraphicsError::AllocationFailed)
-        | VgaWindowError::Windowing(crate::windowing::WindowingError::AllocationFailed)
-        | VgaWindowError::Windowing(crate::windowing::WindowingError::IdentifierExhausted) => {
-            Kind::ResourceExhausted
-        }
-        VgaWindowError::InvalidDimensions
-        | VgaWindowError::PixelCount { .. }
-        | VgaWindowError::InvalidRgbPixel { .. }
-        | VgaWindowError::Graphics(_) => Kind::InternalInvariant,
-        _ => Kind::HostFailure,
-    };
-    RuntimeError::with_source(kind, "VGA display", error)
 }

@@ -114,7 +114,7 @@ fn guest_wave_product_name<const N: usize>(
     name: [u16; N],
 ) -> Result<[u8; N], RuntimeError> {
     let length = name.iter().position(|unit| *unit == 0).unwrap_or(N);
-    let encoded = codec.from_wide_bounded(&name[..length], N.saturating_sub(1))?;
+    let encoded = codec.encode_from_utf16_bounded(&name[..length], N.saturating_sub(1))?;
     let mut bytes = [0; N];
     bytes[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(bytes)
@@ -169,7 +169,7 @@ pub(super) fn error_text(
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(wide.len());
-        let encoded = codec.from_wide_bounded(&wide[..text_length], capacity - 1)?;
+        let encoded = codec.encode_from_utf16_bounded(&wide[..text_length], capacity - 1)?;
         bytes.try_reserve_exact(capacity).map_err(|source| {
             RuntimeError::with_source(
                 Kind::ResourceExhausted,

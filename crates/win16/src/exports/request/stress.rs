@@ -38,19 +38,29 @@ pub fn decode_stress(
     }
 
     let request = match ordinal {
-        2 => Win16StressRequest::AllocMem { size: dword(arguments, 0)? },
+        2 => Win16StressRequest::AllocMem {
+            size: dword(arguments, 0)?,
+        },
         3 if arguments.is_empty() => Win16StressRequest::FreeAllMem,
-        6 => Win16StressRequest::AllocFileHandles { count: word(arguments, 0)? },
+        6 => Win16StressRequest::AllocFileHandles {
+            count: word(arguments, 0)?,
+        },
         7 if arguments.is_empty() => Win16StressRequest::UnAllocFileHandles,
         8 if arguments.is_empty() => Win16StressRequest::GetFreeFileHandles,
         10 => Win16StressRequest::AllocDiskSpace {
             bytes: i32::from_le_bytes(dword(arguments, 0)?.to_le_bytes()),
             location: word(arguments, 1)?,
         },
-        11 => Win16StressRequest::UnAllocDiskSpace { location: word(arguments, 0)? },
-        12 => Win16StressRequest::AllocUserMem { size: word(arguments, 0)? },
+        11 => Win16StressRequest::UnAllocDiskSpace {
+            location: word(arguments, 0)?,
+        },
+        12 => Win16StressRequest::AllocUserMem {
+            size: word(arguments, 0)?,
+        },
         13 if arguments.is_empty() => Win16StressRequest::FreeAllUserMem,
-        14 => Win16StressRequest::AllocGdiMem { size: word(arguments, 0)? },
+        14 => Win16StressRequest::AllocGdiMem {
+            size: word(arguments, 0)?,
+        },
         15 if arguments.is_empty() => Win16StressRequest::FreeAllGdiMem,
         _ => unreachable!("recognized STRESS ordinal was checked above"),
     };

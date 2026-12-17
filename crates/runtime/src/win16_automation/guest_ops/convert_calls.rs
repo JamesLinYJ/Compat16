@@ -1,4 +1,6 @@
 //! Checked guest-side transactions for scalar and VARIANT conversions.
+use crate::invocation::{AutomationStorage, AutomationView, ReleaseVisits};
+
 use std::collections::BTreeSet;
 
 use compat_services::automation::{VT_DISPATCH, VT_TYPEMASK, VT_UNKNOWN};
@@ -43,10 +45,12 @@ pub(super) fn execute(
             input,
             *locale,
             *output_far,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             services,
         ),
         CallOperation::VariantChangeType {
@@ -57,15 +61,16 @@ pub(super) fn execute(
             lcid,
         } => execute_variant_change(
             state,
-            *destination_far,
-            *source_far,
+            (*destination_far, *source_far),
             *target_vartype,
             *flags,
             *lcid,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             services,
         ),
     }
@@ -77,12 +82,16 @@ fn execute_var_from(
     input: &Input,
     locale: Option<win16_abi::Win16Ole2DispLocaleFlags>,
     output_far: u32,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     services: &mut impl Win16AutomationConversionServices,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     let output_size = var_output_size(ordinal).ok_or_else(unsupported_call)?;
     if output_far == 0 {
         return guest_hresult(E_POINTER);
@@ -137,27 +146,32 @@ fn execute_var_from(
         output_far,
         converted.hresult,
         value,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         services,
     )
 }
 
 fn execute_variant_change(
     state: &mut Win16AutomationState,
-    destination_far: u32,
-    source_far: u32,
+    (destination_far, source_far): (u32, u32),
     target_vartype: u16,
     flags: u16,
     lcid: Option<u32>,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     services: &mut impl Win16AutomationConversionServices,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if destination_far == 0 || source_far == 0 {
         return guest_hresult(E_POINTER);
     }
@@ -197,12 +211,16 @@ fn execute_variant_change(
     let preflight = variant::preflight_variant_release(
         state,
         destination,
-        selectors,
-        memory,
-        owner,
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         &mut reject_interface,
-        &mut BTreeSet::new(),
-        &mut BTreeSet::new(),
+        ReleaseVisits {
+            arrays: &mut BTreeSet::new(),
+            bstrs: &mut BTreeSet::new(),
+        },
         0,
         true,
     );
@@ -267,10 +285,12 @@ fn execute_variant_change(
     if let Err(error) = variant::release_variant(
         state,
         destination,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         &mut reject_interface,
         &mut released,
     ) {
@@ -337,12 +357,16 @@ fn publish_scalar_or_bstr(
     output_far: u32,
     hresult: u32,
     value: NativeValue,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     services: &mut impl Win16AutomationConversionServices,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     let output_pointer = selectors
         .pointer_from_far(output_far)
         .map_err(crate::runtime_error)?;
@@ -388,21 +412,21 @@ fn publish_scalar_or_bstr(
             if let Err(error) =
                 write_guest_far_bytes(selectors, memory, output_pointer, &bytes[..4])
             {
-                if far != 0 {
-                    if let Err(cleanup) = state.release_bstr(heap, selectors, owner, far) {
-                        let failure = AutomationFailure::cleanup_failed(
-                            AutomationFailure::from(error),
-                            AutomationFailure::from(cleanup),
-                            "VarBstrFrom* output failed and staged BSTR rollback failed",
-                        );
-                        return match failure.into_runtime() {
-                            Err(error) => Err(error),
-                            Ok(_) => Err(RuntimeError::new(
-                                Kind::InternalInvariant,
-                                "BSTR publication rollback failure was incorrectly recoverable",
-                            )),
-                        };
-                    }
+                if far != 0
+                    && let Err(cleanup) = state.release_bstr(heap, selectors, owner, far)
+                {
+                    let failure = AutomationFailure::cleanup_failed(
+                        AutomationFailure::from(error),
+                        AutomationFailure::from(cleanup),
+                        "VarBstrFrom* output failed and staged BSTR rollback failed",
+                    );
+                    return match failure.into_runtime() {
+                        Err(error) => Err(error),
+                        Ok(_) => Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "BSTR publication rollback failure was incorrectly recoverable",
+                        )),
+                    };
                 }
                 return Err(publication_error(
                     error,

@@ -368,9 +368,7 @@ impl Win16State {
                         unload_result.unwrap_or(0)
                     }
                     .into(),
-                    if *failed_load {
-                        Win16ReturnKind::Word
-                    } else if unload_result.is_some() {
+                    if *failed_load || unload_result.is_some() {
                         Win16ReturnKind::Word
                     } else {
                         Win16ReturnKind::Void

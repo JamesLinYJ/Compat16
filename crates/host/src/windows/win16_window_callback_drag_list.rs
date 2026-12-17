@@ -14,8 +14,7 @@ pub(super) fn native_context(
     parent_hwnd: HWND,
     operation: u64,
     message: u32,
-    w_param: WPARAM,
-    l_param: LPARAM,
+    (w_param, l_param): (WPARAM, LPARAM),
     notification: &Win16HostDragListNotification,
 ) -> Option<NativeCallbackContext> {
     if l_param == 0

@@ -149,10 +149,10 @@ impl DeferredNativeMessageReservation {
 
 impl Drop for DeferredNativeMessageReservation {
     fn drop(&mut self) {
-        if self.active {
-            if let Ok(mut state) = self.state.try_borrow_mut() {
-                state.deferred_native_messages.cancel_reservation();
-            }
+        if self.active
+            && let Ok(mut state) = self.state.try_borrow_mut()
+        {
+            state.deferred_native_messages.cancel_reservation();
         }
     }
 }

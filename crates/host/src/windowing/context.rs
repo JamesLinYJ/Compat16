@@ -1,13 +1,14 @@
 use super::events::{decode_character, decode_key, decode_mouse};
 use super::paint::paint_window;
-use graphics::{HostEvent, WindowHandle};
-use std::cell::Cell;
-use std::sync::Mutex;
+use graphics::{HostEvent, MouseButton, WindowHandle};
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc::Sender;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, SetWindowLongPtrW, WM_CHAR, WM_CLOSE,
-    WM_KEYDOWN, WM_KEYUP, WM_NCDESTROY, WM_PAINT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, SetWindowLongPtrW, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY,
+    WM_PAINT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use super::WindowingError;
@@ -21,7 +22,9 @@ pub(super) enum CallbackRecord {
 pub(super) struct WindowContext {
     pub(super) handle: WindowHandle,
     pub(super) events: Sender<CallbackRecord>,
-    pub(super) surface: Mutex<Option<super::paint::OwnedDib>>,
+    pub(super) surface: RefCell<Option<std::rc::Rc<super::paint::Frame>>>,
+    pub(super) painted: Cell<bool>,
+    drag: Cell<Option<Drag>>,
     destroyed: Cell<bool>,
 }
 
@@ -30,7 +33,9 @@ impl WindowContext {
         Self {
             handle,
             events,
-            surface: Mutex::new(None),
+            surface: RefCell::new(None),
+            painted: Cell::new(false),
+            drag: Cell::new(None),
             destroyed: Cell::new(false),
         }
     }
@@ -41,6 +46,45 @@ impl WindowContext {
 
     pub(super) fn emit(&self, event: HostEvent) {
         let _ = self.events.send(CallbackRecord::Event(event));
+    }
+
+    pub(super) fn track_drag(&self) {
+        self.drag.set(Some(Drag::default()));
+    }
+
+    fn pointer(&self, hwnd: HWND, event: HostEvent) {
+        let Some(mut drag) = self.drag.get() else {
+            self.emit(event);
+            return;
+        };
+        let was_down = drag.any_down();
+        drag.update(&event);
+        self.drag.set(Some(drag));
+        self.emit(event);
+        // Publish state before USER32 can synchronously notify a window
+        // about capture changes. Never take capture from a different HWND.
+        if !was_down && drag.any_down() {
+            // SAFETY: Only the window receiving its own button press is used.
+            unsafe {
+                if GetCapture().is_null() {
+                    SetCapture(hwnd);
+                }
+            }
+        } else if was_down && !drag.any_down() {
+            release_own_capture(hwnd);
+        }
+    }
+
+    fn cancel_drag(&self, hwnd: HWND, changed: bool) {
+        if let Some(mut drag) = self.drag.get()
+            && drag.any_down()
+        {
+            self.drag.set(Some(Drag::default()));
+            drag.release(self.handle, |event| self.emit(event));
+            if !changed {
+                release_own_capture(hwnd);
+            }
+        }
     }
 
     pub(super) fn report_native_failure(&self, operation: &'static str) {
@@ -55,6 +99,58 @@ impl WindowContext {
 
     pub(super) fn report_failure(&self, error: WindowingError) {
         let _ = self.events.send(CallbackRecord::Failure(error));
+    }
+}
+
+fn release_own_capture(hwnd: HWND) {
+    // SAFETY: Release only this thread's capture on this exact HWND.
+    unsafe {
+        if GetCapture() == hwnd {
+            ReleaseCapture();
+        }
+    }
+}
+
+const BUTTONS: [MouseButton; 3] = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+
+#[derive(Default, Clone, Copy)]
+struct Drag {
+    down: [bool; 3],
+    last: (i16, i16),
+}
+
+impl Drag {
+    fn any_down(&self) -> bool {
+        self.down.contains(&true)
+    }
+
+    fn update(&mut self, event: &HostEvent) {
+        match *event {
+            HostEvent::MouseButton {
+                button, down, x, y, ..
+            } => {
+                if let Some(index) = BUTTONS.iter().position(|b| *b == button) {
+                    self.down[index] = down;
+                }
+                self.last = (x, y);
+            }
+            HostEvent::MouseMove { x, y, .. } => self.last = (x, y),
+            _ => {}
+        }
+    }
+
+    fn release(&mut self, window: WindowHandle, mut emit: impl FnMut(HostEvent)) {
+        for (button, down) in BUTTONS.into_iter().zip(&mut self.down) {
+            if std::mem::take(down) {
+                emit(HostEvent::MouseButton {
+                    window,
+                    button,
+                    down: false,
+                    x: self.last.0,
+                    y: self.last.1,
+                });
+            }
+        }
     }
 }
 
@@ -132,6 +228,7 @@ unsafe fn window_proc_inner(hwnd: HWND, message: u32, w_param: WPARAM, l_param: 
 
     match message {
         WM_CLOSE => {
+            context.cancel_drag(hwnd, false);
             context.emit(HostEvent::Close {
                 window: context.handle,
             });
@@ -157,12 +254,56 @@ unsafe fn window_proc_inner(hwnd: HWND, message: u32, w_param: WPARAM, l_param: 
             unsafe { DefWindowProcW(hwnd, message, w_param, l_param) }
         }
         _ => {
+            if matches!(message, WM_KILLFOCUS | WM_CANCELMODE | WM_CAPTURECHANGED) {
+                context.cancel_drag(hwnd, message == WM_CAPTURECHANGED);
+            }
             if let Some(event) = decode_mouse(context.handle, message, w_param, l_param) {
-                context.emit(event);
+                context.pointer(hwnd, event);
             }
             // Preserve native activation, focus, and non-modeled input behavior.
             // SAFETY: DefWindowProcW receives the window-procedure arguments for this message. Pointer parameters stay live for the call.
             unsafe { DefWindowProcW(hwnd, message, w_param, l_param) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_a_drag_releases_only_pressed_buttons_once_at_the_last_position() {
+        let window = WindowHandle::from_raw(1).unwrap();
+        let mut drag = Drag::default();
+        let mouse = |button, down| HostEvent::MouseButton {
+            window,
+            button,
+            down,
+            x: 10,
+            y: 20,
+        };
+        drag.update(&mouse(MouseButton::Left, true));
+        drag.update(&mouse(MouseButton::Right, true));
+        drag.update(&mouse(MouseButton::Left, false));
+        assert!(drag.any_down());
+        drag.update(&HostEvent::MouseMove {
+            window,
+            x: -5,
+            y: 701,
+        });
+        let mut events = Vec::new();
+        drag.release(window, |event| events.push(event));
+        drag.release(window, |event| events.push(event));
+        assert!(!drag.any_down());
+        assert_eq!(
+            events,
+            [HostEvent::MouseButton {
+                window,
+                button: MouseButton::Right,
+                down: false,
+                x: -5,
+                y: 701,
+            }]
+        );
     }
 }

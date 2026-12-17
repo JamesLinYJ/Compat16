@@ -1,5 +1,7 @@
 //! Window-text API marshalling and guest callback continuations.
 
+use crate::invocation::Win16Call;
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{Win16OutputBuffer, Win16ReturnKind};
 
@@ -9,14 +11,18 @@ use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16WindowOperat
 impl Win16State {
     pub(super) fn begin_set_window_text(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         return_kind: Win16ReturnKind,
         text: Option<Vec<u8>>,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         if return_kind != Win16ReturnKind::Void {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -45,14 +51,18 @@ impl Win16State {
 
     pub(super) fn begin_get_window_text(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         output: u32,
         count: i16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let window = self.window_handles.get(&window).copied();
         let Some(window) = window.filter(|_| count > 0 && output != 0) else {
             return self.complete_return(

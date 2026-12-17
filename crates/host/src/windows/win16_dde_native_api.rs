@@ -352,7 +352,10 @@ pub(super) fn query_conversation_info(
         conversation_list: host_list,
         context: native_context,
     };
-    Ok(result(Win16HostDdeValue::ConversationInfo(info), 0))
+    Ok(result(
+        Win16HostDdeValue::ConversationInfo(Box::new(info)),
+        0,
+    ))
 }
 
 pub(super) fn enable_callback(
@@ -537,10 +540,10 @@ pub(in super::super) fn execute_call(
                 .state
                 .borrow_mut()
                 .intern_conversation(owner, native)?;
-            if let Some(conversation) = value {
-                if let Some(members) = context.state.borrow_mut().list_members.get_mut(&list) {
-                    members.insert(conversation);
-                }
+            if let Some(conversation) = value
+                && let Some(members) = context.state.borrow_mut().list_members.get_mut(&list)
+            {
+                members.insert(conversation);
             }
             Ok(result(Win16HostDdeValue::Conversation(value), 0))
         }
@@ -658,12 +661,14 @@ pub(in super::super) fn execute_call(
             instance,
             data,
             conversation,
-            item,
-            format,
-            transaction_type,
-            timeout,
-            return_result,
-            copyback,
+            super::transaction::TransactionOptions {
+                item,
+                format,
+                transaction_type,
+                timeout,
+                return_result,
+                copyback,
+            },
         ),
         Win16HostDdeCall::AbandonTransaction {
             instance,
@@ -723,7 +728,15 @@ pub(in super::super) fn execute_call(
             item,
             format,
             flags,
-        } => super::data::create_data(context, instance, data, count, offset, item, format, flags),
+        } => super::data::create_data(
+            context,
+            instance,
+            data,
+            (count, offset),
+            item,
+            format,
+            flags,
+        ),
         Win16HostDdeCall::AddData {
             data,
             bytes,

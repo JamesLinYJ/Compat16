@@ -1,5 +1,18 @@
 //! Native DLGPROC routing through checked runtime callback continuations.
 
+type DialogMessageCopy = (Win16HostDialogMessage, Option<*mut WINDOWPOS>, Option<u32>);
+
+struct DialogWriteback<'a> {
+    message: u32,
+    payload: &'a Win16HostDialogMessage,
+    receiver: runtime::Win16HostWindow,
+    hwnd: HWND,
+    l_param: LPARAM,
+    capacity: usize,
+    original_nonclient_position: Option<*mut WINDOWPOS>,
+    original_native_high_flags: Option<u32>,
+}
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -70,12 +83,12 @@ fn dispatch_dialog_proc(hwnd: HWND, message: u32, w_param: WPARAM, l_param: LPAR
     // the guest-facing snapshot; never let DefDlgProc see stale handle bits.
     let Some(state) = worker::worker_context() else {
         if is_native_drop {
-            let _owner = NativeDialogDropOwner::raw(w_param as usize);
+            let _owner = NativeDialogDropOwner::raw(w_param);
         }
         return 0;
     };
     let (queued_drop_claim, stale_drop_lease) = if is_native_drop {
-        match win16_window_callbacks::claim_queued_drop_callback(&state, hwnd, w_param as usize) {
+        match win16_window_callbacks::claim_queued_drop_callback(&state, hwnd, w_param) {
             Ok(NativeDropCallbackResolution::Unqueued) => (None, false),
             Ok(NativeDropCallbackResolution::ExactLive(claim)) => (Some(claim), false),
             Ok(NativeDropCallbackResolution::StaleLease(claim)) => (Some(claim), true),
@@ -90,7 +103,7 @@ fn dispatch_dialog_proc(hwnd: HWND, message: u32, w_param: WPARAM, l_param: LPAR
     let mut native_drop = if is_native_drop {
         Some(match queued_drop_claim {
             Some(claim) => NativeDialogDropOwner::queued(claim),
-            None => NativeDialogDropOwner::raw(w_param as usize),
+            None => NativeDialogDropOwner::raw(w_param),
         })
     } else {
         None
@@ -263,8 +276,7 @@ fn dispatch_dialog_proc(hwnd: HWND, message: u32, w_param: WPARAM, l_param: LPAR
             hwnd,
             w_param,
             l_param,
-            *focus,
-            focus_ancestry.clone(),
+            (*focus, focus_ancestry.clone()),
         );
         let still_active = callback_routes::class_init_is_active(&state, hwnd, route)
             && super::win16_window_identity::resolve(&state, route.window) == Some(hwnd);
@@ -320,9 +332,11 @@ fn dispatch_dialog_proc(hwnd: HWND, message: u32, w_param: WPARAM, l_param: LPAR
                     route.window,
                     hwnd,
                     active.id,
-                    message,
-                    w_param,
-                    l_param,
+                    win16_window_callbacks::NativeMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     message_payload,
                 )
             }
@@ -422,14 +436,16 @@ fn dispatch_dialog_proc(hwnd: HWND, message: u32, w_param: WPARAM, l_param: LPAR
             let output_valid = color_result_valid
                 && write_dialog_output(
                     &state,
-                    message,
-                    &payload,
-                    route.window,
-                    hwnd,
-                    l_param,
-                    w_param,
-                    original_nonclient_position,
-                    original_native_high_flags,
+                    DialogWriteback {
+                        message,
+                        payload: &payload,
+                        receiver: route.window,
+                        hwnd,
+                        l_param,
+                        capacity: w_param,
+                        original_nonclient_position,
+                        original_native_high_flags,
+                    },
                     handled,
                     &reply,
                     &mut native_text_result,
@@ -518,7 +534,7 @@ fn copy_dialog_message(
     w_param: WPARAM,
     l_param: LPARAM,
     queued_drop_claim: Option<runtime::Win16HostQueuedDropFiles>,
-) -> Result<Option<(Win16HostDialogMessage, Option<*mut WINDOWPOS>, Option<u32>)>, RuntimeError> {
+) -> Result<Option<DialogMessageCopy>, RuntimeError> {
     if super::win16_guest_notifications::is_carrier_message(hwnd, message, w_param, l_param) {
         let Some(notification) = super::win16_guest_notifications::callback_notification(
             state, hwnd, message, w_param, l_param,
@@ -943,18 +959,22 @@ fn copy_typed_message(
 
 fn write_dialog_output(
     state: &Rc<RefCell<WorkerState>>,
-    message: u32,
-    payload: &Win16HostDialogMessage,
-    receiver: runtime::Win16HostWindow,
-    hwnd: HWND,
-    l_param: LPARAM,
-    capacity: usize,
-    original_nonclient_position: Option<*mut WINDOWPOS>,
-    original_native_high_flags: Option<u32>,
+    output: DialogWriteback<'_>,
     handled: bool,
     result: &runtime::Win16HostMessageResult,
     native_text_result: &mut Option<isize>,
 ) -> bool {
+    let DialogWriteback {
+        message,
+        payload,
+        receiver,
+        hwnd,
+        l_param,
+        capacity,
+        original_nonclient_position,
+        original_native_high_flags,
+    } = output;
+
     match payload {
         Win16HostDialogMessage::Message(Win16HostMessage::ControlColor(_)) => {
             // DLGPROC WM_CTLCOLOR returns HBRUSH directly, including NULL;
@@ -970,8 +990,7 @@ fn write_dialog_output(
                 l_param,
                 capacity,
                 Some((receiver, hwnd)),
-                None,
-                None,
+                (None, None),
                 result,
             ),
             (Output::None, false) => true,
@@ -987,8 +1006,7 @@ fn write_dialog_output(
                     l_param,
                     capacity,
                     Some((receiver, hwnd)),
-                    None,
-                    None,
+                    (None, None),
                     result,
                 )
         }
@@ -1033,8 +1051,7 @@ fn write_dialog_output(
                     l_param,
                     capacity,
                     Some((receiver, hwnd)),
-                    None,
-                    None,
+                    (None, None),
                     result,
                 ),
                 (Output::None, false) => true,
@@ -1051,8 +1068,7 @@ fn write_dialog_output(
                         l_param,
                         capacity,
                         Some((receiver, hwnd)),
-                        original_nonclient_position,
-                        original_native_high_flags,
+                        (original_nonclient_position, original_native_high_flags),
                         result,
                     )
                 }
@@ -1105,20 +1121,19 @@ fn notify_untranslated(state: &Rc<RefCell<WorkerState>>, message: u32) {
             None
         }
     };
-    if let Some(active) = active {
-        if active
+    if let Some(active) = active
+        && active
             .response
             .send(Ok(Win16WindowStep::Untranslated { message }))
             .is_err()
-        {
-            win16_window_callbacks::fail_worker(
-                state,
-                RuntimeError::new(
-                    Kind::HostFailure,
-                    "Win16 runtime dropped an untranslated dialog message",
-                ),
-            );
-        }
+    {
+        win16_window_callbacks::fail_worker(
+            state,
+            RuntimeError::new(
+                Kind::HostFailure,
+                "Win16 runtime dropped an untranslated dialog message",
+            ),
+        );
     }
 }
 

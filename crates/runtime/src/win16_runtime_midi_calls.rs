@@ -1,5 +1,7 @@
 //! Synchronous MIDI ordinal projection and native WinMM result validation.
 
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use guest_core::memory::Memory;
 use win16_abi::{
     MIDIHDR16_SIZE, MIDIINCAPS16_SIZE, MIDIOUTCAPS16_SIZE, Win16MidiDirection as GuestDirection,
@@ -69,7 +71,15 @@ impl Win16State {
                 instance,
                 flags,
             } => self.midi_open(
-                direction, output_far, device_id, callback, instance, flags, memory, host,
+                direction,
+                output_far,
+                device_id,
+                DeviceCallback {
+                    callback_far: callback,
+                    instance,
+                    flags,
+                },
+                GuestIo { memory, host },
             ),
             Request::Close { direction, device } => {
                 self.midi_close(direction, device, memory, host)
@@ -118,7 +128,14 @@ impl Win16State {
                 bank,
                 patches_far,
                 flags,
-            } => self.midi_cache_patches(device, bank, patches_far, flags, false, memory, host),
+            } => self.midi_cache_patches(
+                device,
+                bank,
+                patches_far,
+                flags,
+                false,
+                GuestIo { memory, host },
+            ),
             Request::OutputCacheDrumPatches {
                 device,
                 patch,
@@ -354,12 +371,16 @@ impl Win16State {
         direction: GuestDirection,
         output_far: u32,
         device_id: u16,
-        callback_far: u32,
-        instance: u32,
-        flags: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        callback: DeviceCallback,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+        let DeviceCallback {
+            callback_far,
+            instance,
+            flags,
+        } = callback;
+
         if output_far == 0 {
             return Ok(MMSYSERR_INVALPARAM);
         }
@@ -834,14 +855,13 @@ impl Win16State {
                 "MIDI header state changed identity or capacity",
             ));
         }
-        if let Some(bytes) = input_bytes {
-            if bytes.len() != state.bytes_recorded as usize
-                || bytes.len() > record.capacity as usize
-            {
-                return Err(midi_invariant(
-                    "MIDI input completion bytes do not match its header",
-                ));
-            }
+        if let Some(bytes) = input_bytes
+            && (bytes.len() != state.bytes_recorded as usize
+                || bytes.len() > record.capacity as usize)
+        {
+            return Err(midi_invariant(
+                "MIDI input completion bytes do not match its header",
+            ));
         }
         let mut raw = record.header_range.read(self, memory)?;
         let mut header = Win16MidiHeader16::decode(&raw)

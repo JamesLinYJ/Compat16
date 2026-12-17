@@ -198,7 +198,9 @@ fn decode_file(codec: GuestTextCodec, bytes: &[u8]) -> Result<(Vec<u16>, Encodin
         ));
     }
     let wide = body
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| match encoding {
             Encoding::Utf16Be => u16::from_be_bytes([pair[0], pair[1]]),
             _ => u16::from_le_bytes([pair[0], pair[1]]),
@@ -215,7 +217,7 @@ fn encode_file(
     let (wide, _) = decode_file(codec, bytes)?;
     match encoding {
         Encoding::Ansi => {
-            let encoded = codec.from_wide(&wide)?;
+            let encoded = codec.encode_from_utf16(&wide)?;
             if encoded.used_default_char == Some(true) {
                 return Err(RuntimeError::new(
                     Kind::InvalidInput,
@@ -263,6 +265,67 @@ struct Snapshot {
     file: Option<File>,
 }
 
+/// Use a protected DACL even in a shared temporary directory. A restricted
+/// Windows process also needs its *own* package SID to reopen this snapshot
+/// through the INI APIs. Never grant access to all application packages.
+fn snapshot_acl() -> io::Result<Vec<u16>> {
+    use windows_sys::Win32::Globalization::lstrlenW;
+    use windows_sys::Win32::Security::{
+        Authorization::ConvertSidToStringSidW, GetTokenInformation, SECURITY_MAX_SID_SIZE,
+        TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY, TokenAppContainerSid,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    #[repr(C)]
+    struct Package {
+        info: TOKEN_APPCONTAINER_INFORMATION,
+        storage: [u8; SECURITY_MAX_SID_SIZE as usize],
+    }
+    let mut token = std::ptr::null_mut();
+    // SAFETY: The output handle belongs to this call. Only query access is needed.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut package = Package {
+        info: TOKEN_APPCONTAINER_INFORMATION::default(),
+        storage: [0; SECURITY_MAX_SID_SIZE as usize],
+    };
+    let mut returned = 0;
+    // SAFETY: The aligned buffer accommodates the header and the largest SID.
+    // Windows returns a pointer into this buffer, or null for an ordinary token.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenAppContainerSid,
+            std::ptr::from_mut(&mut package).cast(),
+            std::mem::size_of::<Package>() as u32,
+            &mut returned,
+        )
+    };
+    let error = io::Error::last_os_error();
+    crate::windows::win32_safe::close_handle(token);
+    if ok == 0 {
+        return Err(error);
+    }
+    let mut acl: Vec<u16> = "D:P(A;;FA;;;OW)".encode_utf16().collect();
+    if !package.info.TokenAppContainer.is_null() {
+        let mut text = std::ptr::null_mut();
+        // SAFETY: The package buffer still holds the SID. Windows allocates the string.
+        if unsafe { ConvertSidToStringSidW(package.info.TokenAppContainer, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        acl.extend("(A;;FA;;;".encode_utf16());
+        // SAFETY: ConvertSidToStringSidW returns a terminated UTF-16 string owned
+        // by the caller. Copy it before releasing the native allocation.
+        unsafe {
+            acl.extend_from_slice(std::slice::from_raw_parts(text, lstrlenW(text) as usize));
+            LocalFree(text.cast());
+        }
+        acl.push(b')' as u16);
+    }
+    acl.push(0);
+    Ok(acl)
+}
+
 impl Snapshot {
     fn new(wide: &[u16]) -> Result<Self, RuntimeError> {
         let mut guid = windows_sys::core::GUID::default();
@@ -278,9 +341,7 @@ impl Snapshot {
             guid.data1, guid.data2, guid.data3, guid.data4
         ));
         let path: Vec<u16> = name.as_os_str().encode_wide().chain(Some(0)).collect();
-        // A protected owner-only DACL avoids inheriting a permissive TMP/TEMP
-        // directory ACL. CREATE_NEW atomically reserves the unique host name.
-        let sddl: Vec<u16> = "D:P(A;;FA;;;OW)".encode_utf16().chain(Some(0)).collect();
+        let sddl = snapshot_acl().map_err(io_error)?;
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         let sddl_text = sddl.as_ptr();
         let descriptor_slot = &mut descriptor;

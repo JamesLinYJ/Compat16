@@ -24,11 +24,11 @@ fn native_multisz_uses_exact_terminators_at_capacity() {
 fn dbcs_multisz_keeps_utf16_separators_and_final_empty_string() {
     let codec = gbk();
     let first = codec
-        .from_wide(&"中文".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"中文".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let second = codec
-        .from_wide(&"文本".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"文本".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let mut guest = first.clone();
@@ -119,11 +119,11 @@ fn dbcs_wide_offsets_project_to_guest_byte_offsets() {
 fn devnames_roundtrip_translates_byte_offsets_to_utf16_units() {
     let codec = gbk();
     let driver = codec
-        .from_wide(&"驱动".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"驱动".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let device = codec
-        .from_wide(&"打印机".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"打印机".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let output = b"LPT1:";

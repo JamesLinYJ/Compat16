@@ -61,15 +61,15 @@ impl DdeCompletionAccess<'_> {
             validate_dde_error(result.dde_error)?;
             validate_dde_error_shape(&continuation.request, &result)?;
         }
-        super::Win16State::validate_dde_transaction_shape(&continuation, &result)?;
+        super::Win16State::validate_dde_transaction_shape(continuation, &result)?;
         self.finish_data_transfer_receipt(continuation, &result)?;
         if !matches!(continuation.purpose, Win16DdeCompletionPurpose::GuestApi) {
             return self.finish_dde_callback_readback(continuation, result, memory, host);
         }
 
         if result.dde_error != dde_error::NO_ERROR {
-            self.commit_failed_transaction_result(&continuation, &result, memory)?;
-            self.rollback_failed_dde_request(&continuation, memory)?;
+            self.commit_failed_transaction_result(continuation, &result, memory)?;
+            self.rollback_failed_dde_request(continuation, memory)?;
             if let Some(instance) = continuation.instance {
                 self.dde.set_last_error(instance, result.dde_error);
             }
@@ -121,7 +121,7 @@ impl DdeCompletionAccess<'_> {
             }
             // A NULL transaction result is failure even when DdeGetLastError
             // reports NO_ERROR. Native entry distinguishes it from preflight.
-            self.commit_failed_transaction_result(&continuation, &result, memory)?;
+            self.commit_failed_transaction_result(continuation, &result, memory)?;
             if let Some(instance) = continuation.instance {
                 self.dde.set_last_error(instance, dde_error::NO_ERROR);
             }
@@ -179,7 +179,7 @@ impl DdeCompletionAccess<'_> {
             }
         }
 
-        let value = self.finish_dde_success(&continuation, result, memory)?;
+        let value = self.finish_dde_success(continuation, result, memory)?;
         if let Some(instance) = continuation.instance {
             self.dde.set_last_error(instance, dde_error::NO_ERROR);
         }
@@ -245,46 +245,46 @@ impl DdeCompletionAccess<'_> {
         }
         let existing = self.dde.access_block(guest_data);
         let refresh_existing_readonly = existing.is_some() && !writable;
-        let (block, identity, far, allocation, allocation_writable) = if let Some(existing) =
-            existing
-        {
-            if existing.byte_length != byte_length || (writable && !existing.writable) {
-                return Err(invariant(
-                    "DDE AccessData changed while a guest snapshot remained locked",
-                ));
-            }
-            (
-                existing.block,
-                existing.identity,
-                existing.far_pointer,
-                None,
-                existing.writable,
-            )
-        } else {
-            self.reserve_dde_guest_block_retirement()?;
-            let allocation = {
-                let (heap, _selectors) = self.memory.heap_and_selectors_mut();
-                heap.alloc(
-                    memory,
-                    DDE_CALLBACK_OWNER,
-                    byte_length.max(1),
-                    AllocationFlags::fixed().with_zero_init(),
-                )
-            }
-            .map_err(crate::runtime_error)?;
-            let lock_result = {
-                let (heap, selectors) = self.memory.heap_and_selectors_mut();
-                heap.lock(allocation, selectors, memory)
-            };
-            let pointer = match lock_result {
-                Ok(pointer) => pointer,
-                Err(error) => {
-                    self.free_runtime_dde_block_unlocked(allocation)?;
-                    return Err(crate::runtime_error(error));
+        let (block, identity, far, allocation, allocation_writable) =
+            if let Some(existing) = existing {
+                if existing.byte_length != byte_length || (writable && !existing.writable) {
+                    return Err(invariant(
+                        "DDE AccessData changed while a guest snapshot remained locked",
+                    ));
                 }
-            };
-            if !bytes.is_empty() {
-                if let Err(error) = self.write_dde_snapshot(memory, pointer.far_value(), &bytes) {
+                (
+                    existing.block,
+                    existing.identity,
+                    existing.far_pointer,
+                    None,
+                    existing.writable,
+                )
+            } else {
+                self.reserve_dde_guest_block_retirement()?;
+                let allocation = {
+                    let (heap, _selectors) = self.memory.heap_and_selectors_mut();
+                    heap.alloc(
+                        memory,
+                        DDE_CALLBACK_OWNER,
+                        byte_length.max(1),
+                        AllocationFlags::fixed().with_zero_init(),
+                    )
+                }
+                .map_err(crate::runtime_error)?;
+                let lock_result = {
+                    let (heap, selectors) = self.memory.heap_and_selectors_mut();
+                    heap.lock(allocation, selectors, memory)
+                };
+                let pointer = match lock_result {
+                    Ok(pointer) => pointer,
+                    Err(error) => {
+                        self.free_runtime_dde_block_unlocked(allocation)?;
+                        return Err(crate::runtime_error(error));
+                    }
+                };
+                if !bytes.is_empty()
+                    && let Err(error) = self.write_dde_snapshot(memory, pointer.far_value(), &bytes)
+                {
                     let cleanup = self.free_runtime_dde_block(allocation);
                     if let Err(cleanup) = cleanup {
                         return Err(error.with_cleanup(
@@ -294,15 +294,14 @@ impl DdeCompletionAccess<'_> {
                     }
                     return Err(error);
                 }
-            }
-            (
-                allocation.raw().0,
-                allocation,
-                pointer.far_value(),
-                Some(allocation),
-                writable,
-            )
-        };
+                (
+                    allocation.raw().0,
+                    allocation,
+                    pointer.far_value(),
+                    Some(allocation),
+                    writable,
+                )
+            };
         if refresh_existing_readonly && !bytes.is_empty() {
             self.write_dde_snapshot(memory, far, &bytes)?;
         }
@@ -322,28 +321,28 @@ impl DdeCompletionAccess<'_> {
                 return Err(invariant("DDE AccessData snapshot could not be retained"));
             }
         };
-        if let Some(size_output) = size_output {
-            if let Err(original) = commit_guest_writes_with_selectors(
+        if let Some(size_output) = size_output
+            && let Err(original) = commit_guest_writes_with_selectors(
                 self.selectors(),
                 memory,
                 vec![(size_output.clone(), byte_length.to_le_bytes().to_vec())],
-            ) {
-                if self.dde.access_block(guest_data).is_none() {
-                    return Err(invariant(
-                        "DDE AccessData reference disappeared during output rollback",
-                    ));
-                }
-                self.reserve_dde_guest_block_retirement()?;
-                if let Some(block) = self.dde.take_access_block(guest_data) {
-                    if let Err(cleanup) = self.free_runtime_dde_block(block.identity) {
-                        return Err(original.with_cleanup(
-                            "DDE AccessData output commit and guest-block rollback both failed",
-                            cleanup,
-                        ));
-                    }
-                }
-                return Err(original);
+            )
+        {
+            if self.dde.access_block(guest_data).is_none() {
+                return Err(invariant(
+                    "DDE AccessData reference disappeared during output rollback",
+                ));
             }
+            self.reserve_dde_guest_block_retirement()?;
+            if let Some(block) = self.dde.take_access_block(guest_data)
+                && let Err(cleanup) = self.free_runtime_dde_block(block.identity)
+            {
+                return Err(original.with_cleanup(
+                    "DDE AccessData output commit and guest-block rollback both failed",
+                    cleanup,
+                ));
+            }
+            return Err(original);
         }
         Ok(returned_far)
     }
@@ -357,10 +356,10 @@ impl DdeCompletionAccess<'_> {
         self.reserve_dde_guest_block_retirement()?;
         if let Some(block) = self.dde.take_access_block(guest_data) {
             self.free_runtime_dde_block(block.identity)?;
-            if let Some(removed) = self.dde.release_unowned_data(guest_data) {
-                if let Some(block) = removed.access_block {
-                    self.free_runtime_dde_block(block.identity)?;
-                }
+            if let Some(removed) = self.dde.release_unowned_data(guest_data)
+                && let Some(block) = removed.access_block
+            {
+                self.free_runtime_dde_block(block.identity)?;
             }
         }
         Ok(())
@@ -374,7 +373,7 @@ impl DdeCompletionAccess<'_> {
             .dde_retired_guest_blocks
             .iter()
             .find(|entry| entry.identity == identity)
-            .map_or(true, |entry| entry.locked);
+            .is_none_or(|entry| entry.locked);
         self.free_runtime_dde_block_progress(identity, &mut locked)
     }
 
@@ -386,7 +385,7 @@ impl DdeCompletionAccess<'_> {
             .dde_retired_guest_blocks
             .iter()
             .find(|entry| entry.identity == identity)
-            .map_or(false, |entry| entry.locked);
+            .is_some_and(|entry| entry.locked);
         self.free_runtime_dde_block_progress(identity, &mut locked)
     }
 

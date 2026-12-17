@@ -1,5 +1,7 @@
 //! Runtime callback gate for guest OLE 1.0 client interfaces.
 
+use crate::invocation::GuestExecution;
+
 #[path = "win16_ole1_com_callback_resume.rs"]
 mod com_callback_resume;
 
@@ -79,11 +81,9 @@ impl Win16State {
             return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
         }
         if let Err(error) = self.validate_ole1_client_proxy(binding, memory) {
-            match error.status_or_runtime() {
-                Ok(_status) => {
-                    return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
-                }
-                Err(error) => return Err(error),
+            {
+                let _status = error.status_or_runtime()?;
+                return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
             }
         }
         if notification >= OLE1_NOTIFICATION_COUNT {
@@ -97,11 +97,9 @@ impl Win16State {
             return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
         }
         if let Err(error) = self.ole1_client_callback_address(binding.client_far, memory) {
-            match error.status_or_runtime() {
-                Ok(_status) => {
-                    return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
-                }
-                Err(error) => return Err(error),
+            {
+                let _status = error.status_or_runtime()?;
+                return self.return_ole1_client_proxy_gate(&mut cpu.regs, return_to, 0);
             }
         }
 
@@ -150,26 +148,22 @@ impl Win16State {
         }
 
         let mut entered = false;
-        if pending_operation.is_some() {
-            if let Ok(vtable) = self.ole1_object_vtable_wire(object_far, memory) {
-                if let Ok(method) =
-                    self.ole1_method_address(vtable, OLE1_QUERY_RELEASE_STATUS_SLOT, memory)
-                {
-                    entered = self.enter_ole1_client_proxy_guest_call(
-                        cpu,
-                        dos,
-                        memory,
-                        callback_id,
-                        Win16Ole1CallbackStage::ClientProxyQueryStatus(proxy_call),
-                        method,
-                        &[Win16FarCallbackArgument::GuestPointer {
-                            far: object_far,
-                            access: Access::Read,
-                            bytes: OLEOBJECT_BYTES as u32,
-                        }],
-                    )?;
-                }
-            }
+        if pending_operation.is_some()
+            && let Ok(vtable) = self.ole1_object_vtable_wire(object_far, memory)
+            && let Ok(method) =
+                self.ole1_method_address(vtable, OLE1_QUERY_RELEASE_STATUS_SLOT, memory)
+        {
+            entered = self.enter_ole1_client_proxy_guest_call(
+                GuestExecution { cpu, dos, memory },
+                callback_id,
+                Win16Ole1CallbackStage::ClientProxyQueryStatus(proxy_call),
+                method,
+                &[Win16FarCallbackArgument::GuestPointer {
+                    far: object_far,
+                    access: Access::Read,
+                    bytes: OLEOBJECT_BYTES as u32,
+                }],
+            )?;
         }
         if !entered {
             entered = self.enter_ole1_client_proxy_notification(
@@ -206,21 +200,19 @@ impl Win16State {
 
     fn enter_ole1_client_proxy_guest_call(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         callback_id: CallbackFrameId,
         stage: Win16Ole1CallbackStage,
         procedure: u32,
         arguments: &[Win16FarCallbackArgument],
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         // Pointer preflight handles ordinary guest rejection before entry.
         // Entry failures may retain a CPU frame or failed rollback ownership;
         // preserve the exact callback claim and propagate their typed cause.
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             arguments,
             Win16FarCallbackConvention::Pascal,
@@ -260,10 +252,10 @@ impl Win16State {
         }
         let method = match self.ole1_client_callback_address(call.client_far, memory) {
             Ok(method) => method,
-            Err(error) => match error.status_or_runtime() {
-                Ok(_status) => return Ok(false),
-                Err(error) => return Err(error),
-            },
+            Err(error) => {
+                let _status = error.status_or_runtime()?;
+                return Ok(false);
+            }
         };
         let object_argument = if call.object_far == 0 {
             Win16FarCallbackArgument::Dword(0)
@@ -284,9 +276,7 @@ impl Win16State {
             object_argument,
         ];
         self.enter_ole1_client_proxy_guest_call(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback_id,
             Win16Ole1CallbackStage::ClientProxyNotification { call, completion },
             method,
@@ -405,14 +395,14 @@ impl Win16State {
 
     fn start_ole1_client_proxy_release_query(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         callback_id: CallbackFrameId,
         call: Win16Ole1ClientProxyCall,
         slot: u32,
         stage: Win16Ole1CallbackStage,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let vtable = match self.ole1_object_vtable_wire(call.object_far, memory) {
             Ok(vtable) => vtable,
             Err(_) => return Ok(false),
@@ -427,9 +417,7 @@ impl Win16State {
             bytes: OLEOBJECT_BYTES as u32,
         }];
         self.enter_ole1_client_proxy_guest_call(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback_id,
             stage,
             method,
@@ -608,9 +596,7 @@ impl Win16State {
                     );
                 }
                 let entered = self.start_ole1_client_proxy_release_query(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     callback_id,
                     call,
                     OLE1_QUERY_RELEASE_ERROR_SLOT,
@@ -639,9 +625,7 @@ impl Win16State {
                 }
                 call.release_error = Some(callback_status as u16);
                 let entered = self.start_ole1_client_proxy_release_query(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     callback_id,
                     call,
                     OLE1_QUERY_RELEASE_METHOD_SLOT,

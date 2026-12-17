@@ -375,15 +375,15 @@ impl SegmentDescriptor {
             return Err(CpuFault::general_protection(error_code));
         }
 
-        let type_allowed = match (access, self.descriptor_type) {
-            (InstructionFetch, Code { .. }) => true,
-            (Read, Data { .. }) => true,
-            (Read, Code { readable: true, .. }) => true,
-            (Write, Data { writable: true, .. }) => true,
-            (StackRead, Data { writable: true, .. }) => true,
-            (StackWrite, Data { writable: true, .. }) => true,
-            _ => false,
-        };
+        let type_allowed = matches!(
+            (access, self.descriptor_type),
+            (InstructionFetch, Code { .. })
+                | (Read, Data { .. })
+                | (Read, Code { readable: true, .. })
+                | (Write, Data { writable: true, .. })
+                | (StackRead, Data { writable: true, .. })
+                | (StackWrite, Data { writable: true, .. })
+        );
         if !type_allowed {
             return Err(CpuFault::general_protection(error_code));
         }

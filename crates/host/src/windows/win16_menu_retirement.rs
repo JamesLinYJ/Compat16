@@ -444,10 +444,10 @@ pub(in crate::windows::win16_windows) fn publish_fresh_menu_generation(
             // original invariant, and publishing it under its fresh token.
             latch_retirement_failure(state, error);
             let mut state = state.borrow_mut();
-            if let Some(stale) = state.menus_by_native.get(&raw).copied() {
-                if state.menus.get(&stale).copied() != Some(native) {
-                    state.menus_by_native.remove(&raw);
-                }
+            if let Some(stale) = state.menus_by_native.get(&raw).copied()
+                && state.menus.get(&stale).copied() != Some(native)
+            {
+                state.menus_by_native.remove(&raw);
             }
             Vec::new()
         }

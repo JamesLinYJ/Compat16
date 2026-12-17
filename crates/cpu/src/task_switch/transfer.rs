@@ -1,5 +1,30 @@
 //! Task-switch validation, state writes, commit, and incoming-task checks.
 
+struct TaskSwitchRequest {
+    target_selector: u16,
+    reason: SwitchReason,
+    saved_eip: u32,
+    fault_ip: u32,
+    error_code: Option<u32>,
+    event_saved_eflags: Option<u32>,
+    external: bool,
+}
+
+pub(crate) struct TaskGateBranch {
+    pub gate: DescriptorRecord,
+    pub cpl: u8,
+    pub jump: bool,
+}
+
+pub(crate) struct TaskGateEvent {
+    pub target_selector: u16,
+    pub saved_eip: u32,
+    pub instruction_ip: u32,
+    pub error_code: Option<u32>,
+    pub saved_eflags: u32,
+    pub external: bool,
+}
+
 use guest_core::{LinearAddr, Registers};
 
 use crate::{
@@ -57,8 +82,7 @@ pub(crate) fn execute_direct_tss(
     bus: &mut impl CpuBus,
     instruction: &NormalizedInstruction,
     next_ip: &mut u32,
-    record: DescriptorRecord,
-    jump: bool,
+    (record, jump): (DescriptorRecord, bool),
     pending_task_debug: &mut bool,
     model: CpuModel,
 ) -> Result<(), CpuError> {
@@ -91,13 +115,15 @@ pub(crate) fn execute_direct_tss(
         bus,
         registers,
         next_ip,
-        selector,
-        reason,
-        saved_eip,
-        instruction.decoded.start_ip,
-        None,
-        None,
-        false,
+        TaskSwitchRequest {
+            target_selector: selector,
+            reason,
+            saved_eip,
+            fault_ip: instruction.decoded.start_ip,
+            error_code: None,
+            event_saved_eflags: None,
+            external: false,
+        },
         pending_task_debug,
         model,
     )
@@ -109,12 +135,12 @@ pub(crate) fn execute_task_gate(
     bus: &mut impl CpuBus,
     instruction: &NormalizedInstruction,
     next_ip: &mut u32,
-    gate: DescriptorRecord,
-    cpl: u8,
-    jump: bool,
+    branch: TaskGateBranch,
     pending_task_debug: &mut bool,
     model: CpuModel,
 ) -> Result<(), CpuError> {
+    let TaskGateBranch { gate, cpl, jump } = branch;
+
     let gate_selector = gate.selector;
     let rpl = (gate_selector & 3) as u8;
     if cpl.max(rpl) > gate.descriptor.dpl {
@@ -142,17 +168,19 @@ pub(crate) fn execute_task_gate(
         bus,
         registers,
         next_ip,
-        target_selector,
-        if jump {
-            SwitchReason::Jump
-        } else {
-            SwitchReason::Call
+        TaskSwitchRequest {
+            target_selector,
+            reason: if jump {
+                SwitchReason::Jump
+            } else {
+                SwitchReason::Call
+            },
+            saved_eip,
+            fault_ip: instruction.decoded.start_ip,
+            error_code: None,
+            event_saved_eflags: None,
+            external: false,
         },
-        saved_eip,
-        instruction.decoded.start_ip,
-        None,
-        None,
-        false,
         pending_task_debug,
         model,
     )
@@ -162,27 +190,33 @@ pub(crate) fn execute_task_gate(
 pub(crate) fn switch_from_event_task_gate(
     registers: &mut Registers,
     bus: &mut impl CpuBus,
-    target_selector: u16,
-    saved_eip: u32,
-    instruction_ip: u32,
-    error_code: Option<u32>,
-    saved_eflags: u32,
-    external: bool,
+    event: TaskGateEvent,
     pending_task_debug: &mut bool,
     model: CpuModel,
 ) -> Result<(), CpuError> {
+    let TaskGateEvent {
+        target_selector,
+        saved_eip,
+        instruction_ip,
+        error_code,
+        saved_eflags,
+        external,
+    } = event;
+
     let mut next_ip = saved_eip;
     switch_task(
         bus,
         registers,
         &mut next_ip,
-        target_selector,
-        SwitchReason::Call,
-        saved_eip,
-        instruction_ip,
-        error_code,
-        Some(saved_eflags),
-        external,
+        TaskSwitchRequest {
+            target_selector,
+            reason: SwitchReason::Call,
+            saved_eip,
+            fault_ip: instruction_ip,
+            error_code,
+            event_saved_eflags: Some(saved_eflags),
+            external,
+        },
         pending_task_debug,
         model,
     )
@@ -211,13 +245,15 @@ pub(crate) fn return_from_nested_task(
         bus,
         registers,
         &mut task_ip,
-        backlink,
-        SwitchReason::Return,
-        *next_ip,
-        fault_ip,
-        None,
-        None,
-        false,
+        TaskSwitchRequest {
+            target_selector: backlink,
+            reason: SwitchReason::Return,
+            saved_eip: *next_ip,
+            fault_ip,
+            error_code: None,
+            event_saved_eflags: None,
+            external: false,
+        },
         pending_task_debug,
         model,
     )?;
@@ -225,21 +261,24 @@ pub(crate) fn return_from_nested_task(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn switch_task(
     bus: &mut impl CpuBus,
     registers: &mut Registers,
     next_ip: &mut u32,
-    target_selector: u16,
-    reason: SwitchReason,
-    saved_eip: u32,
-    fault_ip: u32,
-    error_code: Option<u32>,
-    event_saved_eflags: Option<u32>,
-    external: bool,
+    request: TaskSwitchRequest,
     pending_task_debug: &mut bool,
     model: CpuModel,
 ) -> Result<(), CpuError> {
+    let TaskSwitchRequest {
+        target_selector,
+        reason,
+        saved_eip,
+        fault_ip,
+        error_code,
+        event_saved_eflags,
+        external,
+    } = request;
+
     let old_mode = bus
         .execution_mode()
         .ok_or(CpuError::UnsupportedSystemMode {
@@ -374,8 +413,7 @@ fn switch_task(
         target_width,
         old_space,
         target_selector,
-        fault_ip,
-        external,
+        (fault_ip, external),
     )?;
     let mut task_registers = target_image.load_registers(registers);
     task_registers.registers.eflags = model.normalize_eflags(task_registers.registers.eflags);
@@ -529,8 +567,7 @@ fn switch_task(
         target_width == TaskWidth::Bits32,
         target_mode,
         target_space,
-        target_eip,
-        external,
+        (target_eip, external),
     )
     .map_err(|error| committed_fault(error, target_eip))?;
 
@@ -694,8 +731,7 @@ fn read_incoming_tss_image(
     width: TaskWidth,
     space: PagingAddressSpace,
     selector: u16,
-    ip: u32,
-    external: bool,
+    (ip, external): (u32, bool),
 ) -> Result<TssImage, CpuError> {
     let mut bytes = allocate_tss_bytes(width)?;
     match width {

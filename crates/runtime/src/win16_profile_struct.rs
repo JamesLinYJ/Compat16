@@ -2,7 +2,8 @@
 //! exports. Strings stay guest ANSI/DBCS. The structure is opaque bytes and
 //! is stored by the host profile API, not by a second INI codec here.
 
-use guest_core::memory::Memory;
+use crate::invocation::GuestIo;
+
 use win16_abi::Access;
 
 use super::{
@@ -40,9 +41,10 @@ impl Win16State {
         output: u32,
         capacity: u16,
         filename: Option<&[u8]>,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         // A null destination is FALSE and does not read the profile. COMMCTRL
         // uses the same null-output failure for this API pair.
         if output == 0 {

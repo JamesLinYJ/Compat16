@@ -62,7 +62,7 @@ pub(in crate::win16_runtime) enum Win16Ole1ClientDdeDisposition {
     /// completion and does not create an OLEOBJECT.
     InitiateCompleted {
         operation: Win16Ole1OperationId,
-        purpose: Win16Ole1InitiatePurpose,
+        purpose: Win16Ole1InitiateTopic,
         responder: Option<Win16Ole1InitiateResponder>,
     },
     /// Owner-bound setup progress; this is neither a peer conversation nor
@@ -176,10 +176,10 @@ enum Win16Ole1ClientHostAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::win16_runtime) enum Win16Ole1InitiatePurpose {
-    SystemOleTopic,
-    SystemFallbackTopic,
-    DocumentTopic,
+pub(in crate::win16_runtime) enum Win16Ole1InitiateTopic {
+    SystemOle,
+    SystemFallback,
+    Document,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,7 +222,7 @@ struct Win16Ole1InitiateAttempt {
     topic_atom: Option<u16>,
     application_name: Vec<u8>,
     topic_name: Vec<u8>,
-    purpose: Win16Ole1InitiatePurpose,
+    purpose: Win16Ole1InitiateTopic,
     first_responder: Option<Win16Ole1InitiateResponder>,
     pending_first_responder: Option<Win16Ole1InitiateCandidate>,
     extra_responders: Vec<Win16Ole1InitiateResponder>,

@@ -1,3 +1,5 @@
+use crate::invocation::GuestExecution;
+
 use super::*;
 use crate::win16_runtime::test_support::{reject_dos_host_calls, tiny_ne_executable};
 use crate::*;
@@ -220,15 +222,17 @@ fn register_server(state: &mut Ole1ServerState, owner: guest_core::OwnerId) -> O
     state
         .register_server(
             owner,
-            b"Server".to_vec(),
-            10,
-            12,
-            1,
-            1,
-            Ole1ServerUse::Single,
-            Win16HostClassicDdeEndpoint(11),
-            9,
-            b"OLE.EXE".to_vec(),
+            crate::win16_runtime::win16_ole1_server_state::ServerRegistration {
+                class_name: b"Server".to_vec(),
+                class_atom: 10,
+                executable_atom: 12,
+                server_far: 1,
+                instance: 1,
+                use_mode: Ole1ServerUse::Single,
+                endpoint: Win16HostClassicDdeEndpoint(11),
+                endpoint_worker_generation: 9,
+                registered_server_value: b"OLE.EXE".to_vec(),
+            },
         )
         .unwrap()
 }
@@ -243,8 +247,7 @@ fn run_deferred_initiate(fail_ack: Option<u64>, omit_frame: bool) {
         .register_document(
             owner,
             handle,
-            Win16HostClassicDdeEndpoint(13),
-            9,
+            (Win16HostClassicDdeEndpoint(13), 9),
             b"Doc".to_vec(),
             20,
             Some(1),
@@ -293,9 +296,11 @@ fn run_deferred_initiate(fail_ack: Option<u64>, omit_frame: bool) {
         owner,
         handle.to_guest_long() as i32,
         output,
-        &mut runtime.cpu,
-        &mut runtime.dos,
-        &mut runtime.memory,
+        GuestExecution {
+            cpu: &mut runtime.cpu,
+            dos: &mut runtime.dos,
+            memory: &mut runtime.memory,
+        },
         &mut host,
     );
     if matches!(fail_ack, Some(2 | 3)) {

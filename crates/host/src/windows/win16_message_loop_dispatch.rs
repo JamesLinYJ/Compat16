@@ -169,35 +169,34 @@ pub(super) fn expose_or_dispatch(
         return Ok(Some(Win16HostQueuedDelivery::message(message)));
     }
 
-    if native.message == 0x001c {
-        if let Some(input) =
+    if native.message == 0x001c
+        && let Some(input) =
             super::super::win16_window_input::decode_activation_app(native.wParam, native.lParam)
-        {
-            let window = if native.hwnd.is_null() {
-                Some(None)
-            } else {
-                state
-                    .borrow()
-                    .windows_by_native
-                    .get(&(native.hwnd as usize))
-                    .map(|identity| Some(identity.window))
-            };
-            if let Some(window) = window {
-                return Ok(Some(Win16HostQueuedDelivery::message(
-                    Win16HostQueuedMessage {
-                        source: Win16MessageSource::NativeQueue,
-                        window,
-                        message: message_id,
-                        w_param: 0,
-                        l_param: Win16MessageParam::ActivationApp(input),
-                        time: native.time,
-                        point: runtime::Win16HostPoint {
-                            x: native.pt.x,
-                            y: native.pt.y,
-                        },
+    {
+        let window = if native.hwnd.is_null() {
+            Some(None)
+        } else {
+            state
+                .borrow()
+                .windows_by_native
+                .get(&(native.hwnd as usize))
+                .map(|identity| Some(identity.window))
+        };
+        if let Some(window) = window {
+            return Ok(Some(Win16HostQueuedDelivery::message(
+                Win16HostQueuedMessage {
+                    source: Win16MessageSource::NativeQueue,
+                    window,
+                    message: message_id,
+                    w_param: 0,
+                    l_param: Win16MessageParam::ActivationApp(input),
+                    time: native.time,
+                    point: runtime::Win16HostPoint {
+                        x: native.pt.x,
+                        y: native.pt.y,
                     },
-                )));
-            }
+                },
+            )));
         }
     }
 
@@ -209,27 +208,27 @@ pub(super) fn expose_or_dispatch(
                 .get(&(native.hwnd as usize))
                 .map(|identity| identity.window)
         };
-        if let Some(window) = parent_window {
-            if let Some(input) = super::super::win16_window_input::decode_parent_notification(
+        if let Some(window) = parent_window
+            && let Some(input) = super::super::win16_window_input::decode_parent_notification(
                 state,
                 native.wParam,
                 native.lParam,
-            )? {
-                return Ok(Some(Win16HostQueuedDelivery::message(
-                    Win16HostQueuedMessage {
-                        source: Win16MessageSource::NativeQueue,
-                        window: Some(window),
-                        message: message_id,
-                        w_param: 0,
-                        l_param: Win16MessageParam::ParentNotification(input),
-                        time: native.time,
-                        point: runtime::Win16HostPoint {
-                            x: native.pt.x,
-                            y: native.pt.y,
-                        },
+            )?
+        {
+            return Ok(Some(Win16HostQueuedDelivery::message(
+                Win16HostQueuedMessage {
+                    source: Win16MessageSource::NativeQueue,
+                    window: Some(window),
+                    message: message_id,
+                    w_param: 0,
+                    l_param: Win16MessageParam::ParentNotification(input),
+                    time: native.time,
+                    point: runtime::Win16HostPoint {
+                        x: native.pt.x,
+                        y: native.pt.y,
                     },
-                )));
-            }
+                },
+            )));
         }
     }
 
@@ -688,27 +687,25 @@ pub(super) fn expose_or_dispatch(
             .get(&(native.hwnd as usize))
             .map(|identity| Some(identity.window))
     };
-    if pointer_free {
-        if let Some(window) = token {
-            return Ok(Some(Win16HostQueuedDelivery::message(
-                Win16HostQueuedMessage {
-                    source: Win16MessageSource::NativeQueue,
-                    window,
-                    message: message_id,
-                    w_param: native.wParam as u16,
-                    l_param: if timer_without_native_callback {
-                        Win16MessageParam::Scalar(0)
-                    } else {
-                        Win16MessageParam::Scalar(native.lParam as u32)
-                    },
-                    time: native.time,
-                    point: runtime::Win16HostPoint {
-                        x: native.pt.x,
-                        y: native.pt.y,
-                    },
+    if pointer_free && let Some(window) = token {
+        return Ok(Some(Win16HostQueuedDelivery::message(
+            Win16HostQueuedMessage {
+                source: Win16MessageSource::NativeQueue,
+                window,
+                message: message_id,
+                w_param: native.wParam as u16,
+                l_param: if timer_without_native_callback {
+                    Win16MessageParam::Scalar(0)
+                } else {
+                    Win16MessageParam::Scalar(native.lParam as u32)
                 },
-            )));
-        }
+                time: native.time,
+                point: runtime::Win16HostPoint {
+                    x: native.pt.x,
+                    y: native.pt.y,
+                },
+            },
+        )));
     }
 
     // A message whose LPARAM has not been explicitly classified never crosses

@@ -1,5 +1,7 @@
 //! Direct MSACM metrics and driver-object exports.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use std::{error::Error, fmt};
 
 use guest_core::{Registers, memory::Memory};
@@ -47,13 +49,16 @@ impl Win16State {
     pub(super) fn acm_driver_export(
         &mut self,
         call: win16_abi::Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         match call.ordinal {
             8 => self.acm_metrics(&call, &mut cpu.regs, memory, host, return_to, return_kind),
             10 => self.acm_driver_enum(&call, cpu, dos, memory, host, return_to),
@@ -91,12 +96,7 @@ impl Win16State {
             8,
             "the local Win16 SDK contract does not establish acmMetrics argument order",
         );
-        self.finish_acm(
-            registers,
-            return_to,
-            u32::from(MMSYSERR_NOTSUPPORTED),
-            return_kind,
-        )
+        self.finish_acm(registers, return_to, MMSYSERR_NOTSUPPORTED, return_kind)
     }
 
     fn acm_driver_enum(
@@ -114,7 +114,7 @@ impl Win16State {
                 &mut cpu.regs,
                 return_to,
                 error,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 Win16ReturnKind::Word,
             );
         }
@@ -133,14 +133,13 @@ impl Win16State {
             }
         };
         self.begin_acm_enumeration(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
-            return_to,
-            Win16ReturnKind::Word,
-            callback,
-            instance,
+            ReturnSite {
+                return_to,
+                return_kind: Win16ReturnKind::Word,
+            },
+            (callback, instance),
             result,
             records,
         )
@@ -157,12 +156,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let driver_id = acm_word(call, 0)?;
         let Some(driver) = self.acm.handle(driver_id, Win16HostAcmObjectKind::DriverId) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let far = acm_far(call, 1)?;
         let (_, size) = match acm_wire_size(self, far, DRIVER_DETAILS_BYTES, memory) {
@@ -172,7 +166,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -184,7 +178,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -211,17 +205,12 @@ impl Win16State {
                 Some(value) => match self.guest_images.allocate_icon(value) {
                     Some((handle, is_new)) => (handle, is_new.then_some((handle, value))),
                     None => {
-                        self.release_unpublished_acm_icon(value, u32::from(MMSYSERR_NOMEM), host);
-                        return self.finish_acm(
-                            registers,
-                            return_to,
-                            u32::from(MMSYSERR_NOMEM),
-                            return_kind,
-                        );
+                        self.release_unpublished_acm_icon(value, MMSYSERR_NOMEM, host);
+                        return self.finish_acm(registers, return_to, MMSYSERR_NOMEM, return_kind);
                     }
                 },
             };
-            let wire = driver_details_wire(details, icon);
+            let wire = driver_details_wire(*details, icon);
             let data = match super::acm_copy(wire.as_bytes()) {
                 Ok(data) => data,
                 Err(primary) => {
@@ -296,7 +285,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -313,12 +302,7 @@ impl Win16State {
                 12,
                 "FUNCTION and NOTIFYHWND driver-add forms need Win16 procedure/window mapping",
             );
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_NOTSUPPORTED),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_NOTSUPPORTED, return_kind);
         }
         let name = match acm_read_ansi_z(self, parameter, memory) {
             Ok(value) => value,
@@ -327,7 +311,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -335,12 +319,7 @@ impl Win16State {
         let alias = match self.acm.reserve_handle_alias()? {
             Some(alias) => alias,
             None => {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_NOMEM),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_NOMEM, return_kind);
             }
         };
         let reply = host.win16_acm(Win16HostAcmOperation::DriverAdd {
@@ -379,12 +358,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(driver_id) = self.acm.handle(guest, Win16HostAcmObjectKind::DriverId) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let flags = acm_dword(call, 1)?;
         let result =
@@ -412,7 +386,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -420,23 +394,13 @@ impl Win16State {
         let output = AcmU16Write::reserve(output)?;
         let guest_id = acm_word(call, 1)?;
         let Some(driver_id) = self.acm.handle(guest_id, Win16HostAcmObjectKind::DriverId) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let flags = acm_dword(call, 2)?;
         let alias = match self.acm.reserve_handle_alias()? {
             Some(alias) => alias,
             None => {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_NOMEM),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_NOMEM, return_kind);
             }
         };
         let reply = host.win16_acm(Win16HostAcmOperation::DriverOpen { driver_id, flags })?;
@@ -473,12 +437,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(driver) = self.acm.handle(guest, Win16HostAcmObjectKind::Driver) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let flags = acm_dword(call, 1)?;
         let result = scalar(host.win16_acm(Win16HostAcmOperation::DriverClose { driver, flags })?)?;
@@ -502,12 +461,7 @@ impl Win16State {
             .handle(guest, Win16HostAcmObjectKind::Driver)
             .is_none()
         {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         }
         let message = acm_word(call, 1)?;
         let param1 = acm_dword(call, 2)?;
@@ -519,12 +473,7 @@ impl Win16State {
             "driver-specific message parameters are not safely classifiable as scalar ABI values",
         );
         let _ = (message, param1, param2);
-        self.finish_acm(
-            registers,
-            return_to,
-            u32::from(MMSYSERR_NOTSUPPORTED),
-            return_kind,
-        )
+        self.finish_acm(registers, return_to, MMSYSERR_NOTSUPPORTED, return_kind)
     }
 
     fn acm_driver_id(
@@ -538,12 +487,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest_object = acm_word(call, 0)?;
         let Some((object_kind, object)) = self.acm.object(guest_object) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let output = match acm_output_range(self, acm_far(call, 1)?, 2, memory) {
             Ok(value) => value,
@@ -552,7 +496,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -562,12 +506,7 @@ impl Win16State {
         let alias = match self.acm.reserve_handle_alias()? {
             Some(alias) => alias,
             None => {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_NOMEM),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_NOMEM, return_kind);
             }
         };
         let reply = host.win16_acm(Win16HostAcmOperation::DriverId {
@@ -601,12 +540,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(driver_id) = self.acm.handle(guest, Win16HostAcmObjectKind::DriverId) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let priority = acm_dword(call, 1)?;
         let flags = acm_dword(call, 2)?;

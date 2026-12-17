@@ -483,10 +483,10 @@ impl Win16State {
         let mut first = None;
         let ids: Vec<u16> = self.comm_ports.ports.keys().copied().collect();
         for id in ids {
-            if let Err(error) = self.release_comm_port(id, host) {
-                if first.is_none() {
-                    first = Some(error);
-                }
+            if let Err(error) = self.release_comm_port(id, host)
+                && first.is_none()
+            {
+                first = Some(error);
             }
         }
         match first {

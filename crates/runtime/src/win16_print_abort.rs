@@ -26,6 +26,8 @@
 //! disk-full condition is not synthesized; the application passes
 //! `SP_OUTOFDISK` through `QueryAbort`.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use dos_kernel::DosKernel;
 use guest_core::{Registers, Selector, memory::Memory};
 use win16_abi::{Access, GdiDeviceRequest, PrintOperation, Win16ReturnKind};
@@ -82,14 +84,17 @@ impl Win16State {
 
     pub(super) fn begin_query_abort(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         dc: u16,
         code: i16,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let Some(procedure) = self.installed_abort_proc(dc) else {
             let continue_job = u32::from(self.guest_gdi.dc(dc).is_some());
             return self.complete_return(
@@ -102,14 +107,14 @@ impl Win16State {
             );
         };
         self.enter_abort_proc(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             dc,
             code,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             AbortContinuation::Query,
         )?;
         Ok(None)
@@ -147,14 +152,14 @@ impl Win16State {
             ));
         };
         self.enter_abort_proc(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             dc,
             0,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             AbortContinuation::Device(request),
         )?;
         Ok(None)
@@ -286,9 +291,7 @@ impl Win16State {
                 ended,
                 CallbackKind::PrintAbort,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.print_abort_callbacks
@@ -346,16 +349,19 @@ impl Win16State {
 
     fn enter_abort_proc(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         procedure: u32,
         dc: u16,
         code: i16,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         after: AbortContinuation,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if !self.abort_procedure_executable(procedure, memory) {
             return Err(RuntimeError::new(
                 Kind::GuestFault,
@@ -438,9 +444,7 @@ impl Win16State {
         let saved = frame.saved.clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &[
                 Win16FarCallbackArgument::Word(dc),

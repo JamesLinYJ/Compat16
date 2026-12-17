@@ -1,5 +1,7 @@
 //! Direct Win16 MSACM export dispatch and runtime-owned object identities.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::global_memory::GlobalTeardownResult;
@@ -149,14 +151,13 @@ impl Win16AcmState {
         kind: Win16HostAcmObjectKind,
         host: Win16HostAcmHandle,
     ) -> Result<u16, RuntimeError> {
-        if kind == Win16HostAcmObjectKind::DriverId {
-            if let Some((guest, _)) = self
+        if kind == Win16HostAcmObjectKind::DriverId
+            && let Some((guest, _)) = self
                 .handles
                 .iter()
                 .find(|(_, record)| record.kind == kind && record.host == host)
-            {
-                return Ok(*guest);
-            }
+        {
+            return Ok(*guest);
         }
         let Some(alias) = self.reserve_handle_alias()? else {
             return Err(RuntimeError::new(
@@ -193,14 +194,13 @@ impl Win16AcmState {
         host: Win16HostAcmHandle,
         candidate: u16,
     ) -> Result<u16, RuntimeError> {
-        if kind == Win16HostAcmObjectKind::DriverId {
-            if let Some((guest, _)) = self
+        if kind == Win16HostAcmObjectKind::DriverId
+            && let Some((guest, _)) = self
                 .handles
                 .iter()
                 .find(|(_, record)| record.kind == kind && record.host == host)
-            {
-                return Ok(*guest);
-            }
+        {
+            return Ok(*guest);
         }
         if candidate == 0 || self.handles.contains_key(&candidate) {
             return Err(RuntimeError::new(
@@ -542,13 +542,16 @@ impl super::Win16State {
     pub(super) fn acm_compat_api(
         &mut self,
         call: Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if !call.module.eq_ignore_ascii_case("MSACM") {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -572,12 +575,24 @@ impl super::Win16State {
                 };
                 self.finish_acm(&mut cpu.regs, return_to, value, return_kind)
             }
-            8 | 10..=18 => {
-                self.acm_driver_api(call, cpu, dos, memory, host, return_to, return_kind)
-            }
-            30 | 31 | 40..=45 | 50 | 51 | 60..=62 => {
-                self.acm_format_api(call, cpu, dos, memory, host, return_to, return_kind)
-            }
+            8 | 10..=18 => self.acm_driver_api(
+                call,
+                GuestExecution { cpu, dos, memory },
+                host,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+            ),
+            30 | 31 | 40..=45 | 50 | 51 | 60..=62 => self.acm_format_api(
+                call,
+                GuestExecution { cpu, dos, memory },
+                host,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+            ),
             70..=78 => {
                 self.acm_stream_api(call, &mut cpu.regs, memory, host, return_to, return_kind)
             }
@@ -594,27 +609,49 @@ impl super::Win16State {
     fn acm_driver_api(
         &mut self,
         call: Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.acm_driver_export(call, cpu, dos, memory, host, return_to, return_kind)
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
+        self.acm_driver_export(
+            call,
+            GuestExecution { cpu, dos, memory },
+            host,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
+        )
     }
 
     fn acm_format_api(
         &mut self,
         call: Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.acm_format_export(call, cpu, dos, memory, host, return_to, return_kind)
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
+        self.acm_format_export(
+            call,
+            GuestExecution { cpu, dos, memory },
+            host,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
+        )
     }
 
     fn acm_stream_api(

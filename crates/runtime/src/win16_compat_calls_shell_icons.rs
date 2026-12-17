@@ -91,7 +91,14 @@ impl Win16State {
                 large_output,
                 small_output,
                 count,
-            } => self.extract_icon_ex(path, index, large_output, small_output, count, memory, host),
+            } => self.extract_icon_ex(
+                path,
+                index,
+                (large_output, small_output),
+                count,
+                memory,
+                host,
+            ),
         }
     }
 
@@ -300,8 +307,7 @@ impl Win16State {
             &self.module_path,
             index,
             if count_query { 0 } else { requested_count },
-            !count_query,
-            false,
+            (!count_query, false),
             count_query,
         )? {
             Some(result) => result,
@@ -483,8 +489,7 @@ impl Win16State {
         &mut self,
         path: Vec<u8>,
         index: i16,
-        large_output: u32,
-        small_output: u32,
+        (large_output, small_output): (u32, u32),
         requested_count: u16,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
@@ -518,8 +523,7 @@ impl Win16State {
             &self.module_path,
             index,
             requested_count,
-            large_requested,
-            small_requested,
+            (large_requested, small_requested),
             count_query,
         )? {
             Some(result) => result,
@@ -636,31 +640,31 @@ impl Win16State {
                 return Err(error);
             }
         };
-        if let Some(write) = large_write {
-            if let Err(error) = write.commit(memory, &large_bytes) {
-                self.rollback_icon_adoptions(&adoptions, host)?;
-                return Err(error);
-            }
+        if let Some(write) = large_write
+            && let Err(error) = write.commit(memory, &large_bytes)
+        {
+            self.rollback_icon_adoptions(&adoptions, host)?;
+            return Err(error);
         }
-        if let Some(write) = small_write {
-            if let Err(error) = write.commit(memory, &small_bytes) {
-                if let Some(previous) = previous_large {
-                    let pointer = self
-                        .selectors
-                        .pointer_from_far(large_output)
-                        .map_err(crate::runtime_error)?;
-                    if let Err(rollback_error) = self.write_text_bytes(memory, pointer, &previous) {
-                        self.rollback_icon_adoptions(&adoptions, host)?;
-                        return Err(RuntimeError::with_source(
-                            Kind::InternalInvariant,
-                            format!("Win16 ExtractIconEx output rollback failed after {error}"),
-                            rollback_error,
-                        ));
-                    }
+        if let Some(write) = small_write
+            && let Err(error) = write.commit(memory, &small_bytes)
+        {
+            if let Some(previous) = previous_large {
+                let pointer = self
+                    .selectors
+                    .pointer_from_far(large_output)
+                    .map_err(crate::runtime_error)?;
+                if let Err(rollback_error) = self.write_text_bytes(memory, pointer, &previous) {
+                    self.rollback_icon_adoptions(&adoptions, host)?;
+                    return Err(RuntimeError::with_source(
+                        Kind::InternalInvariant,
+                        format!("Win16 ExtractIconEx output rollback failed after {error}"),
+                        rollback_error,
+                    ));
                 }
-                self.rollback_icon_adoptions(&adoptions, host)?;
-                return Err(error);
             }
+            self.rollback_icon_adoptions(&adoptions, host)?;
+            return Err(error);
         }
         Ok(u32::from(count))
     }

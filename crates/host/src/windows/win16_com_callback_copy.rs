@@ -13,11 +13,12 @@ use std::ptr;
 
 use runtime::Win16ComHostFormatEtc;
 use runtime::{Win16ComHostCallbackFailure, Win16ComHostCallbackFailureKind};
-use windows_core::{IUnknown, Interface, PWSTR};
+use windows_core::{IUnknown, Interface};
 use windows_sys::Win32::System::Com::CreateBindCtx;
 
 use super::com_bindings::generated::{
-    CoTaskMemFree, FORMATETC, GlobalLock, GlobalSize, GlobalUnlock, HGLOBAL, IMoniker, STGMEDIUM,
+    CoTaskMemFree, FormatEtc, GlobalLock, GlobalSize, GlobalUnlock, HGlobal, IMoniker,
+    StorageMedium,
 };
 use super::win16_com_interface_calls::valid_target_device;
 
@@ -31,7 +32,7 @@ const TYMED_FILE_VALUE: u32 = 2;
 /// Balance a successful GlobalLock. Zero is also the successful final unlock;
 /// only a nonzero last-error value distinguishes a failure (Win32 GlobalUnlock).
 // SAFETY: Callers uphold the pointer and lifetime invariant required by this function. Pointers are host addresses, not guest addresses.
-pub(super) unsafe fn unlock_medium(handle: HGLOBAL) -> io::Result<()> {
+pub(super) unsafe fn unlock_medium(handle: HGlobal) -> io::Result<()> {
     (crate::windows::win32_safe::set_last_error(0));
     // SAFETY: GlobalUnlock balances one GlobalLock on this HGLOBAL.
     if !unsafe { GlobalUnlock(handle) }.as_bool() {
@@ -45,7 +46,7 @@ pub(super) unsafe fn unlock_medium(handle: HGLOBAL) -> io::Result<()> {
 
 // SAFETY: Callers uphold the pointer and lifetime invariant required by this function. Pointers are host addresses, not guest addresses.
 pub(super) unsafe fn copy_callback_medium(
-    medium: &STGMEDIUM,
+    medium: &StorageMedium,
 ) -> Result<Option<runtime::Win16ComHostStorageMedium>, String> {
     match medium.tymed {
         TYMED_HGLOBAL_VALUE => {
@@ -53,7 +54,7 @@ pub(super) unsafe fn copy_callback_medium(
             // the callback source retains ownership until OnDataChange returns.
             let handle = unsafe { medium.Anonymous.hGlobal };
             let size = unsafe { GlobalSize(handle) };
-            if handle.0.is_null() || size > MAX_CALLBACK_MEDIUM_BYTES {
+            if handle.is_null() || size > MAX_CALLBACK_MEDIUM_BYTES {
                 return Err(
                     "IAdviseSink HGLOBAL payload is invalid or exceeds the host limit".into(),
                 );
@@ -77,7 +78,7 @@ pub(super) unsafe fn copy_callback_medium(
         }
         TYMED_FILE_VALUE => {
             // SAFETY: the tag selects a callback-scoped NUL-terminated path.
-            let path = unsafe { medium.Anonymous.lpszFileName }.0;
+            let path = unsafe { medium.Anonymous.lpszFileName };
             if path.is_null() {
                 return Err("IAdviseSink TYMED_FILE path is null".into());
             }
@@ -129,7 +130,7 @@ pub(super) unsafe fn read_file_medium_contents(path: *const u16) -> io::Result<V
 
 // SAFETY: Callers uphold the pointer and lifetime invariant required by this function. Pointers are host addresses, not guest addresses.
 pub(super) unsafe fn project_format(
-    format: FORMATETC,
+    format: FormatEtc,
 ) -> Result<Win16ComHostFormatEtc, &'static str> {
     let target_device = if format.ptd.is_null() {
         None
@@ -148,7 +149,7 @@ pub(super) unsafe fn project_format(
         Some(bytes)
     };
     Ok(Win16ComHostFormatEtc {
-        format: format.cfFormat.0,
+        format: format.cfFormat,
         target_device,
         aspect: format.dwAspect,
         index: format.lindex,
@@ -187,7 +188,7 @@ pub(super) unsafe fn copy_moniker_display_name(
     // SAFETY: CreateBindCtx returned one owned IBindCtx reference, which also
     // has the standard IUnknown ABI and is released by this wrapper.
     let bind_context = unsafe { IUnknown::from_raw(bind_context) };
-    let mut output = PWSTR::null();
+    let mut output = ptr::null_mut::<u16>();
     // Use the generated IMoniker vtable for exact SDK dispatch. The left
     // moniker is null; GetDisplayName still receives a valid IBindCtx.
     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
@@ -201,9 +202,9 @@ pub(super) unsafe fn copy_moniker_display_name(
     };
     drop(bind_context);
     if result.0 < 0 {
-        if !output.0.is_null() {
+        if !output.is_null() {
             // SAFETY: CoTaskMemFree releases a COM allocation this owner holds, or null.
-            unsafe { CoTaskMemFree(output.0.cast()) };
+            unsafe { CoTaskMemFree(output.cast()) };
         }
         return Err(callback_failure(
             Win16ComHostCallbackFailureKind::CallbackImplementation,
@@ -213,7 +214,7 @@ pub(super) unsafe fn copy_moniker_display_name(
             ),
         ));
     }
-    if output.0.is_null() {
+    if output.is_null() {
         return Err(callback_failure(
             Win16ComHostCallbackFailureKind::CallbackImplementation,
             "IMoniker returned a null display name on success",
@@ -222,16 +223,16 @@ pub(super) unsafe fn copy_moniker_display_name(
     let mut name = Vec::new();
     for index in 0..MAX_MONIKER_NAME_UNITS {
         // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-        let unit = unsafe { *output.0.add(index) };
+        let unit = unsafe { *output.add(index) };
         if unit == 0 {
             // SAFETY: CoTaskMemFree releases a COM allocation this owner holds, or null.
-            unsafe { CoTaskMemFree(output.0.cast()) };
+            unsafe { CoTaskMemFree(output.cast()) };
             return Ok(name);
         }
         name.push(unit);
     }
     // SAFETY: CoTaskMemFree releases a COM allocation this owner holds, or null.
-    unsafe { CoTaskMemFree(output.0.cast()) };
+    unsafe { CoTaskMemFree(output.cast()) };
     Err(callback_failure(
         Win16ComHostCallbackFailureKind::InvalidNativeCallbackArguments,
         "IMoniker display name exceeds the host bridge limit",

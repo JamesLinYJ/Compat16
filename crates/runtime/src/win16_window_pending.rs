@@ -219,13 +219,13 @@ impl Win16State {
                 "failed native USER response changed its exact started operation identity",
             ));
         }
-        if let Some(previous) = frame.terminal_started_failure.as_ref() {
-            if !std::sync::Arc::ptr_eq(previous, &failure) {
-                return Err(RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "USER StartedFailure retry did not preserve the host-created Arc identity",
-                ));
-            }
+        if let Some(previous) = frame.terminal_started_failure.as_ref()
+            && !std::sync::Arc::ptr_eq(previous, &failure)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "USER StartedFailure retry did not preserve the host-created Arc identity",
+            ));
         }
         frame.terminal_started_failure = Some(std::sync::Arc::clone(&failure));
         frame.native_state = Some(state);

@@ -6,6 +6,7 @@
 
 pub mod bios;
 pub mod frame;
+mod linear;
 mod memory;
 pub mod modes;
 pub(crate) mod palette;
@@ -51,6 +52,7 @@ pub struct VgaState {
     pub(crate) palette: [[u8; 3]; 256],
     pub(crate) pel_mask: u8,
     pub(crate) vram: Vec<u8>,
+    linear_base: Option<guest_core::PhysAddr>,
     pub(crate) svga: Option<svga::SvgaState>,
     pub(crate) bios_mode: u8,
     pub(crate) generation: u64,
@@ -84,6 +86,7 @@ impl VgaState {
             palette: [[0; 3]; 256],
             pel_mask: 0xff,
             vram: vec![0; VIDEO_MEMORY_BYTES],
+            linear_base: None,
             svga: None,
             bios_mode: 0,
             generation: 0,

@@ -58,7 +58,7 @@ pub(super) fn decode_open(
     let type_kind = mci_open_device_kind(device_type.as_ref());
     let extension = match (flags & EXTENSION_FLAGS, type_kind) {
         (0, _) => Win16MciOpenExtension::None,
-        (value, Some(OpenDeviceKind::Waveform)) if value == 0x0001_0000 => {
+        (0x0001_0000, Some(OpenDeviceKind::Waveform)) => {
             let bytes = read_struct(far, 24, false, selectors, memory)?;
             let record = mci_wire::read::<mci_wire::WaveOpen>(&bytes)
                 .map_err(|_| Win16Error::InvalidRange)?;

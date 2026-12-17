@@ -231,9 +231,9 @@ pub struct Win16HostQueuedDdePoke {
 pub struct Win16HostQueuedDelivery {
     pub message: Option<Win16HostQueuedMessage>,
     pub drop_files: Option<Win16HostQueuedDropFiles>,
-    pub dde_advise: Option<Win16HostQueuedDdeAdvise>,
-    pub dde_data: Option<Win16HostQueuedDdeData>,
-    pub dde_poke: Option<Win16HostQueuedDdePoke>,
+    pub dde_advise: Option<Box<Win16HostQueuedDdeAdvise>>,
+    pub dde_data: Option<Box<Win16HostQueuedDdeData>>,
+    pub dde_poke: Option<Box<Win16HostQueuedDdePoke>>,
 }
 
 impl Win16HostQueuedDelivery {
@@ -251,7 +251,7 @@ impl Win16HostQueuedDelivery {
         Self {
             message: Some(message),
             drop_files: None,
-            dde_advise: Some(options),
+            dde_advise: Some(Box::new(options)),
             dde_data: None,
             dde_poke: None,
         }
@@ -263,7 +263,7 @@ impl Win16HostQueuedDelivery {
             drop_files: None,
             dde_advise: None,
             dde_data: None,
-            dde_poke: Some(poke),
+            dde_poke: Some(Box::new(poke)),
         }
     }
 
@@ -272,7 +272,7 @@ impl Win16HostQueuedDelivery {
             message: Some(message),
             drop_files: None,
             dde_advise: None,
-            dde_data: Some(data),
+            dde_data: Some(Box::new(data)),
             dde_poke: None,
         }
     }
@@ -1379,7 +1379,7 @@ pub enum Win16WindowStep {
         /// Owned creation provenance is independent of the current message.
         /// USER may call a custom dialog WndProc before its CREATESTRUCT
         /// message is projected to the guest.
-        creation_data: Option<Win16HostCreationData>,
+        creation_data: Option<Box<Win16HostCreationData>>,
         window: Win16HostWindow,
         class: Win16HostClass,
         message: Win16HostMessage,

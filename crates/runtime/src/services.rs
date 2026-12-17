@@ -42,7 +42,9 @@ impl Runtime {
                 action => action,
             }
         } else if number == 0x2f {
-            let outcome = if self.dos.message_address_service(&mut self.cpu.regs) {
+            let outcome = if crate::dpmi_host::installation(&mut self.cpu.regs)
+                || self.dos.message_address_service(&mut self.cpu.regs)
+            {
                 MultiplexOutcome::Handled
             } else {
                 multiplex::dispatch(&mut self.cpu.regs)
@@ -115,6 +117,7 @@ impl Runtime {
                 || (request.0 >> 8 == 0x59 && !regs.carry())))
                 // INT 2Fh/122Eh's even DL requests publish ES:DI even when
                 // the returned selector equals the caller's visible ES.
+                || (number == 0x2f && request.0 == 0x1687)
                 || (number == 0x2f && request.0 == 0x122e
                     && matches!(request.3 & 0xff, 0 | 2 | 4 | 6 | 8));
             let outputs = x86_cpu::RealModeDataSegmentOutputs {

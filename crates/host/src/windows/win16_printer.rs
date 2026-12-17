@@ -272,7 +272,7 @@ fn encode_name_records(
     native: &[u16],
     record_units: usize,
 ) -> Result<Vec<u8>, RuntimeError> {
-    if record_units == 0 || native.len() % record_units != 0 {
+    if record_units == 0 || !native.len().is_multiple_of(record_units) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "native printer name array ended inside a fixed WCHAR record",
@@ -302,7 +302,7 @@ fn encode_name_records(
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(record.len());
-        let converted = codec.from_wide_bounded(&record[..end], record_bytes)?;
+        let converted = codec.encode_from_utf16_bounded(&record[..end], record_bytes)?;
         output.extend_from_slice(&converted.bytes);
         output.resize(output.len() + record_bytes - converted.bytes.len(), 0);
     }
@@ -390,7 +390,7 @@ fn points_from_native(
 }
 
 fn resolution_pairs(values: Vec<i32>) -> Result<Vec<[i32; 2]>, RuntimeError> {
-    if values.len() % 2 != 0 {
+    if !values.len().is_multiple_of(2) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "native printer resolution array ended inside a LONG pair",
@@ -404,7 +404,13 @@ fn resolution_pairs(values: Vec<i32>) -> Result<Vec<[i32; 2]>, RuntimeError> {
             error,
         )
     })?;
-    pairs.extend(values.chunks_exact(2).map(|pair| [pair[0], pair[1]]));
+    pairs.extend(
+        values
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| [pair[0], pair[1]]),
+    );
     Ok(pairs)
 }
 

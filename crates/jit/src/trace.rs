@@ -31,6 +31,16 @@ pub struct TraceEngine {
     checkpoints: [IntegerState; MAX_BLOCK_INSTRUCTIONS],
 }
 impl TraceEngine {
+    /// Reserve single-step compilation for frequently reused code when
+    /// the machine can run complete loops through its separate region cache.
+    #[inline]
+    pub fn prefer_regions(&mut self, enabled: bool) {
+        self.cache.warmup = if enabled {
+            [128, 32]
+        } else {
+            [crate::HOT_THRESHOLD, 2]
+        };
+    }
     pub fn statistics(&self) -> Statistics {
         self.cache.statistics()
     }
@@ -59,6 +69,15 @@ impl TraceEngine {
     fn finish_recording(&mut self) {
         if self.recording.len() >= 2 {
             let first = self.recording[0].0.current;
+            if let Some(plan) = self.plans.get(&first)
+                && plan.sites.len() == self.recording.len()
+                && self.recording.iter().enumerate().all(|(i, (site, insn))| {
+                    plan.sites[i] == *site && plan.instructions[i] == *insn
+                })
+            {
+                self.recording.clear();
+                return;
+            }
             if self.plans.len() == 1024 && !self.plans.contains_key(&first) {
                 self.plans.clear();
             }

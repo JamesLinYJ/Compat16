@@ -148,13 +148,12 @@ impl Win16State {
         for (index, frame) in self.window_operations.iter().enumerate() {
             if frame.host_operation == Some(cancellation.operation_id)
                 && frame.worker_generation == Some(receipt.worker_generation)
+                && owner_index.replace(index).is_some()
             {
-                if owner_index.replace(index).is_some() {
-                    return Err(RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "terminal callback operation has multiple runtime owners",
-                    ));
-                }
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "terminal callback operation has multiple runtime owners",
+                ));
             }
         }
         let index = owner_index.ok_or_else(|| {

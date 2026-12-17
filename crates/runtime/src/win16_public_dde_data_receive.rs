@@ -65,16 +65,16 @@ impl CompletedQueueReceipts {
         let ranges = self.0.entry(queue).or_default();
         let mut start = id.0;
         let mut end = id.0;
-        if let Some((&before, &last)) = ranges.range(..id.0).next_back() {
-            if last.checked_add(1) == Some(id.0) {
-                start = before;
-                ranges.remove(&before);
-            }
+        if let Some((&before, &last)) = ranges.range(..id.0).next_back()
+            && last.checked_add(1) == Some(id.0)
+        {
+            start = before;
+            ranges.remove(&before);
         }
-        if let Some(after) = id.0.checked_add(1) {
-            if let Some(last) = ranges.remove(&after) {
-                end = last;
-            }
+        if let Some(after) = id.0.checked_add(1)
+            && let Some(last) = ranges.remove(&after)
+        {
+            end = last;
         }
         ranges.insert(start, end);
     }
@@ -106,8 +106,8 @@ impl Win16State {
             (Some(_), Some(_)) => {
                 return Err(invalid("DDE queue delivery has conflicting payloads"));
             }
-            (Some(data), None) => Payload::data(data.clone())?,
-            (None, Some(poke)) => Payload::poke(poke.clone())?,
+            (Some(data), None) => Payload::data(data.as_ref().clone())?,
+            (None, Some(poke)) => Payload::poke(poke.as_ref().clone())?,
             (None, None) => return Ok(None),
         };
         let (output, remove, queue) = match &completion.continuation {
@@ -266,8 +266,8 @@ impl Win16State {
             }
             return Ok((guest, client, server, item, acknowledge));
         }
-        if let Some(request) = payload.request {
-            if !payload.response_format.is_some_and(|format| {
+        if let Some(request) = payload.request
+            && !payload.response_format.is_some_and(|format| {
                 self.posted_dde_request_data_matches(
                     client,
                     server,
@@ -275,11 +275,11 @@ impl Win16State {
                     format,
                     request.transfer,
                 )
-            }) {
-                return Err(invalid(
-                    "DATA claimed a REQUEST without a matching request, format, or fResponse",
-                ));
-            }
+            })
+        {
+            return Err(invalid(
+                "DATA claimed a REQUEST without a matching request, format, or fResponse",
+            ));
         }
         let was_answered = match receipt {
             PayloadId::Data(id) => self.public_dde_item_acks.has_received_data_transfer(id),
@@ -346,9 +346,7 @@ impl Win16State {
         guest_procedure: bool,
     ) -> Option<(PayloadId, Vec<PayloadId>)> {
         let mut candidates = self.received_dde_data.active.iter().filter_map(|(&id, r)| {
-            let Some((_, peer, _)) = PayloadId::from_param(r.source.l_param) else {
-                return None;
-            };
+            let (_, peer, _) = PayloadId::from_param(r.source.l_param)?;
             (r.visible
                 && !r.processed
                 && !r.native_accepted
@@ -606,7 +604,7 @@ impl Win16State {
                 exact = Some(binding);
             }
         }
-        exact.or_else(|| if count == 1 { sole } else { None })
+        exact.or(if count == 1 { sole } else { None })
     }
 
     pub(super) fn retire_received_dde_poke(
@@ -662,10 +660,10 @@ impl Win16State {
                 && (r.processed
                     || r.free_requested
                     || ((client_owns || r.allocation.is_none()) && r.reply.is_some())));
-        if r.free_requested || (finished && !client_owns) {
-            if let Some(allocation) = r.allocation {
-                self.release_or_defer_dde_global(r.guest.l_param as u16, allocation)?;
-            }
+        if (r.free_requested || (finished && !client_owns))
+            && let Some(allocation) = r.allocation
+        {
+            self.release_or_defer_dde_global(r.guest.l_param as u16, allocation)?;
         }
         if finished {
             self.complete_received_dde_data(id);

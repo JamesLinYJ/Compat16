@@ -190,12 +190,11 @@ pub(super) fn consume_window_post_attempt(
 
     if receipt.phase == WindowPostRetirementPhase::NeedsReadback {
         let proof = receipt.proof.as_ref();
-        let readback = match host
-            .win16_window_source_retirement(proof.operation.clone(), proof.worker_generation)
-        {
-            Ok(readback) => readback,
-            Err(error) => return Err(retain_post_cause(receipt, error)),
-        };
+        let readback =
+            match host.win16_window_source_retirement(proof.operation, proof.worker_generation) {
+                Ok(readback) => readback,
+                Err(error) => return Err(retain_post_cause(receipt, error)),
+            };
         let Some(readback) = readback else {
             return Err(retain_post_cause(
                 receipt,
@@ -328,7 +327,7 @@ impl Win16State {
         }
         Ok(Win16WindowTerminalAck {
             worker_generation: failure.worker_generation,
-            operation: failure.operation.clone(),
+            operation: failure.operation,
             state: failure.state,
             callbacks: Vec::new(),
             modals: Vec::new(),

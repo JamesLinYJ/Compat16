@@ -549,13 +549,13 @@ impl Pit8254 {
     fn read_back(&mut self, command: u8) {
         let latch_count = command & 0x20 == 0;
         let latch_status = command & 0x10 == 0;
-        for index in 0..3 {
+        for (index, channel) in self.channels.iter_mut().enumerate() {
             if command & (1 << (index + 1)) != 0 {
                 if latch_count {
-                    self.channels[index].latch_count();
+                    channel.latch_count();
                 }
                 if latch_status {
-                    self.channels[index].latch_status();
+                    channel.latch_status();
                 }
             }
         }

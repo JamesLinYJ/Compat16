@@ -88,10 +88,10 @@ impl<T> IndexedSidecars<T> {
         let removed = self.entries.swap_remove(index);
         self.windows.remove(&removed.window.0);
         self.payloads.remove(&removed.payload);
-        if let Some(moved) = self.entries.get(index) {
-            if let Some(slot) = self.windows.get_mut(&moved.window.0) {
-                *slot = index;
-            }
+        if let Some(moved) = self.entries.get(index)
+            && let Some(slot) = self.windows.get_mut(&moved.window.0)
+        {
+            *slot = index;
         }
         removed.value
     }

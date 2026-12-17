@@ -1,5 +1,7 @@
 //! Win16 WAVE open, callback registration, and guest handle publication.
 
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use super::*;
 use guest_core::{OwnerId, Selector};
 
@@ -10,12 +12,16 @@ impl Win16State {
         output_handle: u32,
         device: u16,
         format_far: u32,
-        callback_far: u32,
-        instance: u32,
-        flags: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        callback: DeviceCallback,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+        let DeviceCallback {
+            callback_far,
+            instance,
+            flags,
+        } = callback;
+
         let supported_flags =
             CALLBACK_TYPEMASK | WAVE_FORMAT_QUERY | WAVE_ALLOWSYNC | WAVE_FORMAT_DIRECT;
         if flags & !supported_flags != 0 {

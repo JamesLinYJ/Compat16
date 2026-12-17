@@ -5,6 +5,8 @@
 //! on the emulated CPU and returns the native MMRESULT only after the guest
 //! callback returns FALSE or every captured record has been delivered.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use dos_kernel::DosKernel;
 use guest_core::{OwnerId, Registers, memory::Memory};
 use win16_abi::{Access, AllocationFlags, GlobalHandle, SegmentedPointer, Win16ReturnKind};
@@ -50,17 +52,19 @@ pub(super) struct AcmEnumerationFrame {
 impl Win16State {
     pub(super) fn begin_acm_enumeration(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
-        callback: u32,
-        instance: u32,
+        return_site: ReturnSite,
+        (callback, instance): (u32, u32),
         result: u32,
         records: Vec<Win16HostAcmEnumerationRecord>,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if records.is_empty() {
             return self.complete_return(
                 &mut cpu.regs,
@@ -390,9 +394,7 @@ impl Win16State {
             .clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &callback_arguments,
             Win16FarCallbackConvention::Pascal,
@@ -627,9 +629,7 @@ impl Win16State {
                 ended,
                 CallbackKind::AcmEnumeration,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.acm

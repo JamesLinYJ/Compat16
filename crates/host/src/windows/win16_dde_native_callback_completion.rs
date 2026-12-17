@@ -140,10 +140,11 @@ impl Drop for CallbackFrameCompletion<'_> {
         };
         let release = self.release_owned_reply();
         let mut failure = combine_cleanup_errors(cleanup, release);
-        if failure.is_err() && self.owned_reply.is_some() {
-            if let Err(retention) = self.retain_owned_reply_after_failure() {
-                failure = combine_cleanup_errors(failure, Err(retention));
-            }
+        if failure.is_err()
+            && self.owned_reply.is_some()
+            && let Err(retention) = self.retain_owned_reply_after_failure()
+        {
+            failure = combine_cleanup_errors(failure, Err(retention));
         }
         let failure = failure.err().unwrap_or_else(|| {
             RuntimeError::new(

@@ -78,13 +78,11 @@ fn execute_regular(
             init_parameter,
         }) => create_dialog(
             state,
-            operation_id,
-            creation,
+            (operation_id, creation),
             guest_instance,
             owner,
             template,
-            modal,
-            init_parameter,
+            (modal, init_parameter),
         )
         .map(dialog_result),
         UserServiceOperation::Dialog(DialogOperation::End { dialog, result }) => Ok(dialog_result(
@@ -151,13 +149,11 @@ fn dialog_result(result: Win16HostDialogResult) -> Win16WindowResult {
 
 fn create_dialog(
     state: &Rc<RefCell<WorkerState>>,
-    operation: u64,
-    creation: runtime::Win16CreationId,
+    (operation, creation): (u64, runtime::Win16CreationId),
     guest_instance: u16,
     owner: Option<runtime::Win16HostWindow>,
     template: runtime::Win16HostDialogTemplate,
-    modal: bool,
-    init_parameter: u32,
+    (modal, init_parameter): (bool, u32),
 ) -> Result<Win16HostDialogResult, RuntimeError> {
     // The dialog adapter encodes the native template first so each custom
     // control route can bind the exact host-owned creation-data address. It
@@ -165,13 +161,11 @@ fn create_dialog(
     // the DLGPROC and custom class WndProcs synchronously.
     let result = super::super::win16_user_services_dialog::create(
         state,
-        operation,
-        creation,
+        (operation, creation),
         guest_instance,
         owner,
         template,
-        modal,
-        init_parameter,
+        (modal, init_parameter),
         Some(super::host_dialog_proc),
     );
     let mut result = result?;
@@ -287,10 +281,10 @@ pub(in super::super) fn update_clipboard_viewer_chain(
     next: HWND,
 ) {
     let mut state = state.borrow_mut();
-    if let Some(registration) = state.clipboard_viewers.get_mut(&viewer) {
-        if registration.next_viewer == removed as usize {
-            registration.next_viewer = next as usize;
-        }
+    if let Some(registration) = state.clipboard_viewers.get_mut(&viewer)
+        && registration.next_viewer == removed as usize
+    {
+        registration.next_viewer = next as usize;
     }
 }
 

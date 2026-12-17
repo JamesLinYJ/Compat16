@@ -1,5 +1,7 @@
 //! Win16 USER query, state, geometry, and RECT operation marshalling.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{
     Access, Point16, Rect16, SegmentedPointer, Win16ApiRequest, Win16ClassName, Win16ReturnKind,
@@ -70,14 +72,21 @@ fn published_system_colors(
 impl Win16State {
     pub(super) fn begin_system_color_update(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         indices: Vec<i32>,
         colors: Vec<u32>,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if indices.len() != colors.len() || indices.len() > i16::MAX as usize {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -90,13 +99,17 @@ impl Win16State {
         // Native BOOL is an internal result contract; the guest's VOID return
         // preserves its caller while notifications use the normal continuation.
         self.submit_call(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             Win16WindowCall::SetSysColors { indices, colors },
             Win16WindowCallOutput::Boolean,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             None,
         )
     }
@@ -144,28 +157,39 @@ impl Win16State {
         return_kind: Win16ReturnKind,
     ) -> Result<Option<u8>, RuntimeError> {
         self.submit_call(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             call,
             Win16WindowCallOutput::None,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             None,
         )
     }
 
     pub(super) fn submit_call(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         call: Win16WindowCall,
         output: Win16WindowCallOutput,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         destroyed_guest_window: Option<u16>,
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let caret_point = matches!(call, Win16WindowCall::GetCaretPos);
         let continuation = Win16WindowCallContinuation {
             return_kind,

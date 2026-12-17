@@ -1,5 +1,7 @@
 //! Guest buffers for Win16 profile string APIs.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 use win16_abi::Win16OutputBuffer;
 
@@ -47,9 +49,10 @@ impl Win16State {
         default_value: Option<&[u8]>,
         filename: Option<&[u8]>,
         output: Option<Win16OutputBuffer>,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         if section.is_none() {
             return self.absent_section_string(output, memory);
         }

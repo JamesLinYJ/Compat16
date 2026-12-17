@@ -116,7 +116,7 @@ pub(super) fn oem_to_ansi(
     // Windows' documented default-character replacement is retained by the
     // codec when a Unicode character cannot be represented in the guest ANSI
     // page; no host ACP is consulted.
-    Ok(ansi_codec.from_wide(&wide)?.bytes)
+    Ok(ansi_codec.encode_from_utf16(&wide)?.bytes)
 }
 
 /// Convert a checked guest ANSI byte sequence to the configured OEM page.
@@ -128,7 +128,7 @@ pub(super) fn ansi_to_oem(
 ) -> Result<Vec<u8>, RuntimeError> {
     let oem_codec = GuestTextCodec::new(guest_oem_page)?;
     let wide = ansi_codec.to_wide(source)?;
-    Ok(oem_codec.from_wide(&wide)?.bytes)
+    Ok(oem_codec.encode_from_utf16(&wide)?.bytes)
 }
 
 /// Ask the configured guest code page whether a byte is a DBCS lead byte.
@@ -206,13 +206,13 @@ fn decode_guest_keyboard_byte(
     }
     let wide = match codec.to_wide(&[value]) {
         Ok(wide) => wide,
-        Err(error) if error.kind() == Kind::HostFailure => return Ok(None),
+        Err(error) if error.kind() == Kind::InvalidInput => return Ok(None),
         Err(error) => return Err(error),
     };
     if wide.len() != 1 || (0xd800..=0xdfff).contains(&wide[0]) {
         return Ok(None);
     }
-    let encoded = codec.from_wide(&wide)?;
+    let encoded = codec.encode_from_utf16(&wide)?;
     if encoded.bytes.as_slice() != [value] || encoded.used_default_char == Some(true) {
         return Ok(None);
     }
@@ -252,7 +252,7 @@ fn encode_map_virtual_key_character(
     codec: GuestTextCodec,
     mapped: u32,
 ) -> Result<u32, RuntimeError> {
-    let encoded = codec.from_wide(&[mapped as u16])?.bytes;
+    let encoded = codec.encode_from_utf16(&[mapped as u16])?.bytes;
     if encoded.len() > std::mem::size_of::<u32>() {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -340,7 +340,7 @@ fn encode_to_ascii_result(
     // KEYBOARD.4's DDK contract stores one output byte in each WORD. Bound
     // conversion by those two byte slots so DBCS output stays complete and a
     // longer encoding (such as a UTF-8 scalar) is never reported partially.
-    let encoded = codec.from_wide_bounded(wide, 2)?;
+    let encoded = codec.encode_from_utf16_bounded(wide, 2)?;
     let mut words = [0_u16; 2];
     for (slot, byte) in words.iter_mut().zip(&encoded.bytes) {
         *slot = u16::from(*byte);
@@ -405,7 +405,7 @@ fn encode_key_name(
     if written_units > 0 && (0xd800..=0xdbff).contains(&wide[written_units - 1]) {
         written_units -= 1;
     }
-    let bounded = codec.from_wide_bounded(&wide[..written_units], output.len() - 1)?;
+    let bounded = codec.encode_from_utf16_bounded(&wide[..written_units], output.len() - 1)?;
     let guest_written = bounded.bytes.len();
     output[..guest_written].copy_from_slice(&bounded.bytes);
     output[guest_written] = 0;

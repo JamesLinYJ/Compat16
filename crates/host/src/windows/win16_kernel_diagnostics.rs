@@ -88,7 +88,7 @@ pub(super) fn fatal_app_exit_message(
             )
         };
         // Capture this before modal-hook cleanup or any subsequent Win32 call.
-        let last_error = (value == 0).then(|| crate::windows::win32_safe::last_error());
+        let last_error = (value == 0).then(crate::windows::win32_safe::last_error);
         (value, last_error)
     })?;
     let call = match call {
@@ -274,7 +274,7 @@ pub(super) fn fatal_exit_prompt(
         )
     };
     // Read last-error before scope.finish can unhook or call another Win32 API.
-    let dialog_error = (result == -1).then(|| crate::windows::win32_safe::last_error());
+    let dialog_error = (result == -1).then(crate::windows::win32_safe::last_error);
     let (mut scope_disposition, scope_result) = match callback_state.modal_scope.take() {
         Some(scope) => {
             let disposition = scope.disposition();
@@ -638,13 +638,12 @@ fn record_fatal_exit_dialog_failure(error: RuntimeError, dialog: HWND, initializ
                 !state.is_null() && unsafe { (**state).dialog == dialog }
             });
             let pending_creation = || {
-                let pending_creation = active.last().copied().filter(|state| {
+                active.last().copied().filter(|state| {
                     // Messages may arrive before WM_INITDIALOG records the HWND.
                     // The unbound top cookie belongs to the innermost creation.
                     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                     !state.is_null() && unsafe { (**state).dialog.is_null() }
-                });
-                pending_creation
+                })
             };
             if initializing {
                 matching_dialog.or_else(|| active.last().copied().filter(|state| !state.is_null()))

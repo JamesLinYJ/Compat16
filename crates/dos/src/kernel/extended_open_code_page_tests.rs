@@ -59,7 +59,7 @@ fn extended_open_disk_code_page_flag_keeps_host_errors_and_slot_cleanup() {
             host.extended_open_calls.last().unwrap().1.access,
             DosFileAccess::ReadOnly
         );
-        assert!(dos.handles.get(&3).is_none());
+        assert!(!dos.handles.contains_key(&3));
         assert!(host.paths.is_empty());
     }
     host.extended_open_error = None;

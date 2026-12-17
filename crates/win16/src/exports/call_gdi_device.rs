@@ -420,7 +420,7 @@ fn read_palette_entries_at(
     entries
         .try_reserve_exact(usize::from(count))
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for entry in bytes.chunks_exact(4) {
+    for entry in bytes.as_chunks::<4>().0 {
         entries.push(PaletteEntry16 {
             red: entry[0],
             green: entry[1],
@@ -448,7 +448,7 @@ fn read_dib_rgbquads(
     entries
         .try_reserve_exact(usize::from(count))
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for entry in bytes.chunks_exact(4) {
+    for entry in bytes.as_chunks::<4>().0 {
         entries.push(DibRgbQuad16 {
             blue: entry[0],
             green: entry[1],

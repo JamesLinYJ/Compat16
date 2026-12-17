@@ -55,7 +55,7 @@ impl CpuGuestLdtDataSegmentLease {
 #[derive(Debug)]
 pub struct CpuGuestLdtDescriptorLeaseError {
     error: CpuError,
-    lease: CpuGuestLdtDataSegmentLease,
+    lease: Box<CpuGuestLdtDataSegmentLease>,
 }
 
 /// Installation can fail after the descriptor publication attempt starts.
@@ -64,12 +64,12 @@ pub struct CpuGuestLdtDescriptorLeaseError {
 #[derive(Debug)]
 pub struct CpuGuestLdtDescriptorInstallError {
     error: CpuError,
-    lease: Option<CpuGuestLdtDataSegmentLease>,
+    lease: Option<Box<CpuGuestLdtDataSegmentLease>>,
 }
 
 impl CpuGuestLdtDescriptorInstallError {
     pub fn into_parts(self) -> (CpuError, Option<CpuGuestLdtDataSegmentLease>) {
-        (self.error, self.lease)
+        (self.error, self.lease.map(|lease| *lease))
     }
 }
 
@@ -81,7 +81,7 @@ impl From<CpuError> for CpuGuestLdtDescriptorInstallError {
 
 impl CpuGuestLdtDescriptorLeaseError {
     pub fn into_parts(self) -> (CpuError, CpuGuestLdtDataSegmentLease) {
-        (self.error, self.lease)
+        (self.error, *self.lease)
     }
 }
 
@@ -400,7 +400,7 @@ impl Cpu {
                     error_code: u32::from(selector & 0xfffc),
                     ip: self.regs.eip,
                 },
-                lease: Some(lease),
+                lease: Some(Box::new(lease)),
             }),
             Err(error) => {
                 if matches!(
@@ -413,7 +413,7 @@ impl Cpu {
                 }
                 Err(CpuGuestLdtDescriptorInstallError {
                     error,
-                    lease: Some(lease),
+                    lease: Some(Box::new(lease)),
                 })
             }
         }
@@ -428,7 +428,10 @@ impl Cpu {
         memory: &mut impl GuestMemory,
         segments: &impl SegmentResolver,
     ) -> Result<(), CpuGuestLdtDescriptorLeaseError> {
-        let fail = |error, lease| CpuGuestLdtDescriptorLeaseError { error, lease };
+        let fail = |error, lease| CpuGuestLdtDescriptorLeaseError {
+            error,
+            lease: Box::new(lease),
+        };
         match &lease.publication {
             CpuGuestLdtPublication::NotPublished => return Ok(()),
             CpuGuestLdtPublication::Indeterminate(error) => {

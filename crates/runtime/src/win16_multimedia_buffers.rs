@@ -1,5 +1,7 @@
 //! WAVE runtime ownership and guest WAVEHDR16 marshalling; native buffers stay host-owned.
 
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -369,11 +371,12 @@ impl Win16State {
                 output_handle,
                 device,
                 format,
-                callback,
-                instance,
-                flags,
-                memory,
-                host,
+                DeviceCallback {
+                    callback_far: callback,
+                    instance,
+                    flags,
+                },
+                GuestIo { memory, host },
             )?,
             Win16WaveRequest::PrepareHeader {
                 direction,

@@ -104,11 +104,19 @@ impl Win16Dcs {
 
 fn copy_outline_name(bytes: &[u8], offset: usize) -> Result<Option<Vec<u16>>, RuntimeError> {
     // Native otmp* members are byte offsets, NOT dereferenceable pointers.
-    if offset < size_of::<OUTLINETEXTMETRICW>() || offset % 2 != 0 || offset >= bytes.len() {
+    if offset < size_of::<OUTLINETEXTMETRICW>()
+        || !offset.is_multiple_of(2)
+        || offset >= bytes.len()
+    {
         return Ok(None);
     }
     let tail = &bytes[offset..];
-    let Some(length) = tail.chunks_exact(2).position(|word| word == [0, 0]) else {
+    let Some(length) = tail
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|word| *word == [0, 0])
+    else {
         return Ok(None);
     };
     if length > u16::MAX as usize - 114 {
@@ -119,7 +127,9 @@ fn copy_outline_name(bytes: &[u8], offset: usize) -> Result<Option<Vec<u16>>, Ru
         RuntimeError::with_source(Kind::ResourceExhausted, "copy native outline name", error)
     })?;
     name.extend(
-        tail.chunks_exact(2)
+        tail.as_chunks::<2>()
+            .0
+            .iter()
             .take(length)
             .map(|word| u16::from_le_bytes([word[0], word[1]])),
     );

@@ -218,11 +218,11 @@ impl RuntimeHost for PlaybackHost {
             }
             _ => None,
         };
-        if let Some(actual) = target {
-            if let Some((device, buffer, reply)) = self.wave_header_replies.pop_front() {
-                assert_eq!(actual, (device, buffer));
-                return Ok(reply);
-            }
+        if let Some(actual) = target
+            && let Some((device, buffer, reply)) = self.wave_header_replies.pop_front()
+        {
+            assert_eq!(actual, (device, buffer));
+            return Ok(reply);
         }
         Ok(match operation {
             Win16HostWaveOperation::DeviceCount { .. } => {

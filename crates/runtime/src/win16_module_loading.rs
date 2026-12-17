@@ -192,20 +192,21 @@ impl Win16State {
             Ok(file) => file,
             Err(error) => {
                 let simple_name = !name.iter().any(|byte| *byte == b'/' || *byte == b'\\');
-                if simple_name && matches!(error, 2 | 3) {
-                    if let Some(handle) = data_only_builtin {
-                        // A simple data-only module name is a fallback only
-                        // after host search confirms no real DLL is available.
-                        return Ok(Ok(handle));
-                    }
+                if simple_name
+                    && matches!(error, 2 | 3)
+                    && let Some(handle) = data_only_builtin
+                {
+                    // A simple data-only module name is a fallback only
+                    // after host search confirms no real DLL is available.
+                    return Ok(Ok(handle));
                 }
                 return Ok(Err(error));
             }
         };
-        if let Some(handle) = self.modules.by_load_name(&file.path) {
-            if !module_registry::is_data_only_builtin(&self.modules.records[&handle]) {
-                return Ok(Ok(handle));
-            }
+        if let Some(handle) = self.modules.by_load_name(&file.path)
+            && !module_registry::is_data_only_builtin(&self.modules.records[&handle])
+        {
+            return Ok(Ok(handle));
         }
         let definition = match parse_ne(&file.image) {
             Ok(module) => module,
@@ -399,7 +400,32 @@ impl Win16State {
                 }
                 if !allocations.is_empty() {
                     let handle = allocations[0].selector.raw().0;
-                    if self.modules.records.contains_key(&handle) {
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        self.modules.records.entry(handle)
+                    {
+                        e.insert(ModuleRecord {
+                            handle,
+                            instance: handle,
+                            path: cleanup_path,
+                            name: cleanup_name,
+                            builtin: false,
+                            pinned: false,
+                            explicit_refs: 0,
+                            continuation_owner_refs: 0,
+                            state: ModuleState::Retired,
+                            deps: Vec::new(),
+                            definition: None,
+                            loaded: None,
+                            image: Vec::new(),
+                            allocations,
+                            builtin_data_selector: None,
+                            builtin_data_exports: None,
+                            external_application: None,
+                            wep_called: true,
+                            resources_retirement_deferred: false,
+                        });
+                        self.module_reap_pending = true;
+                    } else {
                         let collision = RuntimeError::with_source(
                             Kind::InternalInvariant,
                             "private Win16 NE rollback owner collides with a published module identity",
@@ -412,32 +438,6 @@ impl Win16State {
                             "Win16 NE preparation retained a private rollback owner identity conflict",
                             collision,
                         );
-                    } else {
-                        self.modules.records.insert(
-                            handle,
-                            ModuleRecord {
-                                handle,
-                                instance: handle,
-                                path: cleanup_path,
-                                name: cleanup_name,
-                                builtin: false,
-                                pinned: false,
-                                explicit_refs: 0,
-                                continuation_owner_refs: 0,
-                                state: ModuleState::Retired,
-                                deps: Vec::new(),
-                                definition: None,
-                                loaded: None,
-                                image: Vec::new(),
-                                allocations,
-                                builtin_data_selector: None,
-                                builtin_data_exports: None,
-                                external_application: None,
-                                wep_called: true,
-                                resources_retirement_deferred: false,
-                            },
-                        );
-                        self.module_reap_pending = true;
                     }
                 }
                 return Err(failure);
@@ -940,16 +940,15 @@ impl Win16State {
             .records
             .get(&handle)
             .and_then(|record| record.builtin_data_selector);
-        if let Some(selector) = builtin_data_selector {
-            if self
+        if let Some(selector) = builtin_data_selector
+            && self
                 .runtime_arena_backing
                 .primary_has_active_leases(selector)?
-            {
-                // Builtin variable data is outside GlobalHeap. Its exact
-                // alias/frame leases keep this registered chunk alive.
-                self.module_reap_pending = true;
-                return Ok(ModuleRemoval::DeferredByGuestLock);
-            }
+        {
+            // Builtin variable data is outside GlobalHeap. Its exact
+            // alias/frame leases keep this registered chunk alive.
+            self.module_reap_pending = true;
+            return Ok(ModuleRemoval::DeferredByGuestLock);
         }
         self.module_reap_pending = true;
         // Resource retirement is retryable. Keep the module record and its
@@ -1004,11 +1003,11 @@ impl Win16State {
                 super::runtime_arena_backing::RuntimeArenaChunkRetirement::Retired => {}
             }
         }
-        if let Some(record) = self.modules.records.get(&handle) {
-            if let Some(loaded) = &record.loaded {
-                for segment in &loaded.segments {
-                    self.loaded_segment_handles.remove(&segment.selector.0);
-                }
+        if let Some(record) = self.modules.records.get(&handle)
+            && let Some(loaded) = &record.loaded
+        {
+            for segment in &loaded.segments {
+                self.loaded_segment_handles.remove(&segment.selector.0);
             }
         }
         self.resource_handlers

@@ -128,9 +128,7 @@ pub(super) fn public_receiver(
             .get(&(native.hwnd as usize))
             .map(|id| id.window)
     };
-    let Some(window) = window else {
-        return None;
-    };
+    let window = window?;
     if owned_window(state, window) != Some(native.hwnd) {
         return None;
     }

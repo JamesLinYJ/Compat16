@@ -5,10 +5,12 @@ mod clock;
 mod cpu_execution;
 mod diagnostics;
 mod dos_version;
+mod dpmi_host;
 mod environment;
 mod hardware_interrupts;
 mod input;
 mod interrupts;
+mod invocation;
 mod load;
 mod machine;
 mod multiplex;
@@ -370,6 +372,7 @@ pub use win16_host_window_ops::{
 };
 
 pub use diagnostics::{Diagnostic, DiagnosticKind, DiagnosticSeverity, RuntimeError};
+pub use dpmi_host::DpmiStatistics;
 pub use load::MINIMUM_PSP_SEGMENT;
 pub use machine::{Runtime, RuntimeProgress};
 pub use x86_cpu::{ExecutionEngine, JitStatistics};

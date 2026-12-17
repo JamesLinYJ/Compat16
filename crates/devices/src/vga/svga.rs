@@ -49,6 +49,7 @@ pub(crate) struct SvgaState {
     pub(crate) display_x: u16,
     pub(crate) display_y: u16,
     pub(crate) preserve_memory: bool,
+    pub(crate) linear: bool,
 }
 
 impl SvgaState {
@@ -91,6 +92,7 @@ impl VgaState {
             display_x: 0,
             display_y: 0,
             preserve_memory: !clear,
+            linear: false,
         });
         // BIOS mode is an 8-bit BDA field. Do not truncate a VBE mode into a
         // misleading legacy mode number; INT 10h 4F03 reads `svga.mode`.
@@ -126,9 +128,7 @@ impl VgaState {
         }
         let mode = mode_info(state.mode)?;
         let bytes = scanline_bytes(mode, pixels)?;
-        if display_bounds(mode, pixels, state.display_x, state.display_y).is_none() {
-            return None;
-        }
+        display_bounds(mode, pixels, state.display_x, state.display_y)?;
         let max_lines = maximum_lines(bytes)?;
         if state.stride != pixels {
             self.svga.as_mut()?.stride = pixels;

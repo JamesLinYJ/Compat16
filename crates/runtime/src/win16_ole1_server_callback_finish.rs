@@ -98,16 +98,13 @@ impl super::Win16State {
                     self.ole1_server_state.document(continuation.owner, handle)
                 {
                     generation == document.generation && document.server == continuation.server
-                } else if allow_self_retirement
-                    && self.ole1_server_state.document_generation_was_retired(
-                        continuation.owner,
-                        handle,
-                        generation,
-                    )
-                {
-                    true
                 } else {
-                    false
+                    allow_self_retirement
+                        && self.ole1_server_state.document_generation_was_retired(
+                            continuation.owner,
+                            handle,
+                            generation,
+                        )
                 }
             }
         };

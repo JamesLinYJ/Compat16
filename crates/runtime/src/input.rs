@@ -53,19 +53,17 @@ impl MouseInputBridge {
         input: MouseInput,
     ) -> Result<(), RuntimeError> {
         if let Some(request) = devices.push_mouse_input(input) {
-            if request.event_mask == EVENT_MOVEMENT {
-                if let Some(last) = self.pending_callbacks.back_mut() {
-                    if last.entry == request.entry
-                        && last.event_mask == EVENT_MOVEMENT
-                        && last.buttons == request.buttons
-                    {
-                        last.x = request.x;
-                        last.y = request.y;
-                        last.motion_x = request.motion_x;
-                        last.motion_y = request.motion_y;
-                        return Ok(());
-                    }
-                }
+            if request.event_mask == EVENT_MOVEMENT
+                && let Some(last) = self.pending_callbacks.back_mut()
+                && last.entry == request.entry
+                && last.event_mask == EVENT_MOVEMENT
+                && last.buttons == request.buttons
+            {
+                last.x = request.x;
+                last.y = request.y;
+                last.motion_x = request.motion_x;
+                last.motion_y = request.motion_y;
+                return Ok(());
             }
             self.pending_callbacks.try_reserve(1).map_err(|error| {
                 RuntimeError::with_source(

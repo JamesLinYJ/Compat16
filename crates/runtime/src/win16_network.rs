@@ -1,6 +1,14 @@
 //! Win16 Winsock guest state, including sockets, resolver buffers, and
 //! asynchronous source owners.
 
+type AsyncCancellation = (
+    u16,
+    Option<Win16HostAsyncRequest>,
+    Win16NetworkTaskIdentity,
+    u64,
+    Option<u64>,
+);
+
 use crate::{
     RuntimeError, Win16GuestNotification, Win16HostNetworkEvent, Win16HostWindow,
     Win16WindowOperationStartedFailure, Win16WindowSourceRetiredProof,
@@ -324,16 +332,7 @@ impl Win16NetworkState {
 
     pub fn try_async_task_cancellation_snapshot(
         &self,
-    ) -> Result<
-        Vec<(
-            u16,
-            Option<Win16HostAsyncRequest>,
-            Win16NetworkTaskIdentity,
-            u64,
-            Option<u64>,
-        )>,
-        std::collections::TryReserveError,
-    > {
+    ) -> Result<Vec<AsyncCancellation>, std::collections::TryReserveError> {
         let mut requests = Vec::new();
         requests.try_reserve_exact(self.async_tasks.len())?;
         requests.extend(self.async_tasks.iter().map(|(&guest, record)| {

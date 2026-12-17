@@ -20,20 +20,20 @@ pub(crate) fn parse(raw: &[u16]) -> Result<Option<SystemLaunch>, RuntimeError> {
     // Only that boundary quote is removed; guest quotes are never rewritten.
     // Inspect this shape first, so a guest tail beginning with our marker
     // cannot be mistaken for the header after a malformed argv0 scan.
-    if raw.first() == Some(&u16::from(b'"')) {
-        if let Some(end) = raw[1..].iter().position(|&unit| unit == u16::from(b'"')) {
-            let end = end + 1;
-            let prefix = &raw[..end];
-            let marker = "  --system-module ";
-            if prefix.len() >= marker.len()
-                && strip_ascii(&prefix[prefix.len() - marker.len()..], marker).is_some()
-            {
-                let start = end - "--system-module ".len();
-                if start <= 3 {
-                    return Err(invalid("system launch has no original module token"));
-                }
-                return parse_head(&raw[start..], true).map(Some);
+    if raw.first() == Some(&u16::from(b'"'))
+        && let Some(end) = raw[1..].iter().position(|&unit| unit == u16::from(b'"'))
+    {
+        let end = end + 1;
+        let prefix = &raw[..end];
+        let marker = "  --system-module ";
+        if prefix.len() >= marker.len()
+            && strip_ascii(&prefix[prefix.len() - marker.len()..], marker).is_some()
+        {
+            let start = end - "--system-module ".len();
+            if start <= 3 {
+                return Err(invalid("system launch has no original module token"));
             }
+            return parse_head(&raw[start..], true).map(Some);
         }
     }
     // NtVdm64 selects MappedExeName independently of the command line. Its

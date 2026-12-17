@@ -206,7 +206,7 @@ impl Win16State {
                 Win16MciNotificationPost::TerminalFailure(failure) => {
                     let acknowledgement = crate::Win16WindowTerminalAck {
                         worker_generation: failure.worker_generation,
-                        operation: failure.operation.clone(),
+                        operation: failure.operation,
                         state: failure.state,
                         callbacks: Vec::new(),
                         modals: Vec::new(),
@@ -471,7 +471,7 @@ impl Win16State {
         self.acknowledge_started_post_failure(&failure, host)?;
         let acknowledgement = crate::Win16WindowTerminalAck {
             worker_generation: failure.worker_generation,
-            operation: failure.operation.clone(),
+            operation: failure.operation,
             state: failure.state,
             callbacks: Vec::new(),
             modals: Vec::new(),

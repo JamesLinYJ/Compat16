@@ -1,9 +1,11 @@
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 pub(super) fn start_initiate(
     state: &mut Win16State,
     index: usize,
-    purpose: Win16Ole1InitiatePurpose,
+    purpose: Win16Ole1InitiateTopic,
     application: &[u8],
     topic: &[u8],
     host: &mut impl RuntimeHost,
@@ -75,10 +77,8 @@ pub(super) fn start_initiate(
             operation,
             owner,
             endpoint,
-            application_atom,
-            topic_atom,
-            application,
-            topic,
+            (application_atom, topic_atom),
+            (application, topic),
             purpose,
         ) {
         Ok(disposition) => disposition,
@@ -147,11 +147,9 @@ pub(super) fn start_new_document(
         .prepare_post_transaction(
             operation,
             owner,
-            endpoint,
-            system.peer,
+            (endpoint, system.peer),
             system.conversation,
-            WM_DDE_EXECUTE,
-            Win16Ole1ExpectedReply::ExecuteAck,
+            (WM_DDE_EXECUTE, Win16Ole1ExpectedReply::ExecuteAck),
             message,
         )
         .map_err(|message| dde_error(Kind::InvalidInput, message))?;
@@ -180,7 +178,7 @@ pub(super) fn start_document_initiate(
     start_initiate(
         state,
         index,
-        Win16Ole1InitiatePurpose::DocumentTopic,
+        Win16Ole1InitiateTopic::Document,
         &class_name,
         &topic,
         host,
@@ -254,11 +252,11 @@ pub(super) fn begin_failure_cleanup(
     index: usize,
     status: Win16Ole1Status,
     detail: &'static str,
-    cpu: &mut Cpu,
-    dos: &mut DosKernel,
-    memory: &mut Memory,
+    execution: GuestExecution<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+    let GuestExecution { cpu, dos, memory } = execution;
+
     let sequence = &mut state.ole1_client_documents.pending_dde_creations[index];
     if sequence.failure_status.is_none() {
         sequence.failure_status = Some(status);
@@ -330,11 +328,9 @@ fn start_close(
         .prepare_post_transaction(
             operation,
             owner,
-            endpoint,
-            target.peer,
+            (endpoint, target.peer),
             target.conversation,
-            WM_DDE_EXECUTE,
-            Win16Ole1ExpectedReply::ExecuteAck,
+            (WM_DDE_EXECUTE, Win16Ole1ExpectedReply::ExecuteAck),
             message,
         )
         .map_err(|message| dde_error(Kind::InvalidInput, message))?;

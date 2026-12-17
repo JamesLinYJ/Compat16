@@ -1,4 +1,6 @@
 //! Terminal cleanup accepts only an exact, already-completed callback owner.
+use crate::invocation::GuestExecution;
+
 use super::super::{
     CallbackKind, execute::Win16TaskExecutionEnded, test_support::tiny_ne_executable,
 };
@@ -38,9 +40,11 @@ fn terminal_ownerless_far_callback_requires_complete_return_and_exact_top() {
                             &ended,
                             kind,
                             callback_id,
-                            &mut runtime.cpu,
-                            &mut runtime.dos,
-                            &mut runtime.memory,
+                            crate::invocation::GuestExecution {
+                                cpu: &mut runtime.cpu,
+                                dos: &mut runtime.dos,
+                                memory: &mut runtime.memory
+                            },
                             &mut frame
                         )
                         .is_err()
@@ -57,9 +61,11 @@ fn terminal_ownerless_far_callback_requires_complete_return_and_exact_top() {
                         &ended,
                         CallbackKind::Font,
                         id,
-                        &mut runtime.cpu,
-                        &mut runtime.dos,
-                        &mut runtime.memory,
+                        crate::invocation::GuestExecution {
+                            cpu: &mut runtime.cpu,
+                            dos: &mut runtime.dos,
+                            memory: &mut runtime.memory
+                        },
                         &mut invalid_owner
                     )
                     .is_err()
@@ -70,9 +76,11 @@ fn terminal_ownerless_far_callback_requires_complete_return_and_exact_top() {
                 &ended,
                 CallbackKind::Font,
                 id,
-                &mut runtime.cpu,
-                &mut runtime.dos,
-                &mut runtime.memory,
+                GuestExecution {
+                    cpu: &mut runtime.cpu,
+                    dos: &mut runtime.dos,
+                    memory: &mut runtime.memory,
+                },
                 &mut frame,
             );
             assert_eq!(result.is_ok(), restored && returned);
@@ -88,9 +96,11 @@ fn terminal_ownerless_far_callback_requires_complete_return_and_exact_top() {
                         &ended,
                         CallbackKind::Font,
                         id,
-                        &mut runtime.cpu,
-                        &mut runtime.dos,
-                        &mut runtime.memory,
+                        GuestExecution {
+                            cpu: &mut runtime.cpu,
+                            dos: &mut runtime.dos,
+                            memory: &mut runtime.memory,
+                        },
                         &mut frame,
                     )
                     .unwrap();
@@ -111,9 +121,11 @@ fn terminal_ownerless_far_callback_requires_complete_return_and_exact_top() {
                             &ended,
                             CallbackKind::Font,
                             wrong_id,
-                            &mut runtime.cpu,
-                            &mut runtime.dos,
-                            &mut runtime.memory,
+                            crate::invocation::GuestExecution {
+                                cpu: &mut runtime.cpu,
+                                dos: &mut runtime.dos,
+                                memory: &mut runtime.memory
+                            },
                             &mut frame
                         )
                         .is_err()

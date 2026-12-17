@@ -1,5 +1,14 @@
 //! Native DDEML transaction and data-handle ownership operations.
 
+pub(super) struct TransactionOptions {
+    pub item: Option<Win16HostDdeString>,
+    pub format: u16,
+    pub transaction_type: u16,
+    pub timeout: u32,
+    pub return_result: bool,
+    pub copyback: Option<Vec<u8>>,
+}
+
 use super::data::copy_transaction_data;
 use super::*;
 use crate::windows::guest_text::GuestTextCodec;
@@ -15,13 +24,17 @@ pub(super) fn client_transaction(
     expected_instance: Win16HostDdeInstance,
     data: Win16HostDdeTransactionData,
     conversation: Win16HostDdeConversation,
-    item: Option<Win16HostDdeString>,
-    format: u16,
-    transaction_type: u16,
-    timeout: u32,
-    return_result: bool,
-    copyback: Option<Vec<u8>>,
+    options: TransactionOptions,
 ) -> Result<Win16HostDdeResult, RuntimeError> {
+    let TransactionOptions {
+        item,
+        format,
+        transaction_type,
+        timeout,
+        return_result,
+        copyback,
+    } = options;
+
     let transaction_base = transaction_type::base(u32::from(transaction_type));
     let is_execute = transaction_base == transaction_type::base(XTYP_EXECUTE);
     let is_poke = transaction_base == transaction_type::base(XTYP_POKE);
@@ -29,13 +42,11 @@ pub(super) fn client_transaction(
     // DDEML consumes lpvData only for POKE and EXECUTE. The guest decoder
     // normalizes ignored fields to None; reject a direct opaque handle here
     // before native entry so its receipt remains NotPassed.
-    if !transaction_uses_input_data {
-        if let Win16HostDdeTransactionData::Data(token) = &data {
-            return Ok(client_transaction_not_passed(
-                Some(*token),
-                compat_services::win16_dde::error::INVALIDPARAMETER,
-            ));
-        }
+    if !transaction_uses_input_data && let Win16HostDdeTransactionData::Data(token) = &data {
+        return Ok(client_transaction_not_passed(
+            Some(*token),
+            compat_services::win16_dde::error::INVALIDPARAMETER,
+        ));
     }
     let (instance, native_conversation, native_item, input_data) = {
         let state = context.state.borrow();
@@ -74,20 +85,18 @@ pub(super) fn client_transaction(
     let has_input_payload =
         transaction_uses_input_data && !matches!(data, Win16HostDdeTransactionData::None);
 
-    if is_poke {
-        if let Some((token, _, _, source_format, _, source_item)) = input_data {
-            let item_matches = match (source_item.is_null(), native_item.is_null()) {
-                (true, true) => true,
-                // SAFETY: `DdeCmpStringHandles` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
-                (false, false) => (unsafe { DdeCmpStringHandles(source_item, native_item) }) == 0,
-                _ => false,
-            };
-            if source_format != format || !item_matches {
-                return Ok(client_transaction_not_passed(
-                    Some(token),
-                    compat_services::win16_dde::error::INVALIDPARAMETER,
-                ));
-            }
+    if is_poke && let Some((token, _, _, source_format, _, source_item)) = input_data {
+        let item_matches = match (source_item.is_null(), native_item.is_null()) {
+            (true, true) => true,
+            // SAFETY: `DdeCmpStringHandles` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
+            (false, false) => (unsafe { DdeCmpStringHandles(source_item, native_item) }) == 0,
+            _ => false,
+        };
+        if source_format != format || !item_matches {
+            return Ok(client_transaction_not_passed(
+                Some(token),
+                compat_services::win16_dde::error::INVALIDPARAMETER,
+            ));
         }
     }
 
@@ -254,8 +263,7 @@ pub(super) fn client_transaction(
                     .and_then(|()| {
                         match state.begin_data_transfer(
                             operation,
-                            token,
-                            instance,
+                            (token, instance),
                             native,
                             origin,
                             source_format,

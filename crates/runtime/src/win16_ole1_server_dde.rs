@@ -136,7 +136,7 @@ pub(in crate::win16_runtime) enum Ole1ServerDdeDisposition {
         far: u32,
         args: Vec<Win16FarCallbackArgument>,
         return_kind: Win16FarCallbackReturn,
-        continuation: Ole1ServerDdeContinuation,
+        continuation: Box<Ole1ServerDdeContinuation>,
     },
     /// The exact synchronous endpoint WndProc can return after its typed
     /// response host operation has completed.

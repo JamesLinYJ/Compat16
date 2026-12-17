@@ -236,7 +236,7 @@ impl Pe32ImageArena {
     }
 
     fn preferred_extent(&self, base: u32, size: u32, alignment: u32) -> Option<(u32, usize)> {
-        if base == 0 || base % alignment != 0 || !self.contains_range(base, size) {
+        if base == 0 || !base.is_multiple_of(alignment) || !self.contains_range(base, size) {
             return None;
         }
         self.free

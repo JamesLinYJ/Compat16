@@ -247,8 +247,10 @@ fn read_points(runtime: &Runtime, count: usize) -> Vec<Point16> {
         .read(&runtime.memory, pointer, &mut bytes)
         .unwrap();
     bytes
-        .chunks_exact(Point16::SIZE)
-        .map(|bytes| Point16::decode(bytes.try_into().unwrap()))
+        .as_chunks::<{ Point16::SIZE }>()
+        .0
+        .iter()
+        .map(Point16::decode)
         .collect()
 }
 

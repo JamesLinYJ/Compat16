@@ -233,13 +233,11 @@ fn exercise(state: &Rc<RefCell<WorkerState>>, modal: bool, mode: u8) {
     });
     let result = super::super::win16_user_services_dialog::create(
         state,
-        operation,
-        creation,
+        (operation, creation),
         1,
         None,
         template,
-        modal,
-        0,
+        (modal, 0),
         Some(dialog_proc),
     );
     state.borrow_mut().active_operations.pop();

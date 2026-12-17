@@ -106,7 +106,7 @@ pub(super) fn validate_module_spec(spec: &Pe32ModuleSpec) -> Result<(), RuntimeE
             || import
                 .iat_rva
                 .checked_add(4)
-                .map_or(true, |end| end > spec.image.size)
+                .is_none_or(|end| end > spec.image.size)
             || matches!(&import.symbol,
                 Pe32ImportSymbol::Name { name, .. } if name.is_empty() || name.contains(&0))
         {
@@ -119,7 +119,7 @@ pub(super) fn validate_module_spec(spec: &Pe32ModuleSpec) -> Result<(), RuntimeE
     iats.sort_unstable();
     if iats
         .windows(2)
-        .any(|pair| pair[0].checked_add(4).map_or(true, |end| end > pair[1]))
+        .any(|pair| pair[0].checked_add(4).is_none_or(|end| end > pair[1]))
     {
         return Err(loader_failure("PE32 IAT contains overlapping DWORD slots"));
     }

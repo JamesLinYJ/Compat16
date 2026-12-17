@@ -1,5 +1,7 @@
 //! Native dialog entry and modeless completion retain exact root provenance.
 
+use crate::invocation::Win16Call;
+
 use super::*;
 use crate::win16_runtime::{
     test_support::{NoHost, tiny_ne_executable},
@@ -87,9 +89,11 @@ fn callback_class_native_dialog_records_builtin_custom_and_null_procedure_roots(
                 }
                 let native = Win16HostWindow(500);
                 let result = state.begin_dialog_callback(
-                    &mut runtime.cpu.regs,
-                    &mut runtime.memory,
-                    &mut NoHost,
+                    Win16Call {
+                        registers: &mut runtime.cpu.regs,
+                        memory: &mut runtime.memory,
+                        host: &mut NoHost,
+                    },
                     Win16HostWindowOperationId(1),
                     Win16HostCallback(2),
                     native,
@@ -259,9 +263,11 @@ fn callback_class_conflicting_native_dialog_source_retains_unresolved_owner_on_f
         assert!(
             state
                 .begin_dialog_callback(
-                    &mut runtime.cpu.regs,
-                    &mut runtime.memory,
-                    &mut NoHost,
+                    crate::invocation::Win16Call {
+                        registers: &mut runtime.cpu.regs,
+                        memory: &mut runtime.memory,
+                        host: &mut NoHost
+                    },
                     Win16HostWindowOperationId(1),
                     Win16HostCallback(2),
                     native,

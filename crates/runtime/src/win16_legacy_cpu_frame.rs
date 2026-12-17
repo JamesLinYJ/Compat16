@@ -190,8 +190,7 @@ impl Win16State {
                 );
                 return self.rollback_failed_legacy_cpu_capture(
                     id,
-                    registers,
-                    saved_context,
+                    (registers, saved_context),
                     error.owner,
                     cause,
                     dos,
@@ -224,8 +223,7 @@ impl Win16State {
                 );
                 self.rollback_failed_legacy_cpu_capture(
                     id,
-                    registers,
-                    saved_context,
+                    (registers, saved_context),
                     owner,
                     cause,
                     dos,
@@ -254,8 +252,7 @@ impl Win16State {
                 );
                 return self.rollback_failed_legacy_cpu_capture(
                     id,
-                    registers,
-                    saved_context,
+                    (registers, saved_context),
                     error.owner,
                     cause,
                     dos,
@@ -288,8 +285,7 @@ impl Win16State {
                 );
                 self.rollback_failed_legacy_cpu_capture(
                     id,
-                    registers,
-                    saved_context,
+                    (registers, saved_context),
                     owner,
                     cause,
                     dos,
@@ -302,8 +298,7 @@ impl Win16State {
     fn rollback_failed_legacy_cpu_capture(
         &mut self,
         id: u64,
-        registers: Registers,
-        saved_context: CpuContext,
+        (registers, saved_context): (Registers, CpuContext),
         mut owner: Win16LegacyCpuBindingOwner,
         cause: RuntimeError,
         dos: &mut DosKernel,
@@ -570,7 +565,7 @@ impl Win16State {
         boundary: CallResumeBoundary,
         target: LegacyRegisterTransfer,
     ) -> Result<(), RuntimeError> {
-        self.resume_legacy_cpu_call_frame(id, cpu, memory, policy, boundary, target, false)
+        self.resume_legacy_cpu_call_frame(id, cpu, memory, (policy, boundary), target, false)
     }
 
     pub(super) fn return_legacy_cpu_call_frame(
@@ -582,7 +577,7 @@ impl Win16State {
         boundary: CallResumeBoundary,
         target: LegacyRegisterTransfer,
     ) -> Result<(), RuntimeError> {
-        self.resume_legacy_cpu_call_frame(id, cpu, memory, policy, boundary, target, true)
+        self.resume_legacy_cpu_call_frame(id, cpu, memory, (policy, boundary), target, true)
     }
 
     fn resume_legacy_cpu_call_frame(
@@ -590,8 +585,7 @@ impl Win16State {
         id: u64,
         cpu: &mut x86_cpu::Cpu,
         memory: &Memory,
-        policy: CallEffectPolicy,
-        boundary: CallResumeBoundary,
+        (policy, boundary): (CallEffectPolicy, CallResumeBoundary),
         target: LegacyRegisterTransfer,
         return_to_caller: bool,
     ) -> Result<(), RuntimeError> {

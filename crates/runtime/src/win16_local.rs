@@ -389,18 +389,17 @@ impl Win16State {
         };
         let write_spans = heap.take_write_spans();
         drop(heap);
-        if let Some(requested) = growth_request {
-            if let Some(value) = self.try_grow_local_operation(
+        if let Some(requested) = growth_request
+            && let Some(value) = self.try_grow_local_operation(
                 caller_ds,
                 address,
-                &bytes,
-                &write_spans,
+                (&bytes, &write_spans),
                 &operation,
                 requested,
                 memory,
-            )? {
-                return Ok(u32::from(value));
-            }
+            )?
+        {
+            return Ok(u32::from(value));
         }
         let value = match result {
             Ok(value) => {

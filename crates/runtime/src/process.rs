@@ -267,17 +267,17 @@ impl Runtime {
                 );
             }
         };
-        if loaded.kind == ImageKind::Com {
-            if let Err(error) = self.memory.write_u16(real_address(child_psp, 0xfffe), 0) {
-                return self.rollback_child_startup(
-                    child_dos,
-                    host,
-                    exec_instruction,
-                    exec_registers,
-                    return_to,
-                    ChildStartupFailure::Runtime(runtime_error(error)),
-                );
-            }
+        if loaded.kind == ImageKind::Com
+            && let Err(error) = self.memory.write_u16(real_address(child_psp, 0xfffe), 0)
+        {
+            return self.rollback_child_startup(
+                child_dos,
+                host,
+                exec_instruction,
+                exec_registers,
+                return_to,
+                ChildStartupFailure::Runtime(runtime_error(error)),
+            );
         }
         let setup = child_dos
             .begin_child_process(&mut self.dos, host)
@@ -442,8 +442,10 @@ impl Runtime {
                 .map_err(runtime_error)?;
             frame.child_phase = ChildProcessPhase::ResourcesClosed;
         }
-        self.xms
-            .cleanup_owner(guest_core::OwnerId(u32::from(child_psp)));
+        if !self.dos.stays_resident() {
+            self.xms
+                .cleanup_owner(guest_core::OwnerId(u32::from(child_psp)));
+        }
         let frame = self.process_frames.get_mut(frame_index).ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -494,6 +496,7 @@ impl Runtime {
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
         while let Some(frame_index) = self.process_frames.len().checked_sub(1) {
+            self.dpmi_finish(false)?;
             let child_psp = self.process_frames[frame_index].child_allocation_psp;
             if self.process_frames[frame_index].child_phase == ChildProcessPhase::Running {
                 restore_child_interrupt_vectors(&mut self.memory.bus(), child_psp)?;

@@ -65,8 +65,10 @@ fn registers(ah: u8) -> Registers {
 }
 
 fn fixture(pattern: &[u8; 11], attributes: Option<u8>) -> (DosKernel, TestHost, TestMemory) {
-    let mut host = TestHost::default();
-    host.drive = 2;
+    let mut host = TestHost {
+        drive: 2,
+        ..Default::default()
+    };
     for (name, contents, attributes) in [
         (b"A.TXT".as_slice(), b"aa".as_slice(), 0x20),
         (b"B.TXT", b"bbbbb", 0),

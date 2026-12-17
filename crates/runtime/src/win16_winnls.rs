@@ -1,5 +1,7 @@
 //! WINNLS IME control, profile execution, and checked guest writeback.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{ImeProfile16, Win16ReturnKind, Win16WinnlsRequest, winnls_abi};
 
@@ -39,13 +41,17 @@ impl Win16State {
             }
         };
         self.submit_call(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             call,
             Win16WindowCallOutput::Boolean,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             None,
         )
     }

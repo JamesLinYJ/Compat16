@@ -1,5 +1,7 @@
 //! Callback class roots outlive HWND mappings without conflating code ownership.
 
+use crate::invocation::{GuestMessage, Win16Call, WindowCallbackTarget};
+
 use super::*;
 use crate::win16_runtime::{
     message_calls::Win16TimerRegistration,
@@ -76,14 +78,18 @@ fn call_procedure(
     state.window_dispatch_context = Some(runtime.cpu.capture_context());
     state
         .begin_call_window_proc(
-            &mut runtime.cpu.regs,
-            &mut runtime.memory,
-            host,
+            Win16Call {
+                registers: &mut runtime.cpu.regs,
+                memory: &mut runtime.memory,
+                host,
+            },
             procedure,
             hwnd,
-            0x100,
-            w_param,
-            9,
+            GuestMessage {
+                message: 0x100,
+                w_param,
+                l_param: 9,
+            },
             return_to,
         )
         .unwrap();
@@ -117,22 +123,28 @@ fn enter_native(
     let native = state.window_handles[&hwnd];
     let procedure = state.window_procedures[&hwnd];
     state.begin_host_window_callback(
-        &mut runtime.cpu.regs,
-        &mut runtime.memory,
-        host,
-        Win16HostWindowOperationId(1),
-        Win16HostCallback(2),
-        native,
-        hwnd,
+        Win16Call {
+            registers: &mut runtime.cpu.regs,
+            memory: &mut runtime.memory,
+            host,
+        },
+        WindowCallbackTarget {
+            operation_id: Win16HostWindowOperationId(1),
+            callback: Win16HostCallback(2),
+            native_window: native,
+            window: hwnd,
+        },
         procedure,
         message,
         None,
-        Win16NativeCallbackSource::WindowMessage {
-            window: native,
-            class: Some(class.class),
-            message: message_id,
-        },
-        false,
+        (
+            Win16NativeCallbackSource::WindowMessage {
+                window: native,
+                class: Some(class.class),
+                message: message_id,
+            },
+            false,
+        ),
     )
 }
 
@@ -150,17 +162,16 @@ fn enter_timer(
         time: 11,
     };
     runtime.win16.as_mut().unwrap().begin_host_timer_callback(
-        &mut runtime.cpu.regs,
-        &mut runtime.memory,
-        &mut ClassDataHost::default(),
+        Win16Call {
+            registers: &mut runtime.cpu.regs,
+            memory: &mut runtime.memory,
+            host: &mut ClassDataHost::default(),
+        },
         Win16HostCallback(2),
-        native,
-        host_id,
-        7,
-        guest_l_param,
+        (native, host_id),
+        (7, guest_l_param),
         11,
-        Win16HostWindowOperationId(1),
-        source,
+        (Win16HostWindowOperationId(1), source),
     )
 }
 

@@ -24,6 +24,7 @@ use super::{
 };
 use crate::Win16HostClassicDdeResume;
 
+#[derive(Default)]
 pub(super) struct ClassicDdeRuntimeState {
     pub(super) event_tracker: Win16ClassicDdeEventTracker,
     /// One empty, fully retired owner poll gives other sources a polling turn.
@@ -49,25 +50,6 @@ pub(super) struct ClassicDdeRuntimeState {
     /// Recoverable task-exit owner barrier. The host-issued ID and latest
     /// inventory are retained until the USER worker itself proves quiescence.
     pub(super) owner_shutdown: Option<ClassicDdeOwnerShutdown>,
-}
-
-impl Default for ClassicDdeRuntimeState {
-    fn default() -> Self {
-        Self {
-            event_tracker: Win16ClassicDdeEventTracker::default(),
-            empty_poll_owner: None,
-            operations: Vec::new(),
-            pending_begins: Vec::new(),
-            callbacks: Vec::new(),
-            atoms: super::classic_dde_atoms::ClassicDdeAtomLeases::default(),
-            guest_globals: Vec::new(),
-            deferred_sync: Vec::new(),
-            queued_events: Vec::new(),
-            pending_endpoint_polls: Vec::new(),
-            deferred_queued_events: Vec::new(),
-            owner_shutdown: None,
-        }
-    }
 }
 
 impl ClassicDdeRuntimeState {

@@ -18,10 +18,10 @@ pub(in crate::windows::win16_windows) fn write_native_output(
     l_param: LPARAM,
     capacity: usize,
     receiver: Option<(Win16HostWindow, HWND)>,
-    original_nonclient_position: Option<
-        *mut windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPOS,
-    >,
-    original_native_high_flags: Option<u32>,
+    (original_nonclient_position, original_native_high_flags): (
+        Option<*mut windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPOS>,
+        Option<u32>,
+    ),
     result: &Win16HostMessageResult,
 ) -> bool {
     if matches!(&result.output, Output::FindReplace { .. }) {

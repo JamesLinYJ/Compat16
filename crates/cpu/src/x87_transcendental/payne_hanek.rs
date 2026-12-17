@@ -124,7 +124,7 @@ fn fraction_to_quad(numerator: &[u64; 6], denominator_bits: usize) -> Quad {
     };
     let significant_bits = highest + 1;
     let drop = significant_bits.saturating_sub(Quad::PRECISION);
-    let mut significand = extract_bits(numerator, drop, significant_bits - drop) as u128;
+    let mut significand = extract_bits(numerator, drop, significant_bits - drop);
     if drop != 0 {
         let guard = bit(numerator, drop - 1);
         let sticky = any_low_bits(numerator, drop - 1);

@@ -97,14 +97,12 @@ impl Win16State {
         if guest.message == crate::WM_DDE_ADVISE && !answered {
             self.observe_public_dde_advise_for_ack(receiver, peer, item, payload.receipt);
         }
-        if free {
-            if let Err(error) = self.release_or_defer_dde_global(handle, allocation) {
-                self.received_dde_advise
-                    .get_mut(&payload.receipt)
-                    .unwrap()
-                    .removed = false;
-                return Err(error);
-            }
+        if free && let Err(error) = self.release_or_defer_dde_global(handle, allocation) {
+            self.received_dde_advise
+                .get_mut(&payload.receipt)
+                .unwrap()
+                .removed = false;
+            return Err(error);
         }
         if answered && remove {
             self.received_dde_advise.remove(&payload.receipt);

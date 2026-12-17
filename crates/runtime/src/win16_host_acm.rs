@@ -342,7 +342,7 @@ pub enum Win16HostAcmResult {
     },
     DriverDetails {
         result: u32,
-        details: Win16HostAcmDriverDetails,
+        details: Box<Win16HostAcmDriverDetails>,
     },
     TagDetails {
         result: u32,

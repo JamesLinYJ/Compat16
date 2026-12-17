@@ -27,7 +27,7 @@ pub(super) fn execute_call(
         Operand::NearBranch { target, width } => {
             target_ip = target as u32;
             bus.validate_near_code_target(regs.cs, target_ip)?;
-            push_slots(&mut next, bus, &[u32::from(*next_ip)], width)?;
+            push_slots(&mut next, bus, &[(*next_ip)], width)?;
         }
         Operand::FarBranch {
             offset,
@@ -49,7 +49,7 @@ pub(super) fn execute_call(
             let width = instruction.data_width();
             target_ip = read_operand(regs, bus, operand, width)?;
             bus.validate_near_code_target(regs.cs, target_ip)?;
-            push_slots(&mut next, bus, &[u32::from(*next_ip)], width)?;
+            push_slots(&mut next, bus, &[(*next_ip)], width)?;
         }
     }
     *regs = next;
@@ -198,8 +198,7 @@ pub(super) fn execute_iret(
         return super::protected_iret::execute(
             regs,
             bus,
-            instruction,
-            next_ip,
+            (instruction, next_ip),
             width,
             context,
             pending_task_debug,

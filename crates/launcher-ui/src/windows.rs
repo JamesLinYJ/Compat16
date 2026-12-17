@@ -132,6 +132,7 @@ struct State {
     events: Receiver<Event>,
     sender: Sender<Event>,
     advanced: bool,
+    show_log: bool,
     error: bool,
     running: usize,
     log: Option<PathBuf>,
@@ -316,6 +317,7 @@ fn run_window(window: HWND) -> Result<(), String> {
         events,
         sender,
         advanced: false,
+        show_log: false,
         error: false,
         running: 0,
         log: None,
@@ -511,19 +513,49 @@ unsafe fn dispatch(window: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                     }
                     return 0;
                 }
+                WM_ERASEBKGND => {
+                    let dc = wp as HDC;
+                    let mut rect = RECT::default();
+                    // SAFETY: Windows supplies the background DC for this paint.
+                    unsafe {
+                        GetClientRect(window, &mut rect);
+                        FillRect(dc, &rect, GetStockObject(WHITE_BRUSH));
+                        rect.bottom = controls::scale(84, state.dpi) - state.scroll;
+                        if rect.bottom > 0 {
+                            let previous = SetDCBrushColor(dc, layout::HEADER);
+                            FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+                            SetDCBrushColor(dc, previous);
+                        }
+                    }
+                    return 1;
+                }
                 WM_CTLCOLORSTATIC => {
                     let dc = wp as HDC;
                     // SAFETY: `SetBkColor` uses caller-owned host memory that stays live for this synchronous call. An invalid handle returns the API failure code, and no guest address is passed.
                     unsafe {
-                        SetBkColor(dc, 0x00ff_ffff);
+                        let header = [
+                            state.controls.heading,
+                            state.controls.subtitle,
+                            state.controls.icon,
+                        ]
+                        .contains(&(lp as HWND));
+                        SetBkColor(dc, if header { layout::HEADER } else { 0x00ff_ffff });
                         SetTextColor(
                             dc,
                             if lp as HWND == state.controls.status && state.error {
-                                0x0030_30b0
+                                0x0020_20b4
+                            } else if lp as HWND == state.controls.subtitle
+                                || lp as HWND == state.controls.status
+                            {
+                                0x0079_604d
                             } else {
-                                0x004b_4b4b
+                                0x0042_2b18
                             },
                         );
+                        if header {
+                            SetDCBrushColor(dc, layout::HEADER);
+                            return GetStockObject(DC_BRUSH) as LRESULT;
+                        }
                         return GetStockObject(WHITE_BRUSH) as LRESULT;
                     }
                 }

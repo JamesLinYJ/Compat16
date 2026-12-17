@@ -17,6 +17,7 @@ mod guest_descriptor_lease;
 mod interrupt;
 mod interrupt_delivery;
 mod jit;
+pub mod managed_pages;
 mod memory;
 mod memory_access;
 mod memory_values;

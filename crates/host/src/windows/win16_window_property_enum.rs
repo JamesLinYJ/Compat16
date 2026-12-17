@@ -179,7 +179,7 @@ fn property_enum_callback_inner(
         return 1;
     }
     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-    let snapshot = unsafe { (&(*context_pointer).snapshot).get(&atom).copied() };
+    let snapshot = unsafe { (*context_pointer).snapshot.get(&atom).copied() };
     let Some(snapshot) = snapshot else {
         return 1;
     };

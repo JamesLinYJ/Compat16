@@ -4,6 +4,8 @@
 //! This module then runs the guest FAR callback on the emulated CPU, in order,
 //! before returning to the original Win16 caller.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use dos_kernel::DosKernel;
 use guest_core::{Registers, Selector, memory::Memory};
 use win16_abi::{Access, SegmentedPointer, Win16ReturnKind};
@@ -38,19 +40,19 @@ pub(super) struct LineDdaCallbackFrame {
 impl Win16State {
     pub(super) fn begin_line_dda(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        x_start: i16,
-        y_start: i16,
-        x_end: i16,
-        y_end: i16,
-        callback: u32,
-        data: u32,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        (x_start, y_start): (i16, i16),
+        (x_end, y_end): (i16, i16),
+        (callback, data): (u32, u32),
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if callback == 0 {
             return self.complete_return(
                 &mut cpu.regs,
@@ -248,9 +250,7 @@ impl Win16State {
                 ended,
                 CallbackKind::LineDda,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.line_dda_callbacks
@@ -336,9 +336,7 @@ impl Win16State {
         let saved = frame.saved.clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &[
                 CallbackArgument::Word(point.x as i16 as u16),

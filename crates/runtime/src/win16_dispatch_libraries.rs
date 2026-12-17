@@ -1,5 +1,7 @@
 //! Runtime request arms owned by the Libraries service group.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use guest_core::Registers;
 use guest_core::memory::Memory;
 use win16_abi::{Win16ApiRequest, Win16ExportDescriptor};
@@ -49,11 +51,15 @@ impl Win16State {
                 })?;
                 return self.begin_mci_request(
                     request,
-                    registers,
-                    memory,
-                    host,
-                    (return_selector, return_offset, return_sp),
-                    descriptor.return_kind,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
+                    ReturnSite {
+                        return_to: (return_selector, return_offset, return_sp),
+                        return_kind: descriptor.return_kind,
+                    },
                     callback_context,
                 );
             }

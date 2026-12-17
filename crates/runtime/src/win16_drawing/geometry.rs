@@ -1,5 +1,7 @@
 //! Geometry requests handled by the direct Win16 GDI adapter.
 
+use crate::invocation::GuestIo;
+
 use super::*;
 
 impl Win16State {
@@ -408,13 +410,13 @@ impl Win16State {
                 count,
                 points,
                 output,
-            }) => self.transform_points(memory, host, dc, count, points, output, true),
+            }) => self.transform_points(GuestIo { memory, host }, dc, count, points, output, true),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::LPtoDP {
                 dc,
                 count,
                 points,
                 output,
-            }) => self.transform_points(memory, host, dc, count, points, output, false),
+            }) => self.transform_points(GuestIo { memory, host }, dc, count, points, output, false),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::GetClipBox {
                 dc,
                 output,
@@ -486,10 +488,8 @@ impl Win16State {
                     y: i32::from(y),
                 })? {
                     HostResult::BoolPoint { success, point } => {
-                        if success {
-                            if let Some(output) = output {
-                                self.write_drawing_point(memory, output, point)?;
-                            }
+                        if success && let Some(output) = output {
+                            self.write_drawing_point(memory, output, point)?;
                         }
                         Ok(u32::from(u16::from(success)))
                     }

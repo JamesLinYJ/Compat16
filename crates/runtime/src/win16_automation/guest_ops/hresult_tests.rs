@@ -1,3 +1,5 @@
+use crate::invocation::AutomationStorage;
+
 use super::*;
 use guest_core::PhysAddr;
 use win16_abi::{
@@ -117,10 +119,12 @@ fn null_get_element_returns_win16_invalid_argument() {
         0,
         0,
         0,
-        &mut heap,
-        &mut selectors,
-        &mut memory,
-        OwnerId(1),
+        AutomationStorage {
+            heap: &mut heap,
+            selectors: &mut selectors,
+            memory: &mut memory,
+            owner: OwnerId(1),
+        },
         &mut |_, _| panic!("null array must not touch interface ownership"),
     )
     .unwrap_err();

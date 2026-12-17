@@ -1,5 +1,7 @@
 //! SHELL registry APIs with per-task guest HKEY aliases and native host keys.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 use win16_abi::{Access, Win16ShellRegistryRequest};
 
@@ -47,12 +49,26 @@ impl Win16State {
                 root,
                 subkey,
                 output,
-            } => self.shell_registry_open(root, subkey, output, false, win31, memory, host),
+            } => self.shell_registry_open(
+                root,
+                subkey,
+                output,
+                false,
+                win31,
+                GuestIo { memory, host },
+            ),
             Win16ShellRegistryRequest::CreateKey {
                 root,
                 subkey,
                 output,
-            } => self.shell_registry_open(root, subkey, output, true, win31, memory, host),
+            } => self.shell_registry_open(
+                root,
+                subkey,
+                output,
+                true,
+                win31,
+                GuestIo { memory, host },
+            ),
             Win16ShellRegistryRequest::CloseKey { key } => {
                 let Ok(key_ref) = self.registry_key_for_api(key, win31, false) else {
                     return Ok(ERROR_INVALID_HANDLE);
@@ -181,9 +197,10 @@ impl Win16State {
         output: u32,
         create: bool,
         win31: bool,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         self.preflight_registry_output(memory, output, 4)?;
         let Ok(root) = self.registry_key_for_api(guest_root, win31, true) else {
             return Ok(ERROR_INVALID_HANDLE);

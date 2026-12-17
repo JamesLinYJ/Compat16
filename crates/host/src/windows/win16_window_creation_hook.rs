@@ -11,6 +11,15 @@
 //! procedure can reenter creation. It still passes every nonmatching HWND
 //! through unchanged.
 
+pub(super) struct NativeCreation<'a> {
+    pub window_name: Option<&'a [u16]>,
+    pub coordinates: [i32; 4],
+    pub parent: HWND,
+    pub menu: HMENU,
+    pub native_parameter: *const std::ffi::c_void,
+    pub data: &'a Win16HostCreationData,
+}
+
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -93,13 +102,17 @@ impl NativeCreateCallScope {
         window: Win16HostWindow,
         class: Win16HostClass,
         owner: (u32, u32),
-        window_name: Option<&[u16]>,
-        coordinates: [i32; 4],
-        parent: HWND,
-        menu: HMENU,
-        native_parameter: *const std::ffi::c_void,
-        data: &Win16HostCreationData,
+        input: NativeCreation<'_>,
     ) -> Result<Self, RuntimeError> {
+        let NativeCreation {
+            window_name,
+            coordinates,
+            parent,
+            menu,
+            native_parameter,
+            data,
+        } = input;
+
         if data.class != class {
             return Err(create_identity_error(
                 Kind::InternalInvariant,
@@ -490,20 +503,20 @@ unsafe extern "system" fn native_cbt_proc(
                     .ok()
                     .and_then(|frames| frames.last().map(|frame| frame.operation))
             });
-            if let Some(operation) = operation {
-                if !record_frame_error(
+            if let Some(operation) = operation
+                && !record_frame_error(
                     operation,
                     create_identity_error(
                         Kind::InternalInvariant,
                         "contain a panic in the scoped CBT creation observer",
                     ),
-                ) {
-                    EMERGENCY_FAILURE.with(|failure| {
-                        if failure.get().is_none() {
-                            failure.set(Some(operation));
-                        }
-                    });
-                }
+                )
+            {
+                EMERGENCY_FAILURE.with(|failure| {
+                    if failure.get().is_none() {
+                        failure.set(Some(operation));
+                    }
+                });
             }
             // A panic does not prove that this HWND belongs to our exact
             // CreateWindowEx call. Preserve the native hook chain unchanged.
@@ -615,7 +628,7 @@ fn request_matches(frame: &NativeCreateFrameSnapshot, hwnd: HWND, create: &CREAT
     // hMenu is an opaque native argument for top-level calls and the original
     // child ID for WS_CHILD calls; compare its value without inferring which
     // meaning applies from mutable STYLE bits.
-    if create.hMenu as usize != frame.menu as usize {
+    if !std::ptr::eq(create.hMenu, frame.menu) {
         return false;
     }
     // lpCreateParams is an immutable CreateWindowEx argument. System classes

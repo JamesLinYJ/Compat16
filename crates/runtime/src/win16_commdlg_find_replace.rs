@@ -1,5 +1,21 @@
 //! Modeless FINDMSGSTRING routing with retained guest selector identities.
 
+type FindReplaceUpdate = (u32, Vec<u8>, Option<Vec<u8>>);
+
+pub(in crate::win16_runtime) struct FindBuffer {
+    pub far: u32,
+    pub pointer: SegmentedPointer,
+    pub capacity: usize,
+    pub snapshot: Vec<u8>,
+}
+
+pub(in crate::win16_runtime) struct ReplacementBuffer {
+    pub far: Option<u32>,
+    pub pointer: Option<SegmentedPointer>,
+    pub capacity: usize,
+    pub snapshot: Option<Vec<u8>>,
+}
+
 use std::collections::BTreeMap;
 
 use guest_core::memory::Memory;
@@ -58,20 +74,25 @@ impl Win16State {
     pub(in crate::win16_runtime) fn reserve_find_replace(
         &mut self,
         memory: &Memory,
-        structure_far: u32,
-        structure: SegmentedPointer,
-        owner: Win16HostWindow,
-        replace_call: bool,
-        find_far: u32,
-        find: SegmentedPointer,
-        find_capacity: usize,
-        find_snapshot: Vec<u8>,
-        replace_far: Option<u32>,
-        replace_pointer: Option<SegmentedPointer>,
-        replace_capacity: usize,
-        replace_snapshot: Option<Vec<u8>>,
+        (structure_far, structure): (u32, SegmentedPointer),
+        (owner, replace_call): (Win16HostWindow, bool),
+        find_buffer: FindBuffer,
+        replacement_buffer: ReplacementBuffer,
         flags: u32,
     ) -> Result<(u64, Win16HostFindReplaceDialog), RuntimeError> {
+        let FindBuffer {
+            far: find_far,
+            pointer: find,
+            capacity: find_capacity,
+            snapshot: find_snapshot,
+        } = find_buffer;
+        let ReplacementBuffer {
+            far: replace_far,
+            pointer: replace_pointer,
+            capacity: replace_capacity,
+            snapshot: replace_snapshot,
+        } = replacement_buffer;
+
         let structure = GuestOutputRange::capture(self, memory, structure, 36)?;
         let find = GuestOutputRange::capture(self, memory, find, find_capacity)?;
         let replace_text = match replace_pointer {
@@ -319,18 +340,14 @@ impl Win16State {
                 )
             })?;
         let record = win16_abi::commdlg_abi::FindReplace16::decode(&raw);
-        if record.find_text != session.find_far
+        Ok(!(record.find_text != session.find_far
             || record.replace_text != session.replace_far.unwrap_or(0)
             || usize::from(record.find_text_capacity) != session.find.length()
             || usize::from(record.replace_text_capacity)
                 != session
                     .replace_text
                     .as_ref()
-                    .map_or(0, GuestOutputRange::length)
-        {
-            return Ok(false);
-        }
-        Ok(true)
+                    .map_or(0, GuestOutputRange::length)))
     }
 
     pub(in crate::win16_runtime) fn common_dialog_callback_message(
@@ -516,21 +533,19 @@ impl Win16State {
             .is_some_and(|session| {
                 session.callback_stack.is_empty() && (session.terminated || session.retired)
             });
-        if finished {
-            if let Err(cleanup) = self.cancel_find_replace(request_id) {
-                fatal = Some(match fatal {
-                    Some(primary) => combine_cleanup(primary, cleanup),
-                    None => cleanup,
-                });
-            }
+        if finished && let Err(cleanup) = self.cancel_find_replace(request_id) {
+            fatal = Some(match fatal {
+                Some(primary) => combine_cleanup(primary, cleanup),
+                None => cleanup,
+            });
         }
-        if let Some(dialog) = terminal_dialog {
-            if let Err(cleanup) = self.retire_dialog_window(dialog) {
-                fatal = Some(match fatal {
-                    Some(primary) => combine_cleanup(primary, cleanup),
-                    None => cleanup,
-                });
-            }
+        if let Some(dialog) = terminal_dialog
+            && let Err(cleanup) = self.retire_dialog_window(dialog)
+        {
+            fatal = Some(match fatal {
+                Some(primary) => combine_cleanup(primary, cleanup),
+                None => cleanup,
+            });
         }
         match fatal {
             Some(error) => Err(error),
@@ -605,7 +620,7 @@ impl Win16State {
         &self,
         request_id: u64,
         memory: &Memory,
-    ) -> Result<Option<(u32, Vec<u8>, Option<Vec<u8>>)>, RuntimeError> {
+    ) -> Result<Option<FindReplaceUpdate>, RuntimeError> {
         let session = self
             .common_dialog_state
             .find_replace

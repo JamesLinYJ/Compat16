@@ -4,6 +4,8 @@
 //! and guest LPARAM bits are never passed to a host API that may treat them
 //! as addresses or callbacks.
 
+use crate::invocation::Win16Call;
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{Msg16, Win16ReturnKind};
 
@@ -58,15 +60,18 @@ impl Win16State {
 
     pub(super) fn begin_get_message(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         output_far: u32,
         window: u16,
-        min_message: u16,
-        max_message: u16,
+        (min_message, max_message): (u16, u16),
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let output = self.validate_msg16_output(output_far, memory)?;
         let Some(queue) = self.ensure_user_queue(host)? else {
             host.report_diagnostic(&Diagnostic::warning(
@@ -106,16 +111,19 @@ impl Win16State {
 
     pub(super) fn begin_peek_message(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         output_far: u32,
         window: u16,
-        min_message: u16,
-        max_message: u16,
+        (min_message, max_message): (u16, u16),
         flags: u16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let output = self.validate_msg16_output(output_far, memory)?;
         let Some(queue) = self.ensure_user_queue(host)? else {
             host.report_diagnostic(&Diagnostic::warning(
@@ -669,8 +677,6 @@ impl Win16State {
             input
         } else if dialog_private {
             Win16MessageParam::GuestBits(message.l_param)
-        } else if multimedia_scalar {
-            Win16MessageParam::Scalar(message.l_param)
         } else {
             Win16MessageParam::Scalar(message.l_param)
         };

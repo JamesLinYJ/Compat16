@@ -103,7 +103,7 @@ pub(super) fn execute(
                 windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(name.as_ptr())
             };
             let same = raw == owner.raw;
-            let error = (!same).then(|| crate::windows::win32_safe::last_error());
+            let error = (!same).then(crate::windows::win32_safe::last_error);
             Ok(result(V::Bool(same), error))
         }
         C::GetModuleFileName {
@@ -238,7 +238,7 @@ fn module_file_name_ansi(
 
     // GetModuleFileNameA counts bytes. Leave one byte for the guest NUL and
     // let the shared codec stop at a complete guest-code-page character.
-    let bounded = codec.from_wide_bounded(&path, capacity_usize - 1)?;
+    let bounded = codec.encode_from_utf16_bounded(&path, capacity_usize - 1)?;
     let output = append_nul(bounded.bytes)?;
     Ok(result(
         V::ModuleFileName {

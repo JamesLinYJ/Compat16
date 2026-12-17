@@ -964,7 +964,7 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
     let native = {
         let mut worker = state.borrow_mut();
         let incoming = &mut family.ledger(&mut worker).incoming;
-        let Some(index) = incoming.iter().position(|r| {
+        let index = incoming.iter().position(|r| {
             r.removed
                 && r.answered.is_none()
                 && !r.release_pending
@@ -975,9 +975,7 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
                 && r.native.time == message.time
                 && i32::from(r.native.pt.x as i16) == message.point.x
                 && i32::from(r.native.pt.y as i16) == message.point.y
-        }) else {
-            return None;
-        };
+        })?;
         // The recipient inherits the original packed LPARAM when dispatched.
         incoming.swap_remove(index).native
     };

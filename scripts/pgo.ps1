@@ -62,12 +62,12 @@ function Invoke-PgoTool {
 function Get-PgoTools {
     param([string]$Rustc, [string]$Sysroot, [string]$Target)
     $version = Invoke-PgoTool $Rustc @('-vV')
-    if ($version -notmatch '(?m)^release: 1\.99\.0\r?$') { throw 'PGO requires the pinned Rust 1.99.0 release.' }
+    if ($version -notmatch '(?m)^release: 1\.100\.1\r?$') { throw 'PGO requires the pinned Rust 1.100.1 release.' }
     if ($version -notmatch '(?m)^host: (\S+)') { throw 'Could not determine the PGO compiler host.' }
     $toolDirectory = Join-Path $Sysroot ('lib\rustlib\' + $Matches[1] + '\bin')
     $profdata = Join-Path $toolDirectory 'llvm-profdata.exe'
     if (-not (Test-Path -LiteralPath $profdata -PathType Leaf)) {
-        throw 'PGO requires llvm-tools-preview in the selected Rust 1.99.0 installation; see the README PGO instructions.'
+        throw 'PGO requires llvm-tools-preview in the selected Rust 1.100.1 installation; see the README PGO instructions.'
     }
     $linker = Join-Path $toolDirectory 'rust-lld.exe'
     if (-not (Test-Path -LiteralPath $linker -PathType Leaf)) {
@@ -210,14 +210,14 @@ try {
     $pgoToolCandidates = @()
     $pgoLocalRustc = Join-Path $pgoRoot '.dev\cargo\bin\rustc.exe'
     if (Test-Path -LiteralPath $pgoLocalRustc -PathType Leaf) {
-        $pgoToolCandidates += @(Get-ChildItem -Path (Join-Path $pgoRoot '.dev\rustup\toolchains\1.99.0-*\lib\rustlib\*\bin\llvm-profdata.exe') -ErrorAction SilentlyContinue)
+        $pgoToolCandidates += @(Get-ChildItem -Path (Join-Path $pgoRoot '.dev\rustup\toolchains\1.100.1-*\lib\rustlib\*\bin\llvm-profdata.exe') -ErrorAction SilentlyContinue)
     }
     $pgoTool = $pgoToolCandidates | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ceq $pgoSession.metadata.identity.llvmProfdataSha256 } | Select-Object -First 1
     $pgoRustc = Get-Command rustc.exe -CommandType Application -ErrorAction SilentlyContinue
     if (-not $pgoTool -and $pgoRustc) {
         $pgoOldToolchain = $env:RUSTUP_TOOLCHAIN
         try {
-            $env:RUSTUP_TOOLCHAIN = '1.99.0'
+            $env:RUSTUP_TOOLCHAIN = '1.100.1'
             $pgoSysroot = Invoke-PgoTool $pgoRustc.Source @('--print', 'sysroot')
             $pgoToolCandidates += @(Get-ChildItem -Path (Join-Path $pgoSysroot 'lib\rustlib\*\bin\llvm-profdata.exe') -ErrorAction SilentlyContinue)
         } finally { $env:RUSTUP_TOOLCHAIN = $pgoOldToolchain }

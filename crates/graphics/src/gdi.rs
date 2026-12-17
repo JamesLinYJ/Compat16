@@ -159,10 +159,10 @@ impl Gdi {
                 .bitmaps
                 .get(new_bitmap)
                 .ok_or(GdiError::InvalidBitmap(new_bitmap))?;
-            if let Some(owner) = object.selected_by {
-                if owner != dc {
-                    return Err(GdiError::BitmapAlreadySelected(new_bitmap));
-                }
+            if let Some(owner) = object.selected_by
+                && owner != dc
+            {
+                return Err(GdiError::BitmapAlreadySelected(new_bitmap));
             }
         }
         if old == bitmap {
@@ -209,10 +209,10 @@ impl Gdi {
             .device_contexts
             .remove(dc)
             .ok_or(GdiError::InvalidDeviceContext(dc))?;
-        if let Some(bitmap) = context.selected_bitmap {
-            if let Some(object) = self.bitmaps.get_mut(bitmap) {
-                object.selected_by = None;
-            }
+        if let Some(bitmap) = context.selected_bitmap
+            && let Some(object) = self.bitmaps.get_mut(bitmap)
+        {
+            object.selected_by = None;
         }
         Ok(())
     }
@@ -268,13 +268,10 @@ impl Gdi {
     pub fn bit_blt(
         &mut self,
         dest_dc: DeviceContextHandle,
-        x_dest: i32,
-        y_dest: i32,
+        (x_dest, y_dest): (i32, i32),
         source_dc: DeviceContextHandle,
-        x_source: i32,
-        y_source: i32,
-        width: u32,
-        height: u32,
+        (x_source, y_source): (i32, i32),
+        (width, height): (u32, u32),
         operation: RasterOp,
     ) -> Result<Rect, GdiError> {
         if let RasterOp::Unsupported(value) = operation {
@@ -306,7 +303,11 @@ impl Gdi {
                 .surface;
             return surface
                 .bit_blt_within(
-                    x_dest, y_dest, x_source, y_source, width, height, dest_clip, operation,
+                    (x_dest, y_dest),
+                    (x_source, y_source),
+                    (width, height),
+                    dest_clip,
+                    operation,
                 )
                 .map_err(Into::into);
         }
@@ -325,7 +326,12 @@ impl Gdi {
             .ok_or(GdiError::InvalidBitmap(dest_bitmap))?;
         dest.surface
             .bit_blt(
-                x_dest, y_dest, &source, x_source, y_source, width, height, dest_clip, operation,
+                (x_dest, y_dest),
+                &source,
+                (x_source, y_source),
+                (width, height),
+                dest_clip,
+                operation,
             )
             .map_err(Into::into)
     }

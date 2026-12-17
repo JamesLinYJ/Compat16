@@ -61,7 +61,7 @@ impl Win16State {
             None => Vec::new(),
         };
         let mut objects = Vec::with_capacity(usize::from(count));
-        for bytes in table_bytes.chunks_exact(2) {
+        for bytes in table_bytes.as_chunks::<2>().0 {
             let handle = u16::from_le_bytes([bytes[0], bytes[1]]);
             // WOW's handle thunk maps an absent HGDIOBJ16 to NULL. Unused
             // stale slots must not suppress an unrelated drawing record.
@@ -131,10 +131,10 @@ impl Win16State {
             }
             Ok(())
         })();
-        if let Some(handle) = reserved {
-            if !self.guest_gdi.cancel_object(handle) {
-                return Err(invariant("WMF playback lost its unused object reservation"));
-            }
+        if let Some(handle) = reserved
+            && !self.guest_gdi.cancel_object(handle)
+        {
+            return Err(invariant("WMF playback lost its unused object reservation"));
         }
         result
     }

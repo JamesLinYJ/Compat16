@@ -1,5 +1,7 @@
 //! Exact teardown of entered classic-DDE guest callback frames.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -57,9 +59,7 @@ impl Win16State {
         let result = self.cancel_classic_dde_callback_frame_after_abort(
             callback_id,
             ended,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
             &mut frame,
         );
@@ -75,12 +75,12 @@ impl Win16State {
         &mut self,
         callback_id: CallbackFrameId,
         ended: &super::super::execute::Win16TaskExecutionEnded,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         frame: &mut super::super::classic_dde_dispatch::ClassicDdeGuestCallbackFrame,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let callback_step = frame.continuation.callback_step.clone().ok_or_else(|| {
             RuntimeError::new(
                 Kind::HostFailure,
@@ -171,9 +171,7 @@ impl Win16State {
                 ended,
                 CallbackKind::ClassicDde,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut frame.guest_frame,
             )?;
         }

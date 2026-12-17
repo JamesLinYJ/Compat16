@@ -1,5 +1,7 @@
 //! Run-entry reconciliation for a MCI Begin request accepted by the host.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use std::error::Error;
 use std::sync::Arc;
 
@@ -240,11 +242,15 @@ pub(super) fn retry_pending_begin(
                 state,
                 request,
                 result,
-                &mut cpu.regs,
-                memory,
-                host,
-                return_to,
-                return_kind,
+                Win16Call {
+                    registers: &mut cpu.regs,
+                    memory,
+                    host,
+                },
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
             ) {
                 retain_retry_cause(&mut state.mci, Arc::new(error));
                 return Err(pending_begin_error(&state.mci));

@@ -925,7 +925,7 @@ pub enum Win16HostDdeValue {
         bytes: Vec<u8>,
         characters: u32,
     },
-    ConversationInfo(Win16HostDdeConversationInfo),
+    ConversationInfo(Box<Win16HostDdeConversationInfo>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

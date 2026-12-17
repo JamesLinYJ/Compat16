@@ -48,7 +48,7 @@ fn run_program(
     child: Option<&host_services::windows::GuestChildLaunch>,
 ) -> Result<u8, RuntimeError> {
     use formats::parse_ne;
-    use host_services::windows::{ConsolePolicy, WindowsHost, encode};
+    use host_services::windows::{ConsolePolicy, DosDriveRoot, WindowsHost, encode};
     use runtime::{Diagnostic, Runtime, RuntimeHost};
     use std::path::PathBuf;
 
@@ -73,6 +73,8 @@ fn run_program(
     let mut ansi_code_page = child.map(|child| child.ansi_code_page);
     let mut explicit_command_tail = None;
     let mut working_directory = None;
+    let mut drive_root = DosDriveRoot::NativeVolume;
+    let mut dos_window = child.is_none() && command_name.eq_ignore_ascii_case("compat16w.exe");
     let mut program = child
         .map(|child| child.program.clone())
         .or_else(|| system_launch.as_ref().map(|launch| launch.program.clone()));
@@ -125,6 +127,8 @@ fn run_program(
                 };
             }
             Some("--jit-stats") => jit_stats = true,
+            Some("--local-dos-drive") => drive_root = DosDriveRoot::WorkingDirectory,
+            Some("--dos-window") => dos_window = true,
             Some("--no-jit-cache") => jit_cache = false,
             Some("--trace-on-failure") => trace_on_failure = true,
             Some("--trace-file") => {
@@ -258,7 +262,7 @@ fn run_program(
             }
             Some("--help") | Some("-h") => {
                 println!(
-                    "{command_name} [--max-instructions N] [--cpu-engine jit|interpreter] [--jit-stats] [--no-jit-cache] [--code-page 437|936] [--dos-version MAJOR.MINOR] [--win16-code-page auto|N] [--trace-on-failure] [--trace-file PATH] [--watch-memory ADDRESS:LENGTH | --watch-win16-memory SELECTOR:OFFSET:LENGTH] [--dump-guest-memory PATH] [--trace-dos-services PATH] [--trace-win16-io PATH | --trace-win16-io-complete PATH] PROGRAM [DOS arguments]\nExample: --watch-memory 0x10000:16\nDOS/Win16 development runtime: COM/MZ and early NE execution; compatibility coverage is incomplete."
+                    "{command_name} [--dos-window] [--local-dos-drive] [--max-instructions N] [--cpu-engine jit|interpreter] [--jit-stats] [--no-jit-cache] [--code-page 437|936] [--dos-version MAJOR.MINOR] [--win16-code-page auto|N] [--trace-on-failure] [--trace-file PATH] [--watch-memory ADDRESS:LENGTH | --watch-win16-memory SELECTOR:OFFSET:LENGTH] [--dump-guest-memory PATH] [--trace-dos-services PATH] [--trace-win16-io PATH | --trace-win16-io-complete PATH] PROGRAM [DOS arguments]\nExample: --watch-memory 0x10000:16\nDOS/Win16 development runtime: COM/MZ and early NE execution; compatibility coverage is incomplete."
                 );
                 println!(
                     "Launch options: --command-tail TEXT preserves program argument quotes and spacing; --working-directory PATH selects the initial directory."
@@ -349,21 +353,18 @@ fn run_program(
         .transpose()?;
     // Preserve the caller's output paths before host initialization establishes
     // the guest program's working directory for native relative file APIs.
-    for path in [
+    for value in [
         &mut trace_file,
         &mut guest_memory_dump,
         &mut dos_service_trace,
         &mut win16_io_trace,
-    ] {
-        if let Some(value) = path {
-            *value = std::path::absolute(&*value).map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::HostFailure,
-                    "resolve diagnostic output path",
-                    error,
-                )
-            })?;
-        }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *value = std::path::absolute(&*value).map_err(|error| {
+            RuntimeError::with_source(Kind::HostFailure, "resolve diagnostic output path", error)
+        })?;
     }
     let directory = if let Some(child) = child {
         child.directory.as_path()
@@ -378,12 +379,24 @@ fn run_program(
     let work = std::sync::Arc::new(parallel_work::BoundedExecutor::new());
     let console_policy = if is_win16 {
         ConsolePolicy::Inherit
+    } else if dos_window {
+        ConsolePolicy::Windowed(
+            program
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("DOS"),
+        )
     } else {
         ConsolePolicy::AllocateIfMissing
     };
-    let mut host =
-        WindowsHost::new_with_console_policy(directory, code_page, ansi_code_page, console_policy)
-            .map_err(|e| RuntimeError::with_source(Kind::HostFailure, "host initialization", e))?;
+    let mut host = WindowsHost::new_with_drive_root(
+        directory,
+        code_page,
+        ansi_code_page,
+        console_policy,
+        drive_root,
+    )
+    .map_err(|e| RuntimeError::with_source(Kind::HostFailure, "host initialization", e))?;
     host.set_child_execution_options(
         execution_engine == runtime::ExecutionEngine::Interpreter,
         jit_cache,
@@ -434,10 +447,8 @@ fn run_program(
     } else {
         Runtime::load_with_environment(&bytes, &tail, &virtual_path, &environment)?
     };
-    if is_win16 {
-        if let Some(child) = child {
-            runtime.set_win16_startup_show_command(child.show)?;
-        }
+    if is_win16 && let Some(child) = child {
+        runtime.set_win16_startup_show_command(child.show)?;
     }
     runtime.set_work_executor(std::sync::Arc::clone(&work))?;
     runtime.set_execution_engine(execution_engine);
@@ -462,109 +473,42 @@ fn run_program(
         }
         runtime.watch_win16_memory(selector, offset, length)?;
     }
-    if !is_win16 {
-        if let Some(child) = child {
-            child.reporter().report(Ok(()))?;
-        }
+    if !is_win16 && let Some(child) = child {
+        child.reporter().report(Ok(()))?;
     }
-    let result = runtime.run(&mut host, limit).map_err(|e| {
-        let progress = runtime.progress();
-        let error = e.with_context(format!(
-            "after {} instructions, CS:IP={:04X}:{:04X}",
-            progress.instructions, progress.code_segment, progress.instruction_pointer
-        ));
-        if let Some(path) = &guest_memory_dump {
-            match runtime.snapshot_guest_memory() {
-                Ok(snapshot) => match diagnostics::save_guest_memory(path, &snapshot) {
-                    Ok(()) => host.report_diagnostic(&Diagnostic::info(
-                        error.kind(),
-                        format!(
-                            "guest memory snapshot saved to {} ({} bytes)",
-                            path.display(),
-                            snapshot.len(),
-                        ),
-                    )),
-                    Err(cause) => host.report_diagnostic(
-                        &Diagnostic::warning(
-                            Kind::HostFailure,
-                            "could not save guest memory snapshot",
-                        )
-                        .with_cause(cause),
-                    ),
-                },
-                Err(cause) => host.report_diagnostic(
-                    &Diagnostic::warning(cause.kind(), "could not capture guest memory snapshot")
-                        .with_cause(cause),
-                ),
-            }
+    let start = jit_stats.then(std::time::Instant::now);
+    let outcome = match runtime.run(&mut host, limit) {
+        Err(error) if !is_win16 && host.dos_window_close_requested(&error) => Ok(0),
+        other => other,
+    };
+    if let Some(start) = start {
+        eprintln!(
+            "CPU execution  elapsed_us={} instructions={}",
+            start.elapsed().as_micros(),
+            runtime.progress().instructions
+        );
+        if let Some(dpmi) = runtime.dpmi_statistics() {
+            eprintln!(
+                "DPMI  services={} failures={} real_calls={} interrupts={} callbacks={} exceptions={}",
+                dpmi.services,
+                dpmi.failures,
+                dpmi.real_calls,
+                dpmi.interrupts,
+                dpmi.callbacks,
+                dpmi.exceptions
+            );
         }
-        let mut evidence = String::new();
-        if let Some(trace) = runtime.format_instruction_trace() {
-            if !trace.is_empty() {
-                evidence.push_str("instruction history (oldest first):\n");
-                evidence.push_str(&trace);
-            }
-        }
-        let memory_watch_report = runtime.format_memory_write_watch();
-        if let Some(watch) = &memory_watch_report {
-            evidence.push_str("guest memory write watch (first plus recent changes):\n");
-            evidence.push_str(watch);
-        }
-        if trace_on_failure || memory_watch_report.is_some() {
-            let report = Diagnostic::info(error.kind(), format!("execution evidence:\n{evidence}"));
-            if let Some(path) = &trace_file {
-                match diagnostics::save(path, &report, &error) {
-                    Ok(()) => host.report_diagnostic(&Diagnostic::info(
-                        error.kind(),
-                        format!("detailed diagnostics saved to {}", path.display()),
-                    )),
-                    Err(cause) => {
-                        host.report_diagnostic(
-                            &Diagnostic::warning(
-                                Kind::HostFailure,
-                                "could not save instruction trace; retaining console diagnostics",
-                            )
-                            .with_cause(cause),
-                        );
-                        host.report_diagnostic(&report);
-                    }
-                }
-            } else {
-                // Console traces are explicitly requested by
-                // --trace-on-failure or --watch-memory without a destination file.
-                host.report_diagnostic(&report);
-            }
-        }
-        error
-    })?;
-    if result != 0 && (trace_on_failure || memory_watch.is_some() || win16_memory_watch.is_some()) {
-        if let Some(mut trace) = runtime.format_instruction_trace() {
-            if let Some(watch) = runtime.format_memory_write_watch() {
-                trace.push_str("\nguest memory write watch:\n");
-                trace.push_str(&watch);
-            }
-            if let Some(path) = &trace_file {
-                if let Err(error) = diagnostics::save_guest_exit(path, result, &trace) {
-                    host.report_diagnostic(
-                        &Diagnostic::warning(
-                            Kind::HostFailure,
-                            "could not save requested guest exit history",
-                        )
-                        .with_cause(error),
-                    );
-                    eprintln!("guest exit status: {result}\ninstruction history:\n{trace}");
-                }
-            } else {
-                eprintln!("guest exit status: {result}\ninstruction history:\n{trace}");
-            }
-        }
-    }
-    host.finish_native_windows()?;
-    if jit_stats {
         let stats = runtime.jit_statistics();
         eprintln!(
             "active CPU JIT: compiled={} executed={} failures={} cache_resets={}",
             stats.compiled, stats.executed, stats.failures, stats.cache_resets
+        );
+        eprintln!(
+            "CPU acceleration  fetch_hits={} loop_buffer_hits={} repeat_batches={} repeat_elements={}",
+            stats.plain_fetch_hits,
+            stats.loop_buffer_hits,
+            stats.repeat_batches,
+            stats.repeat_elements
         );
         eprintln!(
             "JIT blocks: compiled={} executed={} checkpoints={} invalidations={} persistent_hits={} persistent_writes={}",
@@ -609,6 +553,100 @@ fn run_program(
             stats.float_compiled, stats.float_executed, stats.float_fallbacks
         );
     }
+    let result = outcome.map_err(|e| {
+        let progress = runtime.progress();
+        let error = e.with_context(format!(
+            "after {} instructions, CS:IP={:04X}:{:04X}",
+            progress.instructions, progress.code_segment, progress.instruction_pointer
+        ));
+        if let Some(path) = &guest_memory_dump {
+            match runtime.snapshot_guest_memory() {
+                Ok(snapshot) => match diagnostics::save_guest_memory(path, &snapshot) {
+                    Ok(()) => host.report_diagnostic(&Diagnostic::info(
+                        error.kind(),
+                        format!(
+                            "guest memory snapshot saved to {} ({} bytes)",
+                            path.display(),
+                            snapshot.len(),
+                        ),
+                    )),
+                    Err(cause) => host.report_diagnostic(
+                        &Diagnostic::warning(
+                            Kind::HostFailure,
+                            "could not save guest memory snapshot",
+                        )
+                        .with_cause(cause),
+                    ),
+                },
+                Err(cause) => host.report_diagnostic(
+                    &Diagnostic::warning(cause.kind(), "could not capture guest memory snapshot")
+                        .with_cause(cause),
+                ),
+            }
+        }
+        let mut evidence = String::new();
+        if let Some(trace) = runtime.format_instruction_trace()
+            && !trace.is_empty()
+        {
+            evidence.push_str("instruction history (oldest first):\n");
+            evidence.push_str(&trace);
+        }
+        let memory_watch_report = runtime.format_memory_write_watch();
+        if let Some(watch) = &memory_watch_report {
+            evidence.push_str("guest memory write watch (first plus recent changes):\n");
+            evidence.push_str(watch);
+        }
+        if trace_on_failure || memory_watch_report.is_some() {
+            let report = Diagnostic::info(error.kind(), format!("execution evidence:\n{evidence}"));
+            if let Some(path) = &trace_file {
+                match diagnostics::save(path, &report, &error) {
+                    Ok(()) => host.report_diagnostic(&Diagnostic::info(
+                        error.kind(),
+                        format!("detailed diagnostics saved to {}", path.display()),
+                    )),
+                    Err(cause) => {
+                        host.report_diagnostic(
+                            &Diagnostic::warning(
+                                Kind::HostFailure,
+                                "could not save instruction trace; retaining console diagnostics",
+                            )
+                            .with_cause(cause),
+                        );
+                        host.report_diagnostic(&report);
+                    }
+                }
+            } else {
+                // Console traces are explicitly requested by
+                // --trace-on-failure or --watch-memory without a destination file.
+                host.report_diagnostic(&report);
+            }
+        }
+        error
+    })?;
+    if result != 0
+        && (trace_on_failure || memory_watch.is_some() || win16_memory_watch.is_some())
+        && let Some(mut trace) = runtime.format_instruction_trace()
+    {
+        if let Some(watch) = runtime.format_memory_write_watch() {
+            trace.push_str("\nguest memory write watch:\n");
+            trace.push_str(&watch);
+        }
+        if let Some(path) = &trace_file {
+            if let Err(error) = diagnostics::save_guest_exit(path, result, &trace) {
+                host.report_diagnostic(
+                    &Diagnostic::warning(
+                        Kind::HostFailure,
+                        "could not save requested guest exit history",
+                    )
+                    .with_cause(error),
+                );
+                eprintln!("guest exit status: {result}\ninstruction history:\n{trace}");
+            }
+        } else {
+            eprintln!("guest exit status: {result}\ninstruction history:\n{trace}");
+        }
+    }
+    host.finish_native_windows()?;
     host.finish_output().map_err(|e| {
         RuntimeError::with_source(Kind::HostFailure, "incomplete console output", e)
     })?;

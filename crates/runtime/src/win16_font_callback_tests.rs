@@ -1120,7 +1120,7 @@ fn enum_font_families_ex_passes_charset_face_and_script() {
         .unwrap();
     let pointer = state
         .heap
-        .lock(allocation, &mut state.selectors, &mut runtime.memory)
+        .lock(allocation, &mut state.selectors, &runtime.memory)
         .unwrap();
     let mut font = LogFont16 {
         dimensions: [0; 5],
@@ -1186,7 +1186,7 @@ fn enum_font_families_ex_null_or_unterminated_logfont_returns_zero() {
                 .unwrap();
             let pointer = state
                 .heap
-                .lock(allocation, &mut state.selectors, &mut runtime.memory)
+                .lock(allocation, &mut state.selectors, &runtime.memory)
                 .unwrap();
             let font = LogFont16 {
                 dimensions: [0; 5],

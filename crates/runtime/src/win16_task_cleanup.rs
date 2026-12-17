@@ -552,24 +552,23 @@ impl Win16State {
             && network_print_retired
             && mci_retired
             && failures.is_none()
+            && let Some(owner) = self.tasks.current()
         {
-            if let Some(owner) = self.tasks.current() {
-                let file_system_cleanup = self
-                    .kernel_file_system
-                    .retire_task(owner, host)
-                    .map_err(|error| error.with_context("Win16 KERNEL file-system cleanup"));
-                remember(
-                    &mut failures,
-                    "multiple Win16 task cleanup failures",
-                    file_system_cleanup,
-                );
-                let global_notify_cleanup = self.global_notify.retire_task(owner);
-                remember(
-                    &mut failures,
-                    "multiple Win16 task cleanup failures",
-                    global_notify_cleanup,
-                );
-            }
+            let file_system_cleanup = self
+                .kernel_file_system
+                .retire_task(owner, host)
+                .map_err(|error| error.with_context("Win16 KERNEL file-system cleanup"));
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                file_system_cleanup,
+            );
+            let global_notify_cleanup = self.global_notify.retire_task(owner);
+            remember(
+                &mut failures,
+                "multiple Win16 task cleanup failures",
+                global_notify_cleanup,
+            );
         }
         if windows_closed
             && final_media_retired

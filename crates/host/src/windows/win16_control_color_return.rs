@@ -177,7 +177,7 @@ pub(super) fn operation_control_color_message(operation: &Win16WindowOperation) 
         | Win16WindowOperation::CallProcedure { message, .. } => Some(message),
         Win16WindowOperation::UserService(runtime::Win16HostUserServiceOperation::Dialog(
             runtime::Win16HostDialogOperation::DefaultProcedure { message, .. },
-        )) => Some(message),
+        )) => Some(message.as_ref()),
         _ => None,
     };
     matches!(message, Some(runtime::Win16HostMessage::ControlColor(_)))

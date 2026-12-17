@@ -67,15 +67,17 @@ fn class_data_catalog_preserves_ordinals_signed_slots_result_widths_and_pascal_c
     use ArgumentKind::{Dword, Word};
     use Win16ParameterType::{Scalar, SignedScalar};
 
-    let cases: &[(
+    type ClassDataCase<'a> = (
         Win16ExportDescriptor,
         Win16ExportId,
         u16,
-        &[u8],
+        &'a [u8],
         u16,
         Win16ReturnKind,
-        &[(ArgumentKind, Win16ParameterType)],
-    )] = &[
+        &'a [(ArgumentKind, Win16ParameterType)],
+    );
+
+    let cases: &[ClassDataCase<'_>] = &[
         (
             USER_GET_CLASS_WORD,
             Win16ExportId::UserGetClassWord,

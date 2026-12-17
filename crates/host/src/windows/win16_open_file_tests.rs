@@ -457,8 +457,7 @@ fn open_file_timestamp_failure_closes_temporary_handle_before_delete() {
         path,
         OF_REOPEN | OF_VERIFY | OF_DELETE,
         saved.clone(),
-        handle,
-        GENERIC_READ,
+        (handle, GENERIC_READ),
         Err(ERROR_ACCESS_DENIED),
     )
     .unwrap();

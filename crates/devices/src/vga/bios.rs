@@ -41,7 +41,7 @@ pub fn functionality_table() -> [u8; FUNCTIONALITY_BYTES] {
         if !matches!(info.kind, ModeKind::Text) {
             continue;
         }
-        match u16::from(info.rows) * u16::from(info.char_height) {
+        match info.rows * u16::from(info.char_height) {
             200 => table[0x07] |= 1 << 0,
             350 => table[0x07] |= 1 << 1,
             400 => table[0x07] |= 1 << 2,
@@ -159,10 +159,8 @@ fn dispatch_palette(
             // state, so preserve the caller's registers as the BIOS does for
             // unsupported optional functions.
         }
-        0x1b => {
-            if regs.bx() <= u16::from(u8::MAX) {
-                grayscale_palette(vga, regs.bx() as u8, regs.cx());
-            }
+        0x1b if regs.bx() <= u16::from(u8::MAX) => {
+            grayscale_palette(vga, regs.bx() as u8, regs.cx());
         }
         // IBM reserves several values and specifies no action for other
         // systems/subfunctions. Preserve their registers and device state.
@@ -294,7 +292,7 @@ impl PaletteTable {
                 buffer.read(&mut bytes)?;
                 let mut state = vga.borrow_mut();
                 let mut changed = false;
-                for (index, triple) in bytes.chunks_exact(3).enumerate() {
+                for (index, triple) in bytes.as_chunks::<3>().0.iter().enumerate() {
                     let slot = usize::from(first.wrapping_add(index as u8));
                     let value = [triple[0], triple[1], triple[2]]
                         .map(|component| component & COLOR_REGISTER_MASK);

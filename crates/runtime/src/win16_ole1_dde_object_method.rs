@@ -1,5 +1,7 @@
 //! Checked method operations for DDE-backed OLE1 client objects.
 
+use crate::invocation::GuestExecution;
+
 #[path = "win16_ole1_dde_object_method_events.rs"]
 mod events;
 #[path = "win16_ole1_dde_object_host_names.rs"]
@@ -8,7 +10,6 @@ mod host_names;
 mod local;
 pub(super) use events::{advance_event_ack, advance_sequence, process_committed_event};
 
-use dos_kernel::DosKernel;
 use guest_core::{OwnerId, memory::Memory};
 use win16_abi::{Win16Argument, Win16ReturnKind};
 use x86_cpu::Cpu;
@@ -64,18 +65,17 @@ pub(super) struct Win16Ole1DdeObjectMethodSequence {
 }
 
 impl Win16State {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_ole1_dde_object_method(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         record: Win16Ole1DdeObjectProxyRecord,
         slot: u8,
         arguments: &[Win16Argument],
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let method_pending = self
             .ole1_client_documents
             .pending_dde_methods
@@ -121,7 +121,12 @@ impl Win16State {
         }
         if !matches!(slot, 2 | 7 | 11 | 19 | 20) {
             return self.complete_dde_method_gap_slot(
-                cpu, host, return_to, slot, &record, arguments, memory,
+                cpu,
+                host,
+                return_to,
+                (slot, &record),
+                arguments,
+                memory,
             );
         }
         if matches!(slot, 2 | 19) && record.closed {
@@ -346,11 +351,9 @@ impl Win16State {
             .prepare_post_transaction(
                 operation,
                 record.owner,
-                record.endpoint,
-                record.document_peer,
+                (record.endpoint, record.document_peer),
                 record.document_conversation,
-                sent_message,
-                expected,
+                (sent_message, expected),
                 message,
             ) {
             Ok(disposition) => disposition,

@@ -210,14 +210,10 @@ fn fetch_unsupported_model_and_instruction_breakpoint_faults_are_incomplete() {
     let (mut cpu, mut ram) = cpu_with(&[0x0f, 0x0b], 0x20000); // UD2
     let boundary = observed(&mut cpu, &mut ram);
     assert_eq!(boundary.progress, Progress::InstructionIncomplete);
-    // UD2 currently reaches the unsupported executor path, not architectural
-    // #UD delivery. The report must preserve that compatibility error.
+    let event = deferred(boundary.outcome).observation();
     assert_eq!(
-        boundary.outcome.unwrap_err(),
-        CpuError::UnsupportedOpcode {
-            opcode: 0x0f,
-            ip: 0
-        }
+        (event.vector, event.source, event.saved_ip),
+        (6, CpuEventSource::Fault, 0)
     );
     assert_eq!(cpu.regs.eip, 0);
 

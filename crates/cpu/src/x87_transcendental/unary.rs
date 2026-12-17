@@ -360,18 +360,19 @@ pub(super) fn set_strict_neighbor(
             range.biased_value = adjacent_magnitude(range.biased_value, away_from_zero);
         }
         range.biased_c1 = c1;
-    } else if result.exceptions & value::UE != 0 && control_word & (1 << 4) == 0 {
-        if let Some(mut biased_value) = bias_underflow_result(range_base) {
-            if let Some(away_from_zero) = range_away_from_zero {
-                biased_value = adjacent_magnitude(biased_value, away_from_zero);
-            }
-            result.range = Some(crate::x87_math::RegisterRangeResult {
-                kind: crate::x87_math::RegisterRangeKind::Underflow,
-                biased_value,
-                biased_c1: c1,
-                precision_lost: true,
-            });
+    } else if result.exceptions & value::UE != 0
+        && control_word & (1 << 4) == 0
+        && let Some(mut biased_value) = bias_underflow_result(range_base)
+    {
+        if let Some(away_from_zero) = range_away_from_zero {
+            biased_value = adjacent_magnitude(biased_value, away_from_zero);
         }
+        result.range = Some(crate::x87_math::RegisterRangeResult {
+            kind: crate::x87_math::RegisterRangeKind::Underflow,
+            biased_value,
+            biased_c1: c1,
+            precision_lost: true,
+        });
     }
 }
 

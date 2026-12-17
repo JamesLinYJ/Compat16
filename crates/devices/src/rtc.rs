@@ -103,11 +103,11 @@ impl RtcState {
     /// rollover state for INT 1Ah function 00h.
     pub fn observe(&mut self, unix_seconds: i64) -> ClockReading {
         let day = unix_seconds.div_euclid(86_400);
-        if let Some(previous) = self.last_day {
-            if day > previous {
-                let crossed = day.saturating_sub(previous).min(i64::from(u8::MAX)) as u8;
-                self.unacknowledged_midnights = self.unacknowledged_midnights.wrapping_add(crossed);
-            }
+        if let Some(previous) = self.last_day
+            && day > previous
+        {
+            let crossed = day.saturating_sub(previous).min(i64::from(u8::MAX)) as u8;
+            self.unacknowledged_midnights = self.unacknowledged_midnights.wrapping_add(crossed);
         }
         self.last_day = Some(day);
         let second_of_day = unix_seconds.rem_euclid(86_400) as u64;

@@ -3,7 +3,7 @@
 
 use crate::{DiagnosticKind, RuntimeError};
 use guest_core::{
-    AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, Registers, memory::Memory, real_address,
+    AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, Registers, memory::Memory,
 };
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -37,23 +37,22 @@ impl InstructionTrace {
         Ok(Self { entries })
     }
 
-    pub(crate) fn record(&mut self, count: u64, registers: &Registers, memory: &mut Memory) {
+    pub(crate) fn record(
+        &mut self,
+        count: u64,
+        cpu: &x86_cpu::Cpu,
+        memory: &mut Memory,
+        pages: Option<&x86_cpu::managed_pages::ManagedPages>,
+    ) {
         let mut entry = Entry {
             instruction_count: count,
-            registers: registers.clone(),
+            registers: cpu.regs.clone(),
             bytes: [0; 15],
             readable: 0,
             a20_enabled: memory.a20_enabled(),
         };
-        let bus = memory.bus();
-        for offset in 0..15u16 {
-            let address = real_address(registers.cs, registers.ip().wrapping_add(offset));
-            let Ok(byte) = bus.read_u8(address) else {
-                break;
-            };
-            entry.bytes[usize::from(offset)] = byte;
-            entry.readable += 1;
-        }
+        entry.readable =
+            cpu.diagnostic_instruction_bytes_with_pages(&memory.bus(), &mut entry.bytes, pages);
         if self.entries.len() == CAPACITY {
             self.entries.pop_front();
         }
@@ -550,13 +549,13 @@ impl<M: GuestMemory> GuestMemory for GuestMemoryWriteObserver<'_, M> {
         }
 
         let result = self.inner.write(address, bytes);
-        if result.is_ok() {
-            if let Some(watch) = self.watch.as_deref_mut() {
-                if capture_ready {
-                    watch.record_write_input(context, &watched_ranges, input);
-                } else {
-                    watch.incomplete = watch.incomplete.saturating_add(1);
-                }
+        if result.is_ok()
+            && let Some(watch) = self.watch.as_deref_mut()
+        {
+            if capture_ready {
+                watch.record_write_input(context, &watched_ranges, input);
+            } else {
+                watch.incomplete = watch.incomplete.saturating_add(1);
             }
         }
         result

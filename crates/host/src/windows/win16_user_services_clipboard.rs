@@ -480,7 +480,7 @@ struct GuestTextPlacement {
 }
 
 thread_local! {
-    static GUEST_TEXT_PLACEMENT: Cell<Option<GuestTextPlacement>> = Cell::new(None);
+    static GUEST_TEXT_PLACEMENT: Cell<Option<GuestTextPlacement>> = const { Cell::new(None) };
 }
 
 fn note_guest_text_format(format: u16) {
@@ -552,122 +552,6 @@ fn current_guest_text_placement() -> Option<GuestTextPlacement> {
 
 fn placed_guest_text_format() -> Option<u16> {
     current_guest_text_placement().map(|placed| placed.format)
-}
-
-#[cfg(test)]
-mod placement_tests {
-    use super::*;
-
-    fn text(format: u16, sequence: u32) -> GuestTextPlacement {
-        GuestTextPlacement {
-            format,
-            sequence,
-            original: sequence.try_into().unwrap(),
-            owner: 7,
-        }
-    }
-
-    #[test]
-    fn clipboard_close_preserves_the_placed_oem_format_after_native_synthesis() {
-        let placed = Some(text(CF_OEMTEXT, 10));
-        let refreshed = refreshed_text_placement(placed, placed, 7, 12).unwrap();
-        assert_eq!(refreshed.format, CF_OEMTEXT);
-        assert_eq!(refreshed.sequence, 12);
-        let bytes = vec![65, 0];
-        assert_eq!(
-            sequence_result(
-                ResultValue::Data(Some(Data::GlobalMemory(bytes.clone()))),
-                12,
-                Some(refreshed),
-                Some(refreshed)
-            ),
-            ResultValue::Sequenced {
-                sequence: 12,
-                result: Box::new(ResultValue::PlacedText {
-                    format: CF_OEMTEXT,
-                    placement_sequence: 10.try_into().unwrap(),
-                    bytes,
-                }),
-            }
-        );
-    }
-
-    #[test]
-    fn clipboard_close_does_not_relabel_foreign_or_reentrant_replacements() {
-        let placed = Some(text(CF_OEMTEXT, 10));
-        let replacement = Some(text(CF_TEXT, 13));
-        assert_eq!(refreshed_text_placement(placed, placed, 8, 12), placed);
-        assert_eq!(
-            refreshed_text_placement(replacement, placed, 7, 14),
-            replacement
-        );
-        assert_eq!(refreshed_text_placement(placed, None, 7, 12), placed);
-        assert_eq!(refreshed_text_placement(placed, placed, 7, 0), placed);
-    }
-
-    #[test]
-    fn clipboard_close_requires_stable_readback_identity() {
-        let p = text(CF_TEXT, 10);
-        let no_owner = Some(GuestTextPlacement { owner: 0, ..p });
-        for (before, after, observed) in [
-            (Some(p), None, 10),
-            (None, Some(p), 10),
-            (Some(p), Some(text(CF_OEMTEXT, 10)), 10),
-            (Some(p), Some(GuestTextPlacement { owner: 8, ..p }), 10),
-            (Some(p), Some(p), 11),
-            (no_owner, no_owner, 10),
-        ] {
-            let data = ResultValue::Data(Some(Data::GlobalMemory(vec![65, 0])));
-            assert_eq!(
-                sequence_result(data.clone(), observed, before, after),
-                ResultValue::Sequenced {
-                    sequence: observed,
-                    result: Box::new(data)
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn clipboard_close_stale_window_failures_also_have_sequence_receipts() {
-        for value in [ResultValue::Bool(false), ResultValue::Window(None)] {
-            assert_eq!(
-                sequence_result(value.clone(), 0, None, None),
-                ResultValue::Sequenced {
-                    sequence: 0,
-                    result: Box::new(value)
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn clipboard_close_priority_for_an_empty_list_follows_clipboard_contents() {
-        let text_present = |format: u16| format == CF_TEXT;
-        assert_eq!(select_priority_clipboard_format(&[], text_present, true), 0);
-        assert_eq!(
-            select_priority_clipboard_format(&[], text_present, false),
-            -1
-        );
-        assert_eq!(
-            select_priority_clipboard_format(&[CF_OEMTEXT], text_present, false),
-            -1
-        );
-        assert_eq!(
-            select_priority_clipboard_format(&[CF_OEMTEXT, CF_TEXT], text_present, false),
-            CF_TEXT as i16,
-        );
-    }
-
-    #[test]
-    fn clipboard_close_private_native_blocks_are_released_only_while_live() {
-        assert!(caller_owns_native_global(0x0200));
-        assert!(caller_owns_native_global(0x02ff));
-        assert!(!caller_owns_native_global(0x0300));
-        assert!(!caller_owns_native_global(0x03ff));
-        assert!(!caller_owns_native_global(CF_TEXT));
-        assert!(!caller_owns_native_global(0x01ff));
-    }
 }
 
 fn native_format_available(format: u16) -> bool {
@@ -842,12 +726,13 @@ fn project_win31_formats(
             // Only map Unicode in place when it represents text placed by
             // this guest. External Unicode cannot by itself establish where a
             // synthesized legacy format belongs in the native priority order.
-            if !emitted_text && !emitted_oem {
-                if let Some(primary) = placed_text {
-                    guest.push(primary);
-                    emitted_text = primary == CF_TEXT;
-                    emitted_oem = primary == CF_OEMTEXT;
-                }
+            if !emitted_text
+                && !emitted_oem
+                && let Some(primary) = placed_text
+            {
+                guest.push(primary);
+                emitted_text = primary == CF_TEXT;
+                emitted_oem = primary == CF_OEMTEXT;
             }
             continue;
         }
@@ -941,7 +826,7 @@ fn native_clipboard_text_to_guest(
     if bytes.is_empty() {
         return Ok(Some(vec![0]));
     }
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(RuntimeError::new(
             Kind::HostFailure,
             "native CF_UNICODETEXT global block has an odd byte length",
@@ -957,7 +842,9 @@ fn native_clipboard_text_to_guest(
     })?;
     wide.extend(
         bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
     );
     let Some(end) = wide.iter().position(|unit| *unit == 0) else {
@@ -966,7 +853,7 @@ fn native_clipboard_text_to_guest(
             "native CF_UNICODETEXT global block has no UTF-16 terminator",
         ));
     };
-    let mut encoded = codec.from_wide(&wide[..end])?.bytes;
+    let mut encoded = codec.encode_from_utf16(&wide[..end])?.bytes;
     if encoded.len() >= MAX_CLIPBOARD_BYTES {
         return Ok(None);
     }
@@ -993,4 +880,120 @@ fn token_for_native(
         return Ok(None);
     }
     worker::token_for_native(state, native).map(Some)
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    fn text(format: u16, sequence: u32) -> GuestTextPlacement {
+        GuestTextPlacement {
+            format,
+            sequence,
+            original: sequence.try_into().unwrap(),
+            owner: 7,
+        }
+    }
+
+    #[test]
+    fn clipboard_close_preserves_the_placed_oem_format_after_native_synthesis() {
+        let placed = Some(text(CF_OEMTEXT, 10));
+        let refreshed = refreshed_text_placement(placed, placed, 7, 12).unwrap();
+        assert_eq!(refreshed.format, CF_OEMTEXT);
+        assert_eq!(refreshed.sequence, 12);
+        let bytes = vec![65, 0];
+        assert_eq!(
+            sequence_result(
+                ResultValue::Data(Some(Data::GlobalMemory(bytes.clone()))),
+                12,
+                Some(refreshed),
+                Some(refreshed)
+            ),
+            ResultValue::Sequenced {
+                sequence: 12,
+                result: Box::new(ResultValue::PlacedText {
+                    format: CF_OEMTEXT,
+                    placement_sequence: 10.try_into().unwrap(),
+                    bytes,
+                }),
+            }
+        );
+    }
+
+    #[test]
+    fn clipboard_close_does_not_relabel_foreign_or_reentrant_replacements() {
+        let placed = Some(text(CF_OEMTEXT, 10));
+        let replacement = Some(text(CF_TEXT, 13));
+        assert_eq!(refreshed_text_placement(placed, placed, 8, 12), placed);
+        assert_eq!(
+            refreshed_text_placement(replacement, placed, 7, 14),
+            replacement
+        );
+        assert_eq!(refreshed_text_placement(placed, None, 7, 12), placed);
+        assert_eq!(refreshed_text_placement(placed, placed, 7, 0), placed);
+    }
+
+    #[test]
+    fn clipboard_close_requires_stable_readback_identity() {
+        let p = text(CF_TEXT, 10);
+        let no_owner = Some(GuestTextPlacement { owner: 0, ..p });
+        for (before, after, observed) in [
+            (Some(p), None, 10),
+            (None, Some(p), 10),
+            (Some(p), Some(text(CF_OEMTEXT, 10)), 10),
+            (Some(p), Some(GuestTextPlacement { owner: 8, ..p }), 10),
+            (Some(p), Some(p), 11),
+            (no_owner, no_owner, 10),
+        ] {
+            let data = ResultValue::Data(Some(Data::GlobalMemory(vec![65, 0])));
+            assert_eq!(
+                sequence_result(data.clone(), observed, before, after),
+                ResultValue::Sequenced {
+                    sequence: observed,
+                    result: Box::new(data)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_close_stale_window_failures_also_have_sequence_receipts() {
+        for value in [ResultValue::Bool(false), ResultValue::Window(None)] {
+            assert_eq!(
+                sequence_result(value.clone(), 0, None, None),
+                ResultValue::Sequenced {
+                    sequence: 0,
+                    result: Box::new(value)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_close_priority_for_an_empty_list_follows_clipboard_contents() {
+        let text_present = |format: u16| format == CF_TEXT;
+        assert_eq!(select_priority_clipboard_format(&[], text_present, true), 0);
+        assert_eq!(
+            select_priority_clipboard_format(&[], text_present, false),
+            -1
+        );
+        assert_eq!(
+            select_priority_clipboard_format(&[CF_OEMTEXT], text_present, false),
+            -1
+        );
+        assert_eq!(
+            select_priority_clipboard_format(&[CF_OEMTEXT, CF_TEXT], text_present, false),
+            CF_TEXT as i16,
+        );
+    }
+
+    #[test]
+    fn clipboard_close_private_native_blocks_are_released_only_while_live() {
+        assert!(caller_owns_native_global(0x0200));
+        assert!(caller_owns_native_global(0x02ff));
+        assert!(!caller_owns_native_global(0x0300));
+        assert!(!caller_owns_native_global(0x03ff));
+        assert!(!caller_owns_native_global(CF_TEXT));
+        assert!(!caller_owns_native_global(0x01ff));
+    }
 }

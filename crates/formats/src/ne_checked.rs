@@ -34,7 +34,7 @@ pub(super) fn read_u16(
     context: &'static str,
 ) -> Result<u16, FormatError> {
     let field = checked_file_range(bytes, offset, 2, context)?;
-    let low = *field.get(0).ok_or(FormatError::Truncated {
+    let low = *field.first().ok_or(FormatError::Truncated {
         context,
         offset,
         needed: 2,

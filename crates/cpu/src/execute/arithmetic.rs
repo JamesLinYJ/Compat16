@@ -167,11 +167,7 @@ pub(super) fn execute_mul_div(
     instruction: &NormalizedInstruction,
 ) -> Result<(), CpuError> {
     let mnemonic = instruction.mnemonic;
-    let width = if mnemonic == Mnemonic::Imul && instruction.operand_count > 1 {
-        operand_width(instruction, 0)
-    } else {
-        operand_width(instruction, 0)
-    };
+    let width = operand_width(instruction, 0);
 
     if mnemonic == Mnemonic::Imul && instruction.operand_count > 1 {
         let destination = instruction.operand(0);

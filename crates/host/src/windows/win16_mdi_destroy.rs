@@ -314,13 +314,9 @@ fn is_exact_mdi_child(
         return false;
     }
     let parent = crate::windows::win32_safe::get_parent(hwnd);
-    if parent.is_null()
+    !(parent.is_null()
         || expected_client.is_some_and(|expected| expected != parent)
-        || !is_exact_mdi_client(state, parent)
-    {
-        return false;
-    }
-    true
+        || !is_exact_mdi_client(state, parent))
 }
 
 fn is_exact_mdi_client(state: &Rc<RefCell<WorkerState>>, hwnd: HWND) -> bool {

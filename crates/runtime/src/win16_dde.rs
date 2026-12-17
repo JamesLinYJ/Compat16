@@ -477,9 +477,9 @@ impl Win16DdeState {
         self.pending_initializations.retain(|route, pending| {
             if pending.guest_instance == instance {
                 self.reserved_instance_tokens.remove(&instance);
-                self.callback_routes
-                    .get_mut(route)
-                    .map(|route| route.active = false);
+                if let Some(route) = self.callback_routes.get_mut(route) {
+                    route.active = false;
+                }
                 false
             } else {
                 true
@@ -641,14 +641,13 @@ impl Win16DdeState {
         strings: &BTreeSet<u32>,
         data: Option<u32>,
     ) {
-        if let Some(conversation) = conversation {
-            if self
+        if let Some(conversation) = conversation
+            && self
                 .conversations
                 .get(&conversation)
                 .is_some_and(|record| record.instance == instance)
-            {
-                self.remove_conversation(conversation);
-            }
+        {
+            self.remove_conversation(conversation);
         }
         for string in strings {
             if self
@@ -659,14 +658,13 @@ impl Win16DdeState {
                 self.remove_string(*string);
             }
         }
-        if let Some(data) = data {
-            if self
+        if let Some(data) = data
+            && self
                 .data
                 .get(&data)
                 .is_some_and(|record| record.instance == instance)
-            {
-                self.remove_data(data);
-            }
+        {
+            self.remove_data(data);
         }
     }
 

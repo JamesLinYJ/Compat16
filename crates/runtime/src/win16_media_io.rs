@@ -178,7 +178,7 @@ impl Win16State {
                     data,
                 })? {
                     ResultValue::Transfer { result, bytes }
-                        if bytes.is_empty() && result >= -1 && result <= count as i32 =>
+                        if bytes.is_empty() && result >= -1 && result <= count =>
                     {
                         Ok(result as u32)
                     }

@@ -156,9 +156,8 @@ fn read_mode_one_reference(latches: [u8; 4], compare: u8, care: u8) -> u8 {
     for bit in 0..8 {
         let bit_mask = 1_u8 << bit;
         let mut matches = true;
-        for plane in 0..4 {
-            if care & (1 << plane) != 0
-                && (latches[plane] & bit_mask != 0) != (compare & (1 << plane) != 0)
+        for (plane, &latch) in latches.iter().enumerate() {
+            if care & (1 << plane) != 0 && (latch & bit_mask != 0) != (compare & (1 << plane) != 0)
             {
                 matches = false;
                 break;
@@ -177,15 +176,15 @@ fn chain4_selects_the_low_address_plane_and_obeys_map_mask() {
     state.sequencer[2] = 0x0f;
     state.sequencer[4] = 0x0c; // Chain-4, odd/even disabled
     state.aperture_write_byte(5, 0xa5);
-    assert_eq!(state.vram[1 * 4 + 1], 0xa5);
-    assert_eq!(state.vram[1 * 4], 0);
+    assert_eq!(state.vram[4 + 1], 0xa5);
+    assert_eq!(state.vram[4], 0);
     assert_eq!(state.aperture_read(5), 0xa5);
 
     state.sequencer[2] = 0x01; // selected plane 1 is disabled
     let before = state.generation;
     state.aperture_write_byte(5, 0x5a);
     assert_eq!(state.generation, before);
-    assert_eq!(state.vram[1 * 4 + 1], 0xa5);
+    assert_eq!(state.vram[4 + 1], 0xa5);
 }
 
 #[test]

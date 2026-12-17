@@ -79,14 +79,16 @@ fn local_atom_catalog_has_exact_ordinals_pascal_slots_and_word_results() {
     use ArgumentKind::{Dword, Word};
     use Win16ParameterType::{AtomName, FarOutputBuffer, Scalar, SignedScalar};
 
-    let cases: &[(
+    type AtomCallCase<'a> = (
         Win16ExportDescriptor,
         Win16ExportId,
         u16,
-        &[u8],
+        &'a [u8],
         u16,
-        &[(ArgumentKind, Win16ParameterType)],
-    )] = &[
+        &'a [(ArgumentKind, Win16ParameterType)],
+    );
+
+    let cases: &[AtomCallCase<'_>] = &[
         (
             KERNEL_INIT_ATOM_TABLE,
             Win16ExportId::KernelInitAtomTable,

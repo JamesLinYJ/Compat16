@@ -31,8 +31,7 @@ pub(super) fn execute_call(
             *peer,
             *source_operation,
             *initiate_event_id,
-            application.as_ref(),
-            topic.as_ref(),
+            (application.as_ref(), topic.as_ref()),
         )
         .map(Win16HostClassicDdeResult::ConversationBound),
         Win16HostClassicDdeCall::RetireConversation {
@@ -61,8 +60,7 @@ pub(super) fn execute_call(
             *owner,
             *endpoint,
             *target,
-            *conversation,
-            *transaction,
+            (*conversation, *transaction),
             message,
         )
         .map(Win16HostClassicDdeResult::Sent),
@@ -79,17 +77,16 @@ pub(super) fn execute_call(
             *owner,
             *endpoint,
             *target,
-            *conversation,
-            *transaction,
+            (*conversation, *transaction),
             message,
         )
         .map(Win16HostClassicDdeResult::Posted),
         Win16HostClassicDdeCall::Poll { owner, endpoint } => {
-            poll_endpoint(state, *owner, Some(*endpoint)).map(Win16HostClassicDdeResult::Event)
+            poll_endpoint(state, *owner, Some(*endpoint))
+                .map(|event| Win16HostClassicDdeResult::Event(event.map(Box::new)))
         }
-        Win16HostClassicDdeCall::PollOwner { owner } => {
-            poll_endpoint(state, *owner, None).map(Win16HostClassicDdeResult::Event)
-        }
+        Win16HostClassicDdeCall::PollOwner { owner } => poll_endpoint(state, *owner, None)
+            .map(|event| Win16HostClassicDdeResult::Event(event.map(Box::new))),
         Win16HostClassicDdeCall::AcknowledgeEvent {
             owner,
             endpoint,
@@ -110,18 +107,18 @@ pub(super) fn execute_call(
             topic_atom,
         } => reply_initiate(
             state,
-            identity,
-            *owner,
+            (identity, *owner),
             *endpoint,
-            *worker_generation,
-            *operation_id,
-            *callback,
-            *frame,
-            *event_id,
+            super::endpoints::InitiateFrame {
+                worker_generation: *worker_generation,
+                operation_id: *operation_id,
+                callback: *callback,
+                frame: *frame,
+                event_id: *event_id,
+            },
             *peer,
             *accepted,
-            application_atom.as_ref(),
-            topic_atom.as_ref(),
+            (application_atom.as_ref(), topic_atom.as_ref()),
         )
         .map(Win16HostClassicDdeResult::InitiateReplied),
         Win16HostClassicDdeCall::ForwardInitiateToChild {
@@ -138,18 +135,18 @@ pub(super) fn execute_call(
             topic_atom,
         } => forward_initiate_to_child(
             state,
-            identity,
-            *owner,
+            (identity, *owner),
             *parent,
-            *worker_generation,
-            *operation_id,
-            *callback,
-            *frame,
-            *event_id,
+            super::endpoints::InitiateFrame {
+                worker_generation: *worker_generation,
+                operation_id: *operation_id,
+                callback: *callback,
+                frame: *frame,
+                event_id: *event_id,
+            },
             *child,
             *peer,
-            application_atom.as_ref(),
-            topic_atom.as_ref(),
+            (application_atom.as_ref(), topic_atom.as_ref()),
         ),
     }
 }
@@ -173,8 +170,10 @@ pub(super) fn send_message(
     owner: guest_core::OwnerId,
     endpoint: Win16HostClassicDdeEndpoint,
     target: runtime::Win16HostClassicDdeTarget,
-    conversation: Option<Win16ClassicDdeConversationId>,
-    transaction: Option<runtime::Win16ClassicDdeTransactionId>,
+    (conversation, transaction): (
+        Option<Win16ClassicDdeConversationId>,
+        Option<runtime::Win16ClassicDdeTransactionId>,
+    ),
     message: &Win16ClassicDdeMessage,
 ) -> Result<runtime::Win16HostClassicDdeSendReceipt, RuntimeError> {
     if identity.owner != owner {
@@ -259,8 +258,7 @@ pub(super) fn send_message(
             runtime::Win16HostClassicDdeTarget::BroadcastInitiate => None,
         },
         &mut packet,
-        tx_id,
-        transfer_id,
+        (tx_id, transfer_id),
     )?;
     let l_param = packet
         .packed
@@ -284,12 +282,12 @@ pub(super) fn send_message(
             lease.transfer_to_receiver();
         }
     }
-    if transfer_id.is_none() {
-        if let Some(global) = packet.global.as_mut() {
-            // A release=true message without an ACK decision transfers only
-            // after SendMessage has accepted and dispatched the exact packet.
-            global.transfer_to_receiver();
-        }
+    if transfer_id.is_none()
+        && let Some(global) = packet.global.as_mut()
+    {
+        // A release=true message without an ACK decision transfers only
+        // after SendMessage has accepted and dispatched the exact packet.
+        global.transfer_to_receiver();
     }
     if let Some(packed) = packet.packed.as_mut() {
         packed.transfer_to_receiver();
@@ -313,8 +311,10 @@ pub(super) fn post_message(
     owner: guest_core::OwnerId,
     endpoint: Win16HostClassicDdeEndpoint,
     target: Win16HostClassicDdePeer,
-    conversation: Win16ClassicDdeConversationId,
-    transaction: Option<runtime::Win16ClassicDdeTransactionId>,
+    (conversation, transaction): (
+        Win16ClassicDdeConversationId,
+        Option<runtime::Win16ClassicDdeTransactionId>,
+    ),
     message: &Win16ClassicDdeMessage,
 ) -> Result<runtime::Win16HostClassicDdePostReceipt, RuntimeError> {
     if identity.owner != owner {
@@ -346,8 +346,7 @@ pub(super) fn post_message(
         state,
         owner,
         identity.worker_generation,
-        endpoint,
-        target,
+        (endpoint, target),
         conversation,
         tx_id,
         message,
@@ -385,13 +384,12 @@ pub(super) fn post_message(
         Some(conversation),
         Some(target),
         &mut packet,
-        tx_id,
-        transfer_id,
+        (tx_id, transfer_id),
     )?;
-    if transfer_id.is_none() {
-        if let Some(global) = packet.global.as_mut() {
-            global.transfer_to_receiver();
-        }
+    if transfer_id.is_none()
+        && let Some(global) = packet.global.as_mut()
+    {
+        global.transfer_to_receiver();
     }
     if let Some(local_ack) = local_ack {
         commit_local_ack_response(
@@ -426,8 +424,7 @@ pub(super) fn prepare_local_ack_response(
     state: &Rc<RefCell<WorkerState>>,
     owner: guest_core::OwnerId,
     worker_generation: u64,
-    endpoint: Win16HostClassicDdeEndpoint,
-    peer: Win16HostClassicDdePeer,
+    (endpoint, peer): (Win16HostClassicDdeEndpoint, Win16HostClassicDdePeer),
     conversation: Win16ClassicDdeConversationId,
     transaction: Option<runtime::Win16ClassicDdeTransactionId>,
     message: &Win16ClassicDdeMessage,
@@ -934,8 +931,10 @@ pub(super) fn install_outbound_leases(
     conversation: Option<Win16ClassicDdeConversationId>,
     peer: Option<Win16HostClassicDdePeer>,
     packet: &mut PreparedClassicDdePacket,
-    transaction: Option<runtime::Win16ClassicDdeTransactionId>,
-    transfer: Option<Win16ClassicDdeTransferId>,
+    (transaction, transfer): (
+        Option<runtime::Win16ClassicDdeTransactionId>,
+        Option<Win16ClassicDdeTransferId>,
+    ),
 ) -> Result<(), RuntimeError> {
     let mut worker = state.borrow_mut();
     let worker_generation = worker.worker_retirement_id;
@@ -971,24 +970,22 @@ pub(super) fn install_outbound_leases(
             },
         );
     }
-    if let (Some(transaction), Some(peer), Some(conversation)) = (transaction, peer, conversation) {
-        if !record.transactions.contains_key(&transaction) {
-            record.transactions.insert(
-                transaction,
-                NativeClassicDdeTransaction {
-                    peer,
-                    conversation,
-                    message: packet.message,
-                    transfer,
-                    item: packet.item.clone(),
-                    awaiting_peer_ack: true,
-                    source_event_id: None,
-                    requires_local_ack: false,
-                    local_acknowledged: None,
-                    _atom_leases: Vec::new(),
-                },
-            );
-        }
+    if let (Some(transaction), Some(peer), Some(conversation)) = (transaction, peer, conversation)
+        && let std::collections::btree_map::Entry::Vacant(e) =
+            record.transactions.entry(transaction)
+    {
+        e.insert(NativeClassicDdeTransaction {
+            peer,
+            conversation,
+            message: packet.message,
+            transfer,
+            item: packet.item.clone(),
+            awaiting_peer_ack: true,
+            source_event_id: None,
+            requires_local_ack: false,
+            local_acknowledged: None,
+            _atom_leases: Vec::new(),
+        });
     }
     Ok(())
 }

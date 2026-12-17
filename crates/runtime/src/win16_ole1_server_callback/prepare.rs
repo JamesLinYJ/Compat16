@@ -1,3 +1,5 @@
+use crate::invocation::GuestIo;
+
 use super::*;
 
 impl super::super::Win16State {
@@ -236,17 +238,20 @@ impl super::super::Win16State {
                 }
                 let prepared = match self.prepare_server_document_callback(
                     event,
-                    server_handle,
-                    server_generation,
-                    server_far,
-                    server_endpoint,
-                    server_worker_generation,
+                    super::document::DocumentServer {
+                        server_handle,
+                        server_generation,
+                        server_far,
+                        server_endpoint,
+                        server_worker_generation,
+                    },
                     ServerCallbackMethod::Open,
-                    None,
-                    &document,
-                    None,
-                    memory,
-                    host,
+                    super::document::DocumentNames {
+                        class_name: None,
+                        document_name: &document,
+                        template_name: None,
+                    },
+                    GuestIo { memory, host },
                 )? {
                     Ok(prepared) => prepared,
                     Err(status) => return Ok(Err(status)),
@@ -273,17 +278,20 @@ impl super::super::Win16State {
             ) => {
                 let prepared = match self.prepare_server_document_callback(
                     event,
-                    server_handle,
-                    server_generation,
-                    server_far,
-                    server_endpoint,
-                    server_worker_generation,
+                    super::document::DocumentServer {
+                        server_handle,
+                        server_generation,
+                        server_far,
+                        server_endpoint,
+                        server_worker_generation,
+                    },
                     ServerCallbackMethod::Create,
-                    Some(&class_name),
-                    &document,
-                    None,
-                    memory,
-                    host,
+                    super::document::DocumentNames {
+                        class_name: Some(&class_name),
+                        document_name: &document,
+                        template_name: None,
+                    },
+                    GuestIo { memory, host },
                 )? {
                     Ok(prepared) => prepared,
                     Err(status) => return Ok(Err(status)),
@@ -311,17 +319,20 @@ impl super::super::Win16State {
             ) => {
                 let prepared = match self.prepare_server_document_callback(
                     event,
-                    server_handle,
-                    server_generation,
-                    server_far,
-                    server_endpoint,
-                    server_worker_generation,
+                    super::document::DocumentServer {
+                        server_handle,
+                        server_generation,
+                        server_far,
+                        server_endpoint,
+                        server_worker_generation,
+                    },
                     ServerCallbackMethod::CreateFromTemplate,
-                    Some(&class_name),
-                    &document,
-                    Some(&template),
-                    memory,
-                    host,
+                    super::document::DocumentNames {
+                        class_name: Some(&class_name),
+                        document_name: &document,
+                        template_name: Some(&template),
+                    },
+                    GuestIo { memory, host },
                 )? {
                     Ok(prepared) => prepared,
                     Err(status) => return Ok(Err(status)),
@@ -342,17 +353,20 @@ impl super::super::Win16State {
             (None, ServerExecuteCommand::EditDocument { document }) => {
                 let prepared = match self.prepare_server_document_callback(
                     event,
-                    server_handle,
-                    server_generation,
-                    server_far,
-                    server_endpoint,
-                    server_worker_generation,
+                    super::document::DocumentServer {
+                        server_handle,
+                        server_generation,
+                        server_far,
+                        server_endpoint,
+                        server_worker_generation,
+                    },
                     ServerCallbackMethod::Edit,
-                    Some(&server_class_name),
-                    &document,
-                    None,
-                    memory,
-                    host,
+                    super::document::DocumentNames {
+                        class_name: Some(&server_class_name),
+                        document_name: &document,
+                        template_name: None,
+                    },
+                    GuestIo { memory, host },
                 )? {
                     Ok(prepared) => prepared,
                     Err(status) => return Ok(Err(status)),

@@ -1,5 +1,7 @@
 //! COM owner safe-point driver for typed OLE1 creation.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use super::validation::{
     hresult_failure, iid_iadvise_sink, iid_ole_object, owned_interface, protocol_error,
     status_runtime,
@@ -38,12 +40,11 @@ impl Win16State {
             (None, Some(_)) => true,
             _ => false,
         };
-        if service_method_first {
-            if let Some(index) = method_index {
-                if self.service_pending_ole1_object_method(index, cpu, dos, memory, host)? {
-                    return Ok(true);
-                }
-            }
+        if service_method_first
+            && let Some(index) = method_index
+            && self.service_pending_ole1_object_method(index, cpu, dos, memory, host)?
+        {
+            return Ok(true);
         }
         let Some(index) = creation_index else {
             if let Some(index) = method_index {
@@ -122,7 +123,13 @@ impl Win16State {
             }
             super::super::super::com_operations::Progress::Terminal { step, .. } => {
                 let step = (*step).clone();
-                self.consume_creation_terminal(index, current, &step, cpu, dos, memory, host)
+                self.consume_creation_terminal(
+                    index,
+                    current,
+                    &step,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                )
             }
             super::super::super::com_operations::Progress::StartFailed { failure, .. } => {
                 let failure = RuntimeError::new(failure.kind(), failure.to_string());
@@ -234,11 +241,11 @@ impl Win16State {
         index: usize,
         current: super::super::super::com_operations::Win16ComGuestOperationId,
         step: &Win16ComHostStep,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let stage = self.ole1_client_documents.pending_creations[index].stage;
         let result = match step {
             Win16ComHostStep::Complete(completion) if completion.operation == current.host => {
@@ -321,7 +328,7 @@ impl Win16State {
                     Kind::HostFailure,
                     format!(
                         "OLE1 creation stage {stage:?} returned HRESULT {:#010x}; returning guest OLE status {guest_status}",
-                        reply.status as u32
+                        { reply.status }
                     ),
                 ));
             }
@@ -753,13 +760,13 @@ impl Win16State {
             sequence.return_kind,
         );
         let operation = self.reserve_com_guest_operation(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             owner,
             route,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             origin,
             request,
         )?;

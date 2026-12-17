@@ -21,6 +21,40 @@ mod write_time;
 struct TestDirectory(PathBuf);
 
 #[test]
+fn local_drive_maps_the_program_directory_and_clamps_dot_dot() {
+    let directory = TestDirectory::new();
+    let work = directory.0.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let program = work.join("TEST.COM");
+    let sibling = directory.0.join("OTHER.DAT");
+    std::fs::write(&program, b"sample").unwrap();
+    std::fs::write(&sibling, b"outside").unwrap();
+    for page in [437, 936] {
+        let mut fs = Filesystem::new_local_drive(&work, page).unwrap();
+        assert!(fs.current_directory.as_os_str().is_empty());
+        assert_eq!(fs.canonical_root, std::fs::canonicalize(&work).unwrap());
+        let absolute = fs.guest_path_for_host_path(&program).unwrap().unwrap();
+        assert_eq!(absolute[0], b'A' + fs.drive());
+        assert_eq!(&absolute[1..], br":\TEST.COM");
+        assert_eq!(fs.guest_path_for_host_path(&sibling).unwrap(), None);
+        for input in [absolute.as_slice(), br"..\TEST.COM", br"\TEST.COM"] {
+            assert_eq!(
+                fs.resolve_path(input, false).unwrap(),
+                PathBuf::from("TEST.COM")
+            );
+        }
+        assert!(
+            fs.file_open(
+                br"..\OTHER.DAT",
+                DosFileAccess::ReadOnly,
+                DosFileSharing::DenyNone
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn volume_root_current_directory_has_no_dot_component() {
     let directory = TestDirectory::new();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();

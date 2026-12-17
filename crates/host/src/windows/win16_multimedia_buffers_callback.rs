@@ -62,15 +62,15 @@ impl CallbackWake {
         *generation = generation.wrapping_add(1);
         self.changed.notify_all();
         drop(generation);
-        if let Some(multimedia) = &self.multimedia {
-            if let Err(error) = multimedia.signal() {
-                let mut failure = self
-                    .signal_failure
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                if failure.is_none() {
-                    *failure = Some(error);
-                }
+        if let Some(multimedia) = &self.multimedia
+            && let Err(error) = multimedia.signal()
+        {
+            let mut failure = self
+                .signal_failure
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if failure.is_none() {
+                *failure = Some(error);
             }
         }
     }

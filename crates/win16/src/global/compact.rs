@@ -1,8 +1,8 @@
 use guest_core::{GuestMemory, PhysAddr};
 
 use super::{
-    GMEM_NOCOMPACT, GMEM_NODISCARD, GlobalHandle, GlobalHeap, RawGuestHandle, SelectorRef,
-    SelectorTable, Win16Error, align_up, allocate_bytes,
+    GMEM_NOCOMPACT, GMEM_NODISCARD, GlobalHandle, GlobalHeap, RawGuestHandle, SelectorChanges,
+    SelectorRef, SelectorTable, Win16Error, align_up, allocate_bytes,
 };
 
 /// A candidate is still resident. The runtime may suspend for its owning
@@ -39,8 +39,10 @@ impl GlobalHeap {
                 true,
                 true,
                 memory,
-                selectors,
-                selector_updates,
+                crate::global::SelectorChanges {
+                    table: selectors,
+                    updates: selector_updates,
+                },
             )? {
                 GlobalCompactStep::Complete(largest) => return Ok(largest),
                 GlobalCompactStep::DiscardCandidate(identity) => {
@@ -72,9 +74,13 @@ impl GlobalHeap {
         allow_move: bool,
         allow_discard: bool,
         memory: &mut impl GuestMemory,
-        selectors: &mut SelectorTable,
-        selector_updates: &mut Vec<(SelectorRef, SelectorRef)>,
+        changes: SelectorChanges<'_>,
     ) -> Result<GlobalCompactStep, Win16Error> {
+        let SelectorChanges {
+            table: selectors,
+            updates: selector_updates,
+        } = changes;
+
         self.validate_memory(memory)?;
         selector_updates
             .try_reserve(selectors.slot_capacity())

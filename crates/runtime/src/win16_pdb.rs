@@ -6,6 +6,8 @@
 //! twenty bytes. See `work/win16-pdb-contract.md` for the address-domain and
 //! compatibility boundary.
 
+type BootstrapFields = (RealModeParagraph, [u8; 128], [u8; 20], [u8; 6]);
+
 use std::error::Error;
 use std::fmt;
 
@@ -26,8 +28,7 @@ const PSP_COMMAND_TAIL_OFFSET: u16 = 0x80;
 const PSP_INLINE_JFT_BYTES: usize = 20;
 const PSP_JFT_METADATA_BYTES: usize = (PSP_JFT_POINTER_OFFSET + 4 - PSP_JFT_COUNT_OFFSET) as usize;
 const DOS_PARAGRAPH_BYTES: usize = 16;
-const PDB_BACKING_PARAGRAPHS: u16 =
-    ((PDB_PREFIX_LEN + DOS_PARAGRAPH_BYTES - 1) / DOS_PARAGRAPH_BYTES) as u16;
+const PDB_BACKING_PARAGRAPHS: u16 = PDB_PREFIX_LEN.div_ceil(DOS_PARAGRAPH_BYTES) as u16;
 
 /// A task-owned protected view of the process prefix.
 ///
@@ -302,7 +303,7 @@ fn read_bootstrap_fields(
     dos: &mut DosKernel,
     selectors: &SelectorTable,
     memory: &mut Memory,
-) -> Result<(RealModeParagraph, [u8; 128], [u8; 20], [u8; 6]), RuntimeError> {
+) -> Result<BootstrapFields, RuntimeError> {
     let mut next_paragraph_bytes = [0u8; 2];
     let mut jft_slots = [0u8; PSP_INLINE_JFT_BYTES];
     let mut jft_metadata = [0u8; PSP_JFT_METADATA_BYTES];

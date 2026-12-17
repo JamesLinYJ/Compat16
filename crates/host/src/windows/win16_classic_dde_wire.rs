@@ -418,7 +418,7 @@ impl NativeGlobalAtomLease {
             ));
         }
         wide.truncate(length);
-        let guest_name = codec.from_wide(&wide)?.bytes;
+        let guest_name = codec.encode_from_utf16(&wide)?.bytes;
         Ok(guest_name)
     }
 }

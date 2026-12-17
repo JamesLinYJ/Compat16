@@ -16,16 +16,16 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn lzopenfile_modes_preserve_plain_hfile_write_path() {
-    assert!(is_lz_read_style((OF_READ | OF_SHARE_DENY_NONE) as i32));
-    assert!(!is_lz_read_style(OF_WRITE as i32));
-    assert!(!is_lz_read_style(OF_READWRITE as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_CREATE) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_DELETE) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_EXIST) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_PARSE) as i32));
-    assert!(is_action_only_style(OF_DELETE as i32));
-    assert!(is_action_only_style(OF_EXIST as i32));
-    assert!(is_action_only_style(OF_PARSE as i32));
+    assert!(is_lz_read_style(OF_READ | OF_SHARE_DENY_NONE));
+    assert!(!is_lz_read_style(OF_WRITE));
+    assert!(!is_lz_read_style(OF_READWRITE));
+    assert!(!is_lz_read_style(OF_READ | OF_CREATE));
+    assert!(!is_lz_read_style(OF_READ | OF_DELETE));
+    assert!(!is_lz_read_style(OF_READ | OF_EXIST));
+    assert!(!is_lz_read_style(OF_READ | OF_PARSE));
+    assert!(is_action_only_style(OF_DELETE));
+    assert!(is_action_only_style(OF_EXIST));
+    assert!(is_action_only_style(OF_PARSE));
 }
 
 #[test]

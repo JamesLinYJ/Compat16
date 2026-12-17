@@ -524,7 +524,6 @@ pub(super) fn dispatch(
             x: point.x,
             y: point.y,
         },
-        ..Default::default()
     };
     packed.transfer_to_receiver();
     // SAFETY: A copied Win16 MSG has no native pointer. The checked words were

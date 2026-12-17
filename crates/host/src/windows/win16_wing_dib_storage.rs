@@ -4,7 +4,7 @@ use std::{
     io,
     marker::PhantomData,
     rc::Rc,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard},
     thread::{self, ThreadId},
 };
 
@@ -55,13 +55,13 @@ pub(super) struct Win16DibSectionOwner {
     // Mapping access and lifetime management stay on the guest-runtime GDI
     // thread. Resumable USER drawing keeps !Send native-use guards there and
     // serializes worker GDI access with callbacks and GdiFlush handoffs.
-    // The Rc marker prevents transferring this owner or its guards to a worker.
+    // Keep the owner thread-bound even if unwrapped from its Rc.
     _not_send: PhantomData<Rc<()>>,
 }
 
 pub(super) struct CreatedDibSection {
     pub bitmap: HBITMAP,
-    pub owner: Arc<Win16DibSectionOwner>,
+    pub owner: Rc<Win16DibSectionOwner>,
     pub memory: Rc<dyn MemoryMappedDevice>,
     pub header: [u8; DIB_HEADER_BYTES],
 }
@@ -133,18 +133,18 @@ impl Win16DibSectionOwner {
             };
         }
 
-        let owner = Arc::new(Self {
+        let owner = Rc::new(Self {
             section: section as usize,
             view: view.Value as usize,
             native_bitmap: bitmap as usize,
             length: image_bytes,
             owner_thread: thread::current().id(),
+            _not_send: PhantomData,
             state: Mutex::new(AccessState {
                 phase: Phase::Live,
                 view_pins: 0,
                 native_pins: 0,
             }),
-            _not_send: PhantomData,
         });
 
         if dib_bits.is_null() {
@@ -180,13 +180,13 @@ impl Win16DibSectionOwner {
 
         Ok(Some(CreatedDibSection {
             bitmap,
-            owner: Arc::clone(&owner),
+            owner: Rc::clone(&owner),
             memory: Rc::new(DibMemoryDevice { owner }),
             header,
         }))
     }
 
-    pub(super) fn pin_native(self: &Arc<Self>) -> Result<Win16DibNativeUse, RuntimeError> {
+    pub(super) fn pin_native(self: &Rc<Self>) -> Result<Win16DibNativeUse, RuntimeError> {
         self.check_owner_thread()?;
         {
             let mut state = self.lock_state()?;
@@ -206,7 +206,7 @@ impl Win16DibSectionOwner {
         // SAFETY: `GdiFlush` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
         if unsafe { GdiFlush() } == 0 {
             let guard = Win16DibNativeUse {
-                owner: Arc::clone(self),
+                owner: Rc::clone(self),
             };
             drop(guard);
             return Err(RuntimeError::new(
@@ -215,12 +215,12 @@ impl Win16DibSectionOwner {
             ));
         }
         Ok(Win16DibNativeUse {
-            owner: Arc::clone(self),
+            owner: Rc::clone(self),
         })
     }
 
     pub(super) fn begin_delete(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
     ) -> Result<Option<Win16DibDeleteLease>, RuntimeError> {
         self.check_owner_thread()?;
         {
@@ -241,7 +241,7 @@ impl Win16DibSectionOwner {
             ));
         }
         Ok(Some(Win16DibDeleteLease {
-            owner: Arc::clone(self),
+            owner: Rc::clone(self),
             active: true,
         }))
     }
@@ -328,7 +328,7 @@ impl Win16DibSectionOwner {
     }
 
     fn begin_view(
-        self: &Arc<Self>,
+        self: &Rc<Self>,
         offset: u32,
         length: usize,
         write: bool,
@@ -351,12 +351,12 @@ impl Win16DibSectionOwner {
         // SAFETY: `GdiFlush` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
         if unsafe { GdiFlush() } == 0 {
             drop(ViewLease {
-                owner: Arc::clone(self),
+                owner: Rc::clone(self),
             });
             return Err(storage_error(offset, length32, write, None));
         }
         Ok(ViewLease {
-            owner: Arc::clone(self),
+            owner: Rc::clone(self),
         })
     }
 
@@ -460,7 +460,7 @@ impl Drop for Win16DibSectionOwner {
 }
 
 struct DibMemoryDevice {
-    owner: Arc<Win16DibSectionOwner>,
+    owner: Rc<Win16DibSectionOwner>,
 }
 
 impl MemoryMappedDevice for DibMemoryDevice {
@@ -486,7 +486,7 @@ impl MemoryMappedDevice for DibMemoryDevice {
 }
 
 pub(super) struct Win16DibNativeUse {
-    owner: Arc<Win16DibSectionOwner>,
+    owner: Rc<Win16DibSectionOwner>,
 }
 
 impl Drop for Win16DibNativeUse {
@@ -496,7 +496,7 @@ impl Drop for Win16DibNativeUse {
 }
 
 struct ViewLease {
-    owner: Arc<Win16DibSectionOwner>,
+    owner: Rc<Win16DibSectionOwner>,
 }
 
 impl Drop for ViewLease {
@@ -506,7 +506,7 @@ impl Drop for ViewLease {
 }
 
 pub(super) struct Win16DibDeleteLease {
-    owner: Arc<Win16DibSectionOwner>,
+    owner: Rc<Win16DibSectionOwner>,
     active: bool,
 }
 
@@ -609,7 +609,7 @@ fn read_dib_section(
 
 fn delete_unpublished_bitmap(
     bitmap: HBITMAP,
-    owner: &Arc<Win16DibSectionOwner>,
+    owner: &Rc<Win16DibSectionOwner>,
 ) -> Result<(), RuntimeError> {
     let lease = owner.begin_delete()?.ok_or_else(|| {
         RuntimeError::new(

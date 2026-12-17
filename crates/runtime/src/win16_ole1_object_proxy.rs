@@ -276,7 +276,6 @@ impl Win16State {
     /// native setup. On error the caller retains every COM reference and must
     /// release it through the owning STA; this method owns only its guest
     /// allocation. The method never treats a COM object ID as a FAR pointer.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_ole1_native_object_proxy(
         &mut self,
         document: Win16Ole1ClientDocHandle,

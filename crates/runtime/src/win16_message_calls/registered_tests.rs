@@ -428,11 +428,14 @@ fn registered_messages_keep_nonzero_private_words_on_the_existing_guest_window_p
             .is_none()
     );
     let send = prepare_send_message(state, hwnd, id, w, l, &mut runtime.memory, &mut host).unwrap();
-    assert!(matches!(send, SendMessagePreparation::Prepared {
-        operation: Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
+    let SendMessagePreparation::Prepared(request) = send else {
+        panic!("expected a prepared message")
+    };
+    assert!(
+        matches!(request.operation, Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
             window, message, w_param, l_param: Win16MessageParam::GuestBits(value), guest_class,
-        }), ..
-    } if (window, message, w_param, value, guest_class) == (native, id, w, l, Some(class))));
+        }) if (window, message, w_param, value, guest_class) == (native, id, w, l, Some(class)))
+    );
     assert_eq!(
         state
             .prepare_message_call(hwnd, id, w, l, &mut host, false)

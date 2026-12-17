@@ -78,11 +78,8 @@ impl Win16DdeHost {
                 receipt,
             );
         }
-        loop {
-            match self.event_receiver.try_recv() {
-                Ok(event) => self.handle_abort_event(event, receipt),
-                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
-            }
+        while let Ok(event) = self.event_receiver.try_recv() {
+            self.handle_abort_event(event, receipt);
         }
     }
 

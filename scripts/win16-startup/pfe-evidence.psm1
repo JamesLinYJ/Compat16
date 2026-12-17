@@ -32,6 +32,17 @@ function Get-PfeMessageLoopSeen([string]$Services) {
         '(?m)^[@#]\d+ service-boundary stage=dispatch-enter module=USER name=GetMessage ordinal=108 instruction=\d+ guest=[0-9A-F]{4}:[0-9A-F]{4}(?: elapsed-us=\d+)?\r?\n')
 }
 
+function Get-GuestMessageLoop([string]$Services) {
+    if (Get-PfeMessageLoopSeen $Services) { return 'GetMessage' }
+    $suffix = ' instruction=\d+ guest=[0-9A-F]{4}:[0-9A-F]{4}(?: elapsed-us=\d+)?\r?\n'
+    $peek = [regex]::Match($Services,
+        '(?m)^[@#]\d+ service-boundary stage=dispatch-return module=USER name=PeekMessage ordinal=109' + $suffix)
+    if ($peek.Success -and [regex]::IsMatch($Services.Substring($peek.Index + $peek.Length),
+        '(?m)^[@#]\d+ service-boundary stage=dispatch-enter module=USER name=WaitMessage ordinal=112' + $suffix)) {
+        return 'PeekMessage/WaitMessage'
+    }
+}
+
 function Get-PfeInitTaskCrossing([string]$Services) {
     $entry = [regex]::Match($Services,
         '(?m)^[@#]\d+ service-boundary stage=dispatch-enter module=KERNEL name=InitTask ordinal=91 instruction=(\d+) guest=([0-9A-F]{4}:[0-9A-F]{4})(?: elapsed-us=\d+)?\r?\n')
@@ -43,7 +54,8 @@ function Get-PfeInitTaskCrossing([string]$Services) {
 
 function Get-PfeStartupEvidence {
     param([bool]$SourceVerified, [object]$Run, [object]$WindowProbe,
-        [string]$Services, [string]$Stderr, [string]$FailureTrace, [long]$OutputBytes)
+        [string]$Services, [string]$Stderr, [string]$FailureTrace, [long]$OutputBytes,
+        [switch]$AllowPeekWait)
     $init = Get-PfeInitTaskCrossing $Services
     $messageLoop = Get-PfeMessageLoopSeen $Services
     $bad = ($Stderr + "`n" + $FailureTrace) -match '\[(?:error|critical)/|\[warn/(?:host_failure|internal_invariant)\]' -or
@@ -52,7 +64,9 @@ function Get-PfeStartupEvidence {
     if (-not $SourceVerified) { $reasons.Add('source-not-verified') }
     if ($OutputBytes -lt 0 -or $OutputBytes -gt 8MB) { $reasons.Add('output-limit') }
     if (-not $init) { $reasons.Add('InitTask-not-completed') }
-    if (-not $messageLoop) { $reasons.Add('GetMessage-not-entered') }
+    if (-not $messageLoop -and -not ($AllowPeekWait -and (Get-GuestMessageLoop $Services))) {
+        $reasons.Add('GetMessage-not-entered')
+    }
     if ($bad) { $reasons.Add('runtime-error') }
     if ($null -eq $Run -or $Run.StopReason -cne 'window-responsive' -or
         -not $Run.WindowReadinessObserved -or $Run.ExitCode -ne 125 -or -not $Run.ProcessTreeCleaned) {
@@ -109,4 +123,4 @@ function Get-PfeStartupEvidence {
         initTaskCrossing = $init; getMessageSeen = $messageLoop; guestNullRoundTrips = $roundTrips }
 }
 
-Export-ModuleMember -Function Get-PfeLiveTrace, Get-PfeTraceSequence, Get-PfeMessageLoopSeen, Get-PfeInitTaskCrossing, Get-PfeStartupEvidence
+Export-ModuleMember -Function Get-PfeLiveTrace, Get-PfeTraceSequence, Get-PfeMessageLoopSeen, Get-PfeInitTaskCrossing, Get-PfeStartupEvidence, Get-GuestMessageLoop

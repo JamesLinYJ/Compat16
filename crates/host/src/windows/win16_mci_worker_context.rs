@@ -1,10 +1,9 @@
 //! Constructor for the native worker's owned call context.
 
 use super::{MciNativeContext, WorkerThreadState};
-use std::sync::Arc;
 
 impl MciNativeContext {
-    pub(super) fn new(state: Arc<WorkerThreadState>) -> Self {
+    pub(super) fn new(state: std::rc::Rc<WorkerThreadState>) -> Self {
         Self { state }
     }
 }

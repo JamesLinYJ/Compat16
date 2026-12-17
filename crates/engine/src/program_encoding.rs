@@ -51,7 +51,10 @@ pub(super) fn resolve(bytes: &[u8], explicit: Option<u32>) -> Option<ProgramEnco
         }
         // The shared version codec owns the tree contract; zerocopy reads only
         // its checked fixed DWORD language/code-page entries.
-        for pair in pairs.chunks_exact(core::mem::size_of::<Translation>()) {
+        for pair in pairs
+            .as_chunks::<{ core::mem::size_of::<Translation>() }>()
+            .0
+        {
             let Ok(pair) = Translation::ref_from_bytes(pair) else {
                 continue;
             };

@@ -1,5 +1,7 @@
 //! Native function callback return, source acknowledgement and terminal retirement.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -213,9 +215,7 @@ impl Win16State {
                 ended,
                 CallbackKind::NativeFunction,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.native_function_callbacks

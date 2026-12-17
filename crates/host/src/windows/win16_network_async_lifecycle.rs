@@ -8,14 +8,18 @@ impl NetworkAsyncState {
     pub(in super::super) fn start_async_query(
         &mut self,
         identity_source: &Arc<AtomicU64>,
-        owner: Win16NetworkTaskIdentity,
-        window: runtime::Win16HostWindow,
-        guest_hwnd: u16,
-        message: u16,
+        recipient: AsyncRecipient,
         query: Win16HostNetworkNameQuery,
         capacity: i16,
         request_generation: u64,
     ) -> runtime::Win16HostNetworkResult {
+        let AsyncRecipient {
+            owner,
+            window,
+            guest_hwnd,
+            message,
+        } = recipient;
+
         if capacity <= 0 || request_generation == 0 {
             return fail(WSAEINVAL, Win16HostNetworkValue::AsyncTask(None));
         }
@@ -271,9 +275,9 @@ impl NetworkAsyncState {
         }
         let mut panicked_workers = 0usize;
         for owner in self.queries.values_mut() {
-            if owner.work_retirement_succeeded == Some(false) {
-                panicked_workers = panicked_workers.saturating_add(1);
-            } else if owner.work.is_some() && retire_work(owner, true).is_err() {
+            if owner.work_retirement_succeeded == Some(false)
+                || (owner.work.is_some() && retire_work(owner, true).is_err())
+            {
                 panicked_workers = panicked_workers.saturating_add(1);
             }
         }

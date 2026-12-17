@@ -158,8 +158,10 @@ fn provider_type(host: &mut WindowsHost) -> Result<u16, RuntimeError> {
         }
         break;
     }
-    let mut info = NETINFOSTRUCT::default();
-    info.cbStructure = core::mem::size_of::<NETINFOSTRUCT>() as u32;
+    let mut info = NETINFOSTRUCT {
+        cbStructure: core::mem::size_of::<NETINFOSTRUCT>() as u32,
+        ..Default::default()
+    };
     // The input is terminated and owned. The native struct is aligned, sized
     // with the official binding, and never exposes dwHandle to the guest.
     // SAFETY: `WNetGetNetworkInformationW` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.

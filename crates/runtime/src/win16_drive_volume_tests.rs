@@ -520,7 +520,7 @@ fn get_disk_free_space_null_root_uses_the_current_drive_root() {
         drive: DRIVE_C,
         components: Vec::new(),
     };
-    assert_eq!(host.directories, [root.clone()]);
+    assert_eq!(host.directories.as_slice(), std::slice::from_ref(&root));
     assert_eq!(host.spaces, [root]);
     assert_eq!(read_at(&runtime, output, 16), expected_space());
 }

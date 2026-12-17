@@ -62,7 +62,9 @@ pub(super) fn decode(
                 .map_err(|_| Win16Error::OutOfMemory)?;
             indices.extend(
                 index_data
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| i32::from(i16::from_le_bytes([pair[0], pair[1]]))),
             );
             let mut colors = Vec::new();
@@ -71,7 +73,9 @@ pub(super) fn decode(
                 .map_err(|_| Win16Error::OutOfMemory)?;
             colors.extend(
                 color_data
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|quad| u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]])),
             );
             Win16ApiRequest::UserSystem(Win16UserSystemRequest::SetSysColors { indices, colors })

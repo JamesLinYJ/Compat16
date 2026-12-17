@@ -95,9 +95,7 @@ fn logarithm_operand(input: Decoded, plus_one: bool) -> (Logarithm, u16) {
                         0,
                     );
                 }
-                if x.is_negative() {
-                    ((x + kernel::one()).value, true)
-                } else if x.ilogb() <= 112 {
+                if x.is_negative() || x.ilogb() <= 112 {
                     ((x + kernel::one()).value, true)
                 } else {
                     // Above Quad's relative-precision window, +1 is smaller

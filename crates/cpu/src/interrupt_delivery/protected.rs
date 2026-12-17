@@ -125,12 +125,14 @@ pub(super) fn deliver_protected<M: GuestMemory, S: SegmentResolver>(
         let result = crate::task_switch::switch_from_event_task_gate(
             &mut cpu.regs,
             &mut task_bus,
-            gate.selector,
-            event.saved_eip,
-            event.instruction_ip,
-            event.error_code,
-            event.saved_eflags(regs.eflags, cpu.intermediate_rep_boundary),
-            event.source.sets_error_code_ext(),
+            crate::task_switch::TaskGateEvent {
+                target_selector: gate.selector,
+                saved_eip: event.saved_eip,
+                instruction_ip: event.instruction_ip,
+                error_code: event.error_code,
+                saved_eflags: event.saved_eflags(regs.eflags, cpu.intermediate_rep_boundary),
+                external: event.source.sets_error_code_ext(),
+            },
             &mut cpu.pending_task_debug_trap,
             model,
         );

@@ -1,6 +1,8 @@
 //! Win16 dialog-template decoding and guest resource/selector boundaries.
 
-use guest_core::{Registers, memory::Memory};
+use crate::invocation::Win16Call;
+
+use guest_core::memory::Memory;
 use win16_abi::{Access, Win16ResourceName, Win16ReturnKind};
 
 use super::{Win16State, windows::WindowReturn};
@@ -176,15 +178,19 @@ impl Win16State {
     /// handles receive the API's normal failure value.
     pub(super) fn begin_user_message_box(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         owner: u16,
         text: Option<Vec<u8>>,
         caption: Option<Vec<u8>>,
         style: u16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let native_owner = if owner == 0 {
             None
         } else if let Some(window) = self.window_handles.get(&owner).copied() {

@@ -299,10 +299,10 @@ impl WindowSystem {
         description: WindowDescription,
     ) -> Result<(WindowHandle, HostAction), UserError> {
         validate_rect(description.rect)?;
-        if let Some(parent) = description.parent {
-            if !self.windows.contains(parent) {
-                return Err(UserError::InvalidParent(parent));
-            }
+        if let Some(parent) = description.parent
+            && !self.windows.contains(parent)
+        {
+            return Err(UserError::InvalidParent(parent));
         }
 
         let window = Window {
@@ -434,10 +434,10 @@ impl WindowSystem {
     }
 
     pub fn post_message(&mut self, message: WindowMessage) -> Result<(), UserError> {
-        if let Some(handle) = message.window {
-            if !self.windows.contains(handle) {
-                return Err(UserError::InvalidWindow(handle));
-            }
+        if let Some(handle) = message.window
+            && !self.windows.contains(handle)
+        {
+            return Err(UserError::InvalidWindow(handle));
         }
         self.queue.post(message)
     }

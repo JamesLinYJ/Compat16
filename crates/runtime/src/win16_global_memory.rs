@@ -184,8 +184,10 @@ impl Win16State {
             flags,
             primary,
             memory,
-            &mut self.selectors,
-            &mut selector_updates,
+            win16_abi::global::SelectorChanges {
+                table: &mut self.selectors,
+                updates: &mut selector_updates,
+            },
         );
         self.apply_selector_updates(&selector_updates);
         self.sync_discarded_global_handles();

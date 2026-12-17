@@ -1,4 +1,5 @@
 use super::*;
+use guest_core::real_address;
 
 #[test]
 fn history_is_bounded_and_reads_a20_gated_guest_bytes_without_modifying_them() {
@@ -11,8 +12,9 @@ fn history_is_bounded_and_reads_a20_gated_guest_bytes_without_modifying_them() {
         ..Default::default()
     };
     let mut trace = InstructionTrace::new().unwrap();
+    let cpu = x86_cpu::Cpu::new(registers);
     for count in 0..100 {
-        trace.record(count, &registers, &mut memory);
+        trace.record(count, &cpu, &mut memory, None);
     }
     assert_eq!(trace.entries.len(), CAPACITY);
     assert_eq!(trace.entries.front().unwrap().instruction_count, 36);

@@ -546,7 +546,13 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
         let bank = cursor.u16()?;
         let display_x = cursor.u16()?;
         let display_y = cursor.u16()?;
-        let preserve_memory = decode_bool(cursor.u8()?)?;
+        // The low bit preserves the original banked-mode encoding.
+        let flags = cursor.u8()?;
+        if flags & !3 != 0 {
+            return None;
+        }
+        let preserve_memory = flags & 1 != 0;
+        let linear = flags & 2 != 0;
         let state = if present {
             Some(SvgaState {
                 mode,
@@ -555,12 +561,13 @@ fn decode_state(bytes: &[u8], header: StateHeader, requested: u16) -> Option<Dec
                 display_x,
                 display_y,
                 preserve_memory,
+                linear,
             })
         } else {
             if [mode, stride, bank, display_x, display_y]
                 .iter()
                 .any(|field| *field != 0)
-                || preserve_memory
+                || flags != 0
             {
                 return None;
             }
@@ -612,6 +619,12 @@ pub(super) fn apply_state(
     {
         let state = vga.borrow();
         let bios_mode = bios.as_ref().map_or(state.bios_mode, |bios| bios.bios_mode);
+        if let Some(Some(saved)) = &svga
+            && saved.linear
+            && (state.linear_base.is_none() || saved.bank != 0)
+        {
+            return Ok(false);
+        }
         let svga_mode = svga
             .as_ref()
             .unwrap_or(&state.svga)
@@ -637,23 +650,23 @@ pub(super) fn apply_state(
             changed = true;
         }
     }
-    if let Some(bios) = bios {
-        if state.bios_mode != bios.bios_mode {
-            state.bios_mode = bios.bios_mode;
-            changed = true;
-        }
+    if let Some(bios) = bios
+        && state.bios_mode != bios.bios_mode
+    {
+        state.bios_mode = bios.bios_mode;
+        changed = true;
     }
-    if let Some(dac) = snapshot.dac.filter(|_| requested & STATE_DAC != 0) {
-        if DacState::capture(&state) != dac {
-            dac.apply(&mut state);
-            changed = true;
-        }
+    if let Some(dac) = snapshot.dac.filter(|_| requested & STATE_DAC != 0)
+        && DacState::capture(&state) != dac
+    {
+        dac.apply(&mut state);
+        changed = true;
     }
-    if let Some(svga) = svga {
-        if state.svga != svga {
-            state.svga = svga;
-            changed = true;
-        }
+    if let Some(svga) = svga
+        && state.svga != svga
+    {
+        state.svga = svga;
+        changed = true;
     }
     if changed {
         state.mark_changed();
@@ -678,7 +691,7 @@ fn encode_svga(state: &Option<SvgaState>, output: &mut Vec<u8>) {
         output.extend_from_slice(&state.bank.to_le_bytes());
         output.extend_from_slice(&state.display_x.to_le_bytes());
         output.extend_from_slice(&state.display_y.to_le_bytes());
-        output.push(u8::from(state.preserve_memory));
+        output.push(u8::from(state.preserve_memory) | (u8::from(state.linear) << 1));
     } else {
         output.extend_from_slice(&[0; SVGA_BYTES]);
     }

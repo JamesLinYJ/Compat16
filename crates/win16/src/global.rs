@@ -1,3 +1,8 @@
+pub struct SelectorChanges<'a> {
+    pub table: &'a mut SelectorTable,
+    pub updates: &'a mut Vec<(SelectorRef, SelectorRef)>,
+}
+
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::selector::{AccessRights, SelectorRebindPlan, SelectorRef, SelectorTable};
@@ -321,19 +326,19 @@ impl GlobalHeap {
                 None => (None, None),
             };
 
-            if let Some((extension_base, previous_bytes, zeroes)) = extension {
-                if let Err(write_error) = memory.write(extension_base, &zeroes) {
-                    if let Some(undo) = undo {
-                        selectors.rollback_rebind(undo);
-                    }
-                    return match memory.write(extension_base, &previous_bytes) {
-                        Ok(()) => Err(Win16Error::Memory(write_error)),
-                        Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
-                            write: write_error,
-                            rollback,
-                        }),
-                    };
+            if let Some((extension_base, previous_bytes, zeroes)) = extension
+                && let Err(write_error) = memory.write(extension_base, &zeroes)
+            {
+                if let Some(undo) = undo {
+                    selectors.rollback_rebind(undo);
                 }
+                return match memory.write(extension_base, &previous_bytes) {
+                    Ok(()) => Err(Win16Error::Memory(write_error)),
+                    Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
+                        write: write_error,
+                        rollback,
+                    }),
+                };
             }
             entry.size = new_size;
             entry.capacity = new_size;
@@ -387,9 +392,13 @@ impl GlobalHeap {
         flags: u16,
         primary: Option<SelectorRef>,
         memory: &mut impl GuestMemory,
-        selectors: &mut SelectorTable,
-        selector_updates: &mut Vec<(SelectorRef, SelectorRef)>,
+        changes: SelectorChanges<'_>,
     ) -> Result<GlobalHandle, Win16Error> {
+        let SelectorChanges {
+            table: selectors,
+            updates: selector_updates,
+        } = changes;
+
         let block = self.lookup(handle)?;
         if block.runtime_primary != primary {
             return Err(Win16Error::StaleSelector);
@@ -412,13 +421,14 @@ impl GlobalHeap {
                     | GMEM_MOVEABLE;
             }
             self.reserve_lru_slot(Some(handle.raw.0), next_flags, next_allocation_flags)?;
-            if next_flags.movable && block.guest_owner.is_some() {
-                if let Some(primary) = primary {
-                    selectors.set_global_selector_discardable(
-                        primary,
-                        next_allocation_flags & GMEM_DISCARDABLE != 0,
-                    )?;
-                }
+            if next_flags.movable
+                && block.guest_owner.is_some()
+                && let Some(primary) = primary
+            {
+                selectors.set_global_selector_discardable(
+                    primary,
+                    next_allocation_flags & GMEM_DISCARDABLE != 0,
+                )?;
             }
             let entry = self
                 .blocks_by_handle
@@ -436,9 +446,9 @@ impl GlobalHeap {
             selector_updates
                 .try_reserve(selectors.slot_capacity())
                 .map_err(|_| Win16Error::OutOfMemory)?;
-            match self.discard(handle, selectors) {
-                Ok(replacements) => selector_updates.extend(replacements),
-                Err(error) => return Err(error),
+            {
+                let replacements = self.discard(handle, selectors)?;
+                selector_updates.extend(replacements)
             }
             return Ok(handle);
         }
@@ -526,30 +536,23 @@ impl GlobalHeap {
             } else {
                 None
             };
-            if let Some((extension_base, _, zeroes)) = &extension {
-                if let Err(error) = memory.write(*extension_base, zeroes) {
-                    if let Some((_, previous_bytes, _)) = &extension {
-                        return match memory.write(*extension_base, previous_bytes) {
-                            Ok(()) => Err(Win16Error::Memory(error)),
-                            Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
-                                write: error,
-                                rollback,
-                            }),
-                        };
-                    }
-                    return Err(Win16Error::Memory(error));
+            if let Some((extension_base, _, zeroes)) = &extension
+                && let Err(error) = memory.write(*extension_base, zeroes)
+            {
+                if let Some((_, previous_bytes, _)) = &extension {
+                    return match memory.write(*extension_base, previous_bytes) {
+                        Ok(()) => Err(Win16Error::Memory(error)),
+                        Err(rollback) => Err(Win16Error::ReallocRollbackFailed {
+                            write: error,
+                            rollback,
+                        }),
+                    };
                 }
+                return Err(Win16Error::Memory(error));
             }
-            let replacements = match selectors.rebind_allocation_aliases(
+            let replacements = selectors.rebind_allocation_aliases(
                 block.base, block.size, block.base, new_size, primary, memory,
-            ) {
-                Ok(replacements) => replacements,
-                // The rebind helper preflights every alias and commits them
-                // atomically. If it fails, heap metadata and selectors remain
-                // unchanged; the attempted extension is still outside the
-                // block's old logical selector limit.
-                Err(error) => return Err(error),
-            };
+            )?;
             let entry = self
                 .blocks_by_handle
                 .get_mut(&handle.raw.0)
@@ -754,11 +757,12 @@ impl GlobalHeap {
             .next()
             .map_or(self.end, |(&next, _)| u64::from(next));
         let capacity = end.saturating_sub(u64::from(base.0)).min(0x1_0000) as u32;
-        if capacity > block.capacity && memory.validate_write(base, capacity as usize).is_ok() {
-            if let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0) {
-                entry.local_tail_floor = Some(block.size);
-                entry.capacity = capacity;
-            }
+        if capacity > block.capacity
+            && memory.validate_write(base, capacity as usize).is_ok()
+            && let Some(entry) = self.blocks_by_handle.get_mut(&handle.raw.0)
+        {
+            entry.local_tail_floor = Some(block.size);
+            entry.capacity = capacity;
         }
     }
 

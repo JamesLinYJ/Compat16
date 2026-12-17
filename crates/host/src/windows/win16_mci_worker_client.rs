@@ -257,7 +257,8 @@ pub(super) fn mark_worker_thread_joined(index: usize) {
         };
         slot.worker_loop_returned = true;
         slot.worker_thread_joined = true;
-        let owner = if slot.owner.is_some() && slot.worker_shutdown_receipt_valid {
+
+        if slot.owner.is_some() && slot.worker_shutdown_receipt_valid {
             let owner = slot.owner.take();
             slot.reserved = false;
             slot.worker_loop_returned = false;
@@ -266,8 +267,7 @@ pub(super) fn mark_worker_thread_joined(index: usize) {
             owner
         } else {
             None
-        };
-        owner
+        }
     };
     drop(owner);
 }
@@ -324,16 +324,16 @@ impl Win16MciWorker {
         let thread = thread::Builder::new()
             .name("Win16 MCI owner".to_owned())
             .spawn(move || {
-                worker_loop::worker_main(
+                worker_loop::worker_main(worker_loop::MciWorkerConfig {
                     receiver,
-                    worker_event,
+                    wake_event: worker_event,
                     notifications,
                     multimedia_wake,
                     identity_source,
-                    ready_sender,
-                    worker_shutdown_progress,
+                    ready: ready_sender,
+                    shutdown_progress: worker_shutdown_progress,
                     text_codec,
-                );
+                });
                 mark_worker_loop_returned(quarantine_slot);
             })
             .map_err(|error| {

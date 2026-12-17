@@ -1,0 +1,77 @@
+[
+  {
+    "id": "bz2",
+    "format": "mz",
+    "builtinDpmi": true,
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/archiver/bz2.zip",
+    "size": 1057592,
+    "sha256": "4c7fe087eaf5d461249f5423e9701fe2b37964a1cc1480eccca7d0a4d3b8eba7",
+    "files": [
+      {
+        "path": "BIN/BZIP2.EXE",
+        "size": 192512,
+        "sha256": "9e82617817a24c8b299e5070d47651b5f7f4d03ea81cdc0bc97a595c4eec9625"
+      }
+    ]
+  },
+  {
+    "id": "gzip",
+    "format": "mz",
+    "builtinDpmi": false,
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/archiver/gzip.zip",
+    "size": 332612,
+    "sha256": "1684f847a4ae5f011028df614ca2004dd09eca4f4a76336dd2332aec9366f91e",
+    "files": [
+      {
+        "path": "BIN/GZIP386.EXE",
+        "size": 121868,
+        "sha256": "563d3993639f8fe1f72cb397026718f19914fb678026019d40bd20f8c238ea76"
+      }
+    ]
+  },
+  {
+    "id": "lzip",
+    "format": "mz",
+    "builtinDpmi": true,
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/archiver/lzip.zip",
+    "size": 617616,
+    "sha256": "3863d70912fbac7d1b98e14e6a249b9dcae78c7c9912c6c214255db34938e445",
+    "files": [
+      {
+        "path": "BIN/LZIP.EXE",
+        "size": 150184,
+        "sha256": "d1e8af55cb87e044bdd519b4169b582c91b2b4296ff6614a3adcd85f32fdfd90"
+      }
+    ]
+  },
+  {
+    "id": "lua",
+    "format": "mz",
+    "builtinDpmi": true,
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/devel/lua.zip",
+    "size": 1162043,
+    "sha256": "ff640089921398182ee9b92aefa97662f90c279f8476234360643990e32361d5",
+    "files": [
+      {
+        "path": "DEVEL/LUA/bin/lua.exe",
+        "size": 576000,
+        "sha256": "2ffbb8a842a76c900cfd3b0ff7b994ceff9f516b1e3491b4b685e0dcbfa34bad"
+      }
+    ]
+  },
+  {
+    "id": "unzip",
+    "format": "mz",
+    "builtinDpmi": true,
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/archiver/unzip.zip",
+    "size": 1673860,
+    "sha256": "6a5bb01878beec53a34f9c783498008ce0a09638bb4da84f800196fcaca6e0a8",
+    "files": [
+      {
+        "path": "BIN/UNZIP.EXE",
+        "size": 197120,
+        "sha256": "8cc5cdd604b9138f0ee9a328810c2aceed9a62269ba2b5482d6738f8861957dd"
+      }
+    ]
+  }
+]

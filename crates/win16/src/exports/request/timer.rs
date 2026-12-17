@@ -16,13 +16,16 @@ pub fn decode_timer(
     arguments: &[Win16Argument],
 ) -> Result<Option<Win16TimerDriverProcRequest>, Win16Error> {
     match (ordinal, arguments) {
-        (2, [
-            Win16Argument::Dword(device_id),
-            Win16Argument::Word(driver_handle),
-            Win16Argument::Word(message),
-            Win16Argument::Dword(parameter1),
-            Win16Argument::Dword(parameter2),
-        ]) => Ok(Some(Win16TimerDriverProcRequest {
+        (
+            2,
+            [
+                Win16Argument::Dword(device_id),
+                Win16Argument::Word(driver_handle),
+                Win16Argument::Word(message),
+                Win16Argument::Dword(parameter1),
+                Win16Argument::Dword(parameter2),
+            ],
+        ) => Ok(Some(Win16TimerDriverProcRequest {
             device_id: *device_id,
             driver_handle: *driver_handle,
             message: *message,

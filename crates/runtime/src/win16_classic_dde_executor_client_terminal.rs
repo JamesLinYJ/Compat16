@@ -1,5 +1,7 @@
 //! Classic DDE executor support for client terminal journal receipts.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -52,17 +54,15 @@ impl Win16State {
                 conversation: disposition_conversation,
                 terminate_queued: _,
             } = disposition
-            {
-                if *operation != client_operation
+                && (*operation != client_operation
                     || disposition_owner != owner
                     || disposition_endpoint != endpoint
                     || disposition_peer != peer
-                    || disposition_conversation != conversation
-                {
-                    return Err(dde_invariant(
-                        "client conversation-retirement disposition changed its exact receipt",
-                    ));
-                }
+                    || disposition_conversation != conversation)
+            {
+                return Err(dde_invariant(
+                    "client conversation-retirement disposition changed its exact receipt",
+                ));
             }
             self.retire_classic_dde_conversation_atoms(
                 *owner,
@@ -111,19 +111,17 @@ impl Win16State {
         operation: super::super::ole1::Win16Ole1OperationId,
         resume_parent: Option<Win16HostClassicDdeCallbackReply>,
         disposition: Win16Ole1ClientDdeDisposition,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let fallback_disposition = disposition.clone();
         let disposition = match self.advance_ole1_client_dde_sequence(
             owner,
             operation,
             disposition,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
         )? {
             Some(next) => next,

@@ -641,15 +641,14 @@ impl Win16State {
                                     )
                             })
                     });
-                    if unchanged {
-                        if let (Some(handle), Some(identity)) = (entry.handle, entry.identity) {
-                            if self.global_handles.get(&handle).copied() == Some(identity) {
-                                if format_changed {
-                                    self.clipboard_state.mark_format_observed(format);
-                                }
-                                return Ok(u32::from(handle));
-                            }
+                    if unchanged
+                        && let (Some(handle), Some(identity)) = (entry.handle, entry.identity)
+                        && self.global_handles.get(&handle).copied() == Some(identity)
+                    {
+                        if format_changed {
+                            self.clipboard_state.mark_format_observed(format);
                         }
+                        return Ok(u32::from(handle));
                     }
                 }
                 let _ = self.retire_clipboard_format(format, None, Some(reservation))?;

@@ -141,8 +141,8 @@ impl Cpu {
     ) -> Result<(), CpuError> {
         self.control_transfer = None;
         self.invalidate_control_transfer_provenance();
-        if self.shutdown_reason.is_some() {
-            return Err(self.shutdown_reason.as_ref().expect("checked").clone());
+        if let Some(reason) = &self.shutdown_reason {
+            return Err(reason.clone());
         }
         if !self.system.architectural_context_initialized {
             return Err(CpuError::CompatibilityGap {

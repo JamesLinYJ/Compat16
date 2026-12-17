@@ -201,10 +201,12 @@ impl Win16DdeHost {
                 let worker_ids = Arc::clone(&identity_source);
                 move || {
                     worker::run(
-                        command_receiver,
-                        event_sender,
-                        started_sender,
-                        shutdown_sender,
+                        worker::WorkerChannels {
+                            command_receiver,
+                            event_sender,
+                            started_sender,
+                            shutdown_completion: shutdown_sender,
+                        },
                         worker_ids,
                         owner,
                         worker_generation,

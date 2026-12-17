@@ -308,15 +308,26 @@ impl Win16State {
                 "Win16 OPENFILENAME input file buffer has no terminator within nMaxFile",
             ));
         }
-        if let Some(CommonDialogHookTemplateResolution::Ready { .. }) = resolved {
+        if let Some(CommonDialogHookTemplateResolution::Ready { hook, template }) = resolved {
             // A Common Dialog hook is a dialog procedure for a live HWND.
             // No file-dialog window exists, so the guest procedure is not
             // entered. Template bytes were already decoded above; a bad
             // template returned its SDK CDERR before this gap.
-            report_common_dialog_gap(
-                host,
-                "Win16 OPENFILENAME hook is not called: no file-dialog window exists, so the call returns FALSE",
-            );
+            let reason = match (hook, template) {
+                (Some(_), _) => {
+                    "Win16 OPENFILENAME hook is not called: no file-dialog window exists, so the call returns FALSE"
+                }
+                (None, Some(_)) => {
+                    "Win16 OPENFILENAME custom template requires a file-dialog window, so the call returns FALSE"
+                }
+                (None, None) => {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "empty OPENFILENAME customization",
+                    ));
+                }
+            };
+            report_common_dialog_gap(host, reason);
             return Ok(Win16CommonDialogPreparation::Immediate(0));
         }
         let file_title =
@@ -657,18 +668,20 @@ impl Win16State {
         };
         let (request_id, operation) = self.reserve_find_replace(
             memory,
-            structure_far,
-            pointer,
-            owner,
-            replace,
-            value.find_text,
-            find_pointer,
-            find_capacity,
-            find_text,
-            replace_far,
-            replace_pointer,
-            replace_capacity,
-            replace_text,
+            (structure_far, pointer),
+            (owner, replace),
+            super::find_replace::FindBuffer {
+                far: value.find_text,
+                pointer: find_pointer,
+                capacity: find_capacity,
+                snapshot: find_text,
+            },
+            super::find_replace::ReplacementBuffer {
+                far: replace_far,
+                pointer: replace_pointer,
+                capacity: replace_capacity,
+                snapshot: replace_text,
+            },
             value.flags,
         )?;
         Ok(window_call(
@@ -951,12 +964,12 @@ fn window_call(
     } else {
         0
     };
-    Win16CommonDialogPreparation::WindowService(Win16CommonDialogCall {
+    Win16CommonDialogPreparation::WindowService(Box::new(Win16CommonDialogCall {
         operation,
         continuation: Win16CommonDialogContinuation {
             return_kind,
             guest_failure_value,
             output,
         },
-    })
+    }))
 }

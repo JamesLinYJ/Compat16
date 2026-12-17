@@ -38,7 +38,7 @@ fn read_without_io(
     error: Option<DosErrorCode>,
 ) {
     dos.pending_input = Some(b'p');
-    host.input = VecDeque::from([b'q']);
+    host.input = VecDeque::from(*b"q");
     let mut regs = Registers {
         eax: 0xaaaa_3f00,
         ebx: 0xbbbb_0000 | u32::from(handle),
@@ -61,7 +61,7 @@ fn read_without_io(
     assert_eq!(regs, expected);
     assert!(host.file_read_calls.is_empty());
     assert_eq!(dos.pending_input, Some(b'p'));
-    assert_eq!(host.input, VecDeque::from([b'q']));
+    assert_eq!(host.input, VecDeque::from(*b"q"));
     assert_eq!(host.stdin_poll_calls, 0);
     assert!(host.stdout.is_empty());
     assert!(host.stderr.is_empty());

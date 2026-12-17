@@ -83,21 +83,21 @@ impl VideoDevice {
 
     pub(super) fn current_info(&self) -> ModeInfo {
         let state = self.vga.borrow();
-        if let Some(svga) = &state.svga {
-            if let Some(mode) = crate::vga::svga::mode_info(svga.mode) {
-                return ModeInfo {
-                    mode: 0xff,
-                    width: mode.width,
-                    height: mode.height,
-                    columns: mode.width / 8,
-                    rows: mode.height / 16,
-                    char_height: 16,
-                    kind: ModeKind::Chain4,
-                    // Legacy BDA page size has no representation for these
-                    // framebuffers. VBE mode information owns their sizes.
-                    page_bytes: 0,
-                };
-            }
+        if let Some(svga) = &state.svga
+            && let Some(mode) = crate::vga::svga::mode_info(svga.mode)
+        {
+            return ModeInfo {
+                mode: 0xff,
+                width: mode.width,
+                height: mode.height,
+                columns: mode.width / 8,
+                rows: mode.height / 16,
+                char_height: 16,
+                kind: ModeKind::Chain4,
+                // Legacy BDA page size has no representation for these
+                // framebuffers. VBE mode information owns their sizes.
+                page_bytes: 0,
+            };
         }
         mode_info(state.bios_mode)
             .or_else(|| mode_info(3))

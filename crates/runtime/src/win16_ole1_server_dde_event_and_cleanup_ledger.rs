@@ -1,3 +1,5 @@
+use crate::invocation::GuestExecution;
+
 impl super::Win16State {
     /// Enumerate every unpublished registration cleanup owned by this task.
     /// The classic-DDE safe point must call this even when no DDE event has
@@ -173,11 +175,11 @@ impl super::Win16State {
         owner: OwnerId,
         target: Ole1ReleaseTarget,
         receipt_revision: u64,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<Ole1PendingServerReleaseRetry, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let endpoint = release_target_endpoint(target);
         let current = self
             .pending_ole1_release_for_endpoint(owner, endpoint)?

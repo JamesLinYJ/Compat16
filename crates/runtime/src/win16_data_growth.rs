@@ -23,8 +23,7 @@ impl Win16State {
         &mut self,
         caller_ds: u16,
         address: PhysAddr,
-        original: &[u8],
-        original_writes: &[Range<usize>],
+        (original, original_writes): (&[u8], &[Range<usize>]),
         operation: &LocalOperation,
         requested: u16,
         memory: &mut Memory,
@@ -315,105 +314,105 @@ impl Win16State {
         address: PhysAddr,
         size: usize,
     ) -> Result<Option<AutomaticDataOwner>, RuntimeError> {
-        if let Some(reservation) = &self.automatic_data {
-            if reservation.base == address {
-                let module = self.modules.main;
-                let record = self.modules.records.get(&module).ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main automatic-data module record is absent",
-                    )
-                })?;
-                if record.handle != module {
-                    return Err(RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main module key disagrees with its exact handle",
-                    ));
-                }
-                let definition = record.definition.as_ref().ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main automatic-data module definition is absent",
-                    )
-                })?;
-                let segment = definition.header.automatic_data_segment;
-                let segment_flags = definition
-                    .segments
-                    .iter()
-                    .find(|definition| definition.number == segment)
-                    .map(|definition| definition.flags)
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "Win16 main automatic-data segment definition is absent",
-                        )
-                    })?;
-                let loaded = record.loaded.as_ref().ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main automatic-data loaded image is absent",
-                    )
-                })?;
-                let data = loaded
-                    .segments
-                    .iter()
-                    .find(|loaded| loaded.number == segment)
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "Win16 main automatic-data loaded segment is absent",
-                        )
-                    })?;
-                if data.selector.0 != reservation.selector.raw().0
-                    || data.memory_size != reservation.size
-                {
-                    return Err(RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main automatic-data owner disagrees with its loaded segment",
-                    ));
-                }
-                let main_data = self
-                    .loaded
-                    .segments
-                    .iter()
-                    .find(|loaded| loaded.number == segment);
-                if main_data.is_none_or(|loaded| {
-                    loaded.selector.0 != reservation.selector.raw().0
-                        || loaded.memory_size != reservation.size
-                }) {
-                    return Err(RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 main loaded-data extent disagrees with its reservation",
-                    ));
-                }
-                if self.selectors.reference(reservation.selector.raw()).ok()
-                    != Some(reservation.selector)
-                {
-                    return Ok(None);
-                }
-                let descriptor = self
-                    .selectors
-                    .describe(reservation.selector)
-                    .map_err(crate::runtime_error)?;
-                // A guest may deliberately select a shorter alias or change a
-                // descriptor with PrestoChangoSelector. Such a view does not
-                // authorize activation of this owner's complete data reserve.
-                if !descriptor.present
-                    || descriptor.base != address
-                    || descriptor.limit + 1 != reservation.size
-                    || reservation.size as usize != size
-                {
-                    return Ok(None);
-                }
-                return Ok(Some(AutomaticDataOwner::Main {
-                    module,
-                    selector: reservation.selector,
-                    segment,
-                    segment_flags,
-                    base: address,
-                    capacity: reservation.capacity,
-                }));
+        if let Some(reservation) = &self.automatic_data
+            && reservation.base == address
+        {
+            let module = self.modules.main;
+            let record = self.modules.records.get(&module).ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main automatic-data module record is absent",
+                )
+            })?;
+            if record.handle != module {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main module key disagrees with its exact handle",
+                ));
             }
+            let definition = record.definition.as_ref().ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main automatic-data module definition is absent",
+                )
+            })?;
+            let segment = definition.header.automatic_data_segment;
+            let segment_flags = definition
+                .segments
+                .iter()
+                .find(|definition| definition.number == segment)
+                .map(|definition| definition.flags)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 main automatic-data segment definition is absent",
+                    )
+                })?;
+            let loaded = record.loaded.as_ref().ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main automatic-data loaded image is absent",
+                )
+            })?;
+            let data = loaded
+                .segments
+                .iter()
+                .find(|loaded| loaded.number == segment)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 main automatic-data loaded segment is absent",
+                    )
+                })?;
+            if data.selector.0 != reservation.selector.raw().0
+                || data.memory_size != reservation.size
+            {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main automatic-data owner disagrees with its loaded segment",
+                ));
+            }
+            let main_data = self
+                .loaded
+                .segments
+                .iter()
+                .find(|loaded| loaded.number == segment);
+            if main_data.is_none_or(|loaded| {
+                loaded.selector.0 != reservation.selector.raw().0
+                    || loaded.memory_size != reservation.size
+            }) {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 main loaded-data extent disagrees with its reservation",
+                ));
+            }
+            if self.selectors.reference(reservation.selector.raw()).ok()
+                != Some(reservation.selector)
+            {
+                return Ok(None);
+            }
+            let descriptor = self
+                .selectors
+                .describe(reservation.selector)
+                .map_err(crate::runtime_error)?;
+            // A guest may deliberately select a shorter alias or change a
+            // descriptor with PrestoChangoSelector. Such a view does not
+            // authorize activation of this owner's complete data reserve.
+            if !descriptor.present
+                || descriptor.base != address
+                || descriptor.limit + 1 != reservation.size
+                || reservation.size as usize != size
+            {
+                return Ok(None);
+            }
+            return Ok(Some(AutomaticDataOwner::Main {
+                module,
+                selector: reservation.selector,
+                segment,
+                segment_flags,
+                base: address,
+                capacity: reservation.capacity,
+            }));
         }
         for (&module, record) in &self.modules.records {
             if record.handle != module {
@@ -766,19 +765,18 @@ impl Win16State {
                         .iter()
                         .any(|entry| entry.handle == allocation && entry.selector == selector)
                 });
-                if is_exact_allocation {
-                    if let Some(loaded) = self
+                if is_exact_allocation
+                    && let Some(loaded) = self
                         .modules
                         .records
                         .get_mut(&module)
                         .and_then(|record| record.loaded.as_mut())
-                    {
-                        for loaded_segment in &mut loaded.segments {
-                            if loaded_segment.number == segment
-                                && loaded_segment.selector.0 == selector.raw().0
-                            {
-                                loaded_segment.memory_size = size;
-                            }
+                {
+                    for loaded_segment in &mut loaded.segments {
+                        if loaded_segment.number == segment
+                            && loaded_segment.selector.0 == selector.raw().0
+                        {
+                            loaded_segment.memory_size = size;
                         }
                     }
                 }

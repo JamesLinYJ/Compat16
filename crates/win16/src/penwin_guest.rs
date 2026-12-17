@@ -55,7 +55,10 @@ pub(crate) struct PenRect {
 
 impl From<Point16Wire> for PenPoint {
     fn from(point: Point16Wire) -> Self {
-        Self { x: point.x.get(), y: point.y.get() }
+        Self {
+            x: point.x.get(),
+            y: point.y.get(),
+        }
     }
 }
 
@@ -74,9 +77,19 @@ impl From<PenRect> for Rect16Wire {
 /// rectangle at the origin, and a single point yields an empty rect at it.
 pub(crate) fn bounding_rect_from_points(points: &[PenPoint]) -> PenRect {
     let Some(first) = points.first().copied() else {
-        return PenRect { left: 0, top: 0, right: 0, bottom: 0 };
+        return PenRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
     };
-    let mut bounds = PenRect { left: first.x, top: first.y, right: first.x, bottom: first.y };
+    let mut bounds = PenRect {
+        left: first.x,
+        top: first.y,
+        right: first.x,
+        bottom: first.y,
+    };
     for point in points.iter().copied().skip(1) {
         bounds.left = bounds.left.min(point.x);
         bounds.top = bounds.top.min(point.y);
@@ -149,8 +162,19 @@ pub(crate) fn is_virtual_key_symbol(symbol: u32) -> bool {
 }
 
 pub(crate) fn is_standard_gesture(symbol: u32) -> bool {
-    matches!(symbol, SYV_KKCONVERT | SYV_CLEAR | SYV_EXTENDSELECT | SYV_UNDO
-        | SYV_COPY | SYV_CUT | SYV_PASTE | SYV_CLEARWORD | SYV_USER | SYV_CORRECT)
+    matches!(
+        symbol,
+        SYV_KKCONVERT
+            | SYV_CLEAR
+            | SYV_EXTENDSELECT
+            | SYV_UNDO
+            | SYV_COPY
+            | SYV_CUT
+            | SYV_PASTE
+            | SYV_CLEARWORD
+            | SYV_USER
+            | SYV_CORRECT
+    )
 }
 
 pub(crate) fn is_ansi_gesture(symbol: u32) -> bool {
@@ -199,12 +223,8 @@ pub(crate) fn symbol_from_lower_app_gesture(character: u8) -> u32 {
 
 pub(crate) fn ansi_from_app_gesture(symbol: u32) -> Option<u8> {
     match symbol {
-        SYV_CIRCLE_UPPER_A..=SYV_CIRCLE_UPPER_Z => {
-            Some(b'A' + (symbol - SYV_CIRCLE_UPPER_A) as u8)
-        }
-        SYV_CIRCLE_LOWER_A..=SYV_CIRCLE_LOWER_Z => {
-            Some(b'a' + (symbol - SYV_CIRCLE_LOWER_A) as u8)
-        }
+        SYV_CIRCLE_UPPER_A..=SYV_CIRCLE_UPPER_Z => Some(b'A' + (symbol - SYV_CIRCLE_UPPER_A) as u8),
+        SYV_CIRCLE_LOWER_A..=SYV_CIRCLE_LOWER_Z => Some(b'a' + (symbol - SYV_CIRCLE_LOWER_A) as u8),
         _ => None,
     }
 }

@@ -80,7 +80,7 @@ pub(in crate::windows) fn guest_output_projection(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(wide.len())];
-    let encoded = codec.from_wide_bounded(text, output.len() - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(text, output.len() - 1)?;
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok((output, encoded.truncated))
 }

@@ -2,7 +2,7 @@ use crate::ne_checked::{checked_file_range, zeroed_buffer};
 use crate::ne_entrypoints::{build_entry_points, build_loaded_module};
 use crate::ne_prologs::patch_windows_prologs;
 use crate::ne_reloc::{apply_fixups, resolve_fixups};
-use crate::ne_segments::{allocation_size, expand_segment};
+use crate::ne_segments::{allocation_size, expand_segment, reservation_size};
 use crate::{FormatError, GuestMemoryRollbackFailure, NeModule, NeResource};
 use guest_core::{GuestMemory, PhysAddr, Selector};
 use std::collections::HashSet;
@@ -158,7 +158,8 @@ pub fn ne_segment_allocation_size(
     );
     allocation_sizes
         .get(index)
-        .copied()
+        .zip(module.segments.get(index))
+        .map(|(&size, segment)| reservation_size(module, segment, size))
         .ok_or(FormatError::InvalidNeLoad(
             "segment reference is outside the module",
         ))
@@ -329,8 +330,9 @@ fn load_ne_segments_inner(
             .ok_or(FormatError::InvalidNeLoad(
                 "missing segment allocation size",
             ))?;
+        let reservation = reservation_size(module, segment, segment_size);
         let selector =
-            resolver.allocate_segment(module, segment.number, segment_size, segment.flags)?;
+            resolver.allocate_segment(module, segment.number, reservation, segment.flags)?;
         selector_validator.accept(selector)?;
         allocated.push(selector);
         selectors.push(selector);
@@ -385,7 +387,14 @@ fn load_ne_segments_inner(
     staged
         .try_reserve_exact(module.segments.len())
         .map_err(|_| FormatError::AllocationFailed)?;
-    for (index, image) in images.into_iter().enumerate() {
+    for (index, mut image) in images.into_iter().enumerate() {
+        // Pad after relocation so a fixup cannot address allocation padding.
+        let segment = &module.segments[index];
+        let size = reservation_size(module, segment, allocation_sizes[index]) as usize;
+        image
+            .try_reserve_exact(size - image.len())
+            .map_err(|_| FormatError::AllocationFailed)?;
+        image.resize(size, 0);
         let selector = *selectors
             .get(index)
             .ok_or(FormatError::InvalidNeLoad("missing segment selector"))?;

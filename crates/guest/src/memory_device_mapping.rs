@@ -19,6 +19,19 @@ pub struct DeviceMappingHandle {
 }
 
 impl Memory {
+    /// True when one installed device covers the entire guest-physical range.
+    /// This query does not access device registers or affect read latches.
+    pub fn device_covers(&self, start: PhysAddr, length: u32) -> bool {
+        let Some(end) = start.0.checked_add(length) else {
+            return false;
+        };
+        length != 0
+            && self
+                .devices
+                .iter()
+                .any(|m| m.start <= start.0 && end <= m.end)
+    }
+
     /// Verify that a retained handle still names the exact process-owned
     /// device aperture expected by an owner before retiring its selector.
     /// This read-only check does not borrow or expose the device storage.

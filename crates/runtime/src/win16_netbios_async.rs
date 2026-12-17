@@ -3,7 +3,9 @@
 //! A host completion is copied here before guest writes or callback entry.
 //! Its exact identity remains until commit and, for POST, callback CPU restoration.
 
-use guest_core::{Registers, memory::Memory};
+use crate::invocation::Win16Call;
+
+use guest_core::memory::Memory;
 use std::sync::Arc;
 use win16_abi::SegmentedPointer;
 
@@ -81,16 +83,19 @@ pub(in crate::win16_runtime) enum NetbiosDispatch {
 impl Win16State {
     pub(super) fn submit_netbios_async(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         call: crate::Win16HostNetbiosCall,
         validation: NetbiosCallValidation,
         ncb: Ncb16Wire,
-        ncb_output: GuestOutputRange,
-        buffer_output: Option<GuestOutputRange>,
+        (ncb_output, buffer_output): (GuestOutputRange, Option<GuestOutputRange>),
         return_to: (u16, u16, u32),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         if ncb.post.get() != 0 {
             return Err(RuntimeError::new(
                 Kind::CompatibilityGap,

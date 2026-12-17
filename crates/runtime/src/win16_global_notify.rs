@@ -469,8 +469,10 @@ impl Win16State {
                     && !global_alloc_refuses_discard(operation)
                     && !frame.reported_enough,
                 memory,
-                &mut self.selectors,
-                &mut updates,
+                win16_abi::global::SelectorChanges {
+                    table: &mut self.selectors,
+                    updates: &mut updates,
+                },
             );
             self.apply_selector_updates(&updates);
             self.sync_discarded_global_handles();

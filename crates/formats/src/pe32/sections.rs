@@ -20,9 +20,9 @@ pub(super) fn copy_and_validate_sections(
         ));
     }
     if header_size == 0
-        || header_size % file_alignment != 0
+        || !header_size.is_multiple_of(file_alignment)
         || header_size > image_size
-        || image_size % section_alignment != 0
+        || !image_size.is_multiple_of(section_alignment)
     {
         return Err(Pe32Error::InvalidImage(
             "SizeOfHeaders or SizeOfImage violates PE alignment",
@@ -95,7 +95,7 @@ fn own_section(
     let raw_size = header.size_of_raw_data.get(LE);
     let raw_file_offset = header.pointer_to_raw_data.get(LE);
     let characteristics = header.characteristics.get(LE).0;
-    if virtual_size != 0 && rva % section_alignment != 0 {
+    if virtual_size != 0 && !rva.is_multiple_of(section_alignment) {
         return Err(Pe32Error::InvalidImage("section RVA is not aligned"));
     }
     if raw_size != 0 {
@@ -103,8 +103,8 @@ fn own_section(
             .checked_add(raw_size)
             .ok_or(Pe32Error::InvalidImage("section raw range overflows"))?;
         if raw_file_offset == 0
-            || raw_file_offset % file_alignment != 0
-            || raw_size % file_alignment != 0
+            || !raw_file_offset.is_multiple_of(file_alignment)
+            || !raw_size.is_multiple_of(file_alignment)
             || raw_end as u64 > file_bytes.len() as u64
         {
             return Err(Pe32Error::InvalidImage(

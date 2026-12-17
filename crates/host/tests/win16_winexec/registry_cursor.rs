@@ -76,6 +76,7 @@ fn index_of(name: &[u16]) -> u32 {
 }
 
 fn verify(engine: &str, module: u16) {
+    let _classes = super::CLASSES_ROOT_FIXTURE.lock().unwrap();
     let directory = tempfile::tempdir().unwrap();
     // This unrepresentable component sorts late without modifying any
     // pre-existing key. Its unique suffix and both roots are preflighted.

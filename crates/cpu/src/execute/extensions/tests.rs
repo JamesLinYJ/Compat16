@@ -34,13 +34,14 @@ impl GuestMemory for Ram {
             .0
             .checked_add(length as u32)
             .ok_or(MemoryError::AddressOverflow)?;
-        if let Some(rejected) = self.rejected_write {
-            if address.0 <= rejected && rejected < end {
-                return Err(MemoryError::ReadOnly {
-                    address: rejected,
-                    length: 1,
-                });
-            }
+        if let Some(rejected) = self.rejected_write
+            && address.0 <= rejected
+            && rejected < end
+        {
+            return Err(MemoryError::ReadOnly {
+                address: rejected,
+                length: 1,
+            });
         }
         Ok(())
     }
@@ -163,8 +164,10 @@ fn xadd_same_register_retains_the_sum() {
 #[test]
 fn xlat_uses_segment_override_and_does_not_change_flags() {
     let mut ram = Ram::new(0x20000);
-    let mut regs = Registers::default();
-    regs.fs = 0x200;
+    let mut regs = Registers {
+        fs: 0x200,
+        ..Default::default()
+    };
     regs.set_bx(0x20);
     regs.set_al(3);
     regs.eflags = 2 | CF | OF;
@@ -180,8 +183,10 @@ fn xlat_uses_segment_override_and_does_not_change_flags() {
 #[test]
 fn address_size_override_xlat_uses_ebx_and_wraps_at_32_bits() {
     let mut ram = Ram::new(0x30000);
-    let mut regs = Registers::default();
-    regs.ebx = u32::MAX;
+    let mut regs = Registers {
+        ebx: u32::MAX,
+        ..Default::default()
+    };
     regs.set_al(0x24);
     ram.bytes[0x23] = 0x5c;
     let decoded = instruction(&[0x67, 0xd7], &mut ram); // XLAT with 32-bit address size
@@ -194,8 +199,10 @@ fn address_size_override_xlat_uses_ebx_and_wraps_at_32_bits() {
 #[test]
 fn address_size_override_xlat_still_checks_real_mode_segment_limit() {
     let mut ram = Ram::new(0x30000);
-    let mut regs = Registers::default();
-    regs.ebx = 0x1_0020;
+    let mut regs = Registers {
+        ebx: 0x1_0020,
+        ..Default::default()
+    };
     regs.set_al(3);
     ram.bytes[0x1_0023] = 0x5c;
     let decoded = instruction(&[0x67, 0xd7], &mut ram);
@@ -230,8 +237,10 @@ fn cmov_moves_only_when_true_and_preserves_flags() {
 #[test]
 fn cmov_reads_memory_even_when_condition_is_false() {
     let mut ram = Ram::new(0x10000);
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_ax(0x1111);
     regs.eflags = 2 | ZF;
     let before = regs.clone();

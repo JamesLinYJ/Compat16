@@ -159,6 +159,100 @@ impl NeLoadResolver for TestResolver {
 }
 
 #[test]
+fn win16_reservation_is_the_smallest_whole_paragraph_for_every_minimum() {
+    let mut module = two_segment_module(Vec::new());
+    module.header.initial_ss = 0;
+    module.header.initial_sp = 0;
+    module.segments[1].file_offset = None;
+    module.segments[1].file_size = 0;
+    for minimum in 1..=65536 {
+        module.segments[1].memory_size = minimum;
+        module.header.target_os = 2;
+        let reserved = formats::ne_segment_allocation_size(&module, 2).unwrap();
+        assert!(reserved >= minimum && reserved - minimum < 16);
+        assert!(reserved <= 65536 && reserved.is_multiple_of(16));
+        module.header.target_os = 0;
+        assert_eq!(formats::ne_segment_allocation_size(&module, 2), Ok(minimum));
+    }
+    module.header.target_os = 2;
+    module.segments[1].memory_size = 5;
+    module.header.automatic_data_segment = 2;
+    assert_eq!(formats::ne_segment_allocation_size(&module, 2), Ok(7));
+    module.header.automatic_data_segment = 0;
+    module.segments[1].file_offset = Some(4);
+    module.segments[1].file_size = 4;
+    assert_eq!(formats::ne_segment_allocation_size(&module, 2), Ok(5));
+}
+
+#[test]
+fn fileless_win16_segments_reserve_and_zero_a_whole_paragraph() {
+    for (required, reserved) in [
+        (1, 16),
+        (15, 16),
+        (16, 16),
+        (17, 32),
+        (65535, 65536),
+        (65536, 65536),
+    ] {
+        let mut module = two_segment_module(Vec::new());
+        module.header.target_os = 2;
+        module.header.initial_ss = 0;
+        module.header.initial_sp = 0;
+        let empty = &mut module.segments[1];
+        empty.memory_size = required;
+        empty.file_size = 0;
+        empty.file_offset = None;
+        let mut memory = TestMemory(vec![0xa5; 0x3_0000]);
+        let mut resolver = TestResolver::new();
+        let loaded = load_ne_segments(&[0; 4], &module, &mut resolver, &mut memory).unwrap();
+        let selectors: Vec<_> = loaded.segments.iter().map(|s| s.selector).collect();
+        let planned = formats::plan_ne_segments(&module, &selectors).unwrap();
+        assert_eq!(
+            formats::ne_segment_allocation_size(&module, 2),
+            Ok(reserved)
+        );
+        assert_eq!(loaded.segments[1].memory_size, reserved);
+        assert_eq!(planned.segments[1].memory_size, reserved);
+        let size = reserved as usize;
+        let base = resolver.selector_range(selectors[1], 0, size).unwrap().0 as usize;
+        assert_eq!(memory.0[base..base + size], vec![0; size]);
+        assert_eq!(memory.0[base + size], 0xa5);
+        assert!(resolver.selector_range(selectors[1], 0, size + 1).is_err());
+    }
+}
+
+#[test]
+fn win16_allocation_padding_cannot_validate_an_entry_or_fixup() {
+    for invalid_entry in [true, false] {
+        let mut module = two_segment_module(if invalid_entry {
+            vec![]
+        } else {
+            vec![fixup_at(0, true, 1)]
+        });
+        module.header.initial_ss = 0;
+        module.header.initial_sp = 0;
+        module.header.target_os = 2;
+        module.segments[1].memory_size = 1;
+        module.segments[1].file_offset = None;
+        module.segments[1].file_size = 0;
+        if invalid_entry {
+            module.entries[0].kind = NeEntryKind::Fixed {
+                segment: 2,
+                offset: 1,
+            };
+        }
+        let mut memory = TestMemory(vec![0xa5; 0x2_0000]);
+        let mut resolver = TestResolver::new();
+        assert!(matches!(
+            load_ne_segments(&[0; 4], &module, &mut resolver, &mut memory),
+            Err(FormatError::InvalidNeLoad(_))
+        ));
+        assert!(resolver.allocations.is_empty());
+        assert!(memory.0.iter().all(|&b| b == 0xa5));
+    }
+}
+
+#[test]
 fn iterated_segments_expand_and_publish_ordinal_entries() {
     let module = one_segment(13, 16, SEGMENT_FLAG_ITERATED, Vec::new());
     let bytes = [2, 0, 3, 0, b'A', b'B', b'C', 1, 0, 2, 0, b'D', b'E'];

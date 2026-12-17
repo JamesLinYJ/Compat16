@@ -95,7 +95,7 @@ impl DosKernel {
         let prepared = count > DEFAULT_JFT_LEN;
         let (segment, offset) = if prepared {
             // Widen before adding fifteen: FFFEh requires 4096 paragraphs.
-            let paragraphs = ((u32::from(count) + 15) / 16) as u16;
+            let paragraphs = u32::from(count).div_ceil(16) as u16;
             let lease = match self.allocate_pinned_block(memory, self.jft_owner_psp, paragraphs) {
                 Ok(lease) => lease,
                 Err(DosError::HostOperation(error))
@@ -165,11 +165,11 @@ impl DosKernel {
     pub fn release_jft_storage(&mut self, memory: &mut impl GuestMemory) -> Result<(), DosError> {
         self.block_leases.check_storage_state()?;
         self.release_retired_jft_storage(memory)?;
-        if let Some(lease) = self.jft_storage.take() {
-            if let Err(error) = self.release_block_lease(memory, &lease, true) {
-                self.jft_storage = Some(lease);
-                return Err(error);
-            }
+        if let Some(lease) = self.jft_storage.take()
+            && let Err(error) = self.release_block_lease(memory, &lease, true)
+        {
+            self.jft_storage = Some(lease);
+            return Err(error);
         }
         Ok(())
     }

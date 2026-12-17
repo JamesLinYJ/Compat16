@@ -54,35 +54,35 @@ fn convert_scalar(
             let mut output = 0_i16;
             // SAFETY: `output` is a local writable SHORT; input is a copied scalar.
             let hresult = unsafe { Ole::VarI2FromI4(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         44 => {
             let input = f32::from_bits(require_r4(input)?);
             let mut output = 0_i16;
             // SAFETY: `output` is local; the raw guest float bits were copied into f32.
             let hresult = unsafe { Ole::VarI2FromR4(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         45 => {
             let input = f64::from_bits(require_r8(input)?);
             let mut output = 0_i16;
             // SAFETY: `output` is local; the raw guest float bits were copied into f64.
             let hresult = unsafe { Ole::VarI2FromR8(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         46 => {
             let input = cy_from_bits(require_currency(input)?);
             let mut output = 0_i16;
             // SAFETY: `output` is local and `CY` contains copied fixed-point bits.
             let hresult = unsafe { Ole::VarI2FromCy(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         47 => {
             let input = f64::from_bits(require_date(input)?);
             let mut output = 0_i16;
             // SAFETY: `output` is local; DATE input is copied raw IEEE-754 bits.
             let hresult = unsafe { Ole::VarI2FromDate(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         48 => {
             let input = require_string(input)?;
@@ -91,14 +91,14 @@ fn convert_scalar(
             let mut output = 0_i16;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarI2FromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         50 => {
             let input = require_bool(input)? as VARIANT_BOOL;
             let mut output = 0_i16;
             // SAFETY: `output` is a local writable SHORT.
             let hresult = unsafe { Ole::VarI2FromBool(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         56 => {
             let input = require_string(input)?;
@@ -107,14 +107,14 @@ fn convert_scalar(
             let mut output = 0_i32;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarI4FromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output, |value| Value::I4(value))
+            scalar_result(hresult, output, Value::I4)
         }
         61 => {
             let input = f64::from_bits(require_r8(input)?);
             let mut output = 0_f32;
             // SAFETY: `output` is local; the input preserves its guest raw bits until this call.
             let hresult = unsafe { Ole::VarR4FromR8(input, &mut output) };
-            scalar_result(hresult, output.to_bits(), |bits| Value::R4Bits(bits))
+            scalar_result(hresult, output.to_bits(), Value::R4Bits)
         }
         64 => {
             let input = require_string(input)?;
@@ -123,7 +123,7 @@ fn convert_scalar(
             let mut output = 0_f32;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarR4FromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output.to_bits(), |bits| Value::R4Bits(bits))
+            scalar_result(hresult, output.to_bits(), Value::R4Bits)
         }
         72 => {
             let input = require_string(input)?;
@@ -132,7 +132,7 @@ fn convert_scalar(
             let mut output = 0_f64;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarR8FromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output.to_bits(), |bits| Value::R8Bits(bits))
+            scalar_result(hresult, output.to_bits(), Value::R8Bits)
         }
         80 => {
             let input = require_string(input)?;
@@ -141,7 +141,7 @@ fn convert_scalar(
             let mut output = 0_f64;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarDateFromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output.to_bits(), |bits| Value::DateBits(bits))
+            scalar_result(hresult, output.to_bits(), Value::DateBits)
         }
         88 => {
             let input = require_string(input)?;
@@ -152,7 +152,7 @@ fn convert_scalar(
             let hresult = unsafe { Ole::VarCyFromStr(wide.as_ptr(), lcid, flags, &mut output) };
             // SAFETY: VarCyFromStr initialized this local CY output union.
             let bits = unsafe { output.int64 as u64 };
-            scalar_result(hresult, bits, |value| Value::CurrencyBits(value))
+            scalar_result(hresult, bits, Value::CurrencyBits)
         }
         91 => {
             let input = require_i2(input)?;
@@ -215,42 +215,42 @@ fn convert_scalar(
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromI2(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         117 => {
             let input = require_i4(input)?;
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromI4(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         118 => {
             let input = f32::from_bits(require_r4(input)?);
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromR4(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         119 => {
             let input = f64::from_bits(require_r8(input)?);
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromR8(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         120 => {
             let input = cy_from_bits(require_currency(input)?);
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromCy(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         121 => {
             let input = f64::from_bits(require_date(input)?);
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromDate(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         122 => {
             let input = require_string(input)?;
@@ -259,21 +259,21 @@ fn convert_scalar(
             let mut output = 0_u8;
             // SAFETY: `wide` is owned, NUL-terminated UTF-16 and `output` is local.
             let hresult = unsafe { Ole::VarUI1FromStr(wide.as_ptr(), lcid, flags, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         124 => {
             let input = require_bool(input)? as VARIANT_BOOL;
             let mut output = 0_u8;
             // SAFETY: `output` is a local writable BYTE.
             let hresult = unsafe { Ole::VarUI1FromBool(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::Ui1(value))
+            scalar_result(hresult, output, Value::Ui1)
         }
         125 => {
             let input = require_ui1(input)?;
             let mut output = 0_i16;
             // SAFETY: `output` is a local writable SHORT.
             let hresult = unsafe { Ole::VarI2FromUI1(input, &mut output) };
-            scalar_result(hresult, output, |value| Value::I2(value))
+            scalar_result(hresult, output, Value::I2)
         }
         131 => {
             let input = require_ui1(input)?;

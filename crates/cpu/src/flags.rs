@@ -166,6 +166,9 @@ pub(crate) fn apply_flags(regs: &mut Registers, mask: u32, values: u32) {
     regs.eflags = (regs.eflags & !mask) | (values & mask) | 2;
 }
 
+#[path = "signed_branch.rs"]
+mod signed_branch;
+
 pub(crate) fn condition(regs: &Registers, code: u8) -> bool {
     let cf = regs.eflags & CF != 0;
     let pf = regs.eflags & PF != 0;
@@ -187,8 +190,8 @@ pub(crate) fn condition(regs: &Registers, code: u8) -> bool {
         11 => !pf,
         12 => sf != of,
         13 => sf == of,
-        14 => zf || sf != of,
-        _ => !zf && sf == of,
+        14 => signed_branch::less_or_equal(zf, sf, of),
+        _ => !signed_branch::less_or_equal(zf, sf, of),
     }
 }
 use guest_core::Registers;

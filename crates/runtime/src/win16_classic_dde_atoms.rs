@@ -497,8 +497,7 @@ impl Win16State {
     pub(super) fn bind_classic_dde_initiate_atoms(
         &mut self,
         owner: OwnerId,
-        endpoint: Win16HostClassicDdeEndpoint,
-        worker_generation: u64,
+        (endpoint, worker_generation): (Win16HostClassicDdeEndpoint, u64),
         event_id: Win16ClassicDdeEventId,
         peer: Win16HostClassicDdePeer,
         conversation: Win16ClassicDdeConversationId,
@@ -851,7 +850,7 @@ fn validate_bound_atom(
                 guest_value: Some(word),
                 name_bytes: right,
             }),
-        ) if left == right && words.iter().any(|found| *found == Some(*word)) => Ok(()),
+        ) if left == right && words.contains(&Some(*word)) => Ok(()),
         _ => Err(classic_dde_invariant(
             "classic DDE conversation atom receipt does not echo the guest event atom",
         )),

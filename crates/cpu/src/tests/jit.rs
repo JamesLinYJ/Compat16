@@ -2,6 +2,8 @@
 //! and retirement. This comparison is not an independent x86 semantics oracle.
 
 use super::*;
+mod acceleration;
+mod artifact_timing;
 mod float_blocks;
 mod floating;
 mod linked;

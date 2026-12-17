@@ -1,5 +1,7 @@
 //! Typed MCI command parameter projection to official Windows MCI structures.
 
+type MciCommandReply = (Win16HostMciResult, Option<(u32, Option<u32>)>);
+
 use std::ptr;
 
 use runtime::{
@@ -210,7 +212,7 @@ unsafe fn command_unsafe(
     flags: u32,
     callback: usize,
     parameters: P,
-) -> Result<(Win16HostMciResult, Option<(u32, Option<u32>)>), RuntimeError> {
+) -> Result<MciCommandReply, RuntimeError> {
     let mut output = Win16HostMciOutput::None;
     let code = match (message, parameters) {
         (
@@ -649,8 +651,7 @@ unsafe fn command_unsafe(
         ) => file::send(
             context,
             native_id,
-            message,
-            flags,
+            (message, flags),
             callback,
             filename,
             rectangle,

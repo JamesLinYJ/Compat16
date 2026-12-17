@@ -23,6 +23,9 @@ namespace Compat16.PfeProbe {
         }
         [StructLayout(LayoutKind.Sequential)] struct StartupEx { public Startup Startup; public IntPtr Attributes; }
         [StructLayout(LayoutKind.Sequential)] struct ProcessInfo { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
+        [StructLayout(LayoutKind.Sequential)] struct SecurityCapabilities {
+            public IntPtr Sid, Capabilities; public uint Count, Reserved;
+        }
         [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
             public long ProcessTime, JobTime; public uint Flags;
             public UIntPtr MinimumWorkingSet, MaximumWorkingSet; public uint ActiveProcessLimit;
@@ -46,12 +49,18 @@ namespace Compat16.PfeProbe {
         [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int returned);
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string path, uint access, uint share, ref Security security, uint creation, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, uint flags, ref IntPtr size);
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
         [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessW(string app, StringBuilder command, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string directory, ref StartupEx startup, out ProcessInfo process);
-        static void Check(bool ok, string operation) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), operation); }
+        static void Check(bool ok, string operation) {
+            if (ok) return;
+            int code = Marshal.GetLastWin32Error();
+            throw new Win32Exception(code, operation + " (Win32 " + code + ") " + new Win32Exception(code).Message);
+        }
         static string Quote(string value) {
             var text = new StringBuilder("\""); int slashes = 0;
             foreach (char c in value) {
@@ -67,7 +76,24 @@ namespace Compat16.PfeProbe {
         public static Outcome Run(string executable, string[] args, string directory,
                 string[] environment, string[] outputPaths, int timeoutSeconds,
                 Func<IntPtr, int> readiness) {
+            return RunCore(executable, args, directory, environment, outputPaths, timeoutSeconds,
+                readiness, null, IntPtr.Zero);
+        }
+        // Local native probes must fail closed if either isolation mechanism is unavailable.
+        public static Outcome RunOnDesktop(string executable, string[] args, string directory,
+                string[] environment, string[] outputPaths, int timeoutSeconds,
+                Func<IntPtr, int> readiness, string desktop, IntPtr appContainerSid) {
+            if (string.IsNullOrEmpty(desktop) || appContainerSid == IntPtr.Zero)
+                throw new ArgumentException("A private desktop and AppContainer SID are required.");
+            return RunCore(executable, args, directory, environment, outputPaths, timeoutSeconds,
+                readiness, desktop, appContainerSid);
+        }
+        static Outcome RunCore(string executable, string[] args, string directory,
+                string[] environment, string[] outputPaths, int timeoutSeconds,
+                Func<IntPtr, int> readiness, string desktop, IntPtr appContainerSid) {
             var outcome = new Outcome(); var handles = new List<IntPtr>();
+            bool local = appContainerSid != IntPtr.Zero;
+            IntPtr securityCaps = IntPtr.Zero;
             IntPtr job = IntPtr.Zero, attributes = IntPtr.Zero, handleList = IntPtr.Zero, jobList = IntPtr.Zero, env = IntPtr.Zero;
             var pi = new ProcessInfo(); bool initialized = false, assigned = false;
             var timer = new Stopwatch();
@@ -75,6 +101,11 @@ namespace Compat16.PfeProbe {
                 job = CreateJobObjectW(IntPtr.Zero, null); Check(job != IntPtr.Zero, "CreateJobObject");
                 var limits = new ExtendedLimit();
                 limits.Basic.Flags = 0x2000; // KILL_ON_JOB_CLOSE, with neither breakaway flag.
+                if (local) {
+                    limits.Basic.Flags |= 0x208; // ACTIVE_PROCESS | JOB_MEMORY
+                    limits.Basic.ActiveProcessLimit = 8;
+                    limits.JobMemory = new UIntPtr(1024u * 1024 * 1024);
+                }
                 Check(SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimit>()), "SetInformationJobObject");
                 var security = new Security { Length = Marshal.SizeOf<Security>(), Inherit = 1 };
                 foreach (string path in new [] { "NUL", outputPaths[0], outputPaths[1] }) {
@@ -84,10 +115,19 @@ namespace Compat16.PfeProbe {
                     Check(handle != new IntPtr(-1), "Create redirected standard handle"); handles.Add(handle);
                 }
                 IntPtr size = IntPtr.Zero;
-                InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+                int attributeCount = local ? 3 : 2;
+                InitializeProcThreadAttributeList(IntPtr.Zero, attributeCount, 0, ref size);
                 if (size == IntPtr.Zero) throw new InvalidOperationException("No process attribute-list size.");
                 attributes = Marshal.AllocHGlobal(size);
-                Check(InitializeProcThreadAttributeList(attributes, 2, 0, ref size), "InitializeProcThreadAttributeList"); initialized = true;
+                Check(InitializeProcThreadAttributeList(attributes, attributeCount, 0, ref size), "InitializeProcThreadAttributeList"); initialized = true;
+                if (local) {
+                    var caps = new SecurityCapabilities { Sid = appContainerSid };
+                    int length = Marshal.SizeOf<SecurityCapabilities>();
+                    securityCaps = Marshal.AllocHGlobal(length);
+                    Marshal.StructureToPtr(caps, securityCaps, false);
+                    Check(UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20009), securityCaps,
+                        new IntPtr(length), IntPtr.Zero, IntPtr.Zero), "Set AppContainer with no capabilities");
+                }
                 handleList = Marshal.AllocHGlobal(IntPtr.Size * handles.Count);
                 for (int i = 0; i < handles.Count; i++) Marshal.WriteIntPtr(handleList, i * IntPtr.Size, handles[i]);
                 Check(UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20002), handleList,
@@ -100,6 +140,7 @@ namespace Compat16.PfeProbe {
                 Array.Sort(environment, StringComparer.OrdinalIgnoreCase);
                 env = Marshal.StringToHGlobalUni(string.Join("\0", environment) + "\0\0");
                 var startup = new StartupEx { Attributes = attributes };
+                startup.Startup.Desktop = desktop;
                 startup.Startup.Size = Marshal.SizeOf<StartupEx>(); startup.Startup.Flags = 0x100;
                 startup.Startup.Input = handles[0]; startup.Startup.Output = handles[1]; startup.Startup.Error = handles[2];
                 var command = new StringBuilder(Quote(executable));
@@ -108,8 +149,17 @@ namespace Compat16.PfeProbe {
                 Check(CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                     0x08080404, env, directory, ref startup, out pi), "Create suspended launcher");
                 assigned = true;
+                if (local) {
+                    IntPtr token;
+                    Check(OpenProcessToken(pi.Process, 8, out token), "Open suspended process token");
+                    try {
+                        int contained, returned;
+                        Check(GetTokenInformation(token, 29, out contained, sizeof(int), out returned), "TokenIsAppContainer");
+                        if (contained == 0) throw new InvalidOperationException("Launcher is not isolated.");
+                    } finally { CloseHandle(token); }
+                }
                 timer.Start(); Check(ResumeThread(pi.Thread) != uint.MaxValue, "Resume launcher");
-                long nextProbe = 3000;
+                long nextProbe = local ? 100 : 3000;
                 while (true) {
                     uint wait = WaitForSingleObject(pi.Process, 100);
                     Check(wait != uint.MaxValue, "Wait for launcher");
@@ -158,6 +208,7 @@ namespace Compat16.PfeProbe {
                     foreach (IntPtr handle in handles) CloseHandle(handle);
                     if (initialized) DeleteProcThreadAttributeList(attributes);
                     if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes);
+                    if (securityCaps != IntPtr.Zero) Marshal.FreeHGlobal(securityCaps);
                     if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
                     if (jobList != IntPtr.Zero) Marshal.FreeHGlobal(jobList);
                     if (env != IntPtr.Zero) Marshal.FreeHGlobal(env);

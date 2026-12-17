@@ -4,6 +4,8 @@
 //! policy. This module only validates the guest procedure and constructs the
 //! segmented call frame; it never calls guest code on the host stack.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::{Registers, Selector, memory::Memory};
 use win16_abi::Access;
@@ -225,19 +227,17 @@ impl Win16State {
     /// operation whose exact outer frame already owns its return proof.
     pub(super) fn enter_guest_far_callback_checked(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         procedure: u32,
         arguments: &[Win16FarCallbackArgument],
         convention: Win16FarCallbackConvention,
         return_kind: Win16FarCallbackReturn,
     ) -> Result<Win16FarCallbackFrame, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let entry = cpu.regs.clone();
         self.enter_guest_far_callback_checked_with_registers(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             arguments,
             convention,
@@ -251,15 +251,15 @@ impl Win16State {
     /// stack registers cannot be replaced by this argument projection.
     pub(super) fn enter_guest_far_callback_checked_with_registers(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         procedure: u32,
         arguments: &[Win16FarCallbackArgument],
         convention: Win16FarCallbackConvention,
         return_kind: Win16FarCallbackReturn,
         entry: Registers,
     ) -> Result<Win16FarCallbackFrame, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let caller = cpu.regs.clone();
         if entry.cs != caller.cs
             || entry.eip != caller.eip
@@ -458,11 +458,11 @@ impl Win16State {
         ended: &super::execute::Win16TaskExecutionEnded,
         callback_kind: super::CallbackKind,
         callback_id: super::CallbackFrameId,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         frame: &mut Win16FarCallbackFrame,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if self.require_callback_top(callback_kind)? != callback_id {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,

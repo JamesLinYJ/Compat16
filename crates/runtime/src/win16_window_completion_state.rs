@@ -219,7 +219,7 @@ impl Win16State {
                 let value = self.finish_mdi_message_with_retirements(
                     mdi_output.clone(),
                     Some(result.clone()),
-                    Some(&retirements),
+                    Some(retirements),
                     memory,
                 )?;
                 super::completion_driver::cache_simple_return(phase, value, Win16ReturnKind::Dword)

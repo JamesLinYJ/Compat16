@@ -804,13 +804,13 @@ fn message_with_invocation(
             invoke_message(invocation, hwnd, message, native_dc as usize, 0)
         }
         Win16HostMessage::Creation { non_client, data } => {
-            if let Some(live) = live {
-                if Some(data.class) != live.identity.class {
-                    return Err(RuntimeError::new(
-                        Kind::InvalidInput,
-                        "Win16 creation default class differs from its native callback",
-                    ));
-                }
+            if let Some(live) = live
+                && Some(data.class) != live.identity.class
+            {
+                return Err(RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 creation default class differs from its native callback",
+                ));
             }
             let Some(result) =
                 default_creation(state, hwnd, live, non_client, data, invocation, None)?
@@ -1110,7 +1110,7 @@ fn message_with_invocation(
             data,
         } => {
             let sizing = if changing
-                && u32::from(data.flags) & SWP_NOSIZE == 0
+                && data.flags & SWP_NOSIZE == 0
                 && matches!(
                     invocation,
                     MessageInvocation::Default

@@ -633,17 +633,17 @@ impl Win16Windows {
                 ),
             );
         }
-        if cached.is_none() {
-            if let Err(error) = self.source_retirements.try_reserve(1) {
-                return self.retain_cached_user_completion_error(
-                    index,
-                    RuntimeError::with_source(
-                        Kind::ResourceExhausted,
-                        "reserve normal USER source-retirement proof before source pop",
-                        error,
-                    ),
-                );
-            }
+        if cached.is_none()
+            && let Err(error) = self.source_retirements.try_reserve(1)
+        {
+            return self.retain_cached_user_completion_error(
+                index,
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve normal USER source-retirement proof before source pop",
+                    error,
+                ),
+            );
         }
 
         // Everything that may fail has completed. The existing source proof

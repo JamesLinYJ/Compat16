@@ -198,30 +198,15 @@ impl Win16State {
                 70,
                 "asynchronous stream completion needs the shared guest callback/message router",
             );
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_NOTSUPPORTED),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_NOTSUPPORTED, return_kind);
         }
         if callback != 0 || instance != 0 {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALPARAM),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
         }
         let query_only = flags & ACM_STREAMOPENF_QUERY != 0;
         let output = if query_only {
             if output_far != 0 {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
             }
             None
         } else {
@@ -232,7 +217,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -246,7 +231,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -258,7 +243,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -273,7 +258,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -285,12 +270,7 @@ impl Win16State {
             match self.acm.reserve_handle_alias()? {
                 Some(alias) => Some(alias),
                 None => {
-                    return self.finish_acm(
-                        registers,
-                        return_to,
-                        u32::from(MMSYSERR_NOMEM),
-                        return_kind,
-                    );
+                    return self.finish_acm(registers, return_to, MMSYSERR_NOMEM, return_kind);
                 }
             }
         };
@@ -349,11 +329,7 @@ impl Win16State {
                 "non-query ACM stream has no guest output range",
             ));
         };
-        if let Err(error) = output.commit(self, memory, guest) {
-            // Native open already succeeded; keep the owner mapped so task
-            // teardown can retry even when guest writeback failed.
-            return Err(error);
-        }
+        output.commit(self, memory, guest)?;
         self.finish_acm(registers, return_to, result, return_kind)
     }
 
@@ -368,12 +344,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(stream) = self.acm.handle(guest, Win16HostAcmObjectKind::Stream) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let input_bytes = acm_dword(call, 1)?;
         let output_far = acm_far(call, 2)?;
@@ -385,7 +356,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -444,12 +415,7 @@ impl Win16State {
             .acm
             .handle(guest_stream, Win16HostAcmObjectKind::Stream)
         else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let header_far = acm_far(call, 1)?;
         let flags = acm_dword(call, 2)?;
@@ -474,7 +440,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -488,7 +454,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -510,7 +476,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -524,7 +490,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -546,7 +512,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -560,7 +526,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -688,12 +654,7 @@ impl Win16State {
             .acm
             .handle(guest_stream, Win16HostAcmObjectKind::Stream)
         else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let header_far = acm_far(call, 1)?;
         let flags = acm_dword(call, 2)?;
@@ -722,7 +683,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -734,7 +695,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -742,12 +703,7 @@ impl Win16State {
         if fields.source_bytes > prepared.source_capacity
             || fields.destination_bytes > prepared.destination_capacity
         {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALPARAM),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
         }
         let source = match &prepared.source_range {
             Some(range) => match range.read_prefix(self, memory, fields.source_bytes as usize) {
@@ -757,36 +713,26 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
             },
             None if fields.source_bytes == 0 => Vec::new(),
             None => {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
             }
         };
         let destination_output = if fields.destination_bytes == 0 {
             None
         } else {
             match prepared.destination_range.as_ref() {
-                Some(range) => match range.try_clone() {
-                    Ok(range) => Some(range),
-                    Err(error) => return Err(error),
-                },
+                Some(range) => {
+                    let range = range.try_clone()?;
+                    Some(range)
+                }
                 None => {
-                    return self.finish_acm(
-                        registers,
-                        return_to,
-                        u32::from(MMSYSERR_INVALPARAM),
-                        return_kind,
-                    );
+                    return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
                 }
             }
         };
@@ -799,7 +745,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -899,12 +845,7 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let guest = acm_word(call, 0)?;
         let Some(stream) = self.acm.handle(guest, Win16HostAcmObjectKind::Stream) else {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALHANDLE),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
         };
         let flags = acm_dword(call, 1)?;
         let result =
@@ -919,7 +860,7 @@ impl Win16State {
         self.acm
             .handle(guest, Win16HostAcmObjectKind::Driver)
             .map(Some)
-            .ok_or(u32::from(MMSYSERR_INVALHANDLE))
+            .ok_or(MMSYSERR_INVALHANDLE)
     }
 
     fn live_prepared_header(

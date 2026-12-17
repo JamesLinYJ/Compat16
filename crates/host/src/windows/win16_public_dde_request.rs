@@ -714,7 +714,7 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
         let mut worker = state.borrow_mut();
         let ledger = family.ledger(&mut worker);
         let incoming = &mut ledger.incoming;
-        let Some(i) = incoming.iter().position(|r| {
+        let i = incoming.iter().position(|r| {
             r.removed
                 && !r.answered
                 && r.request.id == receipt
@@ -727,9 +727,7 @@ pub(super) fn dispatch_original(state: &Worker, message: Win16HostQueuedMessage)
                 && r.native.time == message.time
                 && i32::from(r.native.pt.x as i16) == message.point.x
                 && i32::from(r.native.pt.y as i16) == message.point.y
-        }) else {
-            return None;
-        };
+        })?;
         let entry = incoming.swap_remove(i);
         if let Some(cancellation) = entry.request.cancellation
             && !ledger

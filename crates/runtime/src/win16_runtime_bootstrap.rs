@@ -11,8 +11,7 @@ impl Win16State {
         program_path: &[u8],
         dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
-        pe32_region: ReservedRegion,
-        win16_region: ReservedRegion,
+        (pe32_region, win16_region): (ReservedRegion, ReservedRegion),
     ) -> Result<(Self, Registers), RuntimeError> {
         let (pe32_dispatch, win32_imports) =
             super::pe32_dispatch::Pe32ThunkDispatcher::new(pe32_region, memory, program_path)?;
@@ -95,7 +94,7 @@ impl Win16State {
             .map(|(loaded, segment)| {
                 let selector = loaded.selector.0;
                 let handle = if segment.flags & NE_SEGMENT_MOVEABLE != 0 {
-                    selector.checked_sub(1).unwrap_or(0)
+                    selector.saturating_sub(1)
                 } else {
                     selector
                 };

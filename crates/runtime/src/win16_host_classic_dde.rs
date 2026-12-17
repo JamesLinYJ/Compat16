@@ -648,7 +648,7 @@ pub enum Win16HostClassicDdeResult {
     Retired(Win16HostClassicDdeRetirementReceipt),
     Posted(Win16HostClassicDdePostReceipt),
     Sent(Win16HostClassicDdeSendReceipt),
-    Event(Option<Win16HostClassicDdeEvent>),
+    Event(Option<Box<Win16HostClassicDdeEvent>>),
     EventAcknowledged(Win16ClassicDdeEventId),
     InitiateReplied(Win16HostClassicDdeInitiateReplyReceipt),
     ConversationBound(Win16HostClassicDdeConversationReceipt),

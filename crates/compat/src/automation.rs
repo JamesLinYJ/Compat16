@@ -269,15 +269,8 @@ pub fn decode_safe_array_bounds16(
     bounds
         .try_reserve_exact(usize::from(dimensions))
         .map_err(|_| AutomationAbiError::AllocationFailed)?;
-    for chunk in bytes.chunks_exact(SAFEARRAYBOUND16_SIZE) {
-        let bound_bytes: &[u8; SAFEARRAYBOUND16_SIZE] =
-            chunk
-                .try_into()
-                .map_err(|_| AutomationAbiError::WrongSize {
-                    expected: required,
-                    actual: bytes.len(),
-                })?;
-        let bound: automation_wire::SafeArrayBound16Wire = zerocopy::transmute!(*bound_bytes);
+    for chunk in bytes.as_chunks::<SAFEARRAYBOUND16_SIZE>().0 {
+        let bound: automation_wire::SafeArrayBound16Wire = zerocopy::transmute!(*chunk);
         bounds.push(SafeArrayBound16 {
             elements: bound.elements.get(),
             lower_bound: bound.lower_bound.get(),

@@ -185,10 +185,12 @@ fn get_char_width_native_preserves_truetype_result_and_dbcs_guest_order() {
         let dcs = Win16Dcs::with_text_codec(GuestTextCodec::new(page).unwrap());
         let dc = dcs.create_compatible(None).unwrap().unwrap();
         let lease = dcs.lease_dc(dc).unwrap().unwrap();
-        let mut description = LOGFONTW::default();
-        description.lfHeight = -24;
-        description.lfItalic = 1;
-        description.lfCharSet = DEFAULT_CHARSET;
+        let mut description = LOGFONTW {
+            lfHeight: -24,
+            lfItalic: 1,
+            lfCharSet: DEFAULT_CHARSET,
+            ..Default::default()
+        };
         let face: Vec<u16> = "Arial".encode_utf16().collect();
         description.lfFaceName[..face.len()].copy_from_slice(&face);
         // SAFETY: A complete, initialized LOGFONTW with a terminated face name.

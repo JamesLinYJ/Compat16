@@ -52,6 +52,7 @@ impl DosKernel {
             0x2a | 0x2c => self.get_date_time(regs, host),
             0x29 => self.parse_fcb_name(regs, memory, host),
             0x30 => self.dos_version(regs, memory),
+            0x31 => self.terminate_resident(regs, memory),
             0x33 => Ok(self.extended_version(regs)),
             0x25 => self.set_interrupt_vector(regs, memory),
             0x35 => self.get_interrupt_vector(regs, memory),
@@ -88,9 +89,20 @@ impl DosKernel {
             0x59 => Ok(self.get_extended_error(regs)),
             0x60 => self.canonical_name(regs, memory, host),
             0x68 => self.commit_file(regs, host),
+            0x71 => {
+                // Win95 LFN callers, including DJGPP, probe for AX=7100h
+                // with CF set before trying the short-name DOS services.
+                self.failure(regs, DosHostError::new(DosErrorCode::InvalidFunction));
+                regs.set_ax(0x7100);
+                Ok(DosAction::Continue)
+            }
             0x4d => {
-                regs.set_ax(u16::from(self.last_exit_code));
+                regs.set_ax(u16::from_le_bytes([
+                    self.last_exit_code,
+                    if self.last_exit_resident { 3 } else { 0 },
+                ]));
                 self.last_exit_code = 0;
+                self.last_exit_resident = false;
                 Ok(DosAction::Continue)
             }
             0x50 => {

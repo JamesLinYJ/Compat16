@@ -49,11 +49,9 @@ impl Win16Ole1ClientDdeJournal {
         &mut self,
         operation: Win16Ole1OperationId,
         owner: OwnerId,
-        endpoint: Win16HostClassicDdeEndpoint,
-        peer: Win16HostClassicDdePeer,
+        (endpoint, peer): (Win16HostClassicDdeEndpoint, Win16HostClassicDdePeer),
         conversation: Win16ClassicDdeConversationId,
-        sent_message: u16,
-        expected: Win16Ole1ExpectedReply,
+        (sent_message, expected): (u16, Win16Ole1ExpectedReply),
         message: Win16ClassicDdeMessage,
     ) -> Result<Win16Ole1ClientDdeDisposition, &'static str> {
         let message_matches = matches!(
@@ -78,11 +76,9 @@ impl Win16Ole1ClientDdeJournal {
         let call = self.reserve_call(
             Some(operation),
             owner,
-            endpoint,
-            peer,
+            (endpoint, peer),
             conversation,
-            sent_message,
-            expected,
+            (sent_message, expected),
         )?;
         let action = Win16Ole1ClientHostAction::PostTransaction {
             owner,
@@ -114,11 +110,9 @@ impl Win16Ole1ClientDdeJournal {
         &mut self,
         operation: Option<Win16Ole1OperationId>,
         owner: OwnerId,
-        endpoint: Win16HostClassicDdeEndpoint,
-        peer: Win16HostClassicDdePeer,
+        (endpoint, peer): (Win16HostClassicDdeEndpoint, Win16HostClassicDdePeer),
         conversation: Win16ClassicDdeConversationId,
-        sent_message: u16,
-        expected: Win16Ole1ExpectedReply,
+        (sent_message, expected): (u16, Win16Ole1ExpectedReply),
     ) -> Result<Win16Ole1ClientDdeCallId, &'static str> {
         let message_matches_reply = match &expected {
             Win16Ole1ExpectedReply::ExecuteAck => sent_message == WM_DDE_EXECUTE,

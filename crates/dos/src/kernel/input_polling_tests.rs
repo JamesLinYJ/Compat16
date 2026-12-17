@@ -138,7 +138,7 @@ fn direct_input_reads_one_file_byte_per_call_including_control_bytes_and_eof() {
             assert!(host.file_status_calls.is_empty());
             assert_eq!(host.stdin_poll_calls, 0);
             assert_eq!(dos.pending_input, Some(b'p'));
-            assert_eq!(host.input, VecDeque::from([b'q']));
+            assert_eq!(host.input, VecDeque::from(*b"q"));
             assert!(host.stdout.is_empty());
         }
     }
@@ -256,7 +256,7 @@ fn switching_input_files_and_restoring_console_preserves_each_stream() {
             open_input(&mut dos, &mut host, &mut memory, b"FIRST.DAT", b"A", 0);
         let (second, second_file) =
             open_input(&mut dos, &mut host, &mut memory, b"SECOND.DAT", b"B", 0);
-        host.input.extend([b'p', b'q']);
+        host.input.extend(*b"pq");
         assert_poll(
             &mut dos,
             &mut host,
@@ -520,7 +520,7 @@ fn flush_then_read_follows_redirected_handle_without_discarding_console_input() 
     );
     assert_eq!(host.file_for(source).unwrap().cursor, 2);
     assert_eq!(dos.pending_input, Some(b'p'));
-    assert_eq!(host.input, VecDeque::from([b'q']));
+    assert_eq!(host.input, VecDeque::from(*b"q"));
 }
 
 #[test]
@@ -538,7 +538,7 @@ fn flush_before_direct_output_preserves_redirected_native_stdin_and_console_cach
         .unwrap();
     assert_eq!(regs.al(), b'X');
     assert_eq!(host.stdout, b"X");
-    assert_eq!(host.input, VecDeque::from([b'q']));
+    assert_eq!(host.input, VecDeque::from(*b"q"));
     assert_eq!(dos.pending_input, Some(b'p'));
 }
 
@@ -562,5 +562,5 @@ fn flush_before_direct_output_still_writes_if_input_handle_is_closed() {
     assert!(!regs.carry());
     assert_eq!(regs.al(), b'X');
     assert_eq!(host.stdout, b"X");
-    assert_eq!(host.input, VecDeque::from([b'q']));
+    assert_eq!(host.input, VecDeque::from(*b"q"));
 }

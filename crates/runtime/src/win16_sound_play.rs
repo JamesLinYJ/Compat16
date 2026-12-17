@@ -242,11 +242,11 @@ fn update_leases(
             .play_wave_leases
             .retain(|known| *known != retired);
     }
-    if let Some(next) = next {
-        if !state.sound.play_wave_leases.contains(&next) {
-            // Lease capacity was reserved before the native call.
-            state.sound.play_wave_leases.push(next);
-        }
+    if let Some(next) = next
+        && !state.sound.play_wave_leases.contains(&next)
+    {
+        // Lease capacity was reserved before the native call.
+        state.sound.play_wave_leases.push(next);
     }
     Ok(())
 }

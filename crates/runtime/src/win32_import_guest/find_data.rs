@@ -75,7 +75,7 @@ pub(super) fn encode_ansi(data: &Win32HostFindData) -> Result<[u8; 320], Runtime
         file_size_low: U32::new(*file_size_low),
         reserved0: U32::new(*reserved0),
         reserved1: U32::new(*reserved1),
-        file_name: *file_name,
+        file_name: **file_name,
         alternate_file_name: *alternate_file_name,
         tail_padding: [0; 2],
     };

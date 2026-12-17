@@ -233,16 +233,7 @@ pub(super) fn dialog_route(
     }
     super::super::win16_window_identity::associate_dialog_child(state, hwnd);
     super::super::win16_window_instances::capture_dialog(state, hwnd, instance)?;
-    if let Err(error) =
-        super::super::win16_window_dialog_creation::attach_template_menu(state, route, hwnd)
-    {
-        // SetMenu may already have installed this HMENU when DrawMenuBar fails,
-        // and its compensating SetMenu can also fail. Keep the exact HWND token,
-        // dialog route, and pending owner until shared teardown confirms detach
-        // or DestroyWindow; losing the map here could make cleanup destroy an
-        // HMENU that is still attached to this live HWND.
-        return Err(error);
-    }
+    super::super::win16_window_dialog_creation::attach_template_menu(state, route, hwnd)?;
     mark_init_published(state, operation, creation);
     Ok(Some(route))
 }

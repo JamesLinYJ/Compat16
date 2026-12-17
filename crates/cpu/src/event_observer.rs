@@ -91,12 +91,12 @@ pub struct CpuDeferredEvent {
 #[derive(Debug)]
 pub struct CpuDeferredEventCompletionError {
     error: CpuError,
-    deferred: CpuDeferredEvent,
+    deferred: Box<CpuDeferredEvent>,
 }
 
 impl CpuDeferredEventCompletionError {
     pub fn into_parts(self) -> (CpuError, CpuDeferredEvent) {
-        (self.error, self.deferred)
+        (self.error, *self.deferred)
     }
 }
 
@@ -107,12 +107,12 @@ impl CpuDeferredEventCompletionError {
 #[derive(Debug)]
 pub struct CpuDeferredEventResumeError {
     error: CpuError,
-    deferred: Option<CpuDeferredEvent>,
+    deferred: Option<Box<CpuDeferredEvent>>,
 }
 
 impl CpuDeferredEventResumeError {
     pub fn into_parts(self) -> (CpuError, Option<CpuDeferredEvent>) {
-        (self.error, self.deferred)
+        (self.error, self.deferred.map(|event| *event))
     }
 }
 
@@ -160,10 +160,8 @@ impl Cpu {
         segments: &impl SegmentResolver,
     ) -> Result<(), CpuError> {
         self.enter_guest_16bit_callback_on_stack(
-            target_cs,
-            target_ip,
-            self.regs.ss,
-            callback_sp,
+            (target_cs, target_ip),
+            (self.regs.ss, callback_sp),
             return_frame,
             memory,
             segments,
@@ -175,22 +173,17 @@ impl Cpu {
     /// guest subsystem allocated or owns that stack.
     pub fn enter_guest_16bit_callback_on_stack(
         &mut self,
-        target_cs: u16,
-        target_ip: u16,
-        callback_ss: u16,
-        callback_sp: u16,
+        (target_cs, target_ip): (u16, u16),
+        (callback_ss, callback_sp): (u16, u16),
         return_frame: CpuGuest16BitReturnFrame,
         memory: &mut impl GuestMemory,
         segments: &impl SegmentResolver,
     ) -> Result<(), CpuError> {
         crate::execute::enter_checked_16bit_callback(
             self,
-            target_cs,
-            target_ip,
-            callback_ss,
-            callback_sp,
-            return_frame.code_segment,
-            return_frame.instruction_pointer,
+            (target_cs, target_ip),
+            (callback_ss, callback_sp),
+            (return_frame.code_segment, return_frame.instruction_pointer),
             memory,
             segments,
         )
@@ -386,7 +379,7 @@ impl Cpu {
         if let Err(error) = self.verify_deferred_event_owner(&deferred) {
             return Err(CpuDeferredEventResumeError {
                 error,
-                deferred: Some(deferred),
+                deferred: Some(Box::new(deferred)),
             });
         }
         self.defer_cpu_events = false;
@@ -437,7 +430,7 @@ impl Cpu {
         if let Err(error) = self.verify_deferred_event_owner(&deferred) {
             return Err(CpuDeferredEventResumeError {
                 error,
-                deferred: Some(deferred),
+                deferred: Some(Box::new(deferred)),
             });
         }
         let prepared_stack = if let Some((stack_selector, stack_pointer)) = faulting_stack {
@@ -453,7 +446,7 @@ impl Cpu {
                     Err(error) => {
                         return Err(CpuDeferredEventResumeError {
                             error,
-                            deferred: Some(deferred),
+                            deferred: Some(Box::new(deferred)),
                         });
                     }
                 }
@@ -476,7 +469,7 @@ impl Cpu {
         if let Err(error) = apply_result {
             return Err(CpuDeferredEventResumeError {
                 error,
-                deferred: Some(deferred),
+                deferred: Some(Box::new(deferred)),
             });
         }
         if let Some((stack_selector, stack_pointer)) = faulting_stack {
@@ -499,7 +492,10 @@ impl Cpu {
         deferred: CpuDeferredEvent,
     ) -> Result<CpuDeferredEventResolution, CpuDeferredEventCompletionError> {
         if let Err(error) = self.verify_deferred_event_owner(&deferred) {
-            return Err(CpuDeferredEventCompletionError { error, deferred });
+            return Err(CpuDeferredEventCompletionError {
+                error,
+                deferred: Box::new(deferred),
+            });
         }
         if self.defer_cpu_events
             || self.control_transfer != Some(crate::ControlTransfer::InterruptReturn)
@@ -507,7 +503,7 @@ impl Cpu {
         {
             return Err(CpuDeferredEventCompletionError {
                 error: CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip },
-                deferred,
+                deferred: Box::new(deferred),
             });
         }
         Ok(CpuDeferredEventResolution::HandledByGuestIret)

@@ -54,10 +54,12 @@ pub(crate) fn emit_loop(b: &mut FunctionBuilder<'_>, loop_: &FloatLoop, plan: Fl
         block,
         plan,
         state.clone(),
-        memory,
-        remaining,
-        control,
-        exit,
+        instructions::BlockInputs {
+            memory,
+            budget: remaining,
+            control,
+            exit,
+        },
         true,
     );
     debug_assert_eq!(next.top, 0);
@@ -88,7 +90,17 @@ pub(crate) fn emit_loop(b: &mut FunctionBuilder<'_>, loop_: &FloatLoop, plan: Fl
     // integer header state and remaining budget dominate every such exit.
     b.switch_to_block(prefix);
     let partial = instructions::emit(
-        b, block, plan, state, memory, remaining, control, exit, false,
+        b,
+        block,
+        plan,
+        state,
+        instructions::BlockInputs {
+            memory,
+            budget: remaining,
+            control,
+            exit,
+        },
+        false,
     );
     let args = partial.arguments(b, block.len());
     b.ins().jump(exit, &args);

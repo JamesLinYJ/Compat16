@@ -107,7 +107,7 @@ pub enum Win16HostDialogOperation {
     DefaultProcedure {
         dialog: Win16HostWindow,
         callback: Win16HostCallback,
-        message: Win16HostMessage,
+        message: Box<Win16HostMessage>,
     },
     GetBaseUnits,
 }

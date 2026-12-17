@@ -131,11 +131,9 @@ impl Drop for WindowTextContextGuard {
                 .last()
                 .map(|frame| frame.token)
         }) == Some(self.token);
-        if exact_top {
-            if let Ok(mut state) = self.state.try_borrow_mut() {
-                state.window_text_contexts.frames.pop();
-                return;
-            }
+        if exact_top && let Ok(mut state) = self.state.try_borrow_mut() {
+            state.window_text_contexts.frames.pop();
+            return;
         }
 
         // The frame and all nested owners stay retained for diagnosis. A
@@ -291,7 +289,7 @@ pub(super) fn guest_text_byte_length(
 ) -> Result<u32, RuntimeError> {
     let encoded = {
         let codec = state.borrow().text_codec;
-        codec.from_wide(native_text)?
+        codec.encode_from_utf16(native_text)?
     };
     if encoded.used_default_char == Some(true) {
         super::win16_window_position::report_diagnostic(
@@ -367,7 +365,7 @@ pub(super) unsafe fn copy_native_wide_z(
         // unterminated native inputs instead of scanning indefinitely.
         if unsafe { *pointer.add(length) } == 0 {
             let source = unsafe { std::slice::from_raw_parts(pointer, length) };
-            let encoded = state.borrow().text_codec.from_wide(source)?;
+            let encoded = state.borrow().text_codec.encode_from_utf16(source)?;
             if encoded.used_default_char == Some(true) {
                 super::win16_window_position::report_diagnostic(
                     state,
@@ -439,11 +437,10 @@ pub(super) fn native_prefix_to_guest_in_buffer(
     guest_capacity_bytes: usize,
     buffer: Vec<u8>,
 ) -> Result<(Vec<u8>, usize), RuntimeError> {
-    let bounded = state.borrow().text_codec.from_wide_bounded_in_buffer(
-        native_text,
-        guest_capacity_bytes,
-        buffer,
-    )?;
+    let bounded = state
+        .borrow()
+        .text_codec
+        .encode_from_utf16_bounded_in_buffer(native_text, guest_capacity_bytes, buffer)?;
     let count = bounded.bytes.len();
     let used_default_char = bounded.used_default_char;
     let mut guest = bounded.bytes;
@@ -473,7 +470,7 @@ pub(super) fn native_guest_character(
     native_w_param: usize,
 ) -> Option<u16> {
     let unit = u16::try_from(native_w_param).ok()?;
-    let encoding = state.borrow().text_codec.from_wide(&[unit]).ok()?;
+    let encoding = state.borrow().text_codec.encode_from_utf16(&[unit]).ok()?;
     if encoding.used_default_char == Some(true) {
         super::win16_window_position::report_diagnostic(
             state,

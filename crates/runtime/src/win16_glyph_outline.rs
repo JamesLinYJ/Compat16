@@ -129,13 +129,13 @@ impl Win16State {
             .map_err(crate::runtime_error)?;
         let metrics_write = self.prepare_text_write(memory, metrics_target, encoded.len())?;
         metrics_write.commit(memory, &encoded)?;
-        if let Some(write) = buffer_write {
-            if let Err(error) = write.commit(memory, &bytes) {
-                write_guest_output(&self.selectors, memory, metrics_target, &previous_metrics)
+        if let Some(write) = buffer_write
+            && let Err(error) = write.commit(memory, &bytes)
+        {
+            write_guest_output(&self.selectors, memory, metrics_target, &previous_metrics)
                     .map_err(|rollback| RuntimeError::with_source(DiagnosticKind::InternalInvariant,
                         format!("GetGlyphOutline data write failed ({error}) and metrics rollback failed"), rollback))?;
-                return Err(error);
-            }
+            return Err(error);
         }
         Ok(result)
     }

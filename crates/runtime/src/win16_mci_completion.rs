@@ -1,9 +1,10 @@
 //! Guest result projection and Win16 MCI parameter-block writeback.
 
-use guest_core::{Registers, memory::Memory};
+use crate::invocation::{ReturnSite, Win16Call};
+
+use guest_core::memory::Memory;
 use win16_abi::{
     Access, Win16MciGuestRange, Win16MciOutputBuffer, Win16MciParameters, Win16MciRequest,
-    Win16ReturnKind,
 };
 
 use super::Win16State;
@@ -19,12 +20,19 @@ pub(super) fn complete(
     state: &mut Win16State,
     request: Win16MciRequest,
     result: Win16HostMciResult,
-    registers: &mut Registers,
-    memory: &mut Memory,
-    host: &mut impl RuntimeHost,
-    return_to: (u16, u16, u32),
-    return_kind: Win16ReturnKind,
+    call_state: Win16Call<'_, impl crate::RuntimeHost>,
+    return_site: ReturnSite,
 ) -> Result<Option<u8>, RuntimeError> {
+    let Win16Call {
+        registers,
+        memory,
+        host,
+    } = call_state;
+    let ReturnSite {
+        return_to,
+        return_kind,
+    } = return_site;
+
     preflight_output_ranges(state, &request, &result, memory)?;
     let value = match &request {
         Win16MciRequest::SendCommand {
@@ -106,7 +114,7 @@ pub(super) fn complete(
                             return Err(invariant("successful MCI_WHERE returned no rectangle"));
                         };
                         let mut bytes = [0_u8; 8];
-                        for (slot, value) in bytes.chunks_exact_mut(2).zip(rect) {
+                        for (slot, value) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(rect) {
                             slot.copy_from_slice(&value.to_le_bytes());
                         }
                         let range = parameter_output.ok_or_else(|| {
@@ -222,26 +230,28 @@ pub(super) fn complete(
                     "mciSetYieldProc result disagrees with its exact native registration receipt",
                 ));
             }
-            if result.return_value != 0 {
-                if let Some(entry) = state.resolve_mci_device(*device_id) {
-                    if *procedure == 0 {
-                        state.retain_mci_yield_source(entry.host);
-                        state.mci.yield_procedures.remove(&entry.host);
-                    } else {
-                        let registration = registration.ok_or_else(|| {
-                            invariant("successful MCI yield registration omitted its host identity")
-                        })?;
-                        state.mci.yield_procedures.insert(
-                            entry.host,
-                            super::Win16MciYieldProcedure {
-                                procedure: *procedure,
-                                pointer: procedure_pointer.ok_or_else(|| {
-                                    invariant("successful MCI yield registration lost its captured selector")
-                                })?,
-                                registration,
-                            },
-                        );
-                    }
+            if result.return_value != 0
+                && let Some(entry) = state.resolve_mci_device(*device_id)
+            {
+                if *procedure == 0 {
+                    state.retain_mci_yield_source(entry.host);
+                    state.mci.yield_procedures.remove(&entry.host);
+                } else {
+                    let registration = registration.ok_or_else(|| {
+                        invariant("successful MCI yield registration omitted its host identity")
+                    })?;
+                    state.mci.yield_procedures.insert(
+                        entry.host,
+                        super::Win16MciYieldProcedure {
+                            procedure: *procedure,
+                            pointer: procedure_pointer.ok_or_else(|| {
+                                invariant(
+                                    "successful MCI yield registration lost its captured selector",
+                                )
+                            })?,
+                            registration,
+                        },
+                    );
                 }
             }
             result.return_value
@@ -390,17 +400,18 @@ fn preflight_output_ranges(
             | Win16MciRequest::SetYieldProc { .. }
             | Win16MciRequest::GetCreatorTask { .. } => {}
         }
-    } else if let Win16MciRequest::SendString { output, .. } = request {
-        if output.far != 0 && output.capacity != 0 {
-            let length = usize::try_from(output.capacity).unwrap_or(usize::MAX);
-            preflight_output_buffer(state, *output, length, true, memory)?;
-        }
-    } else if let Win16MciRequest::GetErrorString { output, .. } = request {
-        if output.far != 0 && output.capacity != 0 {
-            if let Win16HostMciOutput::Bytes(bytes) = &result.output {
-                preflight_output_buffer(state, *output, bytes.len(), true, memory)?;
-            }
-        }
+    } else if let Win16MciRequest::SendString { output, .. } = request
+        && output.far != 0
+        && output.capacity != 0
+    {
+        let length = usize::try_from(output.capacity).unwrap_or(usize::MAX);
+        preflight_output_buffer(state, *output, length, true, memory)?;
+    } else if let Win16MciRequest::GetErrorString { output, .. } = request
+        && output.far != 0
+        && output.capacity != 0
+        && let Win16HostMciOutput::Bytes(bytes) = &result.output
+    {
+        preflight_output_buffer(state, *output, bytes.len(), true, memory)?;
     }
     Ok(())
 }

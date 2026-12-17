@@ -47,19 +47,16 @@ pub(super) fn close_quiesced_wave_devices(
             ));
         }
 
-        loop {
-            let Some(record) = state
-                .wave_audio
-                .headers
-                .iter()
-                .find(|record| {
-                    record.host_device == device.host
-                        && (record.native_prepared || record.submission.is_some())
-                })
-                .cloned()
-            else {
-                break;
-            };
+        while let Some(record) = state
+            .wave_audio
+            .headers
+            .iter()
+            .find(|record| {
+                record.host_device == device.host
+                    && (record.native_prepared || record.submission.is_some())
+            })
+            .cloned()
+        {
             if !record.native_prepared {
                 // A live guest callback/source may pin this row after native
                 // completion. Drain only the exact submission before Close;

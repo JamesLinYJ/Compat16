@@ -4,6 +4,10 @@
 //! guest CPU, callback frames and HWND16 identities. Nested guest API calls
 //! push separate operation frames and complete before their caller resumes.
 
+type PendingDialogProcedure = (Option<(u32, u16)>, u16, WindowClassRoot);
+
+use crate::invocation::{GuestMessage, Win16Call};
+
 #[path = "win16_window_callback_finish.rs"]
 mod callback_finish;
 #[path = "win16_window_callback_lifecycle.rs"]
@@ -439,10 +443,9 @@ impl Win16State {
                 parent_was_updated,
                 ..
             } = continuation
+                && *created == child
             {
-                if *created == child {
-                    *parent_was_updated = true;
-                }
+                *parent_was_updated = true;
             }
         }
     }
@@ -601,14 +604,18 @@ impl Win16State {
     /// restoration; this path never pushes another CPU owner.
     pub(super) fn begin_prepared_window_follow_up_on_top(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         frame_id: u64,
         prior_proof: Arc<crate::Win16WindowSourceRetiredProof>,
         operation: Win16WindowOperation,
         result: Option<WindowReturn>,
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let exact_prior_proof = self.window_follow_up_source_proof(frame_id)?;
         if !Arc::ptr_eq(&exact_prior_proof, &prior_proof) {
             return Err(RuntimeError::new(
@@ -754,7 +761,7 @@ impl Win16State {
     fn pending_dialog_procedure_for(
         &mut self,
         native_window: Win16HostWindow,
-    ) -> Option<(Option<(u32, u16)>, u16, WindowClassRoot)> {
+    ) -> Option<PendingDialogProcedure> {
         self.window_operations.iter_mut().rev().find_map(|frame| {
             let Some(WindowReturn::UserFamily(continuation)) = frame.continuation_mut() else {
                 return None;
@@ -918,12 +925,10 @@ impl Win16State {
         self.publish_window_callback_frame(WindowCallbackFrame::guest(
             callback_id,
             registers.clone(),
-            callback_payload,
-            None,
+            (callback_payload, None),
             procedure,
             class_root,
-            None,
-            None,
+            (None, None),
             continuation,
         ))?;
         registers.set_sp(registers.sp() - WNDPROC_STACK_BYTES);
@@ -941,19 +946,38 @@ impl Win16State {
     /// a WndProc call. No instance is placed in AX for CallWindowProc.
     pub(super) fn begin_call_window_proc(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         procedure: u32,
         window: u16,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         if let Some(native) = self.native_procedure_for_address(procedure) {
             return self.begin_native_window_proc(
-                registers, memory, host, native, window, message, w_param, l_param, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                native,
+                window,
+                GuestMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                return_to,
             );
         }
         self.check_window_callback(registers, procedure, memory)?;
@@ -993,12 +1017,13 @@ impl Win16State {
         self.publish_window_callback_frame(WindowCallbackFrame::guest(
             callback_id,
             registers.clone(),
-            payload,
-            forwarded.and_then(|message| message.guest_notification),
+            (
+                payload,
+                forwarded.and_then(|message| message.guest_notification),
+            ),
             procedure,
             forwarded.map_or(WindowClassRoot::NoRegistration, |source| source.class_root),
-            None,
-            None,
+            (None, None),
             WindowCallbackContinuation::GuestProcedureCall { forwarded },
         ))?;
         registers.set_sp(registers.sp() - WNDPROC_STACK_BYTES);

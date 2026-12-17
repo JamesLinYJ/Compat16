@@ -296,9 +296,9 @@ fn clone_result(
         Win16HostClassicDdeResult::Sent(receipt) => {
             Win16HostClassicDdeResult::Sent(receipt.clone())
         }
-        Win16HostClassicDdeResult::Event(event) => {
-            Win16HostClassicDdeResult::Event(event.as_ref().map(clone_event).transpose()?)
-        }
+        Win16HostClassicDdeResult::Event(event) => Win16HostClassicDdeResult::Event(
+            event.as_deref().map(clone_event).transpose()?.map(Box::new),
+        ),
         Win16HostClassicDdeResult::EventAcknowledged(event_id) => {
             Win16HostClassicDdeResult::EventAcknowledged(*event_id)
         }

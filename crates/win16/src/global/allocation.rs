@@ -33,8 +33,7 @@ impl GlobalHeap {
             memory,
             owner,
             None,
-            size,
-            size,
+            (size, size),
             flags,
             allocation_flags,
         )
@@ -53,8 +52,7 @@ impl GlobalHeap {
             memory,
             owner,
             Some(guest_owner),
-            size,
-            size,
+            (size, size),
             flags,
             allocation_flags,
         )
@@ -75,8 +73,7 @@ impl GlobalHeap {
             memory,
             owner,
             None,
-            logical_size,
-            reserved_size,
+            (logical_size, reserved_size),
             flags,
             0,
         )
@@ -87,8 +84,7 @@ impl GlobalHeap {
         memory: &mut impl GuestMemory,
         owner: OwnerId,
         guest_owner: Option<GuestMemoryOwner>,
-        logical_size: u32,
-        reserved_size: u32,
+        (logical_size, reserved_size): (u32, u32),
         flags: AllocationFlags,
         allocation_flags: u16,
     ) -> Result<GlobalHandle, Win16Error> {
@@ -322,10 +318,11 @@ impl GlobalHeap {
             return Err(Win16Error::LockUnderflow);
         }
         let remaining = block.internal_pin_count - 1;
-        if remaining == 0 && block.flags.movable {
-            if let Some(selector) = block.selector {
-                selectors.free_block(selector)?;
-            }
+        if remaining == 0
+            && block.flags.movable
+            && let Some(selector) = block.selector
+        {
+            selectors.free_block(selector)?;
         }
         let entry = self
             .blocks_by_handle

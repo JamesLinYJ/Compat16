@@ -40,8 +40,7 @@ impl Win16State {
             407 => self
                 .create_bitmap(
                     memory,
-                    word(args, 0)? as i16,
-                    word(args, 1)? as i16,
+                    (word(args, 0)? as i16, word(args, 1)? as i16),
                     word(args, 2)?,
                     word(args, 3)?,
                     far(args, 4)?,
@@ -59,8 +58,7 @@ impl Win16State {
                 memory,
                 host,
                 word(args, 0)?,
-                word(args, 1)? as i16,
-                word(args, 2)? as i16,
+                (word(args, 1)? as i16, word(args, 2)? as i16),
                 far(args, 3)?,
                 word(args, 4)?,
             ),
@@ -268,8 +266,7 @@ impl Win16State {
         memory: &Memory,
         host: &mut impl RuntimeHost,
         dc: u16,
-        x: i16,
-        y: i16,
+        (x, y): (i16, i16),
         text: u32,
         count: u16,
     ) -> Result<u32, RuntimeError> {
@@ -415,7 +412,7 @@ impl Win16State {
         spacing.try_reserve_exact(values).map_err(|error| {
             RuntimeError::with_source(Kind::ResourceExhausted, "RawExtTextOut spacing", error)
         })?;
-        for pair in bytes.chunks_exact(2) {
+        for pair in bytes.as_chunks::<2>().0 {
             spacing.push(i32::from(i16::from_le_bytes([pair[0], pair[1]])));
         }
         Ok(Some(spacing))

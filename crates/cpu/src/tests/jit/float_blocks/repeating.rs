@@ -158,7 +158,7 @@ fn floating_integer_loops_stop_before_tail_for_unmasked_precision_and_irq13() {
         }
         reference.regs = jit.regs.clone();
         reference.x87 = jit.x87.clone();
-        reference.system = jit.system.clone();
+        reference.system = jit.system;
         reference.call_boundary_sequence = jit.call_boundary_sequence;
         let retired = run(&mut jit, &mut memory, 32).unwrap();
         assert_eq!(retired, 1);

@@ -266,7 +266,7 @@ struct WorkerThreadState {
 }
 
 struct YieldInvocation {
-    state: Arc<WorkerThreadState>,
+    state: std::rc::Rc<WorkerThreadState>,
     operation: Win16HostMciOperationId,
     response: Sender<Result<MciWorkerStep, RuntimeError>>,
     failure_slot: Arc<MciEnteredYieldFailureSlot>,
@@ -424,7 +424,7 @@ struct NotifyWindowContext {
 }
 
 struct MciNativeContext {
-    state: Arc<WorkerThreadState>,
+    state: std::rc::Rc<WorkerThreadState>,
 }
 
 impl WorkerThreadState {

@@ -185,23 +185,23 @@ fn convert_native_version_block(
     codec: GuestTextCodec,
     block: &[u8],
 ) -> Result<Option<Vec<u8>>, RuntimeError> {
-    if let Some(header) = block.get(..2) {
-        if let Ok(length) = version_info_extent(header, block.len()) {
-            let ansi_block = &block[..length];
-            match query_win16_ansi(ansi_block, b"\\") {
-                Ok(Some(_)) => return copy_prefix(ansi_block, length).map(Some),
-                Err(VersionBlockError::AllocationFailed) => {
-                    return Err(RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "allocate Win16 version query tree",
-                    ));
-                }
-                _ => {}
+    if let Some(header) = block.get(..2)
+        && let Ok(length) = version_info_extent(header, block.len())
+    {
+        let ansi_block = &block[..length];
+        match query_win16_ansi(ansi_block, b"\\") {
+            Ok(Some(_)) => return copy_prefix(ansi_block, length).map(Some),
+            Err(VersionBlockError::AllocationFailed) => {
+                return Err(RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "allocate Win16 version query tree",
+                ));
             }
+            _ => {}
         }
     }
     match transcode_win32_to_win16_ansi(block, |text| {
-        Ok::<_, RuntimeError>(codec.from_wide(text)?.bytes)
+        Ok::<_, RuntimeError>(codec.encode_from_utf16(text)?.bytes)
     }) {
         Ok(block) => Ok(Some(block)),
         Err(VersionInfoTranscodeError::Block(VersionBlockError::AllocationFailed)) => {
@@ -307,15 +307,24 @@ pub(super) fn query_value(
 
 pub(super) fn find_file(
     codec: GuestTextCodec,
-    flags: u16,
-    file: &[u8],
-    windows_dir: &[u8],
-    app_dir: &[u8],
-    mut current_buffer: Vec<u8>,
-    current_capacity: u16,
-    mut destination_buffer: Vec<u8>,
-    destination_capacity: u16,
-) -> Result<(u32, Vec<u8>, u16, Vec<u8>, u16), RuntimeError> {
+    request: runtime::Win16VersionSearch<'_>,
+) -> Result<runtime::Win16VersionSearchResult, RuntimeError> {
+    let runtime::Win16VersionSearch {
+        flags,
+        file,
+        windows_dir,
+        app_dir,
+        current:
+            runtime::Win16VersionBuffer {
+                bytes: mut current_buffer,
+                capacity: current_capacity,
+            },
+        destination:
+            runtime::Win16VersionBuffer {
+                bytes: mut destination_buffer,
+                capacity: destination_capacity,
+            },
+    } = request;
     let file_z = guest_wide_z_required(codec, file, "Win16 VerFindFile filename")?;
     let windows_z =
         guest_wide_z_required(codec, windows_dir, "Win16 VerFindFile Windows directory")?;
@@ -429,29 +438,35 @@ pub(super) fn find_file(
     if current_truncated || destination_truncated {
         status |= VFF_BUFFTOOSMALL;
     }
-    Ok((
+    Ok(runtime::Win16VersionSearchResult {
         status,
-        current_buffer,
-        checked_u16(current_required, "VerFindFile current directory byte count")?,
-        destination_buffer,
-        checked_u16(
+        current: current_buffer,
+        current_length: checked_u16(current_required, "VerFindFile current directory byte count")?,
+        destination: destination_buffer,
+        destination_length: checked_u16(
             destination_required,
             "VerFindFile destination directory byte count",
         )?,
-    ))
+    })
 }
 
 pub(super) fn install_file(
     codec: GuestTextCodec,
-    flags: u16,
-    source: &[u8],
-    destination: &[u8],
-    source_dir: &[u8],
-    destination_dir: &[u8],
-    current_dir: &[u8],
-    mut temporary_buffer: Vec<u8>,
-    capacity: u16,
+    request: runtime::Win16VersionInstall<'_>,
 ) -> Result<(u32, Vec<u8>, u16), RuntimeError> {
+    let runtime::Win16VersionInstall {
+        flags,
+        source,
+        destination,
+        source_dir,
+        destination_dir,
+        current_dir,
+        scratch:
+            runtime::Win16VersionBuffer {
+                bytes: mut temporary_buffer,
+                capacity,
+            },
+    } = request;
     let source_z = guest_wide_z_required(codec, source, "Win16 VerInstallFile source filename")?;
     let destination_z = guest_wide_z_required(
         codec,
@@ -565,7 +580,7 @@ pub(super) fn language_name(
         // VerLanguageName reports bytes actually copied, excluding NUL. The
         // file-version APIs use required sizes instead and share a different
         // output helper; preserve a complete DBCS prefix here.
-        let encoded = codec.from_wide_bounded(&native[..copied], capacity - 1)?;
+        let encoded = codec.encode_from_utf16_bounded(&native[..copied], capacity - 1)?;
         let written = encoded.bytes.len();
         output[..written].copy_from_slice(&encoded.bytes);
         output[written] = 0;

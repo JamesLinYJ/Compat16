@@ -1,5 +1,7 @@
 //! Guest HDWP ownership. Native batches exist only inside the final USER call.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use std::collections::HashMap;
 
 use super::*;
@@ -126,13 +128,17 @@ impl Win16State {
                 // re-enters the native Begin/Defer/End sequence on replay.
                 if let Some(positions) = self.deferred_window_batches.take(batch) {
                     return self.submit_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16WindowCall::EndDeferWindowPos { positions },
                         Win16WindowCallOutput::Boolean,
-                        return_to,
-                        return_kind,
+                        ReturnSite {
+                            return_to,
+                            return_kind,
+                        },
                         None,
                     );
                 }

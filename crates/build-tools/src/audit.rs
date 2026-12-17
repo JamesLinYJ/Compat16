@@ -59,24 +59,24 @@ pub fn audit_win16_module(
             .collect::<Vec<_>>();
         // A binding/name fallback exposes changed ordinals without treating a
         // same-named unbound declaration as a second runtime binding.
-        if candidates.is_empty() {
-            if let Some(binding) = &export.binding {
+        if candidates.is_empty()
+            && let Some(binding) = &export.binding
+        {
+            candidates = indices
+                .iter()
+                .copied()
+                .filter(|&index| descriptors[index].id as u32 == binding.id_value)
+                .collect();
+            if candidates.is_empty() {
                 candidates = indices
                     .iter()
                     .copied()
-                    .filter(|&index| descriptors[index].id as u32 == binding.id_value)
+                    .filter(|&index| {
+                        descriptors[index]
+                            .name()
+                            .eq_ignore_ascii_case(export_name(export))
+                    })
                     .collect();
-                if candidates.is_empty() {
-                    candidates = indices
-                        .iter()
-                        .copied()
-                        .filter(|&index| {
-                            descriptors[index]
-                                .name()
-                                .eq_ignore_ascii_case(export_name(export))
-                        })
-                        .collect();
-                }
             }
         }
         let row = match candidates.as_slice() {

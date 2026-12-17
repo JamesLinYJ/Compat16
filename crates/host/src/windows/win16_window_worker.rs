@@ -103,7 +103,7 @@ pub(super) use timers::remove_window_maps;
 
 #[path = "win16_window_worker_commands.rs"]
 mod commands;
-pub(super) use commands::WorkerCommand;
+pub(super) use commands::{BeginWindowCommand, WorkerCommand};
 #[path = "win16_classic_dde_worker.rs"]
 mod classic_dde_worker;
 pub(super) use classic_dde_worker::pump_internal_messages as pump_classic_dde_messages;
@@ -333,23 +333,23 @@ impl WindowWorker {
         let thread = match thread::Builder::new()
             .name("Win16 USER worker".to_owned())
             .spawn(move || {
-                timers::worker_main(
+                timers::worker_main(timers::WindowWorkerConfig {
                     receiver,
-                    worker_event,
-                    worker_generation,
-                    worker_liveness,
+                    wake_event: worker_event,
+                    multimedia_generation: worker_generation,
+                    worker_alive: worker_liveness,
                     dcs,
                     images,
                     oem_text_codec,
-                    worker_storage,
+                    shutdown_storage: worker_storage,
                     worker_retirement_id,
-                    worker_toolbar_bitmap_retention,
+                    toolbar_bitmap_retention: worker_toolbar_bitmap_retention,
                     identity_source,
-                    worker_modal_control,
+                    modal_control: worker_modal_control,
                     native_drop_retirements,
-                    worker_registered_messages,
-                    ready_sender,
-                )
+                    registered_messages: worker_registered_messages,
+                    ready: ready_sender,
+                })
             }) {
             Ok(thread) => thread,
             Err(error) => {
@@ -439,8 +439,8 @@ impl WindowWorker {
     pub(super) fn send(
         &self,
         command: WorkerCommand,
-    ) -> Result<(), mpsc::SendError<WorkerCommand>> {
-        let result = self.sender.send(command);
+    ) -> Result<(), Box<mpsc::SendError<WorkerCommand>>> {
+        let result = self.sender.send(command).map_err(Box::new);
         if result.is_ok() {
             // The event remains owned until after the worker joins, so this
             // valid process-local handle cannot be closed during SetEvent.
@@ -545,18 +545,6 @@ impl WindowWorker {
             return Err(last_error(operation));
         }
         Ok(())
-    }
-
-    pub(super) fn send_begin(&self, command: WorkerCommand) -> Result<(), WorkerCommand> {
-        match self.sender.send(command) {
-            Ok(()) => {
-                // A rejected Begin returns its owned bitmap leases to the
-                // caller, which can retain them before this worker is joined.
-                (crate::windows::win32_safe::set_event(self.wake_event.as_raw_handle() as _));
-                Ok(())
-            }
-            Err(error) => Err(error.0),
-        }
     }
 
     pub(super) fn reserve_toolbar_bitmap_leases(&self, count: usize) -> Result<(), RuntimeError> {
@@ -672,29 +660,28 @@ pub(in crate::windows) fn current_operation_id() -> Option<u64> {
             .ok()
             .and_then(|slot| slot.as_ref().cloned())
     })?;
-    let id = {
+
+    {
         let state = state.try_borrow().ok()?;
         state.active_operations.last().map(|active| active.id)
-    };
-    id
+    }
 }
 
 pub(super) fn receive_command(state: &Rc<RefCell<WorkerState>>) -> Option<WorkerCommand> {
     // Clone the receiver handle under a short RefCell borrow, then block only
     // while holding the receiver mutex. No native call runs under either.
     let receiver = { Arc::clone(&state.borrow().commands) };
-    let command = receiver.lock().ok()?.recv().ok();
-    command
+
+    receiver.lock().ok()?.recv().ok()
 }
 
 pub(super) fn process_command(state: &Rc<RefCell<WorkerState>>, command: WorkerCommand) {
     if matches!(
         &command,
         WorkerCommand::Abort { .. } | WorkerCommand::Shutdown { .. }
-    ) {
-        if let Err(error) = super::win16_cursor_clip::cleanup_for_exit() {
-            state.borrow_mut().terminal_failures.push(Arc::new(error));
-        }
+    ) && let Err(error) = super::win16_cursor_clip::cleanup_for_exit()
+    {
+        state.borrow_mut().terminal_failures.push(Arc::new(error));
     }
     match command {
         WorkerCommand::WindowEnumeration { query, response } => {
@@ -730,21 +717,8 @@ pub(super) fn process_command(state: &Rc<RefCell<WorkerState>>, command: WorkerC
             let result = lifecycle::replace_class_resource(state, class, window, resource);
             let _ = response.send(result);
         }
-        WorkerCommand::Begin {
-            id,
-            operation,
-            win_exec,
-            control_color_return,
-            native_bitmaps,
-            native_font,
-            toolbar_bitmap_leases,
-            native_regions,
-            gray_string_brush,
-            metafile,
-            response,
-        } => {
-            operations::run_operation(
-                state,
+        WorkerCommand::Begin(command) => {
+            let BeginWindowCommand {
                 id,
                 operation,
                 win_exec,
@@ -755,6 +729,22 @@ pub(super) fn process_command(state: &Rc<RefCell<WorkerState>>, command: WorkerC
                 native_regions,
                 gray_string_brush,
                 metafile,
+                response,
+            } = *command;
+            operations::run_operation(
+                state,
+                id,
+                operation,
+                win_exec,
+                control_color_return,
+                operations::DrawingResources {
+                    native_bitmaps,
+                    native_font,
+                    toolbar_bitmap_leases,
+                    native_regions,
+                    gray_string_brush,
+                    metafile,
+                },
                 response,
             );
         }

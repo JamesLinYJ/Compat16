@@ -306,12 +306,11 @@ pub(super) unsafe extern "system" fn window_proc(
     l_param: LPARAM,
 ) -> LRESULT {
     if message == AFTER_CALLBACK_MESSAGE {
-        if let Some(state) = super::super::worker_context() {
-            if let Err(error) =
+        if let Some(state) = super::super::worker_context()
+            && let Err(error) =
                 finish_external_callback_after_unwind(&state, hwnd, w_param as u64, l_param as u64)
-            {
-                fail_worker(&state, error);
-            }
+        {
+            fail_worker(&state, error);
         }
         return 0;
     }

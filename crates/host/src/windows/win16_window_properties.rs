@@ -245,12 +245,8 @@ fn get_property(
     name: Win16HostPropertyName,
 ) -> Option<u16> {
     let atom = find_lookup_name(state.borrow().text_codec, name)?;
-    let Some((window, hwnd, identity_cookie)) = resolve_window(state, target) else {
-        return None;
-    };
-    let Some(existing) = entry(state, window, atom) else {
-        return None;
-    };
+    let (window, hwnd, identity_cookie) = resolve_window(state, target)?;
+    let existing = entry(state, window, atom)?;
     let key = property_key(atom);
     let valid = existing.hwnd == hwnd as usize
         && existing.identity_cookie == identity_cookie
@@ -269,12 +265,8 @@ fn remove_property(
     name: Win16HostPropertyName,
 ) -> Option<u16> {
     let atom = find_lookup_name(state.borrow().text_codec, name)?;
-    let Some((window, hwnd, identity_cookie)) = resolve_window(state, target) else {
-        return None;
-    };
-    let Some(existing) = entry(state, window, atom) else {
-        return None;
-    };
+    let (window, hwnd, identity_cookie) = resolve_window(state, target)?;
+    let existing = entry(state, window, atom)?;
     let key = property_key(atom);
     let valid = existing.hwnd == hwnd as usize
         && existing.identity_cookie == identity_cookie

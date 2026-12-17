@@ -170,7 +170,6 @@ fn transfer(
         caller
             .read_caller_range(pointer, 0, &mut data, DosSpanPolicy::Linear)
             .map_err(runtime_error)?;
-        drop(caller);
         host.win16_dos_file_write(file, &data)
     };
     if result.as_ref().is_ok_and(|&actual| actual > count) {

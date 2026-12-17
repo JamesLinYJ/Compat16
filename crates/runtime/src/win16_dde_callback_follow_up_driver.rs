@@ -261,12 +261,12 @@ impl Win16State {
                 "DDE follow-up tried to publish a second child before the previous frame retired",
             ));
         }
-        if let Some(existing) = follow_up.completed_step.as_ref() {
-            if existing != &Win16HostDdeStep::Callback(Arc::clone(&step)) {
-                return Err(invariant(
-                    "DDE follow-up child callback changed its cached returned step",
-                ));
-            }
+        if let Some(existing) = follow_up.completed_step.as_ref()
+            && existing != &Win16HostDdeStep::Callback(Arc::clone(&step))
+        {
+            return Err(invariant(
+                "DDE follow-up child callback changed its cached returned step",
+            ));
         }
         follow_up.completed_step = Some(Win16HostDdeStep::Callback(Arc::clone(&step)));
         follow_up.pending_child_callback = Some(Arc::clone(&step));
@@ -321,17 +321,16 @@ impl Win16State {
                 "DDE source proof changed its exact callback-owned operation identity",
             ));
         }
-        if let Some(existing) = follow_up.completed_step.as_ref() {
-            if !matches!(existing, Win16HostDdeStep::SourceRetired {
+        if let Some(existing) = follow_up.completed_step.as_ref()
+            && !matches!(existing, Win16HostDdeStep::SourceRetired {
                 proof: cached,
                 result: cached_result,
             } if cached.as_ref() == proof.as_ref() && cached_result == &result)
-                && !matches!(existing, Win16HostDdeStep::Complete(cached) if cached == &result)
-            {
-                return Err(invariant(
-                    "DDE source proof changed its callback-owned cached completion",
-                ));
-            }
+            && !matches!(existing, Win16HostDdeStep::Complete(cached) if cached == &result)
+        {
+            return Err(invariant(
+                "DDE source proof changed its callback-owned cached completion",
+            ));
         }
         continuation.cache_native_completion(operation, result.clone())?;
         continuation.mark_normal_source_retirement_pending(operation)?;

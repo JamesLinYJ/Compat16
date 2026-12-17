@@ -20,7 +20,11 @@ pub enum Win16AutomationArgument {
     /// Counted Win16 `OLECHAR16` input copied as owned ANSI/DBCS bytes.
     /// `None` preserves a null FAR source for the BSTR null-source forms.
     CountedBstrBytes(Option<Vec<u8>>),
-    CountedAnsiString { bytes: Vec<u8>, declared_count: i16, is_null: bool },
+    CountedAnsiString {
+        bytes: Vec<u8>,
+        declared_count: i16,
+        is_null: bool,
+    },
     ExactBytes(Option<Vec<u8>>),
 }
 

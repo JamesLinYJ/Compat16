@@ -4,15 +4,17 @@
 //! guest USER model and does not identify an arbitrary guest HWND.
 
 use devices::keyboard::KeyStroke;
+use devices::mouse::MouseInput;
 use devices::vga::VgaFrame;
 use dos_kernel::DosHostError;
 use graphics::{
-    Color, GraphicsError, HostAction, HostEvent, MAX_SURFACE_PIXELS, Rect, Surface, WindowHandle,
+    Color, GraphicsError, HostAction, HostEvent, MAX_SURFACE_PIXELS, MouseButton, Rect, Surface,
+    WindowHandle,
 };
 use std::error::Error;
 use std::fmt;
 
-use crate::windowing::{Windowing, WindowingError};
+use crate::windowing::{TextFrame, Windowing, WindowingError};
 
 const VGA_WINDOW_HANDLE: WindowHandle = match WindowHandle::from_raw(1) {
     Some(handle) => handle,
@@ -76,14 +78,23 @@ impl From<WindowingError> for VgaWindowError {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseOrigin {
+    Window,
+    ThreadQuit,
+}
+
 /// Lazily creates and updates one visible window using the existing USER/GDI
 /// host adapter. The OS window and all frame storage remain host-owned.
 pub(super) struct VgaWindow {
     windowing: Option<Windowing>,
     last_frame: Option<(u16, u16, u64)>,
-    closed: bool,
+    closed: Option<CloseOrigin>,
     visible: bool,
     code_page: u32,
+    title: Option<String>,
+    mouse: Vec<MouseInput>,
+    pointer: MouseInput,
 }
 
 impl VgaWindow {
@@ -91,14 +102,91 @@ impl VgaWindow {
         Self {
             windowing: None,
             last_frame: None,
-            closed: false,
+            closed: None,
             visible: false,
             code_page,
+            title: None,
+            mouse: Vec::new(),
+            pointer: MouseInput {
+                x: 0,
+                y: 0,
+                buttons: 0,
+            },
         }
     }
 
+    pub(super) fn use_for_text(&mut self, title: String) {
+        self.title = Some(title);
+    }
+
+    pub(super) fn windowed(&self) -> bool {
+        self.title.is_some()
+    }
+
+    pub(super) fn has_graphics(&self) -> bool {
+        self.is_active() && self.last_frame.is_some()
+    }
+
+    pub(super) fn painted(&self) -> bool {
+        self.is_active()
+            && self
+                .windowing
+                .as_ref()
+                .is_some_and(|w| w.painted(VGA_WINDOW_HANDLE))
+    }
+
+    pub(super) fn take_mouse(&mut self) -> std::vec::Drain<'_, MouseInput> {
+        self.mouse.drain(..)
+    }
+
+    pub(super) fn render_text(
+        &mut self,
+        frame: TextFrame,
+    ) -> Result<Vec<KeyStroke>, VgaWindowError> {
+        self.ensure_open()?;
+        self.ensure_window(800, 500)?;
+        self.show()?;
+        self.last_frame = None;
+        self.windowing
+            .as_mut()
+            .ok_or(VgaWindowError::Closed)?
+            .update_text(VGA_WINDOW_HANDLE, frame)?;
+        self.pump_events()
+    }
+
     pub(super) fn is_active(&self) -> bool {
-        self.visible && self.windowing.is_some() && !self.closed
+        self.visible && self.windowing.is_some() && self.closed.is_none()
+    }
+
+    /// A BIOS key wait wraps the display error in DOS and runtime input
+    /// errors. Only unwrap those transparent layers. In particular, a
+    /// compound operation/cleanup failure must still reach the launcher.
+    pub(super) fn requested_close(&self, error: &runtime::RuntimeError) -> bool {
+        if self.closed != Some(CloseOrigin::Window) || !self.windowed() {
+            return false;
+        }
+        let mut cause: &(dyn Error + 'static) = error;
+        loop {
+            if let Some(error) = cause.downcast_ref::<runtime::RuntimeError>() {
+                if error.kind() != runtime::DiagnosticKind::HostFailure {
+                    return false;
+                }
+            } else if !cause.is::<DosHostError>()
+                && !matches!(
+                    cause.downcast_ref::<dos_kernel::DosError>(),
+                    Some(dos_kernel::DosError::HostOperation(_))
+                )
+            {
+                return matches!(
+                    cause.downcast_ref::<VgaWindowError>(),
+                    Some(VgaWindowError::Closed)
+                );
+            }
+            let Some(next) = cause.source() else {
+                return false;
+            };
+            cause = next;
+        }
     }
 
     /// Hide the VGA window while the guest is using text mode. The window is
@@ -124,14 +212,21 @@ impl VgaWindow {
         let frame_id = (frame.width, frame.height, frame.generation);
         let changed = self.last_frame != Some(frame_id);
         let surface = changed.then(|| surface_from_frame(frame)).transpose()?;
-        self.ensure_window(frame.width, frame.height)?;
+        if self.windowed() {
+            self.ensure_window(800, 500)?;
+        } else {
+            self.ensure_window(frame.width, frame.height)?;
+        }
         self.show()?;
 
         if changed {
             let windowing = self.windowing.as_mut().ok_or(VgaWindowError::Closed)?;
-            if self
-                .last_frame
-                .is_some_and(|(width, height, _)| width != frame.width || height != frame.height)
+            // A shared DOS window keeps the user's position, maximize state and
+            // size across mode switches. The paint adapter fits the new page.
+            if self.title.is_none()
+                && self.last_frame.is_some_and(|(width, height, _)| {
+                    width != frame.width || height != frame.height
+                })
             {
                 windowing.apply_action(HostAction::MoveWindow {
                     handle: VGA_WINDOW_HANDLE,
@@ -159,15 +254,16 @@ impl VgaWindow {
 
         let events = windowing.poll_events()?;
         if windowing.take_quit_code().is_some() {
-            self.closed = true;
+            self.closed = Some(CloseOrigin::ThreadQuit);
             return Err(VgaWindowError::Closed);
         }
 
         let mut keys = Vec::new();
+        let mut client = None;
         for event in events {
             match event {
                 HostEvent::Close { window } if window == VGA_WINDOW_HANDLE => {
-                    self.closed = true;
+                    self.closed = Some(CloseOrigin::Window);
                     self.visible = false;
                     return Err(VgaWindowError::Closed);
                 }
@@ -195,6 +291,39 @@ impl VgaWindow {
                         .map_err(|_| VgaWindowError::AllocationFailed)?;
                     keys.resize(keys.len() + repetitions, stroke);
                 }
+                HostEvent::MouseMove { window, x, y }
+                | HostEvent::MouseButton { window, x, y, .. }
+                    if self.title.is_some() && window == VGA_WINDOW_HANDLE =>
+                {
+                    let size = match client {
+                        Some(size) => size,
+                        None => {
+                            let size = windowing.client_size(VGA_WINDOW_HANDLE)?;
+                            client = Some(size);
+                            size
+                        }
+                    };
+                    let mut buttons = self.pointer.buttons;
+                    if let HostEvent::MouseButton { button, down, .. } = event {
+                        let bit = match button {
+                            MouseButton::Left => 1,
+                            MouseButton::Right => 2,
+                            MouseButton::Middle => 4,
+                        };
+                        if down {
+                            buttons |= bit;
+                        } else {
+                            buttons &= !bit;
+                        }
+                    }
+                    if let Some(sample) = pointer_update(self.pointer, x, y, size, buttons) {
+                        self.pointer = sample;
+                        self.mouse
+                            .try_reserve(1)
+                            .map_err(|_| VgaWindowError::AllocationFailed)?;
+                        self.mouse.push(sample);
+                    }
+                }
                 _ => {}
             }
         }
@@ -202,7 +331,7 @@ impl VgaWindow {
     }
 
     fn ensure_open(&self) -> Result<(), VgaWindowError> {
-        if self.closed {
+        if self.closed.is_some() {
             Err(VgaWindowError::Closed)
         } else {
             Ok(())
@@ -218,10 +347,16 @@ impl VgaWindow {
         windowing.apply_action(HostAction::CreateWindow {
             handle: VGA_WINDOW_HANDLE,
             class_name: "Private VGA display".to_owned(),
-            title: "DOS Graphics".to_owned(),
+            title: self
+                .title
+                .clone()
+                .unwrap_or_else(|| "DOS Graphics".to_owned()),
             parent: None,
             rect: window_rect(width, height),
         })?;
+        if self.windowed() {
+            windowing.track_drag(VGA_WINDOW_HANDLE)?;
+        }
         windowing.apply_action(HostAction::SetWindowVisible {
             handle: VGA_WINDOW_HANDLE,
             visible: true,
@@ -243,6 +378,33 @@ impl VgaWindow {
         self.visible = true;
         Ok(())
     }
+}
+
+/// INT 33h uses 640 by 200 logical units. A minimized window has no surface.
+fn pointer_update(
+    last: MouseInput,
+    x: i16,
+    y: i16,
+    size: (i32, i32),
+    buttons: u16,
+) -> Option<MouseInput> {
+    // A minimized client has no coordinate transform. A cancelled drag must
+    // still release its buttons at the last guest position.
+    map_pointer(x, y, size, buttons)
+        .or_else(|| (last.buttons & !buttons != 0).then_some(MouseInput { buttons, ..last }))
+}
+
+fn map_pointer(x: i16, y: i16, (width, height): (i32, i32), buttons: u16) -> Option<MouseInput> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let scaled =
+        |at: i16, extent: i32, units: i32| (i32::from(at) * units / extent).clamp(0, units - 1);
+    Some(MouseInput {
+        x: scaled(x, width, 640),
+        y: scaled(y, height, 200),
+        buttons,
+    })
 }
 
 fn window_rect(width: u16, height: u16) -> Rect {
@@ -336,6 +498,59 @@ mod tests {
     use super::{VgaWindowError, bios_special_key, character_strokes, surface_from_frame};
     use devices::vga::VgaFrame;
     use graphics::Color;
+
+    #[test]
+    fn only_a_requested_window_close_suppresses_the_matching_input_failure() {
+        use super::{CloseOrigin, VgaWindow};
+        use dos_kernel::{DosError, DosErrorCode, DosHostError};
+        use runtime::{DiagnosticKind as Kind, RuntimeError};
+        let closed =
+            || RuntimeError::with_source(Kind::HostFailure, "VGA display", VgaWindowError::Closed);
+        let input = || DosHostError::with_source(DosErrorCode::GeneralFailure, closed());
+        let mut display = VgaWindow::new(437);
+        display.use_for_text("fixture".to_owned());
+        assert!(!display.requested_close(&closed()));
+        display.closed = Some(CloseOrigin::ThreadQuit);
+        assert!(!display.requested_close(&closed()));
+        display.closed = Some(CloseOrigin::Window);
+        assert!(display.requested_close(&closed()));
+        assert!(display.requested_close(&RuntimeError::with_source(
+            Kind::HostFailure,
+            "BIOS input",
+            input()
+        )));
+        assert!(display.requested_close(&RuntimeError::with_source(
+            Kind::HostFailure,
+            "DOS input",
+            DosError::HostOperation(input())
+        )));
+        let cleanup = RuntimeError::new(Kind::HostFailure, "cleanup failed");
+        assert!(!display.requested_close(&closed().with_cleanup("two failures", cleanup)));
+        assert!(!display.requested_close(&RuntimeError::with_source(
+            Kind::HostFailure,
+            "VGA display",
+            VgaWindowError::InvalidDimensions
+        )));
+        assert!(!display.requested_close(&RuntimeError::new(
+            Kind::HostFailure,
+            VgaWindowError::Closed.to_string()
+        )));
+        display.title = None;
+        assert!(!display.requested_close(&closed()));
+    }
+
+    #[test]
+    fn window_mouse_preserves_dos_coordinates_after_resize() {
+        let sample = super::map_pointer(400, 250, (800, 500), 5).unwrap();
+        assert_eq!((sample.x, sample.y, sample.buttons), (320, 100, 5));
+        assert_eq!(sample, super::map_pointer(160, 100, (320, 200), 5).unwrap());
+        let clipped = super::map_pointer(-3, 999, (800, 500), 0).unwrap();
+        assert_eq!((clipped.x, clipped.y), (0, 199));
+        assert!(super::map_pointer(0, 0, (0, 0), 1).is_none());
+        let release = super::pointer_update(sample, 0, 0, (0, 0), 0).unwrap();
+        assert_eq!((release.x, release.y, release.buttons), (320, 100, 0));
+        assert!(super::pointer_update(release, 0, 0, (0, 0), 1).is_none());
+    }
 
     #[test]
     fn converts_packed_rgb_into_top_left_surface_colors() {

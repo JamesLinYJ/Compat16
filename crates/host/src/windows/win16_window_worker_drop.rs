@@ -306,13 +306,12 @@ impl NativeDropFilesQueue {
                 && key.message == 0x0233
                 && key.w_param == hdrop
                 && entry.window == window
+                && matched_key.replace(*key).is_some()
             {
-                if matched_key.replace(*key).is_some() {
-                    return Err(RuntimeError::new(
-                        runtime::DiagnosticKind::InternalInvariant,
-                        "one WM_DROPFILES callback matched multiple exact native queue leases",
-                    ));
-                }
+                return Err(RuntimeError::new(
+                    runtime::DiagnosticKind::InternalInvariant,
+                    "one WM_DROPFILES callback matched multiple exact native queue leases",
+                ));
             }
         }
         let Some(key) = matched_key else {
@@ -342,13 +341,15 @@ impl NativeDropFilesQueue {
     ) -> Result<Option<Win16HostWindow>, RuntimeError> {
         let mut matched = None;
         for (key, entry) in &self.entries {
-            if key.hwnd == hwnd as usize && key.message == 0x0233 && key.w_param == hdrop {
-                if matched.replace(entry.window).is_some() {
-                    return Err(RuntimeError::new(
-                        runtime::DiagnosticKind::InternalInvariant,
-                        "one WM_DROPFILES callback matched multiple exact native queue leases",
-                    ));
-                }
+            if key.hwnd == hwnd as usize
+                && key.message == 0x0233
+                && key.w_param == hdrop
+                && matched.replace(entry.window).is_some()
+            {
+                return Err(RuntimeError::new(
+                    runtime::DiagnosticKind::InternalInvariant,
+                    "one WM_DROPFILES callback matched multiple exact native queue leases",
+                ));
             }
         }
         Ok(matched)

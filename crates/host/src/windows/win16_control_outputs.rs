@@ -35,7 +35,7 @@ impl TextIndexMap {
         codec: super::super::guest_text::GuestTextCodec,
         native_text: Vec<u16>,
     ) -> Result<Self, RuntimeError> {
-        let encoded = codec.from_wide(&native_text)?;
+        let encoded = codec.encode_from_utf16(&native_text)?;
         let (decoded, spans) = codec.to_wide_with_ranges(&encoded.bytes)?;
         let source_scalars = scalar_ranges(&native_text)?;
         let decoded_scalars = scalar_ranges(&decoded)?;
@@ -304,7 +304,7 @@ pub(super) fn invoke(
             };
             let codec = state.borrow().text_codec;
             let bytes = codec
-                .from_wide_bounded(&map.text()[start..end], usize::from(*capacity))?
+                .encode_from_utf16_bounded(&map.text()[start..end], usize::from(*capacity))?
                 .bytes;
             let value = u32::try_from(bytes.len()).map_err(|_| {
                 RuntimeError::new(
@@ -440,7 +440,7 @@ fn get_text(
         NativeText::Text(text) => text,
     };
     let codec = state.borrow().text_codec;
-    let bytes = codec.from_wide(&text)?.bytes;
+    let bytes = codec.encode_from_utf16(&text)?.bytes;
     let required = bytes.len().checked_add(1).ok_or_else(|| {
         RuntimeError::new(
             Kind::ResourceExhausted,
@@ -507,7 +507,7 @@ fn get_text_length(
         NativeText::Error(value) => return Ok(Some(empty(value))),
         NativeText::Text(text) => text,
     };
-    let bytes = state.borrow().text_codec.from_wide(&text)?.bytes;
+    let bytes = state.borrow().text_codec.encode_from_utf16(&text)?.bytes;
     let value = u32::try_from(bytes.len()).map_err(|_| {
         RuntimeError::new(
             Kind::CompatibilityGap,

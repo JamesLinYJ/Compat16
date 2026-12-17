@@ -239,17 +239,17 @@ impl Win16State {
                 let required = extra_len.unwrap_or(0).max(DLGWINDOWEXTRA_BYTES);
                 if existing.extra_bytes.is_none() {
                     existing.extra_bytes = Some(zeroed_bytes(required)?);
-                } else if let Some(bytes) = existing.extra_bytes.as_mut() {
-                    if bytes.len() < required {
-                        let previous = bytes.len();
-                        bytes.try_reserve_exact(required - previous).map_err(|_| {
-                            RuntimeError::new(
-                                Kind::ResourceExhausted,
-                                "Win16 dialog extra-data storage cannot grow",
-                            )
-                        })?;
-                        bytes.resize(required, 0);
-                    }
+                } else if let Some(bytes) = existing.extra_bytes.as_mut()
+                    && bytes.len() < required
+                {
+                    let previous = bytes.len();
+                    bytes.try_reserve_exact(required - previous).map_err(|_| {
+                        RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "Win16 dialog extra-data storage cannot grow",
+                        )
+                    })?;
+                    bytes.resize(required, 0);
                 }
             } else if existing.extra_bytes.is_none() {
                 existing.extra_bytes = extra_len.map(zeroed_bytes).transpose()?;
@@ -277,14 +277,12 @@ impl Win16State {
     /// Clear the dialog manager's per-message result immediately before
     /// entering a guest DLGPROC, matching the Win16/Win32 dialog callback rule.
     pub(super) fn reset_dialog_message_result(&mut self, window: u16) {
-        if let Some(state) = self.window_data.get_mut(&window) {
-            if state.is_dialog {
-                if let Some(bytes) = state.extra_bytes.as_mut() {
-                    if let Some(result) = bytes.get_mut(DIALOG_RESULT_RANGE) {
-                        result.fill(0);
-                    }
-                }
-            }
+        if let Some(state) = self.window_data.get_mut(&window)
+            && state.is_dialog
+            && let Some(bytes) = state.extra_bytes.as_mut()
+            && let Some(result) = bytes.get_mut(DIALOG_RESULT_RANGE)
+        {
+            result.fill(0);
         }
     }
 
@@ -660,10 +658,9 @@ impl Win16State {
                             .window_data
                             .get(&window)
                             .and_then(|state| state.extra_bytes.as_ref())
+                            && let Some(source) = area.get(DIALOG_PROC_RANGE.clone())
                         {
-                            if let Some(source) = area.get(DIALOG_PROC_RANGE.clone()) {
-                                bytes.copy_from_slice(source);
-                            }
+                            bytes.copy_from_slice(source);
                         }
                         u32::from_le_bytes(bytes)
                     })

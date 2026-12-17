@@ -453,7 +453,7 @@ fn read_guest_dword_at(
 fn host_open_value(value: &Win16MciOpenValue) -> Win16HostMciValue {
     match value {
         Win16MciOpenValue::Ansi(bytes) => Win16HostMciValue::Ansi(bytes.clone()),
-        Win16MciOpenValue::ResourceId(id) => Win16HostMciValue::ResourceId(u32::from(*id)),
+        Win16MciOpenValue::ResourceId(id) => Win16HostMciValue::ResourceId(*id),
         Win16MciOpenValue::ElementId(id) => Win16HostMciValue::ElementId(*id),
     }
 }

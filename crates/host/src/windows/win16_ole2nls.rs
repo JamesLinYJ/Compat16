@@ -141,7 +141,7 @@ fn get_locale_info(
         });
     }
     let count = checked_count(written, wide.len(), "GetLocaleInfoW")?;
-    let bytes = codec.from_wide(&wide[..count])?.bytes;
+    let bytes = codec.encode_from_utf16(&wide[..count])?.bytes;
     if byte_capacity == 0 {
         return Ok(HostResult::Buffer {
             result: checked_i32(bytes.len(), "size guest locale-information output")?,
@@ -260,7 +260,7 @@ fn lc_map_string(
         });
     }
     let count = checked_count(written, wide.len(), "LCMapStringW")?;
-    let bytes = codec.from_wide(&wide[..count])?.bytes;
+    let bytes = codec.encode_from_utf16(&wide[..count])?.bytes;
     if byte_capacity == 0 {
         return Ok(HostResult::Buffer {
             result: checked_i32(bytes.len(), "size guest LCMapString output")?,

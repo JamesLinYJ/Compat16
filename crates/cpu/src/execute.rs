@@ -24,6 +24,11 @@ mod string;
 mod system;
 mod system_registers;
 
+// Keep proof-only dependencies out of the interpreter and its test binary.
+#[cfg(kani)]
+#[path = "../../../verification/kani/cpu.rs"]
+mod proofs;
+
 use crate::memory_access::{CpuBus, DataBreakpointHits};
 use guest_core::Registers;
 use x86_decoder::Mnemonic;
@@ -88,18 +93,32 @@ pub(super) fn is_string_instruction(decoded: DecodedInstruction) -> bool {
     is_implicit_string(&NormalizedInstruction::new(decoded))
 }
 
-pub(super) fn execute_string_boundary(
+pub(super) fn execute_string_boundary<M: guest_core::GuestMemory, S: crate::SegmentResolver>(
     regs: &mut Registers,
-    bus: &mut impl CpuBus,
+    bus: &mut crate::memory_access::CpuMemoryAccess<'_, M, S>,
     decoded: DecodedInstruction,
+    unit: Option<&mut crate::memory_access::repeat::RepeatUnit>,
 ) -> Result<(u32, bool, DataBreakpointHits), CpuError> {
     let mut next_ip = decoded.next_ip;
-    let (unfinished_repeat, data_breakpoint_hits) = execute_string(
-        regs,
-        bus,
-        &NormalizedInstruction::new(decoded),
-        &mut next_ip,
-    )?;
+    let instruction = NormalizedInstruction::new(decoded);
+    if let (Some(unit), Some(while_equal)) = (unit, instruction.repeated) {
+        let (operation, width, address32, source_segment) = string::parameters(&instruction)?;
+        let request = crate::memory_access::repeat::Request {
+            operation,
+            width,
+            address32,
+            source_segment,
+            while_equal,
+        };
+        if let Some(unfinished) = unit.run(bus, regs, request)? {
+            if unfinished {
+                next_ip = decoded.start_ip;
+            }
+            return Ok((next_ip, unfinished, DataBreakpointHits::default()));
+        }
+    }
+    let (unfinished_repeat, data_breakpoint_hits) =
+        execute_string(regs, bus, &instruction, &mut next_ip)?;
     Ok((next_ip, unfinished_repeat, data_breakpoint_hits))
 }
 

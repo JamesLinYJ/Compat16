@@ -258,13 +258,10 @@ impl Surface {
     /// Width and height are unsigned; a zero extent is a successful no-op.
     pub fn bit_blt(
         &mut self,
-        x_dest: i32,
-        y_dest: i32,
+        (x_dest, y_dest): (i32, i32),
         source: &Self,
-        x_source: i32,
-        y_source: i32,
-        width: u32,
-        height: u32,
+        (x_source, y_source): (i32, i32),
+        (width, height): (u32, u32),
         clip: Option<Rect>,
         operation: RasterOp,
     ) -> Result<Rect, GraphicsError> {
@@ -278,16 +275,11 @@ impl Surface {
             .unwrap_or_else(|| self.bounds())
             .intersect(self.bounds());
         let Some(rect) = clipped_blit(
-            self.width,
-            self.height,
-            x_dest,
-            y_dest,
-            source.width,
-            source.height,
-            x_source,
-            y_source,
-            width,
-            height,
+            (self.width, self.height),
+            (x_dest, y_dest),
+            (source.width, source.height),
+            (x_source, y_source),
+            (width, height),
             clip,
         ) else {
             return Ok(Rect::default());
@@ -314,12 +306,9 @@ impl Surface {
     /// Copies a rectangle within this surface with memmove-style overlap rules.
     pub fn bit_blt_within(
         &mut self,
-        x_dest: i32,
-        y_dest: i32,
-        x_source: i32,
-        y_source: i32,
-        width: u32,
-        height: u32,
+        (x_dest, y_dest): (i32, i32),
+        (x_source, y_source): (i32, i32),
+        (width, height): (u32, u32),
         clip: Option<Rect>,
         operation: RasterOp,
     ) -> Result<Rect, GraphicsError> {
@@ -333,16 +322,11 @@ impl Surface {
             .unwrap_or_else(|| self.bounds())
             .intersect(self.bounds());
         let Some(rect) = clipped_blit(
-            self.width,
-            self.height,
-            x_dest,
-            y_dest,
-            self.width,
-            self.height,
-            x_source,
-            y_source,
-            width,
-            height,
+            (self.width, self.height),
+            (x_dest, y_dest),
+            (self.width, self.height),
+            (x_source, y_source),
+            (width, height),
             clip,
         ) else {
             return Ok(Rect::default());
@@ -379,16 +363,11 @@ impl Surface {
 }
 
 fn clipped_blit(
-    dest_width: u32,
-    dest_height: u32,
-    x_dest: i32,
-    y_dest: i32,
-    source_width: u32,
-    source_height: u32,
-    x_source: i32,
-    y_source: i32,
-    width: u32,
-    height: u32,
+    (dest_width, dest_height): (u32, u32),
+    (x_dest, y_dest): (i32, i32),
+    (source_width, source_height): (u32, u32),
+    (x_source, y_source): (i32, i32),
+    (width, height): (u32, u32),
     clip: Rect,
 ) -> Option<Rect> {
     if clip.is_empty() {

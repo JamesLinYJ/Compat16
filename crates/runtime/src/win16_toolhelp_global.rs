@@ -153,17 +153,15 @@ impl Win16State {
             if record.state == ModuleState::Retired {
                 continue;
             }
-            if record.handle == handle {
-                if let Some(header) = record.allocations.first() {
-                    if self
-                        .heap
-                        .info(header.handle)
-                        .ok()
-                        .is_some_and(|info| self.selector_matches_block(header.selector, info))
-                    {
-                        return header.selector.raw().0;
-                    }
-                }
+            if record.handle == handle
+                && let Some(header) = record.allocations.first()
+                && self
+                    .heap
+                    .info(header.handle)
+                    .ok()
+                    .is_some_and(|info| self.selector_matches_block(header.selector, info))
+            {
+                return header.selector.raw().0;
             }
             if let Some(loaded) = record.loaded.as_ref() {
                 for segment in &loaded.segments {

@@ -61,7 +61,9 @@ pub(crate) enum DefaultScreenSaverAction {
     Return(u32),
     PostQuitMessage,
     HideCursor,
-    PostWindowClose { window: u16 },
+    PostWindowClose {
+        window: u16,
+    },
     InvokePasswordDialog {
         window: u16,
         message: u16,
@@ -87,7 +89,12 @@ pub(crate) fn default_screen_saver_action(
         WM_SETCURSOR => DefaultScreenSaverAction::HideCursor,
         WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_KEYDOWN | WM_KEYUP | WM_MOUSEMOVE => {
             if password_enabled {
-                DefaultScreenSaverAction::InvokePasswordDialog { window, message, wparam, lparam }
+                DefaultScreenSaverAction::InvokePasswordDialog {
+                    window,
+                    message,
+                    wparam,
+                    lparam,
+                }
             } else {
                 DefaultScreenSaverAction::PostWindowClose { window }
             }

@@ -1,5 +1,17 @@
 //! Dispatch USER worker operations and complete their response channels.
 
+pub(super) struct DrawingResources {
+    pub native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
+    pub native_font: Option<(Win16HostGdiObject, usize)>,
+    pub toolbar_bitmap_leases: BTreeMap<
+        Win16HostGdiObject,
+        Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
+    >,
+    pub native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
+    pub gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
+    pub metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
+}
+
 use super::super::super::win16_modal::NativeModalOperationOutcome;
 use super::*;
 
@@ -80,17 +92,18 @@ pub(super) fn run_operation(
     operation: Win16WindowOperation,
     win_exec: Option<Result<crate::windows::win16_program_launch::PreparedLaunch, u16>>,
     control_color_return: Option<ControlColorReturnSlot>,
-    native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
-    native_font: Option<(Win16HostGdiObject, usize)>,
-    mut toolbar_bitmap_leases: BTreeMap<
-        Win16HostGdiObject,
-        Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
-    >,
-    native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
-    gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
-    metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
+    resources: DrawingResources,
     response: Sender<Result<Win16WindowStep, RuntimeError>>,
 ) {
+    let DrawingResources {
+        native_bitmaps,
+        native_font,
+        mut toolbar_bitmap_leases,
+        native_regions,
+        gray_string_brush,
+        metafile,
+    } = resources;
+
     if state.borrow().aborted {
         let primary = RuntimeError::new(
             Kind::HostFailure,

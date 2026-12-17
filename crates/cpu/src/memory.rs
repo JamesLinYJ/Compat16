@@ -26,6 +26,10 @@ pub trait ApplicationSelectorQueries {
 /// This points only into `GuestMemory`'s process-owned guest buffer; it never
 /// represents host physical RAM or a device mapping.
 pub trait SegmentResolver {
+    /// Optional machine-owned page map, used only with its reserved CR3.
+    fn managed_pages(&self) -> Option<&crate::managed_pages::ManagedPages> {
+        None
+    }
     fn resolve(&self, segment: u16, offset: u32, address32: bool) -> Result<PhysAddr, CpuError>;
     fn code_bits(&self) -> u32 {
         16

@@ -241,7 +241,7 @@ pub enum Win16MessageCall {
     },
     GetKeyboardState,
     SetKeyboardState {
-        state: [u8; 256],
+        state: Box<[u8; 256]>,
     },
 }
 
@@ -274,7 +274,7 @@ pub enum Win16MessageCallResult {
     Timer(Option<u64>),
     KeyboardState {
         succeeded: bool,
-        state: [u8; 256],
+        state: Box<[u8; 256]>,
     },
 }
 

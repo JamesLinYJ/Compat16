@@ -1,6 +1,8 @@
 //! Opt-in hidden USER diagnostic, explicitly invoked by its own CI step.
 //! This establishes creation provenance/subclass facts, not icon compatibility.
 
+type StaticControlTemplate = (Vec<u32>, [(usize, usize, [u8; 16]); 2]);
+
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -300,14 +302,13 @@ fn observe_creation(hwnd: HWND, parameter: LPARAM) {
 
 // SAFETY: Windows calls this function with the system ABI in its signature. Pointer arguments are valid only for this invocation and are not guest addresses.
 unsafe extern "system" fn hook(code: i32, window: WPARAM, parameter: LPARAM) -> LRESULT {
-    if code == HCBT_CREATEWND as i32 {
-        if catch_unwind(AssertUnwindSafe(|| {
+    if code == HCBT_CREATEWND as i32
+        && catch_unwind(AssertUnwindSafe(|| {
             observe_creation(window as HWND, parameter)
         }))
         .is_err()
-        {
-            fail(CALLBACK_PANIC);
-        }
+    {
+        fail(CALLBACK_PANIC);
     }
     // Preserve the hook chain even on an unsupported fact or contained panic.
     // SAFETY: CallNextHookEx forwards the hook arguments Windows passed into this callback.
@@ -355,10 +356,10 @@ unsafe extern "system" fn subclass(
         // SAFETY: DefSubclassProc forwards this subclass message. Pointer parameters stay live for the call.
         let native = unsafe { DefSubclassProc(hwnd, message, w_param, l_param) };
         forwarded.set(Some(native));
-        if let Some(index) = index {
-            if matches!(message, WM_NCCREATE | WM_CREATE | WM_NCDESTROY) {
-                record(index, message, true, native);
-            }
+        if let Some(index) = index
+            && matches!(message, WM_NCCREATE | WM_CREATE | WM_NCDESTROY)
+        {
+            record(index, message, true, native);
         }
         native
     }));
@@ -428,7 +429,7 @@ impl Drop for NativeCleanup {
     }
 }
 
-fn template() -> (Vec<u32>, [(usize, usize, [u8; 16]); 2]) {
+fn template() -> StaticControlTemplate {
     fn word(bytes: &mut Vec<u8>, value: u16) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -464,8 +465,10 @@ fn template() -> (Vec<u32>, [(usize, usize, [u8; 16]); 2]) {
         bytes.push(0);
     }
     let words = bytes
-        .chunks_exact(4)
-        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u32::from_le_bytes(*chunk))
         .collect();
     (words, offsets)
 }

@@ -60,10 +60,8 @@ impl Win16State {
             } => self.close_network_print_job(
                 owner,
                 hfile,
-                host_job,
-                queue_name,
-                job_id_output,
-                queue_name_output,
+                (host_job, queue_name),
+                (job_id_output, queue_name_output),
                 memory,
                 host,
             )?,
@@ -355,15 +353,12 @@ impl Win16State {
         Ok(completion.status)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn close_network_print_job(
         &mut self,
         owner: OwnerId,
         hfile: u16,
-        planned_job: crate::Win16HostSpoolJob,
-        planned_queue: Vec<u8>,
-        job_id_output: u32,
-        queue_name_output: u32,
+        (planned_job, planned_queue): (crate::Win16HostSpoolJob, Vec<u8>),
+        (job_id_output, queue_name_output): (u32, u32),
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
@@ -372,7 +367,7 @@ impl Win16State {
             .get_mut(&owner)
             .ok_or_else(|| print_invariant("WNetCloseJob task table disappeared"))?
             .reserve_close_job(hfile)?;
-        if host_job != planned_job || expected_queue.eq_ignore_ascii_case(&planned_queue) == false {
+        if host_job != planned_job || !expected_queue.eq_ignore_ascii_case(&planned_queue) {
             return Err(print_invariant(
                 "WNetCloseJob plan changed its exact HFILE/job identity",
             ));
@@ -521,11 +516,10 @@ impl Win16State {
         } else {
             completion::spool_status(result)?
         };
-        if status == WN_SUCCESS {
-            if let (Some(job), Some(jobs)) = (retired_job, self.network_print_jobs.get_mut(&owner))
-            {
-                jobs.retire_owned_job(job);
-            }
+        if status == WN_SUCCESS
+            && let (Some(job), Some(jobs)) = (retired_job, self.network_print_jobs.get_mut(&owner))
+        {
+            jobs.retire_owned_job(job);
         }
         Ok(status)
     }

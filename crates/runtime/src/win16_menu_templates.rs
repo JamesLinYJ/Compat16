@@ -81,11 +81,20 @@ impl Win16State {
                 return Ok(None);
             }
         };
-        Self::host_menu_template(&parsed, host)
+        Self::host_menu_template(&parsed, layout, host)
     }
 
     pub(super) fn host_menu_template(
         menu: &ParsedMenu,
+        layout: Win16MenuLayout,
+        host: &mut impl RuntimeHost,
+    ) -> Result<Option<Win16MenuTemplate>, RuntimeError> {
+        Self::convert_menu_level(menu, layout == Win16MenuLayout::ByteFlags, host)
+    }
+
+    fn convert_menu_level(
+        menu: &ParsedMenu,
+        legacy_menu_bar: bool,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<Win16MenuTemplate>, RuntimeError> {
         let mut items = Vec::new();
@@ -106,7 +115,7 @@ impl Win16State {
                         ));
                         return Ok(None);
                     }
-                    let Some(submenu) = Self::host_menu_template(menu, host)? else {
+                    let Some(submenu) = Self::convert_menu_level(menu, false, host)? else {
                         return Ok(None);
                     };
                     Win16MenuTemplateItem::Popup {
@@ -116,13 +125,22 @@ impl Win16State {
                     }
                 }
                 ParsedMenuItem::Item { flags, id, text } => {
+                    // Windows 2.x menu bars can encode a right-justified help command
+                    // as a byte flag 04h and a leading backspace (observed on 2.03).
+                    // Keep real bitmap/owner-draw items out of the text path.
+                    let (flags, text) = match text.as_slice() {
+                        [8, label @ ..] if legacy_menu_bar && *flags == 4 && !label.is_empty() => {
+                            (flags::MF_HELP, label)
+                        }
+                        label => (*flags, label),
+                    };
                     if flags & (flags::MF_BITMAP | flags::MF_OWNERDRAW) != 0 {
                         host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                             "RT_MENU command content needs bitmap or owner-draw resource conversion"));
                         return Ok(None);
                     }
                     Win16MenuTemplateItem::Command {
-                        flags: *flags,
+                        flags,
                         id: *id,
                         text: clone_menu_bytes(text)?,
                     }
@@ -294,6 +312,33 @@ mod tests {
     use super::*;
     use crate::{Runtime, win16_runtime::test_support::tiny_ne_executable};
     use guest_core::PhysAddr;
+
+    #[test]
+    fn only_legacy_menu_bar_help_is_converted_to_right_justified_text() {
+        use crate::win16_runtime::test_support::NoHost;
+        use Win16MenuLayout::{ByteFlags, WordFlags};
+        let bytes = b"\x84\x2a\0\x08&Help\0";
+        let parsed = ByteFlags.parse(bytes).unwrap();
+        let menu = Win16State::host_menu_template(&parsed, ByteFlags, &mut NoHost)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(menu.items.as_slice(),
+            [Win16MenuTemplateItem::Command { flags: flags::MF_HELP, id: 42, text }]
+                if text == b"&Help"));
+        for (layout, bytes) in [
+            (WordFlags, b"\0\0\0\0\x84\0\x2a\0\x08&Help\0".as_slice()),
+            (ByteFlags, b"\x84\x2a\0Bitmap\0"),
+            (ByteFlags, b"\x84\x2a\0\x08\0"),
+            (ByteFlags, b"\x90Menu\0\x84\x2a\0\x08&Help\0"),
+        ] {
+            let parsed = layout.parse(bytes).unwrap();
+            assert!(
+                Win16State::host_menu_template(&parsed, layout, &mut NoHost)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
 
     #[test]
     fn indirect_menu_scans_only_the_declared_layout_through_the_outer_end() {

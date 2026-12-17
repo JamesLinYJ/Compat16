@@ -1,5 +1,7 @@
 //! Shared USER message marshalling: guest values become owned host payloads.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use super::Win16State;
 use super::geometry::{WM_GETMINMAXINFO, guest_minmax_info, host_minmax_info};
 use super::window_payloads::nonclient_payloads;
@@ -98,12 +100,16 @@ impl Win16State {
         &mut self,
         endpoint: crate::Win16MdiEndpoint,
         mdi_client: Option<(u16, crate::Win16HostWindow)>,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<(Win16HostMessage, MessageOutput)>, RuntimeError> {
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         if !super::messages_mdi::is_mdi_message(message) {
             return Ok(None);
         }
@@ -123,7 +129,15 @@ impl Win16State {
             }
         }
         let Some(prepared) = self.prepare_mdi_message(
-            endpoint, mdi_client, message, w_param, l_param, memory, host,
+            endpoint,
+            mdi_client,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
+            memory,
+            host,
         )?
         else {
             host.report_diagnostic(&Diagnostic::warning(
@@ -162,55 +176,89 @@ impl Win16State {
         &mut self,
         registers: &mut Registers,
         window: u16,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         self.begin_window_proc_operation(
-            registers, memory, host, None, window, message, w_param, l_param, return_to,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            None,
+            window,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
+            return_to,
         )
     }
 
     pub(super) fn begin_native_window_proc(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         procedure: Win16HostProcedure,
         window: u16,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        self.begin_window_proc_operation(
+        let Win16Call {
             registers,
             memory,
             host,
-            Some(procedure),
-            window,
+        } = call_state;
+        let GuestMessage {
             message,
             w_param,
             l_param,
+        } = params;
+
+        self.begin_window_proc_operation(
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            Some(procedure),
+            window,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
             return_to,
         )
     }
 
     fn begin_window_proc_operation(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         procedure: Option<Win16HostProcedure>,
         window: u16,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         let Some(&native) = self.window_handles.get(&window) else {
             return self.complete_return(
                 registers,
@@ -231,9 +279,11 @@ impl Win16State {
                     && is_static_icon_message(message)
                 {
                     return self.begin_static_icon_message(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         window,
                         message,
                         w_param,
@@ -243,9 +293,11 @@ impl Win16State {
                 }
                 if let Some((payload, output)) = self.prepare_control_message(
                     window,
-                    message,
-                    w_param,
-                    l_param,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     Some(procedure),
                     identity,
                     memory,
@@ -280,9 +332,11 @@ impl Win16State {
         }
         let Some((payload, output)) = self.translate_window_message(
             window,
-            message,
-            w_param,
-            l_param,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
             memory,
             host,
             procedure.is_some(),
@@ -324,15 +378,19 @@ impl Win16State {
 
     pub(super) fn begin_static_icon_message(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         guest_window: u16,
         message: u16,
         w_param: u16,
         procedure: Option<Win16HostProcedure>,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let Some(&window) = self.window_handles.get(&guest_window) else {
             return self.complete_return(
                 registers,
@@ -405,13 +463,17 @@ impl Win16State {
     pub(super) fn translate_window_message(
         &mut self,
         window: u16,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
         native_procedure: bool,
     ) -> Result<Option<(Win16HostMessage, MessageOutput)>, RuntimeError> {
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         // Only this exact, innermost synchronous callback can recover native
         // notification provenance. New Send calls use their own message path.
         if matches!(
@@ -435,19 +497,16 @@ impl Win16State {
         if self
             .active_window_callback(window, message, w_param, l_param)
             .is_some()
-        {
-            if let Some(request_id) = self
+            && let Some(request_id) = self
                 .window_callbacks
                 .last()
                 .and_then(|frame| frame.payload.common_dialog_request)
-            {
-                if let Some(notification) = self.common_dialog_callback_message(request_id) {
-                    return Ok(Some((
-                        Win16HostMessage::FindReplaceNotification(notification),
-                        MessageOutput::None,
-                    )));
-                }
-            }
+            && let Some(notification) = self.common_dialog_callback_message(request_id)
+        {
+            return Ok(Some((
+                Win16HostMessage::FindReplaceNotification(notification),
+                MessageOutput::None,
+            )));
         }
         if message == 0x0233 {
             let Some(drop) =
@@ -483,9 +542,11 @@ impl Win16State {
             return self.translate_mdi_message(
                 crate::Win16MdiEndpoint::Client,
                 Some(client),
-                message,
-                w_param,
-                l_param,
+                GuestMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
                 memory,
                 host,
             );

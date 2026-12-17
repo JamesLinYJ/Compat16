@@ -1,5 +1,7 @@
 //! Preflight and transactional entry for typed asynchronous callback ABIs.
 
+use crate::invocation::GuestExecution;
+
 use super::super::callback_entry::{
     Win16CallbackEntry, Win16CallbackEntryFrame, Win16GuestCallbackAbi,
 };
@@ -12,19 +14,18 @@ use super::{
 use crate::{
     DiagnosticKind as Kind, RuntimeError, Win16GuestCallbackToken, Win16HostMidiNotificationId,
 };
-use guest_core::memory::Memory;
 
 impl Win16State {
     pub(super) fn begin_asynchronous_guest_callback_entry_from_source(
         &mut self,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         callback: Win16GuestCallbackToken,
         entry: Win16CallbackEntry,
         source_bound: bool,
         midi_source: Option<Win16HostMidiNotificationId>,
     ) -> Result<Option<super::super::CallbackFrameId>, AsynchronousCallbackBeginFailure> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let Some(registration) = self.callback_scheduler.resolve(callback) else {
             return Ok(None);
         };
@@ -189,13 +190,10 @@ impl Win16State {
                             }
                         }
                         Win16AsynchronousCallbackArgument::OwnedBytes { bytes, access } => {
-                            let (buffer, far, length) =
-                                match self.allocate_callback_buffer(memory, &bytes) {
-                                    Ok(buffer) => buffer,
-                                    Err((error, partial)) => {
-                                        if let Some(partial) = partial {
-                                            buffers.push(partial);
-                                        }
+                            let (far, length) =
+                                match self.allocate_callback_buffer(memory, &bytes, &mut buffers) {
+                                    Ok(address) => address,
+                                    Err(error) => {
                                         return Err(self.retain_failed_pre_entry_cleanup(
                                             callback_id,
                                             callback,
@@ -206,7 +204,6 @@ impl Win16State {
                                         ));
                                     }
                                 };
-                            buffers.push(buffer);
                             far_arguments.push(Win16FarCallbackArgument::GuestPointer {
                                 far,
                                 access,
@@ -220,9 +217,7 @@ impl Win16State {
                     return_kind,
                 } = registration.abi;
                 match self.enter_guest_far_callback_checked(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     registration.procedure,
                     &far_arguments,
                     convention,

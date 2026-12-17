@@ -133,12 +133,14 @@ fn e820_absence_returns_failure_without_smap_or_guest_buffer_write() {
     let mut memory = Memory::new();
     let entry_address = 0x50000;
     memory.0[entry_address..entry_address + 24].fill(0xa5);
-    let mut regs = Registers::default();
-    regs.eax = 0xe820;
-    regs.edx = 0x534d_4150;
-    regs.ecx = 24;
-    regs.es = 0x5000;
-    regs.edi = 0;
+    let mut regs = Registers {
+        eax: 0xe820,
+        edx: 0x534d_4150,
+        ecx: 24,
+        es: 0x5000,
+        edi: 0,
+        ..Default::default()
+    };
 
     dispatch(&devices, 0x15, &mut regs, &memory).unwrap();
 

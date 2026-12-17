@@ -180,23 +180,22 @@ impl super::Win16State {
                         plan.target,
                         completion,
                     )?;
-                    if let Some((owner, handle, generation)) = close_document_proof {
-                        if let Err(status) = self
+                    if let Some((owner, handle, generation)) = close_document_proof
+                        && let Err(status) = self
                             .ole1_server_state
                             .begin_close_document_callback(owner, handle, generation)
-                        {
-                            return Ok(Ole1ServerDdeDisposition::ProtocolResult {
-                                event: event.clone(),
-                                status,
-                            });
-                        }
+                    {
+                        return Ok(Ole1ServerDdeDisposition::ProtocolResult {
+                            event: event.clone(),
+                            status,
+                        });
                     }
                     continuation.close_document_proof = close_document_proof;
                     Ok(Ole1ServerDdeDisposition::GuestCallback {
                         far: plan.procedure,
                         args: plan.arguments,
                         return_kind: plan.return_kind,
-                        continuation,
+                        continuation: Box::new(continuation),
                     })
                 }
                 Ok(None) => Ok(Ole1ServerDdeDisposition::ProtocolResult {
@@ -227,8 +226,8 @@ impl super::Win16State {
         // cleanup began, so route the retained release chain before ordinary
         // conversation classification. If a release journal exists, finish
         // only its outstanding host phase; never call guest Release twice.
-        if event.delivery == Win16ClassicDdeDeliveryKind::Queued {
-            if let Some(chain) = self
+        if event.delivery == Win16ClassicDdeDeliveryKind::Queued
+            && let Some(chain) = self
                 .ole1_server_state
                 .dde_release_chain_for_event(event)
                 .map_err(|status| {
@@ -237,49 +236,44 @@ impl super::Win16State {
                         format!("OLE1 DDE release EventId changed identity ({status})"),
                     )
                 })?
+        {
+            if let Some(target) = chain.next_target
+                && let Some(journal) = self
+                    .ole1_server_state
+                    .release_completion_for_target(event.owner, target)
             {
-                if let Some(target) = chain.next_target {
-                    if let Some(journal) = self
-                        .ole1_server_state
-                        .release_completion_for_target(event.owner, target)
-                    {
-                        match super::ole1::finish_server_release_completion_for_dde(
-                            &mut self.ole1_server_state,
-                            journal.callback_id,
-                            target,
-                            host,
-                        )? {
-                            super::ole1::Ole1ReleaseEndpointOutcome::Complete => {
-                                if !chain.event_acknowledged {
-                                    return Err(RuntimeError::new(
-                                        crate::DiagnosticKind::InternalInvariant,
-                                        "queued OLE1 release retired its endpoint before EventId acknowledgement",
-                                    ));
-                                }
-                                let next = self
-                                    .ole1_server_state
-                                    .release_target_after_completion(event.owner, target);
-                                self.ole1_server_state
-                                    .advance_dde_release_chain(event, target, next)
-                                    .map_err(|status| {
-                                        RuntimeError::new(
-                                            crate::DiagnosticKind::InternalInvariant,
-                                            format!(
-                                                "cannot advance retried OLE1 DDE release ({status})"
-                                            ),
-                                        )
-                                    })?;
-                            }
-                            super::ole1::Ole1ReleaseEndpointOutcome::PendingEvents(pending) => {
-                                return self.wait_for_release_endpoint_events(
-                                    event, &chain, target, pending,
-                                );
-                            }
+                match super::ole1::finish_server_release_completion_for_dde(
+                    &mut self.ole1_server_state,
+                    journal.callback_id,
+                    target,
+                    host,
+                )? {
+                    super::ole1::Ole1ReleaseEndpointOutcome::Complete => {
+                        if !chain.event_acknowledged {
+                            return Err(RuntimeError::new(
+                                crate::DiagnosticKind::InternalInvariant,
+                                "queued OLE1 release retired its endpoint before EventId acknowledgement",
+                            ));
                         }
+                        let next = self
+                            .ole1_server_state
+                            .release_target_after_completion(event.owner, target);
+                        self.ole1_server_state
+                            .advance_dde_release_chain(event, target, next)
+                            .map_err(|status| {
+                                RuntimeError::new(
+                                    crate::DiagnosticKind::InternalInvariant,
+                                    format!("cannot advance retried OLE1 DDE release ({status})"),
+                                )
+                            })?;
+                    }
+                    super::ole1::Ole1ReleaseEndpointOutcome::PendingEvents(pending) => {
+                        return self
+                            .wait_for_release_endpoint_events(event, &chain, target, pending);
                     }
                 }
-                return self.resume_server_release_chain(event, callback_step, memory, host);
             }
+            return self.resume_server_release_chain(event, callback_step, memory, host);
         }
         match self.ole1_server_state.classify_terminate(
             event.owner,
@@ -336,7 +330,7 @@ impl super::Win16State {
                     continuation: Ole1ServerDdeHostContinuation::TerminateResponse {
                         event: event.clone(),
                         target,
-                        callback_step: callback_step.as_ref().map(|step| step.as_ref().clone()),
+                        callback_step,
                     },
                 })
             }
@@ -372,24 +366,22 @@ impl super::Win16State {
                         far: plan.procedure,
                         args: plan.arguments,
                         return_kind: plan.return_kind,
-                        continuation,
+                        continuation: Box::new(continuation),
                     })
                 });
         }
         if let Some(target) =
             release_target_for_termination(&self.ole1_server_state, event.owner, completed_target)
-        {
-            if self
+            && self
                 .ole1_server_state
                 .release_completion_for_target(event.owner, target)
                 .is_some()
-            {
-                // A public RevokeServer/RevokeServerDoc continuation already
-                // owns this exact Release and endpoint journal. Do not create
-                // a second DDE-owned Release chain; acknowledge this queued
-                // delivery and let the API journal consume its exact EventId.
-                return event_delivery_complete(event, false, None);
-            }
+        {
+            // A public RevokeServer/RevokeServerDoc continuation already
+            // owns this exact Release and endpoint journal. Do not create
+            // a second DDE-owned Release chain; acknowledge this queued
+            // delivery and let the API journal consume its exact EventId.
+            return event_delivery_complete(event, false, None);
         }
         if self
             .ole1_server_state
@@ -527,7 +519,7 @@ impl super::Win16State {
                         far: plan.procedure,
                         args: plan.arguments,
                         return_kind: plan.return_kind,
-                        continuation,
+                        continuation: Box::new(continuation),
                     })
                 });
         }

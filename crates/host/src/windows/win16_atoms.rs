@@ -120,7 +120,7 @@ fn encode_found_name(
     let guest_capacity = usize::from(capacity)
         .saturating_sub(1)
         .min(MAX_ATOM_NAME_BYTES);
-    let output = match codec.from_wide_bounded(wide, guest_capacity) {
+    let output = match codec.encode_from_utf16_bounded(wide, guest_capacity) {
         Ok(output) => output,
         Err(error) if guest_text_failure(&error) => return Ok((Vec::new(), 0)),
         Err(error) => return Err(error),

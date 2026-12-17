@@ -85,24 +85,23 @@ impl Win16State {
                 owner,
                 worker_generation,
             } = origin
-            {
-                if let Err(error) = self.cache_callback_follow_up_returned_step(
+                && let Err(error) = self.cache_callback_follow_up_returned_step(
                     callback_id,
                     host_frame,
                     operation,
                     owner,
                     worker_generation,
                     &step,
-                ) {
-                    let error = self.retain_dde_callback_entry_error(
-                        self.dde_callbacks
-                            .last()
-                            .map(|frame| frame.callback_id)
-                            .ok_or_else(|| invariant("DDE callback retry lost its frame"))?,
-                        error,
-                    );
-                    return Err(error);
-                }
+                )
+            {
+                let error = self.retain_dde_callback_entry_error(
+                    self.dde_callbacks
+                        .last()
+                        .map(|frame| frame.callback_id)
+                        .ok_or_else(|| invariant("DDE callback retry lost its frame"))?,
+                    error,
+                );
+                return Err(error);
             }
             if let Err(cleanup) = self.finish_dde_callback_frame(None, host) {
                 let reported = match callback_error.as_ref() {
@@ -211,8 +210,7 @@ impl Win16State {
                         callback_id,
                         owner_frame,
                         operation,
-                        owner,
-                        worker_generation,
+                        (owner, worker_generation),
                         host_frame,
                         transfer,
                     )?,

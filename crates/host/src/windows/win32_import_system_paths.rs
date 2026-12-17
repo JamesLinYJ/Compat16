@@ -1,5 +1,7 @@
 //! KERNEL32 path calls use native UTF-16 and translate guest A byte units.
 
+type WidePathResult = (Option<Vec<u16>>, Option<usize>, Option<u32>);
+
 use std::ptr;
 
 use super::super::guest_text::GuestTextCodec;
@@ -253,7 +255,7 @@ fn complete_transform_w(
     kind: T,
     path: &[u16],
     request_file_part: bool,
-) -> Result<(Option<Vec<u16>>, Option<usize>, Option<u32>), RuntimeError> {
+) -> Result<WidePathResult, RuntimeError> {
     let mut capacity = 260_usize;
     loop {
         let native_capacity = u32::try_from(capacity).map_err(|_| exhausted("wide path buffer"))?;

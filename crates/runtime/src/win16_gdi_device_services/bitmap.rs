@@ -1,5 +1,7 @@
 //! GDI bitmap services used by the Win16 device request decoder.
 
+use crate::invocation::BlitRegion;
+
 use super::*;
 
 impl Win16State {
@@ -25,17 +27,24 @@ impl Win16State {
     pub(super) fn wing_stretch_blt(
         &mut self,
         destination: u16,
-        destination_x: i16,
-        destination_y: i16,
-        destination_width: i16,
-        destination_height: i16,
+        destination_region: BlitRegion,
         source: u16,
-        source_x: i16,
-        source_y: i16,
-        source_width: i16,
-        source_height: i16,
+        source_region: BlitRegion,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let BlitRegion {
+            x: destination_x,
+            y: destination_y,
+            width: destination_width,
+            height: destination_height,
+        } = destination_region;
+        let BlitRegion {
+            x: source_x,
+            y: source_y,
+            width: source_width,
+            height: source_height,
+        } = source_region;
+
         let (Some(destination), Some(source)) =
             (self.guest_gdi.dc(destination), self.guest_gdi.dc(source))
         else {

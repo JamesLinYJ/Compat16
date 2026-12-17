@@ -1,3 +1,5 @@
+use crate::invocation::Pe32Execution;
+
 use super::helpers::{invariant, merge_error, provider_release_failure, reserve, resource_error};
 use super::*;
 
@@ -130,14 +132,18 @@ fn set_color(
 
 pub(super) fn attach_members(
     dispatcher: &mut Pe32ThunkDispatcher,
-    cpu: &mut Cpu,
-    memory: &mut Memory,
-    imports: &mut Win32ImportState,
-    host: &mut impl RuntimeHost,
+    execution: Pe32Execution<'_, impl crate::RuntimeHost>,
     group: Pe32LoadGroupId,
     order: &[Pe32ModuleIdentity],
     step_limit: u64,
 ) -> Result<(), RuntimeError> {
+    let Pe32Execution {
+        cpu,
+        memory,
+        imports,
+        host,
+    } = execution;
+
     for identity in order.iter().copied() {
         let index = dispatcher
             .module_index(identity)
@@ -273,15 +279,19 @@ pub(super) fn publish_group(
 
 pub(super) fn rollback_group_operation(
     dispatcher: &mut Pe32ThunkDispatcher,
-    cpu: &mut Cpu,
-    memory: &mut Memory,
-    imports: &mut Win32ImportState,
-    host: &mut impl RuntimeHost,
+    execution: Pe32Execution<'_, impl crate::RuntimeHost>,
     group: Pe32LoadGroupId,
     owns_group: bool,
     checkpoint: usize,
     step_limit: u64,
 ) -> Option<RuntimeError> {
+    let Pe32Execution {
+        cpu,
+        memory,
+        imports,
+        host,
+    } = execution;
+
     let mut first = None;
     if let Some(active) = dispatcher.active_load_group.as_mut() {
         active.phase = LoadGroupPhase::RollingBack;

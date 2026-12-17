@@ -18,6 +18,12 @@ pub(super) struct NoHost;
 
 macro_rules! reject_dos_host_calls {
     ($host:ty) => {
+        $crate::win16_runtime::test_support::reject_dos_host_calls!(
+            $host,
+            panic!("unexpected host call")
+        );
+    };
+    ($host:ty, $drives:expr) => {
         impl DosHost for $host {
             fn read_stdin(&mut self, _output: &mut [u8]) -> Result<usize, DosHostError> {
                 panic!("unexpected host call")
@@ -155,7 +161,7 @@ macro_rules! reject_dos_host_calls {
                 panic!("unexpected host call")
             }
             fn logical_drive_count(&self) -> u8 {
-                panic!("unexpected host call")
+                $drives
             }
         }
     };

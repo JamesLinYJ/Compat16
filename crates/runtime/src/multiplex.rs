@@ -15,9 +15,8 @@ pub(crate) enum MultiplexOutcome {
 
 /// Dispatch an INT 2Fh request to providers connected to this runtime.
 ///
-/// XMS and the configured Windows compatibility-version profile are installed
-/// providers. Unimplemented DPMI, VxD, and other Windows services remain
-/// unclaimed.
+/// This subset is also used by Win16. DOS-only DPMI discovery belongs to
+/// the real-mode service entry, where the switch gate is present.
 pub(crate) fn dispatch(regs: &mut Registers) -> MultiplexOutcome {
     // DOS is installed. This scalar installation check is also safe for a
     // protected caller; message-provider far pointers use the real-mode bridge.

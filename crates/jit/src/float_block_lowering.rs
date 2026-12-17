@@ -42,17 +42,30 @@ pub(super) fn emit(b: &mut FunctionBuilder<'_>, block: &FloatBlock, plan: FloatP
         block,
         plan,
         state.clone(),
-        memory,
-        budget,
-        control,
-        exit,
+        instructions::BlockInputs {
+            memory,
+            budget,
+            control,
+            exit,
+        },
         true,
     );
     let args = complete_state.arguments(b, block.len());
     b.ins().jump(exit, &args);
     b.switch_to_block(prefix);
-    let prefix_state =
-        instructions::emit(b, block, plan, state, memory, budget, control, exit, false);
+    let prefix_state = instructions::emit(
+        b,
+        block,
+        plan,
+        state,
+        instructions::BlockInputs {
+            memory,
+            budget,
+            control,
+            exit,
+        },
+        false,
+    );
     let args = prefix_state.arguments(b, block.len());
     b.ins().jump(exit, &args);
     b.switch_to_block(exit);

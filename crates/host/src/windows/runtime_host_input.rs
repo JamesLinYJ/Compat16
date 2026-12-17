@@ -19,6 +19,7 @@ pub(super) fn try_read_bios_key(host: &mut WindowsHost) -> Result<Option<KeyStro
 }
 
 pub(super) fn pump_events(host: &mut WindowsHost) -> Result<(), RuntimeError> {
+    host.present_stream(false)?;
     if host.vga_window.is_active() {
         host.pump_vga_events()
     } else {

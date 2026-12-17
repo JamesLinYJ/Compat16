@@ -192,12 +192,12 @@ fn vga_presence_memory_and_functionality_queries_report_modeled_state() {
     assert_eq!(regs.bl(), 3);
     assert_eq!(regs.cx(), 0);
 
-    memory.put((BDA_BASE + 0x49) as u32, &[3]);
+    memory.put(BDA_BASE + 0x49, &[3]);
     write_word(&mut memory, 0x4c, 0x1000);
     write_word(&mut memory, 0x4e, 0x2000);
-    memory.put((BDA_BASE + 0x50) as u32, &[1, 2, 3, 4]);
+    memory.put(BDA_BASE + 0x50, &[1, 2, 3, 4]);
     write_word(&mut memory, 0x60, 0x0607);
-    memory.put((BDA_BASE + 0x62) as u32, &[0]);
+    memory.put(BDA_BASE + 0x62, &[0]);
     write_word(&mut memory, 0x63, 0x03d4);
     {
         let mut state = vga.borrow_mut();
@@ -268,9 +268,11 @@ fn static_functionality_table_and_mode_metadata_are_truthful() {
 fn unsupported_ah10_subfunctions_leave_registers_and_state_unchanged() {
     let vga = VgaDevice::new();
     let mut memory = Memory::new(0x10_0000);
-    let mut regs = Registers::default();
-    regs.eax = 0x1234_10fe;
-    regs.ebx = 0x5678_9abc;
+    let mut regs = Registers {
+        eax: 0x1234_10fe,
+        ebx: 0x5678_9abc,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_generation = vga.generation();
     let before_state = vga.borrow().clone();
@@ -289,15 +291,17 @@ fn runtime_unknown_vbe_function_returns_failure_without_reading_or_writing_the_b
 
     // Deliberately invalid VBE output address proves this absent extension
     // returns its failure status without attempting an information-block write.
-    let mut regs = Registers::default();
-    regs.eax = 0x4321_4ffe;
-    regs.ebx = 0x8765_4321;
-    regs.ecx = 0x1357_2468;
-    regs.edx = 0x2468_1357;
-    regs.esi = 0xdead_beef;
-    regs.edi = 0xbeef_dead;
-    regs.es = 0xffff;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0x4321_4ffe,
+        ebx: 0x8765_4321,
+        ecx: 0x1357_2468,
+        edx: 0x2468_1357,
+        esi: 0xdead_beef,
+        edi: 0xbeef_dead,
+        es: 0xffff,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let mut expected_regs = regs.clone();
     expected_regs.set_ax(0x014f);
     let before_memory = memory.0.clone();
@@ -315,14 +319,16 @@ fn runtime_unimplemented_int10_probe_preserves_registers_and_guest_memory() {
     let mut bios = BiosDevices::new();
     bios.initialize(&mut memory).unwrap();
 
-    let mut regs = Registers::default();
-    regs.eax = 0xcafe_6b77;
-    regs.ebx = 0x1234_5678;
-    regs.ecx = 0x8765_4321;
-    regs.edx = 0x1357_2468;
-    regs.esi = 0xabcd_ef01;
-    regs.edi = 0x1020_3040;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0xcafe_6b77,
+        ebx: 0x1234_5678,
+        ecx: 0x8765_4321,
+        edx: 0x1357_2468,
+        esi: 0xabcd_ef01,
+        edi: 0x1020_3040,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_memory = memory.0.clone();
 
@@ -340,10 +346,12 @@ fn runtime_invalid_video_mode_is_ignored_without_changing_vga_or_memory() {
     bios.initialize(&mut memory).unwrap();
     let before_vga = bios.video.vga().borrow().clone();
 
-    let mut regs = Registers::default();
-    regs.eax = 0x9876_007f;
-    regs.ebx = 0x1234_5678;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0x9876_007f,
+        ebx: 0x1234_5678,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_memory = memory.0.clone();
 

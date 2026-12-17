@@ -1,6 +1,8 @@
 //! USER window enumeration, SDK 3.1 Reference Vol. 2 pp. 263, 282–284.
 //! Native snapshots retain ordering; guest FAR callbacks execute on the CPU.
 
+use crate::invocation::GuestExecution;
+
 use super::{
     CallbackKind, Win16State,
     far_callback::{
@@ -220,9 +222,7 @@ impl Win16State {
             }
             let guest = self.map_window_handle(window, false)?;
             let active = self.enter_guest_far_callback_checked(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 callback,
                 &[Argument::Word(guest), Argument::Dword(data)],
                 Win16FarCallbackConvention::Pascal,
@@ -320,22 +320,19 @@ impl Win16State {
             .expect("top checked")
             .active_call
             .take()
-        {
-            if let Err(error) = self.abort_guest_far_callback_after_task_execution_ended(
+            && let Err(error) = self.abort_guest_far_callback_after_task_execution_ended(
                 ended,
                 CallbackKind::WindowEnumeration,
                 id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active,
-            ) {
-                self.window_enumerations
-                    .last_mut()
-                    .expect("top checked")
-                    .active_call = Some(active);
-                return Err(error);
-            }
+            )
+        {
+            self.window_enumerations
+                .last_mut()
+                .expect("top checked")
+                .active_call = Some(active);
+            return Err(error);
         }
         self.retire_callback_binding(CallbackKind::WindowEnumeration, id)?;
         self.window_enumerations.pop();

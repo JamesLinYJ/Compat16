@@ -106,10 +106,12 @@ impl Win16CommPorts {
         config: &Win16HostCommConfig,
     ) -> Result<(), RuntimeError> {
         let handle = self.serial_handle(port)?;
-        let mut dcb = DCB::default();
-        dcb.DCBlength = u32::try_from(std::mem::size_of::<DCB>()).map_err(|error| {
-            RuntimeError::with_source(Kind::InternalInvariant, "comm DCB width", error)
-        })?;
+        let mut dcb = DCB {
+            DCBlength: u32::try_from(std::mem::size_of::<DCB>()).map_err(|error| {
+                RuntimeError::with_source(Kind::InternalInvariant, "comm DCB width", error)
+            })?,
+            ..Default::default()
+        };
         // SAFETY: `handle` is an owned COM CreateFileW HANDLE. `dcb` is local
         // and stays live for both calls. No guest address is passed.
         let current = unsafe { GetCommState(handle, &mut dcb) };

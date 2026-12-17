@@ -5,12 +5,13 @@ use std::ptr;
 use runtime::{RuntimeError, Win16DrawingOperation, Win16DrawingResult};
 use windows_sys::Win32::Foundation::{POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, DPtoLP, ExcludeClipRect, GetClipBox, GetCurrentPositionEx, GetPixel, GetTextAlign,
-    GetViewportExtEx, GetViewportOrgEx, GetWindowExtEx, GetWindowOrgEx, IntersectClipRect, LPtoDP,
-    LineTo, MoveToEx, OffsetViewportOrgEx, OffsetWindowOrgEx, PatBlt, Polyline, RectVisible,
-    Rectangle, RestoreDC, SaveDC, SetBkColor, SetBkMode, SetMapMode, SetPixel, SetROP2,
-    SetStretchBltMode, SetTextAlign, SetTextCharacterExtra, SetTextColor, SetTextJustification,
-    SetViewportExtEx, SetViewportOrgEx, SetWindowExtEx, SetWindowOrgEx, StretchBlt,
+    BitBlt, COMPLEXREGION, DPtoLP, ExcludeClipRect, GetClipBox, GetCurrentPositionEx, GetPixel,
+    GetTextAlign, GetViewportExtEx, GetViewportOrgEx, GetWindowExtEx, GetWindowOrgEx,
+    IntersectClipRect, LPtoDP, LineTo, MoveToEx, OffsetViewportOrgEx, OffsetWindowOrgEx, PatBlt,
+    Polyline, RectVisible, Rectangle, RestoreDC, SaveDC, SetBkColor, SetBkMode, SetMapMode,
+    SetPixel, SetROP2, SetStretchBltMode, SetTextAlign, SetTextCharacterExtra, SetTextColor,
+    SetTextJustification, SetViewportExtEx, SetViewportOrgEx, SetWindowExtEx, SetWindowOrgEx,
+    StretchBlt,
 };
 use windows_sys::core::BOOL;
 
@@ -578,7 +579,21 @@ pub(super) fn execute(
             0,
             |native| {
                 // SAFETY: The HDC lease and copied rectangle remain valid through the call.
-                unsafe { IntersectClipRect(native, rect.left, rect.top, rect.right, rect.bottom) }
+                let kind = unsafe {
+                    IntersectClipRect(native, rect.left, rect.top, rect.right, rect.bottom)
+                };
+                // GDI can conservatively return COMPLEXREGION even when the
+                // resulting visible area is a single rectangle. Query the
+                // effective clip while we still own the same DC lease.
+                if kind == COMPLEXREGION {
+                    let mut bounds = RECT::default();
+                    // SAFETY: The lease is live and bounds is a writable RECT.
+                    let actual = unsafe { GetClipBox(native, &mut bounds) };
+                    if actual != 0 {
+                        return actual;
+                    }
+                }
+                kind
             },
         )?)),
         Op::GetClipBox { dc } => {
@@ -626,12 +641,10 @@ pub(super) fn execute(
         } => Ok(ResultValue::Bool(text::ext_text_out(
             dcs,
             dc,
-            x,
-            y,
+            (x, y),
             options,
             rect,
-            &text,
-            spacing.as_deref(),
+            (&text, spacing.as_deref()),
             code_page,
         )?)),
         Op::SetLayout { dc, layout } => Ok(ResultValue::Dword(with_dc(

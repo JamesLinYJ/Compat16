@@ -48,7 +48,7 @@ enum ObjectOwnership {
 struct NativeObject {
     handle: HGDIOBJ,
     ownership: ObjectOwnership,
-    dib_owner: Option<Arc<Win16DibSectionOwner>>,
+    dib_owner: Option<std::rc::Rc<Win16DibSectionOwner>>,
     retired: Arc<AtomicBool>,
 }
 
@@ -452,7 +452,7 @@ impl Win16Objects {
     pub(super) fn adopt_dib_section(
         &mut self,
         native: windows_sys::Win32::Graphics::Gdi::HBITMAP,
-        owner: Arc<Win16DibSectionOwner>,
+        owner: std::rc::Rc<Win16DibSectionOwner>,
     ) -> Result<Option<Win16HostGdiObject>, RuntimeError> {
         if native.is_null() {
             return Ok(None);
@@ -478,7 +478,7 @@ impl Win16Objects {
             if object
                 .dib_owner
                 .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, &owner))
+                .is_some_and(|current| std::rc::Rc::ptr_eq(current, &owner))
             {
                 return Ok(Some(token));
             }
@@ -513,13 +513,16 @@ impl Win16Objects {
     pub(super) fn dib_owner_for_native(
         &self,
         native: HGDIOBJ,
-    ) -> Option<Arc<Win16DibSectionOwner>> {
+    ) -> Option<std::rc::Rc<Win16DibSectionOwner>> {
         let token = self.by_native.get(&(native as usize))?;
-        self.live_object(token)?.dib_owner.as_ref().map(Arc::clone)
+        self.live_object(token)?.dib_owner.clone()
     }
 
-    pub(super) fn dib_owner(&self, token: Win16HostGdiObject) -> Option<Arc<Win16DibSectionOwner>> {
-        self.live_object(&token)?.dib_owner.as_ref().map(Arc::clone)
+    pub(super) fn dib_owner(
+        &self,
+        token: Win16HostGdiObject,
+    ) -> Option<std::rc::Rc<Win16DibSectionOwner>> {
+        self.live_object(&token)?.dib_owner.clone()
     }
 
     /// Legacy region-cleanup path. Its callers create and validate a region
@@ -663,10 +666,10 @@ impl Win16Objects {
 impl Drop for Win16Objects {
     fn drop(&mut self) {
         for (_, object) in std::mem::take(&mut self.objects) {
-            if object.retired.load(Ordering::Acquire) {
-                if let Some(owner) = &object.dib_owner {
-                    let _receipt = owner.acknowledge_external_deletion();
-                }
+            if object.retired.load(Ordering::Acquire)
+                && let Some(owner) = &object.dib_owner
+            {
+                let _receipt = owner.acknowledge_external_deletion();
             }
             if object.is_owned() {
                 if let Some(owner) = object.dib_owner {
@@ -688,7 +691,7 @@ impl Drop for Win16Objects {
 
 fn finish_unpublished_dib(
     bitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP,
-    owner: Arc<Win16DibSectionOwner>,
+    owner: std::rc::Rc<Win16DibSectionOwner>,
     primary: RuntimeError,
 ) -> RuntimeError {
     let cleanup = match owner.begin_delete() {

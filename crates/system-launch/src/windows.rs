@@ -148,7 +148,7 @@ fn configured_launcher(output: &mut [u16]) -> Result<usize, u32> {
         return Err(status);
     }
     let units = bytes as usize / std::mem::size_of::<u16>();
-    if bytes % 2 != 0
+    if !bytes.is_multiple_of(2)
         || units == 0
         || units > output.len()
         || output[units - 1] != 0

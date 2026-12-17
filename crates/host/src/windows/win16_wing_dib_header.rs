@@ -4,6 +4,20 @@
 //! serializes its fixed 40-byte header. It does not replace the guest parser,
 //! which must continue to validate variable `biSize`, masks, and ranges.
 
+pub(super) struct BitmapHeaderFields {
+    pub size: u32,
+    pub width: i32,
+    pub height: i32,
+    pub planes: u16,
+    pub bit_count: u16,
+    pub compression: u32,
+    pub image_size: u32,
+    pub x_pixels_per_meter: i32,
+    pub y_pixels_per_meter: i32,
+    pub colors_used: u32,
+    pub colors_important: u32,
+}
+
 use core::mem::{align_of, offset_of, size_of};
 use windows_sys::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use zerocopy::byteorder::little_endian::{I32, U16, U32};
@@ -28,20 +42,21 @@ pub(super) struct BitmapInfoHeaderWire {
 }
 
 impl BitmapInfoHeaderWire {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        size: u32,
-        width: i32,
-        height: i32,
-        planes: u16,
-        bit_count: u16,
-        compression: u32,
-        image_size: u32,
-        x_pixels_per_meter: i32,
-        y_pixels_per_meter: i32,
-        colors_used: u32,
-        colors_important: u32,
-    ) -> Self {
+    pub(super) fn new(header: BitmapHeaderFields) -> Self {
+        let BitmapHeaderFields {
+            size,
+            width,
+            height,
+            planes,
+            bit_count,
+            compression,
+            image_size,
+            x_pixels_per_meter,
+            y_pixels_per_meter,
+            colors_used,
+            colors_important,
+        } = header;
+
         Self {
             size: U32::new(size),
             width: I32::new(width),
@@ -58,19 +73,19 @@ impl BitmapInfoHeaderWire {
     }
 
     pub(super) fn from_native(header: &BITMAPINFOHEADER) -> Self {
-        Self::new(
-            header.biSize,
-            header.biWidth,
-            header.biHeight,
-            header.biPlanes,
-            header.biBitCount,
-            header.biCompression,
-            header.biSizeImage,
-            header.biXPelsPerMeter,
-            header.biYPelsPerMeter,
-            header.biClrUsed,
-            header.biClrImportant,
-        )
+        Self::new(BitmapHeaderFields {
+            size: header.biSize,
+            width: header.biWidth,
+            height: header.biHeight,
+            planes: header.biPlanes,
+            bit_count: header.biBitCount,
+            compression: header.biCompression,
+            image_size: header.biSizeImage,
+            x_pixels_per_meter: header.biXPelsPerMeter,
+            y_pixels_per_meter: header.biYPelsPerMeter,
+            colors_used: header.biClrUsed,
+            colors_important: header.biClrImportant,
+        })
     }
 
     pub(super) fn into_bytes(self) -> [u8; BITMAPINFOHEADER_SIZE] {

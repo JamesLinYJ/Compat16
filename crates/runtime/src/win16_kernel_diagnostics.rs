@@ -143,17 +143,14 @@ impl Win16State {
         _memory: &mut Memory,
         _host: &mut impl RuntimeHost,
     ) -> Result<Option<u8>, RuntimeError> {
-        while let Some(effect) = self.take_kernel_diagnostic_effect() {
-            match effect {
-                Win16KernelDiagnosticEffect::FinishTask { status } => {
-                    self.request_toolhelp_task_termination(status, None)?;
-                    return Ok(None);
-                }
-                Win16KernelDiagnosticEffect::FatalExit { status, rip } => {
-                    self.request_toolhelp_task_termination(status, Some(rip))?;
-                    return Ok(None);
-                }
-            }
+        // Task termination may itself dispatch a guest notification.
+        // Consume one request and let that continuation run before the next.
+        if let Some(effect) = self.take_kernel_diagnostic_effect() {
+            let (status, rip) = match effect {
+                Win16KernelDiagnosticEffect::FinishTask { status } => (status, None),
+                Win16KernelDiagnosticEffect::FatalExit { status, rip } => (status, Some(rip)),
+            };
+            self.request_toolhelp_task_termination(status, rip)?;
         }
         Ok(None)
     }

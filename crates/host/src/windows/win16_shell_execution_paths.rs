@@ -186,7 +186,7 @@ fn wide_round_trip_as_ansi(
             Err(Win16HostShellPathEncodingCause::RoundTripMismatch)
         });
     }
-    let encoded = match codec.from_wide(wide) {
+    let encoded = match codec.encode_from_utf16(wide) {
         Ok(encoded) => encoded,
         Err(error) => {
             return match conversion_failure(error) {
@@ -215,7 +215,7 @@ fn wide_path_to_ansi(
             "cannot convert an empty executable path",
         ));
     }
-    let encoded = match codec.from_wide(wide) {
+    let encoded = match codec.encode_from_utf16(wide) {
         Ok(encoded) => encoded,
         Err(error) => {
             return match conversion_failure(error) {

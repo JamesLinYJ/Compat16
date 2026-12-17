@@ -573,7 +573,7 @@ fn read_points_exact(
     points
         .try_reserve_exact(count)
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for p in bytes.chunks_exact(4) {
+    for p in bytes.as_chunks::<4>().0 {
         points.push(Point16 {
             x: i16::from_le_bytes([p[0], p[1]]),
             y: i16::from_le_bytes([p[2], p[3]]),

@@ -287,10 +287,10 @@ impl Pe32ModuleRegistry {
             if !reachable.insert(identity) {
                 continue;
             }
-            if let Some(record) = self.modules.get(&identity.token) {
-                if record.identity == identity {
-                    pending.extend(record.dependencies.iter().copied());
-                }
+            if let Some(record) = self.modules.get(&identity.token)
+                && record.identity == identity
+            {
+                pending.extend(record.dependencies.iter().copied());
             }
         }
         for record in self.modules.values_mut() {
@@ -438,26 +438,24 @@ impl Pe32ModuleRegistry {
                 .checked_sub(1)
                 .ok_or_else(|| invariant("PE32 module in-flight count underflowed"))?;
         }
-        if !executing {
-            if let Some(identity) = record.module {
-                let tearing_down = self.tearing_down;
-                let module = self.record_mut(identity)?;
-                match record.reason {
-                    Pe32CallReason::ProcessAttach => {
-                        if tearing_down {
-                            // A Prepared lease has not entered DllMain. Keep
-                            // that fact separate from rejection and fault.
-                            module.entrypoint = Pe32EntryPointLifecycle::AttachAborted;
-                        } else {
-                            module.entrypoint = Pe32EntryPointLifecycle::AttachPending;
-                            module.stage = Pe32ModuleStage::Linked;
-                        }
+        if !executing && let Some(identity) = record.module {
+            let tearing_down = self.tearing_down;
+            let module = self.record_mut(identity)?;
+            match record.reason {
+                Pe32CallReason::ProcessAttach => {
+                    if tearing_down {
+                        // A Prepared lease has not entered DllMain. Keep
+                        // that fact separate from rejection and fault.
+                        module.entrypoint = Pe32EntryPointLifecycle::AttachAborted;
+                    } else {
+                        module.entrypoint = Pe32EntryPointLifecycle::AttachPending;
+                        module.stage = Pe32ModuleStage::Linked;
                     }
-                    Pe32CallReason::ProcessDetach => {
-                        module.entrypoint = Pe32EntryPointLifecycle::DetachPending;
-                    }
-                    Pe32CallReason::Export => {}
                 }
+                Pe32CallReason::ProcessDetach => {
+                    module.entrypoint = Pe32EntryPointLifecycle::DetachPending;
+                }
+                Pe32CallReason::Export => {}
             }
         }
         self.leases

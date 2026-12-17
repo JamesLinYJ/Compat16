@@ -73,14 +73,16 @@ impl Win16MidiHost {
                 error,
             )
         })?;
-        let mut native_header = MIDIHDR::default();
-        native_header.lpData = samples.as_mut_ptr();
-        native_header.dwBufferLength = capacity;
-        native_header.dwBytesRecorded = 0;
-        native_header.dwUser = user as usize;
-        native_header.dwFlags = 0;
-        native_header.lpNext = std::ptr::null_mut();
-        native_header.reserved = 0;
+        let native_header = MIDIHDR {
+            lpData: samples.as_mut_ptr(),
+            dwBufferLength: capacity,
+            dwBytesRecorded: 0,
+            dwUser: user as usize,
+            dwFlags: 0,
+            lpNext: std::ptr::null_mut(),
+            reserved: 0,
+            ..Default::default()
+        };
         storage_vec.push(NativeMidiBuffer {
             header: native_header,
             samples,
@@ -194,14 +196,13 @@ impl Win16MidiHost {
         let record_token = record.token;
         let keep_for_callback = self.header_has_queued_callback(token, header);
         state.callback_pending = keep_for_callback;
-        if !keep_for_callback {
-            if self
+        if !keep_for_callback
+            && self
                 .headers
                 .get(index)
                 .is_some_and(|entry| entry.token == record_token)
-            {
-                self.headers.remove(index);
-            }
+        {
+            self.headers.remove(index);
         }
         Ok(ResultValue::Header {
             result,

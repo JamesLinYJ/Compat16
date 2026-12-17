@@ -18,6 +18,11 @@ pub trait MemoryStorage {
     /// Return the storage length in bytes.
     fn len(&self) -> u32;
 
+    /// True when no guest physical addresses are backed by this storage.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Optional stable RAM snapshot for a bounded, callback-free CPU quantum.
     /// See GuestMemory::read_plain_code. Shared or observable backends retain
     /// the default; false must have no externally observable read effects.

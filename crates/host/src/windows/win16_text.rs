@@ -93,7 +93,7 @@ fn ansi_case_char(codec: GuestTextCodec, value: u16, upper: bool) -> Result<u16,
         // is not a guest address.
         unsafe { CharLowerW(pointer) }
     };
-    let encoded = codec.from_wide(&[returned as usize as u16])?;
+    let encoded = codec.encode_from_utf16(&[returned as usize as u16])?;
     encoded
         .bytes
         .first()
@@ -154,7 +154,7 @@ fn ansi_case_string(
             "Windows UTF-16 string case conversion lost its terminator",
         )
     })?;
-    Ok(codec.from_wide(&buffer[..end])?.bytes)
+    Ok(codec.encode_from_utf16(&buffer[..end])?.bytes)
 }
 
 /// Apply USER's in-place string casing without allowing any original guest
@@ -190,7 +190,7 @@ pub(super) fn ansi_case_string_in_place(
     for span in spans {
         let guest_bytes = &source[span.guest_bytes.clone()];
         let character = &mut wide[span.utf16_units.clone()];
-        let original = codec.from_wide_in_buffer(character, encoded_character)?;
+        let original = codec.encode_from_utf16_in_buffer(character, encoded_character)?;
         encoded_character = original.bytes;
         if encoded_character.as_slice() != guest_bytes || original.used_default_char == Some(true) {
             output.extend_from_slice(guest_bytes);
@@ -224,7 +224,7 @@ pub(super) fn ansi_case_string_in_place(
             ));
         }
         if converted == length {
-            let bounded = codec.from_wide_bounded_in_buffer(
+            let bounded = codec.encode_from_utf16_bounded_in_buffer(
                 character,
                 guest_bytes.len(),
                 encoded_character,
@@ -286,7 +286,7 @@ pub(super) fn ansi_case_buffer(
     if converted == 0 || converted < length {
         return Ok(None);
     }
-    let bytes = codec.from_wide(&buffer)?.bytes;
+    let bytes = codec.encode_from_utf16(&buffer)?.bytes;
     if bytes.len() == source.len() {
         Ok(Some(bytes))
     } else {

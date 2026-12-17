@@ -73,10 +73,10 @@ fn collect_menu_samples(bytes: &[u8], image: &NeModule, profile: &mut NeTextProf
             visited.push(&resource.id);
             // Use exactly the menu loader's first-ID, version and bounds rules.
             // Menu parsing already limits bytes, item count and popup depth.
-            if let Ok(Some(menu)) = menus.get(&resource.id) {
-                if !collect_menu_labels(&menu, &mut profile.menu_strings) {
-                    return;
-                }
+            if let Ok(Some(menu)) = menus.get(&resource.id)
+                && !collect_menu_labels(&menu, &mut profile.menu_strings)
+            {
+                return;
             }
         }
     }

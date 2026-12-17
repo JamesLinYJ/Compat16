@@ -352,10 +352,12 @@ fn win_exec(
         0
     };
     let command = &mut prepared.native_command;
-    let mut startup = STARTUPINFOW::default();
-    startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    startup.dwFlags = STARTF_USESHOWWINDOW;
-    startup.wShowWindow = show;
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: show,
+        ..Default::default()
+    };
     let mut process = PROCESS_INFORMATION::default();
     let application_name = application.as_ptr();
     let command_line = command.as_mut_ptr();
@@ -531,8 +533,10 @@ fn shell_execute_for_elevation(
         b'e' as u16,
         0,
     ];
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        ..Default::default()
+    };
     // The shell brokers UAC consent. A verified executable can have a
     // temporary non-.exe suffix, so supply the documented executable class
     // instead of changing its path or registering a file association.
@@ -751,19 +755,21 @@ fn execute_file(
             )));
         }
     };
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
-    info.hwnd = hwnd;
-    info.lpVerb = operation.as_ptr();
-    info.lpFile = file.as_ptr();
-    info.lpParameters = parameters
-        .as_ref()
-        .map_or(std::ptr::null(), |value| value.as_ptr());
-    info.lpDirectory = directory
-        .as_ref()
-        .map_or(std::ptr::null(), |value| value.as_ptr());
-    info.nShow = i32::from(show);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        hwnd,
+        lpVerb: operation.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value.as_ptr()),
+        nShow: i32::from(show),
+        ..Default::default()
+    };
 
     // Shell association and error UI is owned by the native shell target and
     // is not enrolled in the ShellAbout modal scope; no cancellation guarantee
@@ -1051,7 +1057,7 @@ fn about(
         // arguments, shows its dialog, and returns nonzero when shown. It
         // retains no pointer. No pointer is a guest address.
         let shown = unsafe { ShellAboutW(hwnd, app_title, other_text, native_icon) } != 0;
-        let last_error = (!shown).then(|| crate::windows::win32_safe::last_error());
+        let last_error = (!shown).then(crate::windows::win32_safe::last_error);
         (shown, last_error)
     })?;
     use super::super::win16_modal::{

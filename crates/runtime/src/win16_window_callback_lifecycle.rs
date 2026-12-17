@@ -228,18 +228,18 @@ impl Win16State {
                     data.dialog_root,
                     Some(resolved.window_extra_bytes),
                 )?;
-                if let Some(creation) = window_creation {
-                    if let Err(error) = self.associate_window_creation(window, native, creation) {
-                        let cleanup = self.retire_window_handle(window);
-                        return match cleanup {
-                            Ok(()) => Err(error),
-                            Err(cleanup_error) => Err(RuntimeError::with_source(
-                                Kind::InternalInvariant,
-                                "dialog root creation registration failed and guest HWND cleanup also failed",
-                                cleanup_error,
-                            )),
-                        };
-                    }
+                if let Some(creation) = window_creation
+                    && let Err(error) = self.associate_window_creation(window, native, creation)
+                {
+                    let cleanup = self.retire_window_handle(window);
+                    return match cleanup {
+                        Ok(()) => Err(error),
+                        Err(cleanup_error) => Err(RuntimeError::with_source(
+                            Kind::InternalInvariant,
+                            "dialog root creation registration failed and guest HWND cleanup also failed",
+                            cleanup_error,
+                        )),
+                    };
                 }
                 return Ok((window, procedure));
             }

@@ -15,7 +15,7 @@ use x86_decoder::{Mnemonic, OpKind};
 
 #[derive(Default)]
 pub(super) struct Profile {
-    counts: HashMap<u64, (u16, u16)>,
+    history: super::predictor::History,
     pending: Option<(u64, u32, u32)>,
 }
 impl Profile {
@@ -32,17 +32,7 @@ impl Profile {
             && key >> 32 == u64::from(cs)
             && (decoded.start_ip == taken || decoded.start_ip == fallthrough)
         {
-            if self.counts.len() == 1024 && !self.counts.contains_key(&key) {
-                self.counts.clear();
-            }
-            if self.counts.try_reserve(1).is_ok() {
-                let pair = self.counts.entry(key).or_default();
-                if decoded.start_ip == taken {
-                    pair.0 = pair.0.saturating_add(1);
-                } else {
-                    pair.1 = pair.1.saturating_add(1);
-                }
-            }
+            self.history.record(key, decoded.start_ip == taken);
         }
         let i = decoded.instruction;
         if branch_condition(i.mnemonic()).is_some()
@@ -56,9 +46,7 @@ impl Profile {
         }
     }
     fn prefer_taken(&self, cs: u16, ip: u32) -> bool {
-        self.counts
-            .get(&(u64::from(cs) << 32 | u64::from(ip)))
-            .is_none_or(|&(taken, fallthrough)| taken >= fallthrough)
+        self.history.predict(u64::from(cs) << 32 | u64::from(ip))
     }
     pub fn barrier(&mut self) {
         self.pending = None;

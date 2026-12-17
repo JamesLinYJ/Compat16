@@ -1,5 +1,7 @@
 //! VER compatibility calls over checked guest buffers and copied host results.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 use guest_core::{GuestMemory, Registers};
 use win16_abi::{SegmentedPointer, Win16ResourceName, Win16ReturnKind, Win16VerRequest};
@@ -154,14 +156,10 @@ impl Win16State {
             } => self.ver_find_file(
                 flags,
                 &file,
-                &windows_dir,
-                &app_dir,
-                dir_output,
-                dir_capacity_output,
-                file_output,
-                file_capacity_output,
-                memory,
-                host,
+                (&windows_dir, &app_dir),
+                (dir_output, dir_capacity_output),
+                (file_output, file_capacity_output),
+                GuestIo { memory, host },
             )?,
             Win16VerRequest::VerInstallFile {
                 flags,
@@ -174,15 +172,11 @@ impl Win16State {
                 scratch_capacity_output,
             } => self.ver_install_file(
                 flags,
-                &source,
-                &destination,
-                &source_dir,
-                &destination_dir,
+                (&source, &destination),
+                (&source_dir, &destination_dir),
                 &current_dir,
-                scratch_output,
-                scratch_capacity_output,
-                memory,
-                host,
+                (scratch_output, scratch_capacity_output),
+                GuestIo { memory, host },
             )?,
             Win16VerRequest::VerLanguageName {
                 language,
@@ -245,15 +239,13 @@ impl Win16State {
         &mut self,
         flags: u16,
         file: &[u8],
-        windows_dir: &[u8],
-        app_dir: &[u8],
-        dir_output: u32,
-        dir_capacity_output: u32,
-        file_output: u32,
-        file_capacity_output: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        (windows_dir, app_dir): (&[u8], &[u8]),
+        (dir_output, dir_capacity_output): (u32, u32),
+        (file_output, file_capacity_output): (u32, u32),
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let directory = self.read_optional_word(memory, dir_capacity_output)?;
         let destination = self.read_optional_word(memory, file_capacity_output)?;
         let directory_write = directory
@@ -281,20 +273,26 @@ impl Win16State {
             })
             .transpose()?;
 
-        let (status, dir_bytes, dir_length, file_bytes, file_length) = host.win16_ver_find_file(
+        let crate::Win16VersionSearchResult {
+            status,
+            current: dir_bytes,
+            current_length: dir_length,
+            destination: file_bytes,
+            destination_length: file_length,
+        } = host.win16_ver_find_file(crate::Win16VersionSearch {
             flags,
             file,
             windows_dir,
             app_dir,
-            dir_buffer
-                .as_ref()
-                .map_or_else(Vec::new, |(_, bytes)| bytes.clone()),
-            dir_capacity,
-            file_buffer
-                .as_ref()
-                .map_or_else(Vec::new, |(_, bytes)| bytes.clone()),
-            file_capacity,
-        )?;
+            current: crate::Win16VersionBuffer {
+                bytes: dir_buffer.map_or_else(Vec::new, |(_, bytes)| bytes),
+                capacity: dir_capacity,
+            },
+            destination: crate::Win16VersionBuffer {
+                bytes: file_buffer.map_or_else(Vec::new, |(_, bytes)| bytes),
+                capacity: file_capacity,
+            },
+        })?;
         if dir_bytes.len() != usize::from(dir_capacity)
             || file_bytes.len() != usize::from(file_capacity)
         {
@@ -322,16 +320,14 @@ impl Win16State {
     fn ver_install_file(
         &mut self,
         flags: u16,
-        source: &[u8],
-        destination: &[u8],
-        source_dir: &[u8],
-        destination_dir: &[u8],
+        (source, destination): (&[u8], &[u8]),
+        (source_dir, destination_dir): (&[u8], &[u8]),
         current_dir: &[u8],
-        scratch_output: u32,
-        scratch_capacity_output: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        (scratch_output, scratch_capacity_output): (u32, u32),
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let capacity_pointer = self
             .selectors
             .pointer_from_far(scratch_capacity_output)
@@ -344,19 +340,19 @@ impl Win16State {
             .as_ref()
             .map(|(pointer, _)| self.prepare_text_write(memory, *pointer, usize::from(capacity)))
             .transpose()?;
-        let initial = output
-            .as_ref()
-            .map_or_else(Vec::new, |(_, bytes)| bytes.clone());
-        let (status, bytes, new_capacity) = host.win16_ver_install_file(
-            flags,
-            source,
-            destination,
-            source_dir,
-            destination_dir,
-            current_dir,
-            initial,
-            capacity,
-        )?;
+        let (status, bytes, new_capacity) =
+            host.win16_ver_install_file(crate::Win16VersionInstall {
+                flags,
+                source,
+                destination,
+                source_dir,
+                destination_dir,
+                current_dir,
+                scratch: crate::Win16VersionBuffer {
+                    bytes: output.map_or_else(Vec::new, |(_, bytes)| bytes),
+                    capacity,
+                },
+            })?;
         if bytes.len() != usize::from(capacity) {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,

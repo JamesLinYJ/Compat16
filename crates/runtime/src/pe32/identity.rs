@@ -194,6 +194,6 @@ impl MonotonicU64 {
     }
 
     pub(super) fn was_issued(&self, raw: u64) -> bool {
-        raw != 0 && self.next.map_or(true, |next| raw < next)
+        raw != 0 && self.next.is_none_or(|next| raw < next)
     }
 }

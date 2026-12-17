@@ -439,7 +439,7 @@ fn ansi_next_rejects_missing_bytes_and_unbacked_result() {
     for export in EXPORTS {
         // The first case needs an unavailable trail; the others have a
         // complete character but no backed next position. No implicit NUL.
-        for source in [&[0x81][..], &[b'A'], &[0x81, 0x40]] {
+        for source in [&[0x81][..], b"A", &[0x81, 0x40]] {
             let (mut runtime, pointer) = fixture(source, AccessRights::read_only());
             prepare(&mut runtime, export, pointer);
             let before = (
@@ -550,8 +550,8 @@ fn ansi_next_default_host_is_explicitly_unsupported() {
 #[test]
 fn ansi_next_probe_rejects_invalid_host_progress_and_offsets() {
     for (bytes, reply, expected_reads) in [
-        (&[b'A'][..], Probe::Complete(0), 1),
-        (&[b'A'][..], Probe::Complete(2), 1),
+        (b"A".as_slice(), Probe::Complete(0), 1),
+        (b"A".as_slice(), Probe::Complete(2), 1),
         (&[0x81, 0][..], Probe::NeedMore, 2),
         (&[1, 2, 3, 4][..], Probe::NeedMore, 4),
     ] {

@@ -60,12 +60,11 @@ impl Win16State {
             .pending_native_object_proxy_retirements
             .iter()
             .find(|queued| queued.native_proxy_id == Some(record.id))
+            && (queued.owner != record.object.owner || queued.allocation != record.allocation)
         {
-            if queued.owner != record.object.owner || queued.allocation != record.allocation {
-                return Err(protocol_error(
-                    "OLE1 Release native retirement ownership changed",
-                ));
-            }
+            return Err(protocol_error(
+                "OLE1 Release native retirement ownership changed",
+            ));
         }
         // Absence from the never-reused native proxy registry means its
         // allocation is already queued or freed. The retained method record

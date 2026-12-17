@@ -369,12 +369,11 @@ impl Win16State {
                 *atom = crate::Win16HostDialogAtom::GuestClass(class.host_class);
                 return Ok(true);
             }
-            if standard_control {
-                if let Some(ordinal) = super::dialog_creation::standard_dialog_control_ordinal(name)
-                {
-                    *atom = crate::Win16HostDialogAtom::Ordinal(ordinal);
-                    return Ok(true);
-                }
+            if standard_control
+                && let Some(ordinal) = super::dialog_creation::standard_dialog_control_ordinal(name)
+            {
+                *atom = crate::Win16HostDialogAtom::Ordinal(ordinal);
+                return Ok(true);
             }
             Ok(false)
         }
@@ -403,25 +402,23 @@ impl Win16State {
         }
         if template.menu_template.is_none()
             && matches!(&template.menu, crate::Win16HostDialogAtom::None)
+            && let crate::Win16HostDialogAtom::GuestClass(class) = &template.class
+            && let Some(resource) = self.window_classes.menu_resource_for_host_class(*class)
         {
-            if let crate::Win16HostDialogAtom::GuestClass(class) = &template.class {
-                if let Some(resource) = self.window_classes.menu_resource_for_host_class(*class) {
-                    let owner = self
-                        .window_classes
-                        .resolve_registered_host_class(*class)
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                Kind::InternalInvariant,
-                                "custom dialog menu lost its exact guest class owner",
-                            )
-                        })?
-                        .instance;
-                    let Some(menu) = self.resource_menu_template(owner, resource, host)? else {
-                        return Ok(false);
-                    };
-                    template.menu_template = Some(menu);
-                }
-            }
+            let owner = self
+                .window_classes
+                .resolve_registered_host_class(*class)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "custom dialog menu lost its exact guest class owner",
+                    )
+                })?
+                .instance;
+            let Some(menu) = self.resource_menu_template(owner, resource, host)? else {
+                return Ok(false);
+            };
+            template.menu_template = Some(menu);
         }
         Ok(true)
     }

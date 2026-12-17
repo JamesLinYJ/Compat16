@@ -57,8 +57,7 @@ pub(in crate::win16_runtime) fn validate_mdi_queued_children_maps(
                 )
         })
     };
-    let child_is_live =
-        |child: Option<Win16HostWindow>| child.is_none_or(|native| is_child(native));
+    let child_is_live = |child: Option<Win16HostWindow>| child.is_none_or(&is_child);
     let endpoint_is_live = match queued.endpoint {
         Win16MdiEndpoint::Client => true,
         Win16MdiEndpoint::Child(child) => is_child(child),

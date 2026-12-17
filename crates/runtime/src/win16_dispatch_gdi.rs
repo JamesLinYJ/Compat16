@@ -1,6 +1,7 @@
 //! Runtime request arms owned by the Gdi service group.
 
-use guest_core::memory::Memory;
+use crate::invocation::{GuestExecution, ReturnSite, Win16Call};
+
 use win16_abi::{Win16ApiRequest, Win16ExportDescriptor};
 
 use super::Win16State;
@@ -11,13 +12,13 @@ impl Win16State {
     pub(super) fn dispatch_gdi(
         &mut self,
         request: Win16ApiRequest,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         descriptor: &Win16ExportDescriptor,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let (return_selector, return_offset, return_sp) = return_to;
         let value = match request {
             request @ Win16ApiRequest::GdiDrawing(
@@ -44,9 +45,11 @@ impl Win16State {
                 parameter,
             }) => {
                 return self.begin_enum_metafile(
-                    &mut cpu.regs,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers: &mut cpu.regs,
+                        memory,
+                        host,
+                    },
                     dc,
                     metafile,
                     procedure,
@@ -61,14 +64,11 @@ impl Win16State {
                 parameter,
             }) => {
                 return self.begin_enum_objects(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                     dc,
                     object_type,
-                    callback,
-                    parameter,
+                    (callback, parameter),
                     return_to,
                 );
             }
@@ -89,13 +89,13 @@ impl Win16State {
             }
             Win16ApiRequest::GdiSpool(win16_abi::Win16GdiSpoolRequest::QueryAbort { dc, code }) => {
                 return self.begin_query_abort(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     dc,
                     code,
-                    (return_selector, return_offset, return_sp),
-                    descriptor.return_kind,
+                    ReturnSite {
+                        return_to: (return_selector, return_offset, return_sp),
+                        return_kind: descriptor.return_kind,
+                    },
                 );
             }
             Win16ApiRequest::GdiSpool(request) => self.execute_gdi_spool(request, memory, host)?,
@@ -473,21 +473,23 @@ impl Win16State {
                 quality,
                 pitch_and_family,
                 face_name,
-            }) => u32::from(self.create_font(
-                height,
-                width,
-                escapement,
-                orientation,
-                weight,
-                italic,
-                underline,
-                strikeout,
-                char_set,
-                out_precision,
-                clip_precision,
-                quality,
-                pitch_and_family,
-                face_name,
+            }) => u32::from(self.create_object(
+                crate::Win16GdiObjectOperation::CreateFont {
+                    height,
+                    width,
+                    escapement,
+                    orientation,
+                    weight,
+                    italic,
+                    underline,
+                    strikeout,
+                    char_set,
+                    out_precision,
+                    clip_precision,
+                    quality,
+                    pitch_and_family,
+                    face_name,
+                },
                 host,
             )?),
             Win16ApiRequest::GdiText(win16_abi::Win16GdiTextRequest::CreateFontIndirect {
@@ -501,8 +503,7 @@ impl Win16State {
                 bits,
             }) => u32::from(self.create_bitmap(
                 memory,
-                width,
-                height,
+                (width, height),
                 planes,
                 bits_per_pixel,
                 bits,
@@ -581,15 +582,11 @@ impl Win16State {
                 parameter,
             }) => {
                 return self.begin_enum_fonts(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
-                    super::font_callback::FontEnumerationMode::Fonts,
-                    dc,
+                    (super::font_callback::FontEnumerationMode::Fonts, dc),
                     face_name.as_deref(),
-                    callback,
-                    parameter,
+                    (callback, parameter),
                     (return_selector, return_offset, return_sp),
                 );
             }
@@ -600,15 +597,11 @@ impl Win16State {
                 parameter,
             }) => {
                 return self.begin_enum_fonts(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
-                    super::font_callback::FontEnumerationMode::Families,
-                    dc,
+                    (super::font_callback::FontEnumerationMode::Families, dc),
                     face_name.as_deref(),
-                    callback,
-                    parameter,
+                    (callback, parameter),
                     (return_selector, return_offset, return_sp),
                 );
             }
@@ -680,18 +673,15 @@ impl Win16State {
                 data,
             }) => {
                 return self.begin_line_dda(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
-                    x_start,
-                    y_start,
-                    x_end,
-                    y_end,
-                    callback,
-                    data,
-                    (return_selector, return_offset, return_sp),
-                    descriptor.return_kind,
+                    (x_start, y_start),
+                    (x_end, y_end),
+                    (callback, data),
+                    ReturnSite {
+                        return_to: (return_selector, return_offset, return_sp),
+                        return_kind: descriptor.return_kind,
+                    },
                 );
             }
             _ => {

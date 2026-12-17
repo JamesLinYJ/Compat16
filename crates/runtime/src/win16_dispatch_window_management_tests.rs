@@ -610,22 +610,23 @@ fn push_callback(runtime: &mut Runtime, continuation: WindowCallbackContinuation
     state.window_callbacks.push(WindowCallbackFrame::guest(
         CallbackFrameId(1),
         saved,
-        GuestWindowPayload {
-            message,
-            w_param: 0x4455,
-            l_param: 0x6677_8899,
-            allocation: None,
-            output: None,
-            callback_dc: None,
-            command_control: None,
-            command_parent: None,
-            common_dialog_request: None,
-        },
-        None,
+        (
+            GuestWindowPayload {
+                message,
+                w_param: 0x4455,
+                l_param: 0x6677_8899,
+                allocation: None,
+                output: None,
+                callback_dc: None,
+                command_control: None,
+                command_parent: None,
+                common_dialog_request: None,
+            },
+            None,
+        ),
         0,
         WindowClassRoot::NoRegistration,
-        None,
-        None,
+        (None, None),
         continuation,
     ));
 }

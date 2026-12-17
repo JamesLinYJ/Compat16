@@ -158,11 +158,11 @@ fn retire_window_callback_payload(
             )
         })?;
     }
-    let mut memory = GlobalMemoryTeardownAccess::from_parts(
+    let mut memory = GlobalMemoryTeardownAccess {
         heap,
         selectors,
         selector_backing_leases,
-        &mut modules.records,
+        modules: &mut modules.records,
         global_handles,
         global_selectors,
         discarded_handles,
@@ -171,7 +171,7 @@ fn retire_window_callback_payload(
         mapls_selectors,
         mapls_bases,
         module_reap_pending,
-    );
+    };
     let cleanup = super::super::Win16State::discard_callback_window_payload_resources(
         &mut memory,
         guest_gdi,
@@ -277,11 +277,11 @@ impl Win16State {
             retired_window_payloads,
             ..
         } = self;
-        let mut memory = GlobalMemoryTeardownAccess::from_parts(
+        let mut memory = GlobalMemoryTeardownAccess {
             heap,
             selectors,
             selector_backing_leases,
-            &mut modules.records,
+            modules: &mut modules.records,
             global_handles,
             global_selectors,
             discarded_handles,
@@ -290,7 +290,7 @@ impl Win16State {
             mapls_selectors,
             mapls_bases,
             module_reap_pending,
-        );
+        };
         let mut first_error: Option<crate::RuntimeError> = None;
         let mut index = 0;
         while index < retired_window_payloads.len() {

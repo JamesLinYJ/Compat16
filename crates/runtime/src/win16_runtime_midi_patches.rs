@@ -1,5 +1,7 @@
 //! Win16 MIDI patch-cache array marshalling.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 
 use crate::{
@@ -24,9 +26,10 @@ impl Win16State {
         patches_far: u32,
         flags: u16,
         drums: bool,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(device) = self
             .midi
             .device(guest_device, HostDirection::Output)
@@ -75,7 +78,7 @@ impl Win16State {
                     "native MIDI patch-cache output did not return 128 entries",
                 ));
             }
-            for (destination, word) in bytes.chunks_exact_mut(2).zip(values) {
+            for (destination, word) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(values) {
                 destination.copy_from_slice(&word.to_le_bytes());
             }
             range.commit(self, memory, &bytes)?;
@@ -96,7 +99,14 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        self.midi_cache_patches(guest_device, patch, keys_far, flags, true, memory, host)
+        self.midi_cache_patches(
+            guest_device,
+            patch,
+            keys_far,
+            flags,
+            true,
+            GuestIo { memory, host },
+        )
     }
 }
 
@@ -112,7 +122,7 @@ fn words(bytes: &[u8]) -> Result<Vec<u16>, RuntimeError> {
             error,
         )
     })?;
-    for word in bytes.chunks_exact(2) {
+    for word in bytes.as_chunks::<2>().0 {
         values.push(u16::from_le_bytes([word[0], word[1]]));
     }
     Ok(values)

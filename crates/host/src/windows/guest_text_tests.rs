@@ -18,7 +18,7 @@ fn explicit_single_byte_page_preserves_embedded_nuls_and_offsets() {
         assert_eq!(span.guest_bytes, index..index + 1);
         assert_eq!(span.utf16_units, index..index + 1);
     }
-    assert_eq!(codec.from_wide(&wide).unwrap().bytes, source);
+    assert_eq!(codec.encode_from_utf16(&wide).unwrap().bytes, source);
 }
 
 #[test]
@@ -47,15 +47,15 @@ fn utf8_ranges_keep_surrogate_pairs_together() {
 fn bounded_dbcs_output_never_splits_a_character() {
     let codec = GuestTextCodec::new(936).unwrap();
     let wide = "中文".encode_utf16().collect::<Vec<_>>();
-    let short = codec.from_wide_bounded(&wide, 1).unwrap();
+    let short = codec.encode_from_utf16_bounded(&wide, 1).unwrap();
     assert!(short.bytes.is_empty());
     assert!(short.truncated);
-    let exact = codec.from_wide_bounded(&wide, 2).unwrap();
+    let exact = codec.encode_from_utf16_bounded(&wide, 2).unwrap();
     assert_eq!(exact.bytes, [0xd6, 0xd0]);
     assert_eq!(exact.source_utf16_units, 1);
     assert!(exact.truncated);
     assert_eq!(
-        codec.from_wide_bounded(&wide, 4).unwrap().bytes,
+        codec.encode_from_utf16_bounded(&wide, 4).unwrap().bytes,
         [0xd6, 0xd0, 0xce, 0xc4]
     );
 }
@@ -64,8 +64,14 @@ fn bounded_dbcs_output_never_splits_a_character() {
 fn utf8_output_never_splits_a_surrogate_pair() {
     let codec = GuestTextCodec::new(CP_UTF8).unwrap();
     let wide = "😀A".encode_utf16().collect::<Vec<_>>();
-    assert!(codec.from_wide_bounded(&wide, 3).unwrap().bytes.is_empty());
-    let exact = codec.from_wide_bounded(&wide, 4).unwrap();
+    assert!(
+        codec
+            .encode_from_utf16_bounded(&wide, 3)
+            .unwrap()
+            .bytes
+            .is_empty()
+    );
+    let exact = codec.encode_from_utf16_bounded(&wide, 4).unwrap();
     assert_eq!(exact.bytes, "😀".as_bytes());
     assert_eq!(exact.source_utf16_units, 2);
 }

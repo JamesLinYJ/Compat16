@@ -1,5 +1,7 @@
 //! Runtime request arms owned by the User service group.
 
+use crate::invocation::{GuestMessage, ReturnSite, Win16Call};
+
 use guest_core::Registers;
 use guest_core::memory::Memory;
 use win16_abi::{Win16ApiRequest, Win16ExportDescriptor};
@@ -193,9 +195,11 @@ impl Win16State {
                 win16_abi::Win16UserWindowRequest::SetWindowText { window, text },
             )) => {
                 return self.begin_set_window_text(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     window,
                     descriptor.return_kind,
                     text,
@@ -210,9 +214,11 @@ impl Win16State {
                 },
             )) => {
                 return self.begin_get_window_text(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     window,
                     output,
                     count,
@@ -279,13 +285,14 @@ impl Win16State {
                 },
             )) => {
                 return self.begin_get_message(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     output,
                     window,
-                    min_message,
-                    max_message,
+                    (min_message, max_message),
                     (return_selector, return_offset, return_sp),
                 );
             }
@@ -299,13 +306,14 @@ impl Win16State {
                 },
             )) => {
                 return self.begin_peek_message(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     output,
                     window,
-                    min_message,
-                    max_message,
+                    (min_message, max_message),
                     flags,
                     (return_selector, return_offset, return_sp),
                 );
@@ -470,9 +478,11 @@ impl Win16State {
                 },
             )) => {
                 return self.begin_user_get_dc_ex(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     window,
                     region,
                     flags,
@@ -622,9 +632,11 @@ impl Win16State {
                 return self.begin_def_window_proc(
                     registers,
                     window,
-                    message,
-                    w_param,
-                    l_param,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     memory,
                     host,
                     (return_selector, return_offset, return_sp),
@@ -649,9 +661,11 @@ impl Win16State {
                     );
                 };
                 return self.begin_user_message_box(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     owner,
                     text,
                     caption,
@@ -698,13 +712,17 @@ impl Win16State {
                 colors,
             }) => {
                 return self.begin_system_color_update(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     indices,
                     colors,
-                    return_to,
-                    descriptor.return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind: descriptor.return_kind,
+                    },
                 );
             }
             Win16ApiRequest::UserSystem(request) => {
@@ -821,7 +839,6 @@ fn win31_message_box_style(style: u16) -> Option<u16> {
 /// returns 0 and does not query the host. Learn returns 0 when the call
 /// fails, so a host metric outside that signed range fails the same way
 /// instead of keeping the low 16 bits.
-
 fn system_metrics(host: &mut impl RuntimeHost, index: i16) -> Result<u32, RuntimeError> {
     if !crate::win31_system_metric(i32::from(index)) {
         return Ok(0);

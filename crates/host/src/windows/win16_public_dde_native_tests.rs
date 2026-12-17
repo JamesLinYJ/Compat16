@@ -202,10 +202,10 @@ impl RemoteServer {
 impl Drop for RemoteServer {
     fn drop(&mut self) {
         // SAFETY: The thread retains this hidden window until it consumes STOP.
-        if unsafe { PostMessageW(self.hwnd, STOP, 0, 0) } != 0 {
-            if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
-            }
+        if unsafe { PostMessageW(self.hwnd, STOP, 0, 0) } != 0
+            && let Some(worker) = self.worker.take()
+        {
+            let _ = worker.join();
         }
     }
 }

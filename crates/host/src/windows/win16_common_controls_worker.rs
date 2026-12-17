@@ -185,7 +185,7 @@ pub(super) fn execute(
 }
 
 fn valid_effective_client_layout(layout: &[i32]) -> bool {
-    if layout.len() < 3 || layout.len() % 2 == 0 || layout.last() != Some(&0) {
+    if layout.len() < 3 || layout.len().is_multiple_of(2) || layout.last() != Some(&0) {
         return false;
     }
     // The first two INTs describe the ignored menu pair. Thereafter the even

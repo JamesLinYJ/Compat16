@@ -188,7 +188,7 @@ impl Win32ImportState {
         stack_start: u32,
         stack_end: u32,
     ) -> Result<Self, RuntimeError> {
-        if gate_bytes < GATE_STRIDE * 2 || gate_base % GATE_STRIDE != 0 {
+        if gate_bytes < GATE_STRIDE * 2 || !gate_base.is_multiple_of(GATE_STRIDE) {
             return Err(invariant("invalid PE32 host-service gate reservation"));
         }
         if stack_start >= stack_end || stack_end != gate_base {

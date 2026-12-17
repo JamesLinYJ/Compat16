@@ -170,19 +170,21 @@ impl Fixture {
         let id = self.next();
         let (response, steps) = mpsc::channel();
         self.worker
-            .send(WorkerCommand::Begin {
-                id,
-                operation,
-                win_exec: None,
-                control_color_return: None,
-                native_bitmaps: BTreeMap::new(),
-                native_font: None,
-                toolbar_bitmap_leases: BTreeMap::new(),
-                native_regions: BTreeMap::new(),
-                gray_string_brush: None,
-                metafile: None,
-                response,
-            })
+            .send(WorkerCommand::Begin(Box::new(
+                crate::windows::win16_windows::win16_window_worker::BeginWindowCommand {
+                    id,
+                    operation,
+                    win_exec: None,
+                    control_color_return: None,
+                    native_bitmaps: BTreeMap::new(),
+                    native_font: None,
+                    toolbar_bitmap_leases: BTreeMap::new(),
+                    native_regions: BTreeMap::new(),
+                    gray_string_brush: None,
+                    metafile: None,
+                    response,
+                },
+            )))
             .unwrap_or_else(|_| panic!("begin native USER operation"));
         (id, steps)
     }

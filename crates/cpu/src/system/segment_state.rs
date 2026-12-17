@@ -8,12 +8,17 @@ pub(crate) struct SegmentCache {
     pub(crate) selector: u16,
     pub(crate) descriptor: SegmentDescriptor,
     pub(crate) unusable: bool,
+    /// The low bits of a real-mode segment are address bits. Setting CR0.PE
+    /// starts at CPL 0 without reloading the hidden caches (Intel SDM 3A,
+    /// switching to protected mode). Only a protected load supplies an RPL.
+    pub(crate) access_rpl: u8,
 }
 
 impl SegmentCache {
     pub(crate) const fn real_mode(selector: u16, code: bool) -> Self {
         Self {
             selector,
+            access_rpl: 0,
             descriptor: SegmentDescriptor {
                 base: (selector as u32) << 4,
                 limit: 0xffff,
@@ -70,6 +75,7 @@ impl SegmentCache {
         }
         Ok(Self {
             selector: state.selector,
+            access_rpl: (state.selector & 3) as u8,
             descriptor,
             unusable: !state.usable,
         })
@@ -78,6 +84,7 @@ impl SegmentCache {
     pub(crate) const fn from_descriptor(selector: u16, descriptor: SegmentDescriptor) -> Self {
         Self {
             selector,
+            access_rpl: (selector & 3) as u8,
             descriptor,
             unusable: false,
         }
@@ -86,6 +93,7 @@ impl SegmentCache {
     pub(crate) const fn unusable(selector: u16) -> Self {
         Self {
             selector,
+            access_rpl: (selector & 3) as u8,
             descriptor: SegmentDescriptor {
                 base: 0,
                 limit: 0,
@@ -183,6 +191,11 @@ impl ArchitecturalContext {
                     // a scheduler/configuration boundary until a real-mode
                     // segment load replaces it.
                     segments[index] = SegmentCache::imported(self.segments[index])?;
+                    if segments[index].descriptor
+                        == SegmentCache::real_mode(selectors[index], index == 0).descriptor
+                    {
+                        segments[index].access_rpl = 0;
+                    }
                 }
                 crate::CpuExecutionMode::Virtual8086 => {
                     let state = self.segments[index];

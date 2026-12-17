@@ -230,7 +230,7 @@ impl Win16State {
         registers: &Registers,
         dos: &mut DosKernel,
         memory: &mut Memory,
-    ) -> Result<Win16LegacyCpuBindingOwner, Win16LegacyCpuBindingOwnerBuildError> {
+    ) -> Result<Win16LegacyCpuBindingOwner, Box<Win16LegacyCpuBindingOwnerBuildError>> {
         self.capture_legacy_cpu_binding_owner_with_faulting_stack(registers, dos, memory, false)
     }
 
@@ -241,7 +241,7 @@ impl Win16State {
         registers: &Registers,
         dos: &mut DosKernel,
         memory: &mut Memory,
-    ) -> Result<Win16LegacyCpuBindingOwner, Win16LegacyCpuBindingOwnerBuildError> {
+    ) -> Result<Win16LegacyCpuBindingOwner, Box<Win16LegacyCpuBindingOwnerBuildError>> {
         self.capture_legacy_cpu_binding_owner_with_faulting_stack(registers, dos, memory, true)
     }
 
@@ -251,7 +251,7 @@ impl Win16State {
         dos: &mut DosKernel,
         memory: &mut Memory,
         allow_faulting_stack: bool,
-    ) -> Result<Win16LegacyCpuBindingOwner, Win16LegacyCpuBindingOwnerBuildError> {
+    ) -> Result<Win16LegacyCpuBindingOwner, Box<Win16LegacyCpuBindingOwnerBuildError>> {
         let mut owner = Win16LegacyCpuBindingOwner {
             domain: memory.domain_snapshot(),
             roots: Vec::new(),
@@ -263,7 +263,10 @@ impl Win16State {
             memory,
             allow_faulting_stack,
         ) {
-            return Err(Win16LegacyCpuBindingOwnerBuildError { cause, owner });
+            return Err(Box::new(Win16LegacyCpuBindingOwnerBuildError {
+                cause,
+                owner,
+            }));
         }
         Ok(owner)
     }

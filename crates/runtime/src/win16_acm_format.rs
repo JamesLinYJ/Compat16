@@ -1,5 +1,7 @@
 //! Win16 ACM format, filter, enumeration, suggestion, and choose exports.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::Win16ReturnKind;
 use zerocopy::IntoBytes;
@@ -67,13 +69,16 @@ impl Win16State {
     pub(super) fn acm_format_export(
         &mut self,
         call: win16_abi::Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         match call.ordinal {
             30 | 50 => {
                 self.acm_tag_details(&call, &mut cpu.regs, memory, host, return_to, return_kind)
@@ -112,7 +117,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -121,7 +126,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             acm_output_range(self, far, size, memory)
         );
@@ -129,7 +134,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             (|| {
                 let pointer = acm_pointer(self, far, TAG_BYTES, memory)?;
@@ -140,7 +145,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             read_tag_wire(&input)
         );
@@ -152,7 +157,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALFLAG),
+                    MMSYSERR_INVALFLAG,
                     return_kind,
                 );
             }
@@ -174,7 +179,7 @@ impl Win16State {
                     return self.finish_acm(
                         registers,
                         return_to,
-                        u32::from(MMSYSERR_INVALHANDLE),
+                        MMSYSERR_INVALHANDLE,
                         return_kind,
                     );
                 }
@@ -242,7 +247,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                 );
             }
@@ -251,7 +256,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             acm_output_range(self, far, size, memory)
         );
@@ -259,7 +264,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             (|| {
                 let pointer = acm_pointer(self, far, TAG_BYTES, memory)?;
@@ -270,7 +275,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             read_tag_wire(&input)
         );
@@ -280,7 +285,7 @@ impl Win16State {
                 registers,
                 return_to,
                 error,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 Win16ReturnKind::Word,
             );
         }
@@ -306,14 +311,13 @@ impl Win16State {
             _ => return Err(acm_invariant("ACM tag-enum returned the wrong host result")),
         };
         self.begin_acm_enumeration(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
-            return_to,
-            Win16ReturnKind::Word,
-            callback,
-            instance,
+            ReturnSite {
+                return_to,
+                return_kind: Win16ReturnKind::Word,
+            },
+            (callback, instance),
             result,
             records,
         )
@@ -342,7 +346,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -351,7 +355,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             acm_output_range(self, far, size, memory)
         );
@@ -359,7 +363,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             (|| {
                 let pointer = acm_pointer(self, far, ITEM_BYTES, memory)?;
@@ -370,7 +374,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             read_item_wire(&input)
         );
@@ -383,7 +387,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -396,7 +400,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALFLAG),
+                    MMSYSERR_INVALFLAG,
                     return_kind,
                 );
             }
@@ -408,7 +412,7 @@ impl Win16State {
                 self,
                 registers,
                 return_to,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 return_kind,
                 read_waveformat(self, nested_far, capacity, memory)
             )
@@ -419,7 +423,7 @@ impl Win16State {
                 self,
                 registers,
                 return_to,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 return_kind,
                 (|| {
                     let pointer = acm_pointer(self, nested_far, capacity as usize, memory)?;
@@ -515,7 +519,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                 );
             }
@@ -524,7 +528,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             acm_output_range(self, far, size, memory)
         );
@@ -532,7 +536,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             (|| {
                 let pointer = acm_pointer(self, far, ITEM_BYTES, memory)?;
@@ -543,7 +547,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             read_item_wire(&input)
         );
@@ -555,7 +559,7 @@ impl Win16State {
                 registers,
                 return_to,
                 error,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 Win16ReturnKind::Word,
             );
         }
@@ -567,7 +571,7 @@ impl Win16State {
                 return_to.0,
                 return_to.1,
                 return_to.2,
-                u32::from(MMSYSERR_INVALPARAM),
+                MMSYSERR_INVALPARAM,
                 Win16ReturnKind::Word,
             );
         }
@@ -575,7 +579,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             Win16ReturnKind::Word,
             acm_output_range(self, nested_far, capacity as usize, memory)
         );
@@ -586,7 +590,7 @@ impl Win16State {
                     return_to.0,
                     return_to.1,
                     return_to.2,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                 );
             }
@@ -597,7 +601,7 @@ impl Win16State {
                     self,
                     registers,
                     return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                     read_waveformat(self, nested_far, capacity, memory)
                 );
@@ -607,7 +611,7 @@ impl Win16State {
                     self,
                     registers,
                     return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                     copy_format_enum_fields(self, nested_far, flags, &mut data, memory)
                 );
@@ -620,7 +624,7 @@ impl Win16State {
                     return_to.0,
                     return_to.1,
                     return_to.2,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                 );
             }
@@ -630,7 +634,7 @@ impl Win16State {
                     self,
                     registers,
                     return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     Win16ReturnKind::Word,
                     read_guest_field(self, nested_far, 4, 4, memory)
                 );
@@ -662,14 +666,13 @@ impl Win16State {
             }
         };
         self.begin_acm_enumeration(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
-            return_to,
-            Win16ReturnKind::Word,
-            callback,
-            instance,
+            ReturnSite {
+                return_to,
+                return_kind: Win16ReturnKind::Word,
+            },
+            (callback, instance),
             result,
             records,
         )
@@ -700,7 +703,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -712,25 +715,20 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
         };
         if (capacity as usize) < WAVEFORMATEX_FIXED {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALPARAM),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
         }
         let mut destination_data = zeroed(capacity as usize)?;
         guest_input!(
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             copy_format_suggest_fields(self, destination_far, flags, &mut destination_data, memory)
         );
@@ -779,7 +777,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -788,7 +786,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             acm_output_range(self, choose_far, size, memory)
         );
@@ -796,7 +794,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             (|| {
                 let pointer = acm_pointer(self, choose_far, CHOOSE_BYTES, memory)?;
@@ -807,7 +805,7 @@ impl Win16State {
             self,
             registers,
             return_to,
-            u32::from(MMSYSERR_INVALPARAM),
+            MMSYSERR_INVALPARAM,
             return_kind,
             read_choose_wire(&input_bytes)
         );
@@ -828,23 +826,13 @@ impl Win16State {
                 call.ordinal,
                 "custom Win16 choose hooks/templates have no proven guest callback or module-resource thunk",
             );
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_NOTSUPPORTED),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_NOTSUPPORTED, return_kind);
         }
         let owner = if initial.owner_window == 0 {
             None
         } else {
             let Some(owner) = self.window_handles.get(&initial.owner_window).copied() else {
-                return self.finish_acm(
-                    registers,
-                    return_to,
-                    u32::from(MMSYSERR_INVALHANDLE),
-                    return_kind,
-                );
+                return self.finish_acm(registers, return_to, MMSYSERR_INVALHANDLE, return_kind);
             };
             Some(owner)
         };
@@ -858,12 +846,7 @@ impl Win16State {
         {
             // With INIT absent the guest bytes are undefined, so they cannot
             // establish the 16-byte PCMWAVEFORMAT to 18-byte WAVEFORMATEX map.
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALPARAM),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
         }
         let data_output = match acm_output_range(self, data_far, data_capacity as usize, memory) {
             Ok(value) => value,
@@ -872,7 +855,7 @@ impl Win16State {
                     registers,
                     return_to,
                     error,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                 );
             }
@@ -892,35 +875,25 @@ impl Win16State {
                             registers,
                             return_to,
                             error,
-                            u32::from(MMSYSERR_INVALPARAM),
+                            MMSYSERR_INVALPARAM,
                             return_kind,
                         );
                     }
                 }
             } else {
                 if (data_capacity as usize) < WAVEFILTER_FIXED {
-                    return self.finish_acm(
-                        registers,
-                        return_to,
-                        u32::from(MMSYSERR_INVALPARAM),
-                        return_kind,
-                    );
+                    return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
                 }
                 let value = guest_input!(
                     self,
                     registers,
                     return_to,
-                    u32::from(MMSYSERR_INVALPARAM),
+                    MMSYSERR_INVALPARAM,
                     return_kind,
                     read_wavefilter(self, data_far, memory)
                 );
                 if value.len() > data_capacity as usize {
-                    return self.finish_acm(
-                        registers,
-                        return_to,
-                        u32::from(MMSYSERR_INVALPARAM),
-                        return_kind,
-                    );
+                    return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
                 }
                 value
             };
@@ -936,7 +909,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -958,7 +931,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -972,7 +945,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -982,12 +955,7 @@ impl Win16State {
         let enum_data = if initial.enum_flags == 0 {
             Vec::new()
         } else if initial.enum_data_far == 0 {
-            return self.finish_acm(
-                registers,
-                return_to,
-                u32::from(MMSYSERR_INVALPARAM),
-                return_kind,
-            );
+            return self.finish_acm(registers, return_to, MMSYSERR_INVALPARAM, return_kind);
         } else if kind == Win16HostAcmChooseKind::Format {
             let full_format =
                 initial.enum_flags & (ACM_FORMATENUMF_CONVERT | ACM_FORMATENUMF_SUGGEST) != 0;
@@ -1001,7 +969,7 @@ impl Win16State {
                             registers,
                             return_to,
                             error,
-                            u32::from(MMSYSERR_INVALPARAM),
+                            MMSYSERR_INVALPARAM,
                             return_kind,
                         );
                     }
@@ -1021,7 +989,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -1035,7 +1003,7 @@ impl Win16State {
                         registers,
                         return_to,
                         error,
-                        u32::from(MMSYSERR_INVALPARAM),
+                        MMSYSERR_INVALPARAM,
                         return_kind,
                     );
                 }
@@ -1084,7 +1052,7 @@ impl Win16State {
             } => (result, data, data_bytes, tag_name, item_name, saved_name),
             _ => return Err(acm_invariant("ACM choose returned the wrong host result")),
         };
-        if result == u32::from(MMSYSERR_NOTSUPPORTED) && owner.is_some() {
+        if result == MMSYSERR_NOTSUPPORTED && owner.is_some() {
             acm_warn_unsupported(
                 self,
                 host,
@@ -1134,7 +1102,7 @@ impl Win16State {
         self.acm
             .handle(guest, crate::Win16HostAcmObjectKind::Driver)
             .map(Some)
-            .ok_or(u32::from(MMSYSERR_INVALHANDLE))
+            .ok_or(MMSYSERR_INVALHANDLE)
     }
 }
 

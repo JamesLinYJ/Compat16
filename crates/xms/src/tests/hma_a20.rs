@@ -71,6 +71,21 @@ fn hma_umb_and_a20_register_errors_are_explicit_and_exact() {
 }
 
 #[test]
+fn machine_hold_and_guest_references_are_independent() {
+    let (mut service, _) = fixture();
+    assert!(service.require_machine_a20(true).enabled);
+    assert_eq!(
+        service.disable_local_a20(),
+        Err(XmsError::A20CounterUnderflow)
+    );
+    service.enable_local_a20().unwrap();
+    assert_eq!(service.disable_local_a20(), Err(XmsError::A20StillEnabled));
+    service.set_global_a20(true).unwrap();
+    assert!(service.require_machine_a20(false).enabled);
+    assert_eq!(service.set_global_a20(false).unwrap(), A20State::default());
+}
+
+#[test]
 fn a20_global_and_local_counts_keep_the_desired_line_state() {
     let (mut service, _memory) = fixture();
     assert_eq!(
@@ -78,12 +93,12 @@ fn a20_global_and_local_counts_keep_the_desired_line_state() {
         Err(XmsError::A20CounterUnderflow)
     );
     service.enable_local_a20().unwrap();
-    assert_eq!(service.set_global_a20(true).unwrap().enabled, true);
+    assert!(service.set_global_a20(true).unwrap().enabled);
     assert_eq!(
         service.set_global_a20(false),
         Err(XmsError::A20StillEnabled)
     );
-    assert_eq!(service.a20_state().enabled, true);
+    assert!(service.a20_state().enabled);
     assert_eq!(service.disable_local_a20(), Ok(A20State::default()));
 }
 

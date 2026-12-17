@@ -7,7 +7,7 @@ use compat16_jit::{
 #[test]
 fn ieee_memory_blocks_preserve_extended_results_flags_and_precise_fallbacks() {
     let mut cache = FloatBlockCache::default();
-    let mut random = 0x1357_2468_abcdef01u64;
+    let mut random = 0x1357_2468_abcd_ef01_u64;
     for format in [F::Binary32, F::Binary64] {
         let width = usize::from(format.bytes());
         let load_offset = (256 - width) as u8;

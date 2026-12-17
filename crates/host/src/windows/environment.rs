@@ -207,15 +207,14 @@ fn map_path_list(
 ) -> Result<Option<Vec<u8>>, DosHostError> {
     let mut result = Vec::new();
     for host_path in std::env::split_paths(value) {
-        if host_path.is_absolute() {
-            if let Some(guest_path) =
+        if host_path.is_absolute()
+            && let Some(guest_path) =
                 map_optional_path(filesystem.guest_directory_for_host_path(&host_path))?
-            {
-                if !result.is_empty() {
-                    push_byte(&mut result, b';')?;
-                }
-                append_bytes(&mut result, &guest_path)?;
+        {
+            if !result.is_empty() {
+                push_byte(&mut result, b';')?;
             }
+            append_bytes(&mut result, &guest_path)?;
         }
     }
 
@@ -324,10 +323,9 @@ fn encode_wide(input: &[u16], code_page: u32) -> Result<(Vec<u8>, bool), DosHost
     if written != required {
         return Err(DosHostError::with_source(
             DosErrorCode::GeneralFailure,
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("WideCharToMultiByte wrote {written} of {required} bytes"),
-            ),
+            io::Error::other(format!(
+                "WideCharToMultiByte wrote {written} of {required} bytes"
+            )),
         ));
     }
 

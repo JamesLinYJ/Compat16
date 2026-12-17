@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::invocation::{AutomationView, ReleaseVisits};
 
 use super::super::super::read_safe_array_huge_bytes;
 use super::*;
@@ -6,15 +6,22 @@ use super::*;
 pub(in crate::win16_automation::guest_ops) fn preflight_variant_release(
     state: &Win16AutomationState,
     value: Variant16,
-    selectors: &SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    view: AutomationView<'_>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
-    visited_arrays: &mut BTreeSet<u32>,
-    visited_bstrs: &mut BTreeSet<u32>,
+    visits: ReleaseVisits<'_>,
     depth: usize,
     check_locks: bool,
 ) -> Result<(), AutomationFailure> {
+    let AutomationView {
+        selectors,
+        memory,
+        owner,
+    } = view;
+    let ReleaseVisits {
+        arrays: visited_arrays,
+        bstrs: visited_bstrs,
+    } = visits;
+
     validate_vartype_bits(value.vt)?;
     let base = value.vt & VT_TYPEMASK;
     if value.vt & VT_BYREF != 0 {
@@ -30,14 +37,17 @@ pub(in crate::win16_automation::guest_ops) fn preflight_variant_release(
         }
         return preflight_safe_array_release(
             state,
-            far,
-            Some(base),
-            selectors,
-            memory,
-            owner,
+            (far, Some(base)),
+            AutomationView {
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
-            visited_arrays,
-            visited_bstrs,
+            ReleaseVisits {
+                arrays: visited_arrays,
+                bstrs: visited_bstrs,
+            },
             depth,
             check_locks,
         );
@@ -67,17 +77,23 @@ pub(in crate::win16_automation::guest_ops) fn preflight_variant_release(
 
 pub(in crate::win16_automation::guest_ops) fn preflight_safe_array_release(
     state: &Win16AutomationState,
-    far: u32,
-    expected_type: Option<u16>,
-    selectors: &SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    (far, expected_type): (u32, Option<u16>),
+    view: AutomationView<'_>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
-    visited_arrays: &mut BTreeSet<u32>,
-    visited_bstrs: &mut BTreeSet<u32>,
+    visits: ReleaseVisits<'_>,
     depth: usize,
     check_locks: bool,
 ) -> Result<(), AutomationFailure> {
+    let AutomationView {
+        selectors,
+        memory,
+        owner,
+    } = view;
+    let ReleaseVisits {
+        arrays: visited_arrays,
+        bstrs: visited_bstrs,
+    } = visits;
+
     if !visited_arrays.insert(far) {
         // A duplicate reference can be an alias or a cycle. Do not recurse a
         // second time, but still verify this VARIANT's expected element type
@@ -118,12 +134,8 @@ pub(in crate::win16_automation::guest_ops) fn preflight_safe_array_release(
 
     match element_type {
         Some(VT_BSTR) => {
-            for chunk in data.chunks_exact(4) {
-                let bstr = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for chunk in data.as_chunks::<4>().0 {
+                let bstr = u32::from_le_bytes(*chunk);
                 if bstr != 0 && visited_bstrs.insert(bstr) {
                     state
                         .validate_owned_bstr(selectors, memory, owner, bstr)
@@ -132,12 +144,8 @@ pub(in crate::win16_automation::guest_ops) fn preflight_safe_array_release(
             }
         }
         Some(VT_DISPATCH) | Some(VT_UNKNOWN) => {
-            for chunk in data.chunks_exact(4) {
-                let interface = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for chunk in data.as_chunks::<4>().0 {
+                let interface = u32::from_le_bytes(*chunk);
                 if interface != 0 {
                     reject_interface(LeaseAction::Release, interface)
                         .map_err(AutomationFailure::from)?;
@@ -148,18 +156,22 @@ pub(in crate::win16_automation::guest_ops) fn preflight_safe_array_release(
             if depth >= MAX_VARIANT_INDIRECTION {
                 return Err(AutomationFailure::HResult(E_OUTOFMEMORY));
             }
-            for chunk in data.chunks_exact(16) {
+            for chunk in data.as_chunks::<16>().0 {
                 let value = Variant16::decode(chunk)
                     .map_err(|_| AutomationFailure::HResult(DISP_E_BADVARTYPE))?;
                 preflight_variant_release(
                     state,
                     value,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationView {
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     reject_interface,
-                    visited_arrays,
-                    visited_bstrs,
+                    ReleaseVisits {
+                        arrays: visited_arrays,
+                        bstrs: visited_bstrs,
+                    },
                     depth + 1,
                     check_locks,
                 )?;

@@ -10,9 +10,11 @@ const BUFFER_SEGMENT: u16 = 0x0300;
 const BUFFER_OFFSET: u16 = 0x0040;
 
 fn device_regs() -> Registers {
-    let mut regs = Registers::default();
-    regs.cs = SYSTEM_SEGMENT;
-    regs.ss = 0x0100;
+    let mut regs = Registers {
+        cs: SYSTEM_SEGMENT,
+        ss: 0x0100,
+        ..Default::default()
+    };
     regs.set_sp(0xfffe); // Exercise RETF preflight across the 16-bit wrap.
     regs.es = REQUEST_SEGMENT;
     regs.set_bx(REQUEST_OFFSET);

@@ -56,7 +56,7 @@ pub(super) fn execute(
             super::super::win16_window_position::report_diagnostic(
                 state,
                 error.kind(),
-                &format!("ExtDeviceMode could not return printer settings: {error}"),
+                format!("ExtDeviceMode could not return printer settings: {error}"),
             );
             Ok(failure())
         }

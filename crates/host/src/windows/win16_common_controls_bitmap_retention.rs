@@ -83,14 +83,14 @@ impl ToolbarBitmapRetention {
     pub(in crate::windows) fn push_reserved(
         &mut self,
         sidecar: ToolbarBitmapSidecar,
-    ) -> Result<(), (RuntimeError, ToolbarBitmapSidecar)> {
+    ) -> Result<(), (RuntimeError, super::ToolbarBitmapOwner)> {
         if self.reserved_slots == 0 || self.sidecars.len() == self.sidecars.capacity() {
             return Err((
                 RuntimeError::new(
                     Kind::InternalInvariant,
                     "toolbar bitmap owner has no pre-reserved retention slot",
                 ),
-                sidecar,
+                sidecar.owner,
             ));
         }
         self.sidecars.push(sidecar);

@@ -663,13 +663,13 @@ fn current_window_menu_roots(
     };
     let native = crate::windows::win32_safe::get_menu(hwnd);
     let mut roots = BTreeSet::new();
-    if let Some(token) = window_menu {
-        if menu_token_matches(state, token, native) {
-            roots.insert(token);
-        }
+    if let Some(token) = window_menu
+        && menu_token_matches(state, token, native)
+    {
+        roots.insert(token);
     }
-    if let Some(token) = system_menu {
-        if state
+    if let Some(token) = system_menu
+        && state
             .borrow()
             .menus
             .get(&token)
@@ -678,9 +678,8 @@ fn current_window_menu_roots(
                 menu_token_matches(state, token, native)
                     && (crate::windows::win32_safe::is_menu(native) != 0)
             })
-        {
-            roots.insert(token);
-        }
+    {
+        roots.insert(token);
     }
     if let Some(token) = token_for_native(state, native) {
         roots.insert(token);

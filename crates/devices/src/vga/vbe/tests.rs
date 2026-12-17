@@ -75,7 +75,7 @@ fn runtime_controller_info_exposes_only_the_six_implemented_modes() {
     let mut regs = controller_regs();
     regs.eax = 0x1234_4f00;
 
-    assert_eq!(invoke(&vga, &mut regs, &mut memory).unwrap(), true);
+    assert!(invoke(&vga, &mut regs, &mut memory).unwrap());
     assert_eq!(regs.ax(), 0x004f);
     assert_eq!(regs.eax >> 16, 0x1234);
 
@@ -338,9 +338,11 @@ fn runtime_display_start_and_fixed_dac_width_follow_reported_hardware() {
 fn runtime_unknown_vbe_function_uses_the_standard_failure_status() {
     let vga = VgaDevice::new();
     let mut memory = Memory::new(0x10_0000);
-    let mut regs = Registers::default();
-    regs.eax = 0x1234_4ffe;
-    regs.ebx = 0x5678_9abc;
+    let mut regs = Registers {
+        eax: 0x1234_4ffe,
+        ebx: 0x5678_9abc,
+        ..Default::default()
+    };
     let before = regs.clone();
 
     assert!(invoke(&vga, &mut regs, &mut memory).unwrap());

@@ -138,7 +138,7 @@ impl Win16State {
                     "MapLS backing extent overflowed",
                 )
             })?;
-        let mapping_available = block_end.checked_sub(u64::from(base.0)).unwrap_or(0);
+        let mapping_available = block_end.saturating_sub(u64::from(base.0));
         let size = u32::try_from(mapping_available.min(u64::from(MAX_SELECTOR_BYTES)))
             .unwrap_or(MAX_SELECTOR_BYTES);
         let offset = guest_linear.checked_sub(base.0).unwrap_or(u32::MAX);

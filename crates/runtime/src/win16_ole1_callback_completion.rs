@@ -1,5 +1,4 @@
 impl Win16State {
-
     pub(in crate::win16_runtime) fn finish_ole1_callback(
         &mut self,
         cpu: &mut Cpu,
@@ -243,12 +242,12 @@ impl Win16State {
                     )),
                     _ => None,
                 })
-            .ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "OLE1 child Release lost its exact target or return contract",
-                )
-            })?;
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "OLE1 child Release lost its exact target or return contract",
+                    )
+                })?;
             let owner = server_release_owner.ok_or_else(|| {
                 RuntimeError::new(
                     Kind::InternalInvariant,
@@ -266,15 +265,17 @@ impl Win16State {
                         "OLE1 public Release cascade already has a continuation for this callback",
                     ));
                 }
-                self.ole1_server_release_cascades.try_reserve(1).map_err(|error| {
-                    RuntimeError::with_source(
-                        Kind::ResourceExhausted,
-                        "retain OLE1 public Release cascade continuation",
-                        error,
-                    )
-                })?;
                 self.ole1_server_release_cascades
-                    .push(super::super::Ole1ServerReleaseCascadeContinuation {
+                    .try_reserve(1)
+                    .map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::ResourceExhausted,
+                            "retain OLE1 public Release cascade continuation",
+                            error,
+                        )
+                    })?;
+                self.ole1_server_release_cascades.push(
+                    super::super::Ole1ServerReleaseCascadeContinuation {
                         callback_id,
                         owner,
                         completed_target,
@@ -282,7 +283,8 @@ impl Win16State {
                         return_to,
                         return_kind,
                         saved: saved.clone(),
-                    });
+                    },
+                );
             }
             let frame = self.ole1_callbacks.pop().ok_or_else(|| {
                 RuntimeError::new(
@@ -360,16 +362,14 @@ impl Win16State {
         cpu.regs = saved;
         match (return_to, return_kind) {
             (Some(return_to), Some(return_kind)) => {
-                if let Err(error) = self.complete_return(
+                self.complete_return(
                     &mut cpu.regs,
                     return_to.0,
                     return_to.1,
                     return_to.2,
                     callback_status,
                     return_kind,
-                ) {
-                    return Err(error);
-                }
+                )?;
             }
             (None, None) => {}
             _ => {
@@ -488,7 +488,7 @@ impl Win16State {
             // The host adapter must surface GlobalDeleteAtom's GetLastError
             // check as Result<()>; its native ATOM return is always zero and
             // is not a receipt containing the deleted atom.
-            let _ = host.win16_global_delete_atom(atom)?;
+            host.win16_global_delete_atom(atom)?;
             self.ole1_server_state
                 .mark_item_atom_deleted(callback_id, identity)
                 .map_err(|status| {
@@ -521,9 +521,7 @@ impl Win16State {
                 client_far,
                 operation_id,
             }) => {
-                let Some(proxy_id) = self
-                    .ole1_client_documents
-                    .proxy_for_operation(operation_id)
+                let Some(proxy_id) = self.ole1_client_documents.proxy_for_operation(operation_id)
                 else {
                     return Err(RuntimeError::new(
                         Kind::InternalInvariant,
@@ -576,26 +574,22 @@ impl Win16State {
                     self.retire_ole1_client_operation_proxy(proxy_id)?;
                     return Ok(u32::from(OLE1_ERROR_OBJECT));
                 }
-                if callback_status == u32::from(OLE1_WAIT_FOR_RELEASE) {
-                    if let Err(status) = self
+                if callback_status == u32::from(OLE1_WAIT_FOR_RELEASE)
+                    && let Err(status) = self
                         .ole1_client_documents
                         .record_pending_creation_object(operation_id, Some(object_far))
-                    {
-                        self.ole1_client_documents.finish_operation(operation_id);
-                        self.retire_ole1_client_operation_proxy(proxy_id)?;
-                        return Ok(u32::from(status));
-                    }
-                }
-                if let Err(status) = self
-                    .ole1_client_documents
-                    .add_object_with_proxy(
-                        document,
-                        object_far,
-                        client_far,
-                        Some(proxy_id),
-                        Some(operation_id),
-                    )
                 {
+                    self.ole1_client_documents.finish_operation(operation_id);
+                    self.retire_ole1_client_operation_proxy(proxy_id)?;
+                    return Ok(u32::from(status));
+                }
+                if let Err(status) = self.ole1_client_documents.add_object_with_proxy(
+                    document,
+                    object_far,
+                    client_far,
+                    Some(proxy_id),
+                    Some(operation_id),
+                ) {
                     self.ole1_client_documents.finish_operation(operation_id);
                     self.retire_ole1_client_operation_proxy(proxy_id)?;
                     return Ok(u32::from(status));
@@ -644,14 +638,13 @@ impl Win16State {
                 {
                     return Ok(0);
                 }
-                if let Some(owner) = owner {
-                    if self
+                if let Some(owner) = owner
+                    && self
                         .ole1_client_documents
                         .add_protocol_alias(owner, alias_far, protocol)
                         .is_err()
-                    {
-                        return Ok(0);
-                    }
+                {
+                    return Ok(0);
                 }
                 Ok(callback_status)
             }

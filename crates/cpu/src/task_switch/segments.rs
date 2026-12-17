@@ -63,8 +63,7 @@ pub(super) fn load_incoming_segments(
     task_width_32: bool,
     mode: CpuExecutionMode,
     space: PagingAddressSpace,
-    ip: u32,
-    external: bool,
+    (ip, external): (u32, bool),
 ) -> Result<(), CpuError> {
     let selectors = [
         registers.cs,

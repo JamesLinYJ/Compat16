@@ -198,11 +198,10 @@ impl Win16State {
                 if let Some(code) = self
                     .modules
                     .retained_owner((procedure >> 16) as u16, &self.selectors)
+                    && !roots.contains(&code)
                 {
-                    if !roots.contains(&code) {
-                        roots.push(code);
-                        added = true;
-                    }
+                    roots.push(code);
+                    added = true;
                 }
             }
             if !added {

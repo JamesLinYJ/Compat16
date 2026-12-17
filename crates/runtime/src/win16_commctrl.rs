@@ -19,7 +19,7 @@ pub(super) enum Win16CommonControlsPreparation {
         value: u32,
         return_kind: Win16ReturnKind,
     },
-    WindowService(Win16CommonControlsCall),
+    WindowService(Box<Win16CommonControlsCall>),
 }
 
 pub(super) struct Win16CommonControlsContinuation {
@@ -351,15 +351,17 @@ impl Win16State {
                 let dimensions = (0, 0, 0, 0, 8);
                 let Some(operation) = self.prepare_toolbar(
                     memory,
-                    parent,
-                    style,
-                    control_id,
-                    bitmap_count,
-                    bitmap_instance,
-                    bitmap_resource,
-                    buttons,
-                    button_count,
-                    dimensions,
+                    super::commctrl_toolbar::ToolbarRequest {
+                        parent,
+                        style,
+                        id: control_id,
+                        bitmap_count_word: bitmap_count,
+                        bitmap_instance,
+                        bitmap_resource,
+                        buttons_far: buttons,
+                        button_count_word: button_count,
+                        dimensions,
+                    },
                     host,
                 )?
                 else {
@@ -430,15 +432,17 @@ impl Win16State {
                 );
                 let Some(operation) = self.prepare_toolbar(
                     memory,
-                    parent,
-                    style,
-                    control_id,
-                    bitmap_count,
-                    bitmap_instance,
-                    bitmap_resource,
-                    buttons,
-                    button_count,
-                    dimensions,
+                    super::commctrl_toolbar::ToolbarRequest {
+                        parent,
+                        style,
+                        id: control_id,
+                        bitmap_count_word: bitmap_count,
+                        bitmap_instance,
+                        bitmap_resource,
+                        buttons_far: buttons,
+                        button_count_word: button_count,
+                        dimensions,
+                    },
                     host,
                 )?
                 else {
@@ -461,8 +465,7 @@ impl Win16State {
                     instance,
                     bitmap_resource,
                     flags,
-                    color_map,
-                    color_map_count,
+                    (color_map, color_map_count),
                     host,
                 )?;
                 return Ok(Win16CommonControlsPreparation::Immediate {
@@ -471,7 +474,7 @@ impl Win16State {
                 });
             }
         };
-        Ok(Win16CommonControlsPreparation::WindowService(
+        Ok(Win16CommonControlsPreparation::WindowService(Box::new(
             Win16CommonControlsCall {
                 operation,
                 continuation: Win16CommonControlsContinuation {
@@ -479,7 +482,7 @@ impl Win16State {
                     output,
                 },
             },
-        ))
+        )))
     }
 }
 

@@ -48,16 +48,16 @@ pub(crate) fn read_module(
     )? {
         return Ok(result);
     }
-    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")? {
-        if let Some(result) = search_task_directory(
+    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")?
+        && let Some(result) = search_task_directory(
             codec,
             filesystem,
             task_path,
             trim_path_quotes(&configured),
             &file_name,
-        )? {
-            return Ok(result);
-        }
+        )?
+    {
+        return Ok(result);
     }
     if let Some(result) = search_directory(
         codec,
@@ -72,19 +72,18 @@ pub(crate) fn read_module(
         Err(error) if error.kind() == Kind::InvalidInput => Vec::new(),
         Err(error) => return Err(error),
     };
-    if let Some(directory) = application_directory(&application_path)? {
-        if let Some(result) =
+    if let Some(directory) = application_directory(&application_path)?
+        && let Some(result) =
             search_task_directory(codec, filesystem, task_path, &directory, &file_name)?
-        {
-            return Ok(result);
-        }
+    {
+        return Ok(result);
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(result) = search_path_with(&path, |directory| {
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(result) = search_path_with(&path, |directory| {
             search_task_directory(codec, filesystem, task_path, directory, &file_name)
-        })? {
-            return Ok(result);
-        }
+        })?
+    {
+        return Ok(result);
     }
     Ok(Err(2))
 }

@@ -49,13 +49,14 @@ impl GuestMemory for Ram {
             .0
             .checked_add(length)
             .ok_or(MemoryError::AddressOverflow)?;
-        if let Some(rejected) = self.rejected_write {
-            if address.0 <= rejected && rejected < end {
-                return Err(MemoryError::ReadOnly {
-                    address: rejected,
-                    length: 1,
-                });
-            }
+        if let Some(rejected) = self.rejected_write
+            && address.0 <= rejected
+            && rejected < end
+        {
+            return Err(MemoryError::ReadOnly {
+                address: rejected,
+                length: 1,
+            });
         }
         Ok(())
     }
@@ -95,9 +96,11 @@ impl GuestMemory for Ram {
 fn cpu_with(code: &[u8], ram_size: usize) -> (Cpu, Ram) {
     let mut ram = Ram::new(ram_size);
     ram.put(0, code);
-    let mut regs = Registers::default();
-    regs.eflags = 2;
-    regs.ss = 0x100;
+    let mut regs = Registers {
+        eflags: 2,
+        ss: 0x100,
+        ..Default::default()
+    };
     regs.set_sp(0xfffe);
     (Cpu::new(regs), ram)
 }
@@ -134,8 +137,10 @@ fn instruction_pointer_wraps_after_fetch_at_end_of_sixteen_bit_segment() {
     let mut ram = Ram::new(0x22000);
     let code_address = usize::from(0x1000_u16) * 16 + 0xfffe;
     ram.put(code_address, &[0xeb, 0xfe]);
-    let mut regs = Registers::default();
-    regs.cs = 0x1000;
+    let mut regs = Registers {
+        cs: 0x1000,
+        ..Default::default()
+    };
     regs.set_ip(0xfffe);
     let mut cpu = Cpu::new(regs);
     assert_eq!(cpu.step(&mut ram).unwrap(), StepOutcome::Continue);

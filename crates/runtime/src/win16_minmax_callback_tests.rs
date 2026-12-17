@@ -1,3 +1,5 @@
+use crate::invocation::GuestMessage;
+
 use super::{WM_GETMINMAXINFO, guest_minmax_info, host_minmax_info};
 use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
 use crate::{
@@ -105,9 +107,11 @@ fn minmax_callback_retains_each_original_coordinate_across_nested_payloads() {
     let (direct, _) = state
         .translate_window_message(
             0,
-            WM_GETMINMAXINFO,
-            0,
-            window.l_param,
+            GuestMessage {
+                message: WM_GETMINMAXINFO,
+                w_param: 0,
+                l_param: window.l_param,
+            },
             &mut runtime.memory,
             &mut NoHost,
             false,

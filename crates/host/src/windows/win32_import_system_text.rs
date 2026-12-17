@@ -44,7 +44,7 @@ pub(super) fn optional_to_wide_z(
 }
 
 pub(super) fn from_wide(codec: GuestTextCodec, units: &[u16]) -> Result<Vec<u8>, RuntimeError> {
-    Ok(codec.from_wide(units)?.bytes)
+    Ok(codec.encode_from_utf16(units)?.bytes)
 }
 
 pub(super) fn from_wide_z(
@@ -73,7 +73,7 @@ pub(super) fn fixed_ansi<const N: usize>(
         .ok_or_else(|| RuntimeError::new(Kind::HostFailure, context))?;
     let mut output = [0_u8; N];
     if N > 1 {
-        let encoded = codec.from_wide_bounded(&units[..end], N - 1)?;
+        let encoded = codec.encode_from_utf16_bounded(&units[..end], N - 1)?;
         output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     }
     Ok(output)

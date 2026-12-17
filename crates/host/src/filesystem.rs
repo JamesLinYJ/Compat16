@@ -87,6 +87,16 @@ impl Filesystem {
         directory: &Path,
         code_page: u32,
     ) -> Result<Self, DosHostError> {
+        Self::mount(directory, code_page, true)
+    }
+
+    /// A restricted Windows process may open its own work folder without
+    /// being allowed to open or enumerate the containing Windows volume.
+    pub(crate) fn new_local_drive(directory: &Path, code_page: u32) -> Result<Self, DosHostError> {
+        Self::mount(directory, code_page, false)
+    }
+
+    fn mount(directory: &Path, code_page: u32, whole_volume: bool) -> Result<Self, DosHostError> {
         use std::path::{Component, Prefix};
         let canonical = std::fs::canonicalize(directory).map_err(os_error)?;
         let drive = match canonical.components().next() {
@@ -96,7 +106,11 @@ impl Filesystem {
             },
             _ => return Err(invalid(DosErrorCode::PathNotFound)),
         };
-        let volume_root: PathBuf = canonical.components().take(2).collect();
+        let volume_root: PathBuf = if whole_volume {
+            canonical.components().take(2).collect()
+        } else {
+            canonical.clone()
+        };
         let relative = canonical
             .strip_prefix(&volume_root)
             .map_err(|_| invalid(DosErrorCode::PathNotFound))?;

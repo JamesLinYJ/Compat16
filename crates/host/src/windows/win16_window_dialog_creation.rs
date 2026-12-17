@@ -4,6 +4,13 @@
 //! used only as opaque route keys; this module never dereferences
 //! `lpCreateParams` or treats it as a guest FAR value.
 
+type DialogCreationIdentity = (
+    NativeWindowIdentity,
+    Option<Win16HostCreationData>,
+    usize,
+    Option<Win16CreationId>,
+);
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -24,15 +31,7 @@ pub(super) fn identify(
     hwnd: HWND,
     message: u32,
     l_param: LPARAM,
-) -> Result<
-    Option<(
-        NativeWindowIdentity,
-        Option<Win16HostCreationData>,
-        usize,
-        Option<Win16CreationId>,
-    )>,
-    RuntimeError,
-> {
+) -> Result<Option<DialogCreationIdentity>, RuntimeError> {
     if !matches!(message, WM_NCCREATE | WM_CREATE) || l_param == 0 {
         return Ok(None);
     }
@@ -329,16 +328,14 @@ pub(super) fn identify(
             }
         }
         super::win16_window_identity::associate_dialog_child(state, hwnd);
-        if is_root {
-            if let Some(menu) = menu {
-                attach_menu(state, token, hwnd, menu)?;
-                data.menu = Some(menu);
-                let retained_data = copy_creation_data(&data)?;
-                state
-                    .borrow_mut()
-                    .dialog_creation_data
-                    .insert(native_id, (creation, retained_data));
-            }
+        if is_root && let Some(menu) = menu {
+            attach_menu(state, token, hwnd, menu)?;
+            data.menu = Some(menu);
+            let retained_data = copy_creation_data(&data)?;
+            state
+                .borrow_mut()
+                .dialog_creation_data
+                .insert(native_id, (creation, retained_data));
         }
         Ok(())
     })();
@@ -628,14 +625,12 @@ fn attach_menu(
                         && crate::windows::win32_safe::get_menu(hwnd).is_null()
                 }
             };
-            if still_restored {
-                if let Some(previous_token) = previous_token {
-                    state
-                        .borrow_mut()
-                        .window_menus
-                        .insert(window, previous_token);
-                    super::win16_menu_attachment::reconcile_window_menu_ledger(state);
-                }
+            if still_restored && let Some(previous_token) = previous_token {
+                state
+                    .borrow_mut()
+                    .window_menus
+                    .insert(window, previous_token);
+                super::win16_menu_attachment::reconcile_window_menu_ledger(state);
             }
             return Err(RuntimeError::new(
                 Kind::HostFailure,

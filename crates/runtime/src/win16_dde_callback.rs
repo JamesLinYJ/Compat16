@@ -1,5 +1,7 @@
 //! Checked guest execution for synchronous and unsolicited DDEML callbacks.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use win16_abi::{Access, GlobalHandle};
@@ -240,7 +242,7 @@ impl Win16State {
             }
             return Err(prior_error.map_or_else(
                 || invariant("published DDE callback retry cannot re-enter guest code"),
-                |error| super::callback_lifo::shared_runtime_error(error),
+                super::callback_lifo::shared_runtime_error,
             ));
         }
         match (origin, step.parent) {
@@ -547,15 +549,15 @@ impl Win16State {
                     arguments.push(Win16FarCallbackArgument::Word(value));
                 }
                 crate::win16_dde::Win16DdeCallbackArgument::Dword(value) => {
-                    if index == 6 {
-                        if let Some(far) = context_far {
-                            arguments.push(Win16FarCallbackArgument::GuestPointer {
-                                far,
-                                access: Access::Read,
-                                bytes: DdeConvContext16::SIZE as u32,
-                            });
-                            continue;
-                        }
+                    if index == 6
+                        && let Some(far) = context_far
+                    {
+                        arguments.push(Win16FarCallbackArgument::GuestPointer {
+                            far,
+                            access: Access::Read,
+                            bytes: DdeConvContext16::SIZE as u32,
+                        });
+                        continue;
                     }
                     arguments.push(Win16FarCallbackArgument::Dword(value));
                 }
@@ -563,9 +565,7 @@ impl Win16State {
         }
 
         let active = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &arguments,
             Win16FarCallbackConvention::Pascal,

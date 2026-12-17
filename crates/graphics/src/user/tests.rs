@@ -27,9 +27,9 @@ fn creates_shows_moves_and_destroys_with_host_actions() {
             rect: Rect::new(0, 0, 100, 50),
         }
     );
-    assert_eq!(user.show_window(parent, true).unwrap().0, false);
+    assert!(!user.show_window(parent, true).unwrap().0);
     assert!(user.window(parent).unwrap().visible);
-    assert_eq!(user.enable_window(parent, false).unwrap().0, true);
+    assert!(user.enable_window(parent, false).unwrap().0);
     assert!(!user.window(parent).unwrap().enabled);
     user.move_window(parent, Rect::new(5, 6, 20, 30)).unwrap();
     let (child, _) = user

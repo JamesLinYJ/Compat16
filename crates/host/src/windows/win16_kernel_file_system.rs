@@ -353,7 +353,7 @@ fn short_path(
     }
     let codec = super::guest_text::GuestTextCodec::new(ansi_code_page)?;
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let encoded = codec.from_wide(&wide)?;
+    let encoded = codec.encode_from_utf16(&wide)?;
     // Reject a substitution that would make the guest 8.3 name a different path.
     if encoded.used_default_char == Some(true)
         || encoded.bytes.is_empty()
@@ -485,7 +485,7 @@ fn fixed_ansi(
         return Ok(None);
     };
     let codec = super::guest_text::GuestTextCodec::new(code_page)?;
-    let encoded = codec.from_wide(&source[..end])?;
+    let encoded = codec.encode_from_utf16(&source[..end])?;
     if encoded.used_default_char == Some(true)
         || encoded.bytes.len() >= capacity
         || encoded.bytes.contains(&0)

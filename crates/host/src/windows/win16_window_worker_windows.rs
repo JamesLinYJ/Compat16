@@ -151,10 +151,10 @@ pub(super) fn create_window(
     // CreateWindowEx runs synchronous class callbacks before the HWND is
     // published in WorkerState; keep its hMenu tree alive through that frame.
     let mut menu_owners = menu_owner.into_iter().collect::<Vec<_>>();
-    if let Some(menu) = data.mdi_client.and_then(|data| data.window_menu) {
-        if !menu_owners.contains(&menu) {
-            menu_owners.push(menu);
-        }
+    if let Some(menu) = data.mdi_client.and_then(|data| data.window_menu)
+        && !menu_owners.contains(&menu)
+    {
+        menu_owners.push(menu);
     }
     let menu_owner_guard = if menu_owners.is_empty() {
         None
@@ -225,12 +225,14 @@ pub(super) fn create_window(
             token,
             data.class,
             creation_owner.identity(),
-            title.as_ref().map(|text| text.as_slice()),
-            coordinates,
-            parent,
-            menu,
-            native_parameter,
-            &data,
+            super::super::win16_window_creation_hook::NativeCreation {
+                window_name: title.as_ref().map(|text| text.as_slice()),
+                coordinates,
+                parent,
+                menu,
+                native_parameter,
+                data: &data,
+            },
         )?;
         Ok((hook, sizing))
     })();
@@ -293,23 +295,22 @@ pub(super) fn create_window(
     };
     {
         let mut state = state.borrow_mut();
-        if cookie.is_some() {
-            if let Some(index) = state
+        if cookie.is_some()
+            && let Some(index) = state
                 .pending_creations
                 .iter()
                 .rposition(|pending| pending.window == token)
-            {
-                state.pending_creations.remove(index);
-            }
+        {
+            state.pending_creations.remove(index);
         }
     }
     drop(menu_owner_guard);
     if hwnd.is_null() {
         let hook_error = creation_hook_result.err();
-        if let Some(class_menu) = class_menu_token {
-            if let Err(error) = super::class_menu::retire_unattached_class_menu(state, class_menu) {
-                super::class_menu::record_retained_owner_failure(state, error);
-            }
+        if let Some(class_menu) = class_menu_token
+            && let Err(error) = super::class_menu::retire_unattached_class_menu(state, class_menu)
+        {
+            super::class_menu::record_retained_owner_failure(state, error);
         }
         remove_window_maps(state, token, claimed_hwnd.unwrap_or(hwnd));
         return match hook_error {
@@ -429,10 +430,9 @@ pub(super) fn create_window(
         };
         if !super::super::win16_menu_attachment::menu_attached_to_live_window(
             state, class_menu, native,
-        )? {
-            if let Err(error) = super::class_menu::retire_unattached_class_menu(state, class_menu) {
-                super::class_menu::record_retained_owner_failure(state, error);
-            }
+        )? && let Err(error) = super::class_menu::retire_unattached_class_menu(state, class_menu)
+        {
+            super::class_menu::record_retained_owner_failure(state, error);
         }
     }
     if let Some(error) = hook_error.take() {
@@ -444,15 +444,15 @@ pub(super) fn create_window(
             )),
         };
     }
-    if let Some(sizing) = sizing {
-        if let Err(error) = sizing.finish(hwnd) {
-            return match destroy_native_quiet(state, token, hwnd) {
-                Ok(()) => Err(error),
-                Err(cleanup) => {
-                    Err(error.with_cleanup("destroy after minimized sizing failed", cleanup))
-                }
-            };
-        }
+    if let Some(sizing) = sizing
+        && let Err(error) = sizing.finish(hwnd)
+    {
+        return match destroy_native_quiet(state, token, hwnd) {
+            Ok(()) => Err(error),
+            Err(cleanup) => {
+                Err(error.with_cleanup("destroy after minimized sizing failed", cleanup))
+            }
+        };
     }
     // Updating restore bounds may synchronously reenter application code.
     // Publish only the same still-live creation after that final native call.

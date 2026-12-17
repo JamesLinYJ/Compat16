@@ -82,8 +82,8 @@ pub(super) fn build_loaded_module(
         .try_reserve_exact(module.segments.len())
         .map_err(|_| FormatError::AllocationFailed)?;
     for segment in &module.segments {
-        let (selector, memory_size) =
-            segment_allocation(selectors, allocation_sizes, segment.number)?;
+        let (selector, required) = segment_allocation(selectors, allocation_sizes, segment.number)?;
+        let memory_size = crate::ne_segments::reservation_size(module, segment, required);
         segments.push(NeLoadedSegment {
             number: segment.number,
             selector,

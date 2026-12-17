@@ -7,7 +7,6 @@
 //! and the project's checked physical GuestMemory boundary.
 
 use guest_core::{GuestMemory, LinearAddr, MemoryError};
-use std::sync::Arc;
 
 use crate::{
     CpuCompatibilityGap, CpuError, CpuExecutionMode, SegmentResolver,
@@ -16,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    AccessKind, AccessOrigin, AccessParts, CpuMemoryAccess, DataAlignment, LogicalSpan,
+    AccessKind, AccessOrigin, AccessParts, Chunks, CpuMemoryAccess, DataAlignment, LogicalSpan,
     PhysicalChunk, PreparedAccess, PreparedGroup,
 };
 
@@ -261,7 +260,7 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         let parts =
             self.prepare_system_linear_with_cr3(address, len, kind, Some(address_space.cr3))?;
         Ok(PreparedAccess {
-            owner: Arc::clone(&self.owner),
+            owner: self.plan_owner(),
             epoch: self.epoch,
             len: parts.len,
             linear_start: parts.linear_start,
@@ -450,7 +449,7 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
                     span.selector,
                     access,
                     cpl,
-                    (span.selector & 3) as u8,
+                    cache.access_rpl,
                     offset,
                     span.len,
                 )
@@ -466,7 +465,7 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
                             crate::system::SegmentAccess::Read
                         },
                         cpl,
-                        (span.selector & 3) as u8,
+                        cache.access_rpl,
                         offset,
                         span.len,
                     )
@@ -508,17 +507,19 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         cpl: u8,
         cr3: Option<u32>,
         wrap_linear: bool,
-    ) -> Result<Vec<PhysicalChunk>, CpuError> {
-        let mut chunks = Vec::new();
+    ) -> Result<Chunks, CpuError> {
+        let mut chunks = Chunks::default();
         if len == 0 {
             return Ok(chunks);
         }
-        let first_page_len = 0x1000 - (address.0 as usize & 0x0fff);
-        let chunks_needed = 1 + len.saturating_sub(first_page_len).div_ceil(0x1000);
-        chunks
-            .try_reserve_exact(chunks_needed)
-            .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
         let page_access = kind.page_access();
+        let managed = if self.system.cr0 & crate::system::CR0_PG != 0
+            && cr3.unwrap_or(self.system.cr3) == crate::managed_pages::ROOT
+        {
+            self.resolver.managed_pages()
+        } else {
+            None
+        };
         let mut buffer_offset = 0_usize;
         while buffer_offset < len {
             let byte_offset = u32::try_from(buffer_offset)
@@ -531,32 +532,44 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
                 address
                     .0
                     .checked_add(byte_offset)
-                    .ok_or_else(|| CpuError::Memory(MemoryError::AddressOverflow))?
+                    .ok_or(CpuError::Memory(MemoryError::AddressOverflow))?
             };
             let page_remaining = 0x1000 - (linear as usize & 0x0fff);
             let chunk_len = page_remaining.min(len - buffer_offset);
-            let translated = match cr3 {
-                Some(cr3) => self.system.translate_linear_with_cr3(
-                    cr3,
-                    LinearAddr(linear),
-                    page_access,
-                    cpl,
-                    self.memory,
-                ),
-                None => {
-                    self.system
-                        .translate_linear(LinearAddr(linear), page_access, cpl, self.memory)
+            let translated = if let Some(pages) = managed {
+                let wp = self.system.cr0 & crate::system::CR0_WP != 0;
+                pages
+                    .access(linear, cpl == 3, kind.writes(), wp)
+                    .map_err(|protection| {
+                        self.system
+                            .page_fault(LinearAddr(linear), page_access, cpl, protection)
+                    })
+            } else {
+                match cr3 {
+                    Some(cr3) => self.system.translate_linear_with_cr3(
+                        cr3,
+                        LinearAddr(linear),
+                        page_access,
+                        cpl,
+                        self.memory,
+                    ),
+                    None => self.system.translate_linear(
+                        LinearAddr(linear),
+                        page_access,
+                        cpl,
+                        self.memory,
+                    ),
                 }
             };
             let physical = translated.map_err(|error| self.translate_error(error))?;
-            chunks.push(PhysicalChunk {
+            chunks.append(PhysicalChunk {
                 address: physical,
                 buffer_offset,
                 len: chunk_len,
-            });
+            })?;
             buffer_offset += chunk_len;
         }
-        merge_adjacent_chunks(chunks)
+        Ok(chunks)
     }
 
     fn translate_error(&self, error: TranslationError) -> CpuError {
@@ -598,53 +611,11 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
     }
 }
 
-fn merge_adjacent_chunks(chunks: Vec<PhysicalChunk>) -> Result<Vec<PhysicalChunk>, CpuError> {
-    if chunks.len() <= 1 {
-        return Ok(chunks);
-    }
-    let mut merged: Vec<PhysicalChunk> = Vec::new();
-    merged
-        .try_reserve_exact(chunks.len())
-        .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
-    for chunk in chunks {
-        if let Some(previous) = merged.last_mut() {
-            let physical_end = u64::from(previous.address.0) + previous.len as u64;
-            let buffer_end = previous
-                .buffer_offset
-                .checked_add(previous.len)
-                .ok_or(CpuError::Memory(MemoryError::AddressOverflow))?;
-            if physical_end == u64::from(chunk.address.0) && buffer_end == chunk.buffer_offset {
-                previous.len = previous
-                    .len
-                    .checked_add(chunk.len)
-                    .ok_or(CpuError::Memory(MemoryError::AddressOverflow))?;
-                continue;
-            }
-        }
-        merged.push(chunk);
-    }
-    Ok(merged)
-}
-
-fn split_access_chunks(
-    chunks: Vec<PhysicalChunk>,
-    kind: AccessKind,
-) -> Result<(Vec<PhysicalChunk>, Vec<PhysicalChunk>), CpuError> {
-    // Single-direction accesses can retain the translated allocation. Only
-    // read-modify-write plans need independently owned read and write lists.
+fn split_access_chunks(chunks: Chunks, kind: AccessKind) -> Result<(Chunks, Chunks), CpuError> {
     Ok(match (kind.reads(), kind.writes()) {
-        (true, true) => (clone_chunks(&chunks)?, chunks),
-        (true, false) => (chunks, Vec::new()),
-        (false, true) => (Vec::new(), chunks),
-        (false, false) => (Vec::new(), Vec::new()),
+        (true, true) => (chunks.try_clone()?, chunks),
+        (true, false) => (chunks, Chunks::Empty),
+        (false, true) => (Chunks::Empty, chunks),
+        (false, false) => (Chunks::Empty, Chunks::Empty),
     })
-}
-
-fn clone_chunks(chunks: &[PhysicalChunk]) -> Result<Vec<PhysicalChunk>, CpuError> {
-    let mut cloned = Vec::new();
-    cloned
-        .try_reserve_exact(chunks.len())
-        .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
-    cloned.extend_from_slice(chunks);
-    Ok(cloned)
 }

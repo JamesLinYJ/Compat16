@@ -128,13 +128,12 @@ fn write_control_register(
         0 => {
             let current = *bus.system();
             let mut next = current;
-            if current.cr0 & CR0_PE == 0 && value & CR0_PE != 0 {
-                if !bus.architectural_mode_active() {
-                    return Err(compatibility_gap(
-                        instruction,
-                        CpuCompatibilityGap::ProtectedModeTransition,
-                    ));
-                }
+            if current.cr0 & CR0_PE == 0 && value & CR0_PE != 0 && !bus.architectural_mode_active()
+            {
+                return Err(compatibility_gap(
+                    instruction,
+                    CpuCompatibilityGap::ProtectedModeTransition,
+                ));
             }
             next.write_cr0(value)
                 .map_err(|_| general_protection_fault(instruction))?;
@@ -255,13 +254,11 @@ fn execute_lmsw(
     let mut next = current;
     next.write_cr0((current.cr0 & !0x0f) | (source & 0x0f) | (current.cr0 & CR0_PE))
         .map_err(|_| general_protection_fault(instruction))?;
-    if current.cr0 & CR0_PE == 0 && next.cr0 & CR0_PE != 0 {
-        if !bus.architectural_mode_active() {
-            return Err(compatibility_gap(
-                instruction,
-                CpuCompatibilityGap::ProtectedModeTransition,
-            ));
-        }
+    if current.cr0 & CR0_PE == 0 && next.cr0 & CR0_PE != 0 && !bus.architectural_mode_active() {
+        return Err(compatibility_gap(
+            instruction,
+            CpuCompatibilityGap::ProtectedModeTransition,
+        ));
     }
     // LMSW cannot clear PE; the helper's sticky-PE rule leaves no valid mode
     // change here. Commit only after every read and architectural check passes.

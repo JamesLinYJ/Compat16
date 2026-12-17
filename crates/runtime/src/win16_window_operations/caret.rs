@@ -1,5 +1,7 @@
 //! Queue-owned caret marshalling; native USER owns shape, nesting and position.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use super::*;
 use win16_abi::Win16UserWindowRequest;
 
@@ -64,13 +66,17 @@ impl Win16State {
                     Point16::SIZE,
                 )?;
                 return self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::GetCaretPos,
                     Win16WindowCallOutput::Point(output),
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 );
             }

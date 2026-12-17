@@ -340,7 +340,7 @@ impl Win16State {
         let result = terminal_result(&step)?;
         match result {
             crate::Win16HostClassicDdeResult::OwnerQuiescing(snapshot) => {
-                validate_owner_quiescence_snapshot(&snapshot, owner, identity.worker_generation)?;
+                validate_owner_quiescence_snapshot(snapshot, owner, identity.worker_generation)?;
                 let state = self.classic_dde.owner_shutdown.as_ref().ok_or_else(|| {
                     dde_invariant("classic DDE owner snapshot lost its task-exit state")
                 })?;

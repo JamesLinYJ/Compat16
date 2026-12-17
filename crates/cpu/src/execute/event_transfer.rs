@@ -34,12 +34,9 @@ pub(crate) struct Guest16BitReturnImage {
 /// target code without knowing which guest subsystem requested the callback.
 pub(crate) fn enter_checked_16bit_callback<M: GuestMemory, S: SegmentResolver>(
     cpu: &mut Cpu,
-    target_cs: u16,
-    target_ip: u16,
-    callback_ss: u16,
-    callback_sp: u16,
-    return_cs: u16,
-    return_ip: u16,
+    (target_cs, target_ip): (u16, u16),
+    (callback_ss, callback_sp): (u16, u16),
+    (return_cs, return_ip): (u16, u16),
     memory: &mut M,
     segments: &S,
 ) -> Result<(), CpuError> {
@@ -67,7 +64,7 @@ pub(crate) fn enter_checked_16bit_callback<M: GuestMemory, S: SegmentResolver>(
         });
     }
 
-    let mut candidate_system: CpuSystem = cpu.system.clone();
+    let mut candidate_system: CpuSystem = cpu.system;
     let mut bus = CpuMemoryAccess::new(memory, segments, &mut candidate_system, site);
     if bus.stack32() {
         return Err(CpuError::CompatibilityGap {
@@ -202,7 +199,7 @@ pub(crate) fn prepare_guest_16bit_stack_cache<M: GuestMemory, S: SegmentResolver
             if !cpu.system.architectural_context_initialized {
                 return Err(CpuError::UnsupportedSystemMode { opcode: 0, ip });
             }
-            let mut system = cpu.system.clone();
+            let mut system = cpu.system;
             let mut registers = cpu.regs.clone();
             let mut bus = CpuMemoryAccess::new(memory, segments, &mut system, site);
             load_data_register(&mut registers, &mut bus, SegmentRegister::Ss, selector)?;

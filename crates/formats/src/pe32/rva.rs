@@ -69,7 +69,7 @@ impl<'a> Pe32RvaReader<'a> {
             .map_err(|_| Pe32Error::InvalidImage("record size does not fit PE32"))?;
         self.read_raw(rva, length)?
             .read_at::<T>(0)
-            .map(|value| *value)
+            .copied()
             .map_err(|_| Pe32Error::InvalidImage("typed PE record is truncated"))
     }
 

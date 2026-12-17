@@ -24,8 +24,7 @@ const EFLAGS_VM: u32 = 1 << 17;
 pub(super) fn execute(
     regs: &mut Registers,
     bus: &mut impl CpuBus,
-    instruction: &NormalizedInstruction,
-    next_ip: &mut u32,
+    (instruction, next_ip): (&NormalizedInstruction, &mut u32),
     width: u8,
     context: FlagContext,
     pending_task_debug: &mut bool,
@@ -326,11 +325,10 @@ fn commit_architectural_return(
     }
     system.cpl = cpl;
     if stack.is_some() {
-        for index in 2..6 {
-            let cache = system.segments[index];
+        for cache in &mut system.segments[2..6] {
             let selector = cache.selector;
             if !cache.unusable && !segment_is_accessible(cache.descriptor, selector, cpl) {
-                system.segments[index] = SegmentCache::unusable(0);
+                *cache = SegmentCache::unusable(0);
             }
         }
     }

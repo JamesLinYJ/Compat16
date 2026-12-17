@@ -124,7 +124,7 @@ pub enum Win16UserMessagesRequest {
     },
 
     SetKeyboardState {
-        state: [u8; 256],
+        state: Box<[u8; 256]>,
     },
 
     GetQueueStatus {

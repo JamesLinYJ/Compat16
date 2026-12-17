@@ -46,9 +46,8 @@ pub(super) fn print_dialog(
         .dev_mode
         .as_ref()
         .map(|value| {
-            allocate_native_devmode(state, value).map(|block| {
+            allocate_native_devmode(state, value).inspect(|&block| {
                 globals.set_dev_mode(block);
-                block
             })
         })
         .transpose()?;
@@ -57,9 +56,8 @@ pub(super) fn print_dialog(
         .as_ref()
         .map(|value| {
             let wide = super::guest_devnames_to_wide(state, value)?;
-            allocate_global_bytes(&wide).map(|block| {
+            allocate_global_bytes(&wide).inspect(|&block| {
                 globals.set_dev_names(block);
-                block
             })
         })
         .transpose()?;
@@ -138,15 +136,15 @@ pub(super) fn print_dialog(
             return Err(error);
         }
     };
-    if let Some(bytes) = &dev_names {
-        if let Err(error) = validate_dev_names(bytes) {
-            if !native.hDC.is_null() {
-                // SAFETY: PrintDlgW returned this new DC and it has not been
-                // registered or transferred to the caller.
-                crate::windows::win32_safe::delete_dc(native.hDC);
-            }
-            return Err(error);
+    if let Some(bytes) = &dev_names
+        && let Err(error) = validate_dev_names(bytes)
+    {
+        if !native.hDC.is_null() {
+            // SAFETY: PrintDlgW returned this new DC and it has not been
+            // registered or transferred to the caller.
+            crate::windows::win32_safe::delete_dc(native.hDC);
         }
+        return Err(error);
     }
     const PD_RETURNDC: u32 = 0x0000_0100;
     const PD_RETURNIC: u32 = 0x0000_0200;

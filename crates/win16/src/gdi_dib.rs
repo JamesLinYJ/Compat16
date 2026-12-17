@@ -88,11 +88,9 @@ impl DibLayout16 {
                 width,
                 planes,
                 bits_per_pixel,
-                compression,
+                compression: BI_RGB16 | BI_BITFIELDS16 | BI_ALPHABITFIELDS16,
                 ..
-            } if matches!(compression, BI_RGB16 | BI_BITFIELDS16 | BI_ALPHABITFIELDS16) => {
-                uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok()
-            }
+            } => uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok(),
             DibHeader16::Info { .. } => None,
         }
     }
@@ -186,11 +184,7 @@ fn layout_with_mode(
         let planes = core.planes.get();
         let bits_per_pixel = core.bits_per_pixel.get();
         validate_planes(planes)?;
-        let colors = if mode.is_output() && matches!(bits_per_pixel, 1..=8) {
-            1_u64
-                .checked_shl(u32::from(bits_per_pixel))
-                .ok_or(DibLayoutError::SizeOverflow)?
-        } else if !mode.is_output() && bits_per_pixel <= 8 {
+        let colors = if bits_per_pixel <= 8 && (bits_per_pixel != 0 || !mode.is_output()) {
             1_u64
                 .checked_shl(u32::from(bits_per_pixel))
                 .ok_or(DibLayoutError::SizeOverflow)?
@@ -276,9 +270,7 @@ fn layout_with_mode(
         1_u64
             .checked_shl(u32::from(bits_per_pixel))
             .ok_or(DibLayoutError::SizeOverflow)?
-    } else if mode.is_output() {
-        0
-    } else if matches!(compression, BI_JPEG16 | BI_PNG16) {
+    } else if mode.is_output() || matches!(compression, BI_JPEG16 | BI_PNG16) {
         0
     } else if colors_used != 0 {
         u64::from(colors_used)

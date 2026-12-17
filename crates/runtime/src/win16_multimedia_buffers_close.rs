@@ -14,12 +14,11 @@ impl Win16State {
         let Some(device) = self.wave_audio.device(guest_handle, direction).copied() else {
             return Ok(MMSYSERR_INVALHANDLE);
         };
-        if command == Win16WaveControl::Close {
-            if let Some(result) =
+        if command == Win16WaveControl::Close
+            && let Some(result) =
                 self.unprepare_for_guest_close(direction, guest_handle, device, memory, host)?
-            {
-                return Ok(result);
-            }
+        {
+            return Ok(result);
         }
         let command = host_control(command);
         let reply = host.win16_wave(Win16HostWaveOperation::Control {

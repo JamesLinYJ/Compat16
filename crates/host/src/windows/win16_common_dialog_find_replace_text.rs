@@ -149,7 +149,7 @@ pub(super) fn copy_native_text(
     let encoded = state
         .borrow()
         .text_codec
-        .from_wide_bounded(&wide[..end], guest_byte_capacity - 1)?;
+        .encode_from_utf16_bounded(&wide[..end], guest_byte_capacity - 1)?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(guest_byte_capacity)

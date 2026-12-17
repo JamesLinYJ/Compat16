@@ -5,6 +5,16 @@
 //! scheduler drives the safe-point methods below and performs final resource
 //! reconciliation before it returns to the saved guest caller.
 
+use crate::invocation::ReturnSite;
+
+pub(super) struct ComCaller {
+    pub owner: Win16ComHostOwnerIdentity,
+    pub guest_owner: OwnerId,
+    pub legacy_cpu_frame: u64,
+    pub saved_context: CpuContext,
+    pub saved_registers: Registers,
+}
+
 use std::sync::Arc;
 
 use guest_core::{OwnerId, Registers};
@@ -236,17 +246,24 @@ impl Win16ComOperationTable {
     pub(super) fn insert(
         &mut self,
         id: Win16ComGuestOperationId,
-        owner: Win16ComHostOwnerIdentity,
-        guest_owner: OwnerId,
-        legacy_cpu_frame: u64,
-        saved_context: CpuContext,
-        saved_registers: Registers,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        caller: ComCaller,
+        return_site: ReturnSite,
         callback_route: Win16ComHostCallbackRoute,
         origin: Win16ComOperationOrigin,
         request: Win16ComHostRequest,
     ) -> Result<(), RuntimeError> {
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+        let ComCaller {
+            owner,
+            guest_owner,
+            legacy_cpu_frame,
+            saved_context,
+            saved_registers,
+        } = caller;
+
         if !id.host.is_valid()
             || !owner.is_valid()
             || legacy_cpu_frame == 0
@@ -504,22 +521,22 @@ impl Win16ComOperationTable {
         let Phase::Callback(step) = &entry.phase else {
             return Err(invariant("COM callback reply has no suspended exact frame"));
         };
-        let valid_reply = match (&step.callback, &resume.outcome) {
-            (_, Win16ComHostCallbackOutcome::Failed(_)) => true,
-            (
-                Win16ComHostCallbackCall::ClientSiteSaveObject { .. },
-                Win16ComHostCallbackOutcome::Reply(
-                    Win16ComHostCallbackReply::ClientSiteSaveObjectHresult(_),
-                ),
-            ) => true,
-            (
-                Win16ComHostCallbackCall::AdviseSink { .. },
-                Win16ComHostCallbackOutcome::Reply(
-                    Win16ComHostCallbackReply::AdviseSinkClientWord(_),
-                ),
-            ) => true,
-            _ => false,
-        };
+        let valid_reply = matches!(
+            (&step.callback, &resume.outcome),
+            (_, Win16ComHostCallbackOutcome::Failed(_))
+                | (
+                    Win16ComHostCallbackCall::ClientSiteSaveObject { .. },
+                    Win16ComHostCallbackOutcome::Reply(
+                        Win16ComHostCallbackReply::ClientSiteSaveObjectHresult(_),
+                    ),
+                )
+                | (
+                    Win16ComHostCallbackCall::AdviseSink { .. },
+                    Win16ComHostCallbackOutcome::Reply(
+                        Win16ComHostCallbackReply::AdviseSinkClientWord(_),
+                    ),
+                )
+        );
         if resume.parent != Some(id.host)
             || resume.owner != entry.owner
             || resume.frame != step.frame

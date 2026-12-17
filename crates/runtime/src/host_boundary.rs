@@ -1,5 +1,39 @@
 //! Owned host identities and services consumed by the runtime.
 
+/// Inputs for the Win16 VERSION calls. Both directories are guest-encoded.
+pub struct Win16VersionSearch<'a> {
+    pub flags: u16,
+    pub file: &'a [u8],
+    pub windows_dir: &'a [u8],
+    pub app_dir: &'a [u8],
+    pub current: Win16VersionBuffer,
+    pub destination: Win16VersionBuffer,
+}
+
+/// A buffer retains its caller-supplied bytes on truncated native writes.
+pub struct Win16VersionBuffer {
+    pub bytes: Vec<u8>,
+    pub capacity: u16,
+}
+
+pub struct Win16VersionSearchResult {
+    pub status: u32,
+    pub current: Vec<u8>,
+    pub current_length: u16,
+    pub destination: Vec<u8>,
+    pub destination_length: u16,
+}
+
+pub struct Win16VersionInstall<'a> {
+    pub flags: u16,
+    pub source: &'a [u8],
+    pub destination: &'a [u8],
+    pub source_dir: &'a [u8],
+    pub destination_dir: &'a [u8],
+    pub current_dir: &'a [u8],
+    pub scratch: Win16VersionBuffer,
+}
+
 #[path = "win16_host_injected_input.rs"]
 mod injected_input;
 pub use injected_input::{Win16InjectedKey, Win16InjectedMouse};
@@ -1011,6 +1045,16 @@ pub trait RuntimeHost:
     /// Reports an informational or recoverable condition without changing
     /// guest registers or execution flow. Normal guest error codes stay quiet.
     fn report_diagnostic(&mut self, _diagnostic: &Diagnostic) {}
+    /// Observe one protected-mode INT 31h request. A switched service
+    /// completes later through the real-mode return gate.
+    fn observe_dpmi_service(
+        &mut self,
+        _count: u64,
+        _before: &GuestRegisters,
+        _after: &GuestRegisters,
+        _switched: bool,
+    ) {
+    }
     /// Observe a completed DOS INT 21h service using copied guest register
     /// state. Implementations must not use this callback to alter execution.
     fn observe_dos_service(
@@ -1766,34 +1810,18 @@ pub trait RuntimeHost:
             "host version information read is unavailable",
         ))
     }
-    #[allow(clippy::too_many_arguments)]
     fn win16_ver_find_file(
         &mut self,
-        _flags: u16,
-        _file: &[u8],
-        _windows_dir: &[u8],
-        _app_dir: &[u8],
-        _dir_buffer: Vec<u8>,
-        _dir_capacity: u16,
-        _file_buffer: Vec<u8>,
-        _file_capacity: u16,
-    ) -> Result<(u32, Vec<u8>, u16, Vec<u8>, u16), RuntimeError> {
+        _request: Win16VersionSearch<'_>,
+    ) -> Result<Win16VersionSearchResult, RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,
             "host version file search is unavailable",
         ))
     }
-    #[allow(clippy::too_many_arguments)]
     fn win16_ver_install_file(
         &mut self,
-        _flags: u16,
-        _source: &[u8],
-        _destination: &[u8],
-        _source_dir: &[u8],
-        _destination_dir: &[u8],
-        _current_dir: &[u8],
-        _scratch: Vec<u8>,
-        _capacity: u16,
+        _request: Win16VersionInstall<'_>,
     ) -> Result<(u32, Vec<u8>, u16), RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,

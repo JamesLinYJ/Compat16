@@ -1,9 +1,9 @@
 //! Checked SafeArrayGetElement copy with guest ownership preservation.
 
+use crate::invocation::AutomationStorage;
+
 use compat_services::automation::{VT_BSTR, VT_DISPATCH, VT_UNKNOWN, VT_VARIANT, Variant16};
-use guest_core::OwnerId;
 use guest_core::memory::Memory;
-use win16_abi::{GlobalHeap, SelectorTable};
 
 use crate::RuntimeError;
 
@@ -22,12 +22,16 @@ pub(super) fn safe_array_get_element(
     array_far: u32,
     indices_far: u32,
     output_far: u32,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if array_far == 0 || indices_far == 0 || output_far == 0 {
         return Err(AutomationFailure::HResult(E_INVALIDARG));
     }
@@ -71,10 +75,12 @@ pub(super) fn safe_array_get_element(
         element_type,
         source_bytes,
         output_pointer,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
     );
     let unlock = state
@@ -100,12 +106,16 @@ fn copy_element(
     element_type: Option<u16>,
     source: &[u8],
     output_pointer: win16_abi::SegmentedPointer,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     match element_type {
         Some(VT_BSTR) => {
             let source_far = read_far(source)?;
@@ -152,10 +162,12 @@ fn copy_element(
             let copied = clone_variant(
                 state,
                 source,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 reject_interface,
                 0,
             )?;

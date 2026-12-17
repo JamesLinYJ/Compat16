@@ -153,14 +153,12 @@ fn resume_native(state: &mut Win16State, host: &mut impl RuntimeHost) -> Result<
             error,
         ));
     }
-    if has_failure {
-        if let Err(error) = state.mci.resolved_finish_causes.try_reserve(1) {
-            return Err(record_reserve_failure(
-                state,
-                "reserve resolved MCI failure evidence before retrying native resume",
-                error,
-            ));
-        }
+    if has_failure && let Err(error) = state.mci.resolved_finish_causes.try_reserve(1) {
+        return Err(record_reserve_failure(
+            state,
+            "reserve resolved MCI failure evidence before retrying native resume",
+            error,
+        ));
     }
     if next_callback_id.is_none() {
         let id = match state.reserve_callback_frame_id() {

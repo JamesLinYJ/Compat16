@@ -226,9 +226,9 @@ pub(super) fn execute_popa(
     let accesses = bus.prepare_group(&requests)?.into_accesses();
     let mut values = [0_u32; 8];
     let mut access_index = 0;
-    for slot in 0..8 {
+    for (slot, value) in values.iter_mut().enumerate() {
         if slot != 3 {
-            values[slot] = read_prepared_width(bus, &accesses[access_index], width)?;
+            *value = read_prepared_width(bus, &accesses[access_index], width)?;
             access_index += 1;
         }
     }

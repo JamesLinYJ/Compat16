@@ -1,5 +1,7 @@
 //! Per-callback owned HANDLETABLE16/METARECORD16 and native table acknowledgement.
 
+use crate::invocation::GuestIo;
+
 use super::*;
 use win16_abi::Access;
 
@@ -13,15 +15,17 @@ impl Win16State {
     pub(in crate::win16_runtime) fn retain_metafile_callback(
         &mut self,
         registers: &Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
         callback: Win16HostCallback,
         dc: crate::Win16HostDc,
-        record: Vec<u8>,
-        count: u16,
-        host_operation: crate::Win16HostWindowOperationId,
-        native_source: crate::Win16NativeCallbackSource,
+        (record, count): (Vec<u8>, u16),
+        (host_operation, native_source): (
+            crate::Win16HostWindowOperationId,
+            crate::Win16NativeCallbackSource,
+        ),
     ) -> Result<(), RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let (guest_dc, procedure, parameter) =
             match self.window_operations.last().and_then(|f| f.continuation()) {
                 Some(super::super::windows::WindowReturn::EnumMetafile {
@@ -190,7 +194,7 @@ impl Win16State {
             .map_err(crate::runtime_error)?;
         let bytes = self.read_text_bytes(memory, pointer, usize::from(payload.count) * 2)?;
         let mut tokens = Vec::with_capacity(usize::from(payload.count));
-        for word in bytes.chunks_exact(2) {
+        for word in bytes.as_chunks::<2>().0 {
             let word = u16::from_le_bytes([word[0], word[1]]);
             tokens.push(if word == 0 {
                 None

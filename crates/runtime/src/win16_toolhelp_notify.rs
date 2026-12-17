@@ -1,5 +1,7 @@
 //! Guest-owned ToolHelp notification registrations and checked BOOL callback ABI.
 
+use crate::invocation::GuestExecution;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use dos_kernel::DosKernel;
@@ -306,25 +308,25 @@ impl Win16ToolhelpNotifyRegistry {
             )
         })?;
         for event in &accepted {
-            if let Some(module) = event.module_root {
-                if matches!(
+            if let Some(module) = event.module_root
+                && matches!(
                     &event.data,
                     Win16ToolhelpNotifyData::FreeSegment { .. }
                         | Win16ToolhelpNotifyData::DeleteModule { .. }
-                ) {
-                    if let Some((_, amount)) = module_additions
-                        .iter_mut()
-                        .find(|(existing, _)| *existing == module)
-                    {
-                        *amount = amount.checked_add(1).ok_or_else(|| {
-                            RuntimeError::new(
-                                Kind::ResourceExhausted,
-                                "Win16 ToolHelp module-retirement batch count exhausted",
-                            )
-                        })?;
-                    } else {
-                        module_additions.push((module, 1));
-                    }
+                )
+            {
+                if let Some((_, amount)) = module_additions
+                    .iter_mut()
+                    .find(|(existing, _)| *existing == module)
+                {
+                    *amount = amount.checked_add(1).ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "Win16 ToolHelp module-retirement batch count exhausted",
+                        )
+                    })?;
+                } else {
+                    module_additions.push((module, 1));
                 }
             }
         }
@@ -655,10 +657,10 @@ impl Win16State {
         event: &Win16ToolhelpNotifyEvent,
         registrations: Vec<Win16ToolhelpNotifyRegistration>,
         module_entry_parent: Option<Win16ToolhelpModuleEntryParent>,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
     ) -> Result<Option<Win16ToolhelpNotifyEventFrame>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let Some(registration) = registrations.first().copied() else {
             return Ok(None);
         };
@@ -851,17 +853,14 @@ impl Win16State {
                 frame.next_registration = index - 1;
                 continue;
             }
-            let active_call = match self.begin_toolhelp_notify_callback(
+            let active_call = self.begin_toolhelp_notify_callback(
                 registration,
                 frame.notification,
                 frame.data,
                 cpu,
                 dos,
                 memory,
-            ) {
-                Ok(active_call) => active_call,
-                Err(error) => return Err(error),
-            };
+            )?;
             frame.next_registration = index - 1;
             frame.active_call = Some(active_call);
             frame.completed_handled = None;
@@ -893,9 +892,7 @@ impl Win16State {
             ));
         }
         self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             registration.callback.far_value(),
             &[
                 Win16FarCallbackArgument::Word(notification),

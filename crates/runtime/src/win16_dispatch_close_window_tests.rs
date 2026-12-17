@@ -289,7 +289,8 @@ fn prepare(runtime: &mut Runtime, window: u16) -> (u16, u16, u16) {
     let state = runtime.win16.as_mut().unwrap();
     let mut bytes = Vec::from(return_ip.to_le_bytes());
     bytes.extend_from_slice(&return_cs.to_le_bytes());
-    for word in [window] {
+    {
+        let word = window;
         bytes.extend_from_slice(&word.to_le_bytes());
     }
     let pointer = state

@@ -1,5 +1,7 @@
 //! Windows 3.1 control messages: family first, then guest argument decoding.
 
+use crate::invocation::GuestMessage;
+
 use super::Win16State;
 use super::guest_ranges::GuestOutputRange;
 use super::messages::MessageOutput;
@@ -40,14 +42,18 @@ impl Win16State {
     pub(super) fn prepare_control_message(
         &self,
         window: u16,
-        message: u16,
-        w: u16,
-        l: u32,
+        params: GuestMessage,
         procedure: Option<Win16HostProcedure>,
         identity: Win16HostControlIdentity,
         memory: &Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<(Win16HostMessage, MessageOutput)>, RuntimeError> {
+        let GuestMessage {
+            message,
+            w_param: w,
+            l_param: l,
+        } = params;
+
         let Some(&native) = self.window_handles.get(&window) else {
             return Ok(None);
         };
@@ -126,7 +132,9 @@ impl Win16State {
                 .map_err(crate::runtime_error)?;
             // These are WORD element arrays, not a packed native structure.
             Ok(bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
                 .collect())
         };

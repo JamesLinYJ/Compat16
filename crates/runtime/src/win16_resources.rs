@@ -717,8 +717,10 @@ impl Win16State {
                 0,
                 Some(selector),
                 memory,
-                &mut self.selectors,
-                &mut selector_updates,
+                win16_abi::global::SelectorChanges {
+                    table: &mut self.selectors,
+                    updates: &mut selector_updates,
+                },
             ) {
                 Ok(resized) => resized,
                 Err(error) if is_resource_capacity_error(&error) => return Ok(false),

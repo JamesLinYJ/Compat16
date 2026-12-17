@@ -209,7 +209,7 @@ fn fixture(size: usize, rights: AccessRights) -> (Runtime, u32) {
         .unwrap();
     runtime
         .memory
-        .write_physical(PhysAddr(BASE - 1), &vec![0x5a; OFSTRUCT_BYTES + 2])
+        .write_physical(PhysAddr(BASE - 1), &[0x5a; OFSTRUCT_BYTES + 2])
         .unwrap();
     let selector = runtime
         .win16

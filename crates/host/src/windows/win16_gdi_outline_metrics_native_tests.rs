@@ -37,9 +37,11 @@ struct OwnedSelectedFont {
 
 impl OwnedSelectedFont {
     fn arial(dc: HDC) -> Self {
-        let mut description = LOGFONTW::default();
-        description.lfHeight = -24;
-        description.lfCharSet = ANSI_CHARSET;
+        let mut description = LOGFONTW {
+            lfHeight: -24,
+            lfCharSet: ANSI_CHARSET,
+            ..Default::default()
+        };
         let face: Vec<u16> = "Arial".encode_utf16().collect();
         description.lfFaceName[..face.len()].copy_from_slice(&face);
         // SAFETY: Fully initialized LOGFONTW, including terminated face name.
@@ -336,12 +338,11 @@ fn assert_mode_matches_oracle(
     signed!(102, native.otmsUnderscorePosition);
     assert_eq!(
         i32::from(i16::from_le_bytes([fixed[104], fixed[105]])),
-        i32::try_from(native.otmsUnderscoreSize).unwrap()
+        native.otmsUnderscoreSize
     );
     if mode == MM_TEXT {
         assert_ne!(
-            native.otmsUnderscorePosition,
-            i32::try_from(native.otmsUnderscoreSize).unwrap(),
+            native.otmsUnderscorePosition, native.otmsUnderscoreSize,
             "the selected font must distinguish the two underscore fields"
         );
     }
@@ -359,7 +360,11 @@ fn assert_mode_matches_oracle(
     .enumerate()
     {
         let offset = offset as usize;
-        assert!(offset >= size_of::<OUTLINETEXTMETRICW>() && offset < copied && offset % 2 == 0);
+        assert!(
+            offset >= size_of::<OUTLINETEXTMETRICW>()
+                && offset < copied
+                && offset.is_multiple_of(2)
+        );
         let tail = &units[offset / 2..];
         let end = tail
             .iter()

@@ -1,3 +1,5 @@
+use crate::invocation::{AutomationStorage, ReleaseVisits};
+
 use super::*;
 
 impl Win16AutomationState {
@@ -102,18 +104,21 @@ impl Win16AutomationState {
                 }
                 if let Err(error) = guest_ops::release_owner_array_contents(
                     self,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     far,
-                    &mut visited_arrays,
-                    &mut visited_bstrs,
+                    ReleaseVisits {
+                        arrays: &mut visited_arrays,
+                        bstrs: &mut visited_bstrs,
+                    },
                     &mut reject_interface,
-                ) {
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
+                ) && first_error.is_none()
+                {
+                    first_error = Some(error);
                 }
             }
         }

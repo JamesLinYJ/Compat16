@@ -19,7 +19,7 @@ impl Win16State {
         memory: &Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        self.create_device_context(driver, device, output, init_data, memory, host, false)
+        self.create_device_context((driver, device), output, init_data, memory, host, false)
     }
 
     pub(super) fn create_ic(
@@ -31,13 +31,12 @@ impl Win16State {
         memory: &Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        self.create_device_context(driver, device, output, init_data, memory, host, true)
+        self.create_device_context((driver, device), output, init_data, memory, host, true)
     }
 
     fn create_device_context(
         &mut self,
-        driver: Option<Vec<u8>>,
-        device: Option<Vec<u8>>,
+        (driver, device): (Option<Vec<u8>>, Option<Vec<u8>>),
         output: Option<Vec<u8>>,
         init_data: u32,
         memory: &Memory,
@@ -54,17 +53,17 @@ impl Win16State {
             };
             Some(mode)
         };
-        if let Some(mode) = devmode.as_ref() {
-            if !mode.has_mapped_fields() {
-                host.report_diagnostic(
-                    &Diagnostic::warning(
-                        Kind::CompatibilityGap,
-                        "Win16 DEVMODE selects fields without a verified native value conversion",
-                    )
-                    .with_context("Win16 GDI CreateDC/CreateIC"),
-                );
-                return Ok(0);
-            }
+        if let Some(mode) = devmode.as_ref()
+            && !mode.has_mapped_fields()
+        {
+            host.report_diagnostic(
+                &Diagnostic::warning(
+                    Kind::CompatibilityGap,
+                    "Win16 DEVMODE selects fields without a verified native value conversion",
+                )
+                .with_context("Win16 GDI CreateDC/CreateIC"),
+            );
+            return Ok(0);
         }
         let driver = driver.as_deref();
         let device = device.as_deref();
@@ -198,10 +197,10 @@ impl Win16State {
                 "host font-face buffer length changed across the native call",
             ));
         }
-        if let Some(pointer) = destination {
-            if !face.bytes.is_empty() {
-                self.write_text_bytes(memory, pointer, &face.bytes)?;
-            }
+        if let Some(pointer) = destination
+            && !face.bytes.is_empty()
+        {
+            self.write_text_bytes(memory, pointer, &face.bytes)?;
         }
         Ok(face.result as i16)
     }

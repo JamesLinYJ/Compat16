@@ -20,8 +20,10 @@ fn registers(drive: u8) -> Registers {
 #[test]
 fn current_directory_success_returns_0100_for_root_default_and_explicit_drives() {
     let mut dos = DosKernel::new(0x1000);
-    let mut host = TestHost::default();
-    host.drive = 2;
+    let mut host = TestHost {
+        drive: 2,
+        ..Default::default()
+    };
     host.current_directories.insert(2, b"C:\\WORK".to_vec());
     let mut memory = TestMemory::new();
     for (drive, path) in [(0, b"WORK\0".as_slice()), (3, b"WORK\0"), (1, b"\0")] {

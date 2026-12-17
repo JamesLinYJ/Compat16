@@ -81,9 +81,11 @@ fn version_info(
     codec: GuestTextCodec,
 ) -> Result<Win32HostImportResult, RuntimeError> {
     if extended {
-        let mut info = OSVERSIONINFOEXW::default();
-        info.dwOSVersionInfoSize = u32::try_from(size_of::<OSVERSIONINFOEXW>())
-            .map_err(|_| invariant("OSVERSIONINFOEXW host size overflowed"))?;
+        let mut info = OSVERSIONINFOEXW {
+            dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOEXW>())
+                .map_err(|_| invariant("OSVERSIONINFOEXW host size overflowed"))?,
+            ..Default::default()
+        };
         let info_ptr = (&mut info as *mut OSVERSIONINFOEXW).cast();
         // SAFETY: `info_ptr` addresses the caller-owned OSVERSIONINFOEXW whose
         // size field is set, and that record stays live for this call. A zero
@@ -107,9 +109,11 @@ fn version_info(
             error,
         ))
     } else {
-        let mut info = OSVERSIONINFOW::default();
-        info.dwOSVersionInfoSize = u32::try_from(size_of::<OSVERSIONINFOW>())
-            .map_err(|_| invariant("OSVERSIONINFOW host size overflowed"))?;
+        let mut info = OSVERSIONINFOW {
+            dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOW>())
+                .map_err(|_| invariant("OSVERSIONINFOW host size overflowed"))?,
+            ..Default::default()
+        };
         // SAFETY: `info` is a caller-owned OSVERSIONINFOW whose size field is
         // set. The record stays live for this call. A zero BOOL is the only
         // failure result.
@@ -207,7 +211,7 @@ fn version_text(encoding: E, codec: GuestTextCodec, buffer: &[u16]) -> Result<S,
             .iter()
             .position(|unit| *unit == 0)
             .ok_or_else(|| invariant("GetVersionExW returned unterminated service-pack text"))?;
-        let bounded = codec.from_wide_bounded(&buffer[..end], 127)?;
+        let bounded = codec.encode_from_utf16_bounded(&buffer[..end], 127)?;
         return Ok(S::Ansi(bounded.bytes));
     }
     let end = buffer

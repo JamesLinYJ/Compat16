@@ -160,19 +160,19 @@ impl Win16MciWorker {
         }
         match receive.recv() {
             Ok(Ok(mut receipt)) => {
-                if let Some(cause) = prior_cause.as_ref() {
-                    if let Err(error) = preserve_resolved_cause(&mut receipt, cause) {
-                        self.completed_quiescences.push(CompletedMciQuiescence {
-                            request,
-                            result: Ok(receipt),
-                            phase: MciQuiescencePhase::ReceiptReady,
-                            first_cause: Some(Arc::clone(cause)),
-                            result_delivered: false,
-                        });
-                        return Err(error);
-                    }
+                if let Some(cause) = prior_cause.as_ref()
+                    && let Err(error) = preserve_resolved_cause(&mut receipt, cause)
+                {
+                    self.completed_quiescences.push(CompletedMciQuiescence {
+                        request,
+                        result: Ok(receipt),
+                        phase: MciQuiescencePhase::ReceiptReady,
+                        first_cause: Some(Arc::clone(cause)),
+                        result_delivered: false,
+                    });
+                    return Err(error);
                 }
-                return Ok(receipt);
+                Ok(receipt)
             }
             Ok(Err(error)) => {
                 let error = Arc::new(error);
@@ -183,10 +183,10 @@ impl Win16MciWorker {
                     first_cause: prior_cause.or_else(|| Some(Arc::clone(&error))),
                     result_delivered: true,
                 });
-                return Err(retained_quiescence_error(
+                Err(retained_quiescence_error(
                     &error,
                     "native MCI quiescence failed before its first native effect",
-                ));
+                ))
             }
             Err(error) => {
                 let error = Arc::new(RuntimeError::with_source(
@@ -201,10 +201,10 @@ impl Win16MciWorker {
                     first_cause: prior_cause.or_else(|| Some(Arc::clone(&error))),
                     result_delivered: true,
                 });
-                return Err(retained_quiescence_error(
+                Err(retained_quiescence_error(
                     &error,
                     "MCI quiescence response channel disconnected with native phase unknown",
-                ));
+                ))
             }
         }
     }
@@ -461,14 +461,13 @@ fn retained_pending_receipt(
                 receipt.causes.push(Arc::clone(cause));
             }
         }
-        if let Some(cause) = completed.first_cause.as_ref() {
-            if !receipt
+        if let Some(cause) = completed.first_cause.as_ref()
+            && !receipt
                 .resolved_causes
                 .iter()
                 .any(|existing| Arc::ptr_eq(existing, cause))
-            {
-                receipt.resolved_causes.push(Arc::clone(cause));
-            }
+        {
+            receipt.resolved_causes.push(Arc::clone(cause));
         }
     }
 
@@ -603,14 +602,13 @@ fn retained_pending_receipt(
                         "an earlier exact MCI quiescence request remains in phase {phase:?}; no duplicate request was enqueued"
                     ),
                 )));
-                if let Some(cause) = first_cause.as_ref() {
-                    if !receipt
+                if let Some(cause) = first_cause.as_ref()
+                    && !receipt
                         .resolved_causes
                         .iter()
                         .any(|existing| Arc::ptr_eq(existing, cause))
-                    {
-                        receipt.resolved_causes.push(Arc::clone(cause));
-                    }
+                {
+                    receipt.resolved_causes.push(Arc::clone(cause));
                 }
             }
         }

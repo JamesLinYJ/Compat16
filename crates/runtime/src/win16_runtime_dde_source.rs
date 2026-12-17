@@ -228,13 +228,12 @@ impl Win16DdeContinuation {
             .normal_source_retirements
             .iter_mut()
             .find(|entry| entry.proof.operation == operation)
+            && record.first_failure.is_none()
         {
-            if record.first_failure.is_none() {
-                record.first_failure = self
-                    .cached_normal_completion
-                    .as_ref()
-                    .and_then(|completion| completion.first_failure.clone());
-            }
+            record.first_failure = self
+                .cached_normal_completion
+                .as_ref()
+                .and_then(|completion| completion.first_failure.clone());
         }
         Ok(reported)
     }
@@ -242,17 +241,16 @@ impl Win16DdeContinuation {
     pub(in crate::win16_runtime) fn clear_completed_phase_for_followup(
         &mut self,
     ) -> Result<(), RuntimeError> {
-        if let Some(completion) = self.cached_normal_completion.as_ref() {
-            if completion.phase != Win16DdeNormalCompletionPhase::SourceRetired
+        if let Some(completion) = self.cached_normal_completion.as_ref()
+            && (completion.phase != Win16DdeNormalCompletionPhase::SourceRetired
                 || !self.normal_source_retirements.iter().any(|entry| {
                     entry.proof.operation == completion.operation
                         && entry.result == completion.result
-                })
-            {
-                return Err(invariant(
-                    "DDE follow-up cannot replace an unretired normal completion",
-                ));
-            }
+                }))
+        {
+            return Err(invariant(
+                "DDE follow-up cannot replace an unretired normal completion",
+            ));
         }
         self.cached_normal_completion = None;
         self.native_input_instance = None;
@@ -542,8 +540,7 @@ impl Win16DdeContinuation {
             .normal_source_retirements
             .iter()
             .find(|entry| Some(entry.proof.operation) == self.host_operation)
-        {
-            if entry.request != self.request
+            && (entry.request != self.request
                 || entry.instance != self.instance
                 || entry.transfer_guard != self.data_transfer_guard
                 || entry.native_input_instance != self.native_input_instance
@@ -555,12 +552,11 @@ impl Win16DdeContinuation {
                             .shutdown
                             .as_ref()
                             .is_none_or(|shutdown| shutdown.proof != *proof)
-                    })
-            {
-                return Err(invariant(
-                    "DDE current normal record changed its continuation ownership",
-                ));
-            }
+                    }))
+        {
+            return Err(invariant(
+                "DDE current normal record changed its continuation ownership",
+            ));
         }
         Ok(())
     }
@@ -683,9 +679,8 @@ impl Win16DdeContinuation {
             .extend(prior.normal_source_retirements.iter().cloned());
         self.guest_return_transfers
             .extend(prior.guest_return_transfers.iter().copied());
-        match prior.host_owner_identity() {
-            Some((owner, generation)) => self.bind_host_owner_identity(owner, generation)?,
-            None => {}
+        if let Some((owner, generation)) = prior.host_owner_identity() {
+            self.bind_host_owner_identity(owner, generation)?
         }
         Ok(())
     }

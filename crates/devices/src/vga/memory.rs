@@ -73,11 +73,11 @@ impl VgaState {
                 .checked_mul(SVGA_BANK_BYTES)
                 .and_then(|base| base.checked_add(offset as usize));
             let mut changed = false;
-            if let Some(destination) = index.and_then(|index| self.vram.get_mut(index)) {
-                if *destination != value {
-                    *destination = value;
-                    changed = true;
-                }
+            if let Some(destination) = index.and_then(|index| self.vram.get_mut(index))
+                && *destination != value
+            {
+                *destination = value;
+                changed = true;
             }
             if changed {
                 self.mark_changed();
@@ -111,12 +111,10 @@ impl VgaState {
         let enable_set_reset = self.graphics[1];
         let mut changed = false;
 
-        for plane in 0..4 {
+        for (plane, &latch) in latches.iter().enumerate() {
             if address.write_planes & (1 << plane) == 0 {
                 continue;
             }
-
-            let latch = latches[plane];
             let output = match mode {
                 // Write mode 0: rotate CPU data, optionally substitute the
                 // plane's set/reset value, then apply logic and bit masking.
@@ -162,11 +160,11 @@ impl VgaState {
             };
 
             let index = address.byte_address * 4 + plane;
-            if let Some(destination) = self.vram.get_mut(index) {
-                if *destination != output {
-                    *destination = output;
-                    changed = true;
-                }
+            if let Some(destination) = self.vram.get_mut(index)
+                && *destination != output
+            {
+                *destination = output;
+                changed = true;
             }
         }
 

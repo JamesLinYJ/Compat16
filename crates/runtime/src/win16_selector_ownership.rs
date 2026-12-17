@@ -357,8 +357,7 @@ impl Win16State {
                 module,
                 ne_segment_flags,
                 info,
-                start,
-                end,
+                (start, end),
                 &mut identity,
             )?;
         }
@@ -460,8 +459,7 @@ impl Win16State {
         module: Option<u16>,
         ne_segment_flags: Option<u16>,
         info: win16_abi::GlobalBlockInfo,
-        start: u64,
-        end: u64,
+        (start, end): (u64, u64),
         found: &mut Option<SelectorBackingIdentity>,
     ) -> Result<(), RuntimeError> {
         if info.discarded || info.size == 0 {
@@ -592,11 +590,9 @@ impl Win16State {
                     record.state != super::module_registry::ModuleState::Retired
                 });
                 let start = u64::from(base.0);
-                let end = start.checked_add(u64::from(size)).unwrap_or(u64::MAX);
+                let end = start.saturating_add(u64::from(size));
                 let image_start = u64::from(image_base.0);
-                let image_end = image_start
-                    .checked_add(u64::from(image_size))
-                    .unwrap_or(u64::MAX);
+                let image_end = image_start.saturating_add(u64::from(image_size));
                 Ok(module_live
                     && current.present
                     && head == primary
@@ -618,7 +614,7 @@ impl Win16State {
                             )
                         })?;
                 let start = u64::from(base.0);
-                let end = start.checked_add(u64::from(size)).unwrap_or(u64::MAX);
+                let end = start.saturating_add(u64::from(size));
                 Ok(self
                     .runtime_arena_backing
                     .identity_is_live(arena, &self.selectors, memory)?

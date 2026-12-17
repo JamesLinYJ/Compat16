@@ -79,8 +79,10 @@ pub(in crate::windows::win16_windows) fn dispatch_dialog_class_init_callback(
     hwnd: HWND,
     w_param: WPARAM,
     l_param: LPARAM,
-    focus: Option<Win16HostWindow>,
-    focus_ancestry: Vec<(Win16HostWindow, Win16HostWindow)>,
+    (focus, focus_ancestry): (
+        Option<Win16HostWindow>,
+        Vec<(Win16HostWindow, Win16HostWindow)>,
+    ),
 ) -> LRESULT {
     let Some(class) = identity.class else {
         return 0;
@@ -122,16 +124,18 @@ pub(in crate::windows::win16_windows) fn dispatch_dialog_class_init_callback(
     };
     super::dispatch_guest_callback(
         state,
-        hwnd,
-        identity,
-        Some(class),
-        WM_INITDIALOG,
-        w_param,
-        l_param,
-        0,
-        Some(route.creation),
+        super::CallbackWindow {
+            hwnd,
+            identity,
+            host_class: Some(class),
+        },
+        super::NativeMessage {
+            message: WM_INITDIALOG,
+            w_param,
+            l_param,
+        },
+        (0, Some(route.creation)),
         message,
-        None,
-        None,
+        (None, None),
     )
 }

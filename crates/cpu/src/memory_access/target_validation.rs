@@ -68,7 +68,7 @@ pub(super) fn validate_near_code_target<M: GuestMemory, S: SegmentResolver>(
                     selector,
                     SegmentAccess::InstructionFetch,
                     cpl,
-                    (selector & 3) as u8,
+                    cache.access_rpl,
                     target,
                     1,
                 )

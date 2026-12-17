@@ -108,9 +108,9 @@ pub(super) fn disable_yield_sources_for_close(
         if registrations.iter().any(|owner| owner.device == *device) {
             continue;
         }
-        let mut native_data = 0_u32;
+        let native_data = 0_u32;
         // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-        match unsafe { mciGetYieldProc(*native_id, &mut native_data) } {
+        match unsafe { mciGetYieldProc(*native_id, &native_data) } {
             Some(proc) if proc as usize == mci_yield_proc as *const () as usize => {
                 return Err(RuntimeError::new(
                     Kind::CompatibilityGap,

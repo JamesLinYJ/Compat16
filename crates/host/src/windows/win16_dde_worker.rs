@@ -1,5 +1,12 @@
 //! DDEML thread owner and nested-command pump used while guest callbacks run.
 
+pub(super) struct WorkerChannels {
+    pub command_receiver: Receiver<WorkerCommand>,
+    pub event_sender: Sender<WorkerEvent>,
+    pub started_sender: SyncSender<Result<WorkerReady, RuntimeError>>,
+    pub shutdown_completion: SyncSender<super::WorkerShutdownReport>,
+}
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -101,15 +108,19 @@ pub(super) struct FailedCallbackReplyIdentity {
 }
 
 pub(super) fn run(
-    command_receiver: Receiver<WorkerCommand>,
-    event_sender: Sender<WorkerEvent>,
-    started_sender: SyncSender<Result<WorkerReady, RuntimeError>>,
-    shutdown_completion: SyncSender<super::WorkerShutdownReport>,
+    channels: WorkerChannels,
     identity_source: Arc<AtomicU64>,
     owner: Win16HostDdeOwner,
     worker_generation: u64,
     guest_ansi_codec: GuestTextCodec,
 ) {
+    let WorkerChannels {
+        command_receiver,
+        event_sender,
+        started_sender,
+        shutdown_completion,
+    } = channels;
+
     let thread_id = { crate::windows::win32_safe::current_thread_id() };
     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
     let mut initial_message = unsafe { std::mem::zeroed::<MSG>() };

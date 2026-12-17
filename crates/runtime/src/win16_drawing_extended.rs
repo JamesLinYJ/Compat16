@@ -1,5 +1,7 @@
 //! Extended state and legacy coordinate-pair drawing exports.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 use win16_abi::Win16ApiRequest;
 
@@ -206,13 +208,13 @@ impl Win16State {
             }
             Win16ApiRequest::GdiDrawing(
                 win16_abi::Win16GdiDrawingRequest::OffsetViewportOrgEx { dc, x, y, output },
-            ) => self.offset_org_ex(memory, host, dc, x, y, output, false),
+            ) => self.offset_org_ex(memory, host, dc, (x, y), output, false),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::OffsetWindowOrgEx {
                 dc,
                 x,
                 y,
                 output,
-            }) => self.offset_org_ex(memory, host, dc, x, y, output, true),
+            }) => self.offset_org_ex(memory, host, dc, (x, y), output, true),
             Win16ApiRequest::GdiDrawing(
                 win16_abi::Win16GdiDrawingRequest::ScaleViewportExtEx {
                     dc,
@@ -223,13 +225,10 @@ impl Win16State {
                     output,
                 },
             ) => self.scale_extent_ex(
-                memory,
-                host,
+                GuestIo { memory, host },
                 dc,
-                x_numerator,
-                x_denominator,
-                y_numerator,
-                y_denominator,
+                (x_numerator, x_denominator),
+                (y_numerator, y_denominator),
                 output,
                 false,
             ),
@@ -241,13 +240,10 @@ impl Win16State {
                 y_denominator,
                 output,
             }) => self.scale_extent_ex(
-                memory,
-                host,
+                GuestIo { memory, host },
                 dc,
-                x_numerator,
-                x_denominator,
-                y_numerator,
-                y_denominator,
+                (x_numerator, x_denominator),
+                (y_numerator, y_denominator),
                 output,
                 true,
             ),
@@ -310,8 +306,7 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
         guest_dc: u16,
-        x: i16,
-        y: i16,
+        (x, y): (i16, i16),
         output_far: u32,
         window: bool,
     ) -> Result<u32, crate::RuntimeError> {
@@ -342,16 +337,15 @@ impl Win16State {
 
     fn scale_extent_ex(
         &mut self,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
         guest_dc: u16,
-        x_numerator: i16,
-        x_denominator: i16,
-        y_numerator: i16,
-        y_denominator: i16,
+        (x_numerator, x_denominator): (i16, i16),
+        (y_numerator, y_denominator): (i16, i16),
         output_far: u32,
         window: bool,
     ) -> Result<u32, crate::RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(dc) = self.guest_gdi.dc(guest_dc) else {
             return Ok(0);
         };

@@ -1,5 +1,7 @@
 //! Runtime request arms owned by the Kernel service group.
 
+use crate::invocation::GuestIo;
+
 use dos_kernel::DosKernel;
 use guest_core::Registers;
 use guest_core::memory::Memory;
@@ -15,8 +17,7 @@ impl Win16State {
     pub(super) fn dispatch_kernel(
         &mut self,
         request: Win16ApiRequest,
-        registers: &mut Registers,
-        memory: &mut Memory,
+        (registers, memory): (&mut Registers, &mut Memory),
         dos: &mut DosKernel,
         host: &mut impl RuntimeHost,
         descriptor: &Win16ExportDescriptor,
@@ -483,10 +484,10 @@ impl Win16State {
                 host.observe_win16_io(&crate::Win16IoEvent::ProcedureLookup {
                     module: &module,
                     procedure: &procedure,
-                    result: result.as_ref().ok().and_then(|lookup| match lookup {
-                        super::module::ProcedureLookup::Address(value) => Some(*value),
+                    result: result.as_ref().ok().map(|lookup| match lookup {
+                        super::module::ProcedureLookup::Address(value) => *value,
                         super::module::ProcedureLookup::Missing
-                        | super::module::ProcedureLookup::UnsupportedDataExport => Some(0),
+                        | super::module::ProcedureLookup::UnsupportedDataExport => 0,
                     }),
                 });
                 match result? {
@@ -750,8 +751,7 @@ impl Win16State {
                 default_value.as_deref(),
                 filename.as_deref(),
                 output_buffer,
-                memory,
-                host,
+                GuestIo { memory, host },
             )?,
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Profiles(
                 win16_abi::Win16KernelProfilesRequest::GetProfileString {
@@ -822,8 +822,7 @@ impl Win16State {
                 output,
                 capacity,
                 filename.as_deref(),
-                memory,
-                host,
+                GuestIo { memory, host },
             )?,
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Runtime(
                 win16_abi::Win16KernelRuntimeRequest::ExitProcess { status },

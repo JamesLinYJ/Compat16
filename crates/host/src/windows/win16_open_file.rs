@@ -162,8 +162,7 @@ fn open_once(
             std::path::Path::new(name),
             style,
             ofstruct,
-            handle,
-            access,
+            (handle, access),
             stamp,
         );
     }
@@ -186,7 +185,7 @@ fn open_once(
             canonical.components.join("\\")
         );
         let wide: Vec<u16> = text.encode_utf16().collect();
-        let encoded = codec.from_wide_bounded(&wide, OFSTRUCT_PATH_CAPACITY - 1)?;
+        let encoded = codec.encode_from_utf16_bounded(&wide, OFSTRUCT_PATH_CAPACITY - 1)?;
         let guest = if !encoded.truncated && encoded.used_default_char != Some(true) {
             encoded.bytes
         } else {
@@ -203,7 +202,7 @@ fn open_once(
                         error,
                     )
                 })?;
-            let encoded = codec.from_wide_bounded(
+            let encoded = codec.encode_from_utf16_bounded(
                 &text.encode_utf16().collect::<Vec<_>>(),
                 OFSTRUCT_PATH_CAPACITY - 1,
             )?;
@@ -267,7 +266,13 @@ fn open_once(
     let handle: OwnedHandle = file.into_std().into();
     let stamp = file_stamp(&handle);
     finish_open(
-        filesystem, files, &path, style, ofstruct, handle, access, stamp,
+        filesystem,
+        files,
+        &path,
+        style,
+        ofstruct,
+        (handle, access),
+        stamp,
     )
 }
 
@@ -277,8 +282,7 @@ fn finish_open(
     path: &std::path::Path,
     style: u16,
     mut ofstruct: Vec<u8>,
-    handle: OwnedHandle,
-    access: u32,
+    (handle, access): (OwnedHandle, u32),
     stamp: Result<(u16, u16), u32>,
 ) -> Result<Win16HostOpenFile, RuntimeError> {
     let (time, date) = match stamp {

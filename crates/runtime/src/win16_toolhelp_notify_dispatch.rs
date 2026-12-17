@@ -1,5 +1,7 @@
 //! Scheduling and checked callback completion for queued ToolHelp events.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 
@@ -194,9 +196,7 @@ impl Win16State {
                 &event,
                 registrations,
                 module_entry_parent,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
             ) {
                 Ok(Some(frame)) => {
                     self.toolhelp_notify_frames.push(frame);
@@ -206,30 +206,28 @@ impl Win16State {
                     // Retirement queue roots transfer to the retained callback
                     // frame only after guest entry was constructed successfully.
                     if let Some(module) = event.module_root {
-                        if let Err(error) = self.release_toolhelp_notify_module_root(module) {
-                            return Err(error);
-                        }
+                        self.release_toolhelp_notify_module_root(module)?;
                     }
                     return Ok(true);
                 }
                 Ok(None) => {
-                    if let Some(id) = task_exit_id {
-                        if let Err(error) = self.toolhelp_task_exit.event_callback_aborted(
+                    if let Some(id) = task_exit_id
+                        && let Err(error) = self.toolhelp_task_exit.event_callback_aborted(
                             id,
                             callback_id,
                             event.termination_id.is_some(),
-                        ) {
-                            self.requeue_toolhelp_notify_event(event, module_entry_scope);
-                            if let Err(cleanup) = self
-                                .retire_callback_binding(CallbackKind::ToolhelpNotify, callback_id)
-                            {
-                                return Err(error.with_cleanup(
+                        )
+                    {
+                        self.requeue_toolhelp_notify_event(event, module_entry_scope);
+                        if let Err(cleanup) =
+                            self.retire_callback_binding(CallbackKind::ToolhelpNotify, callback_id)
+                        {
+                            return Err(error.with_cleanup(
                                     "ToolHelp empty callback entry retained its primary failure and callback binding retirement failure",
                                     cleanup,
                                 ));
-                            }
-                            return Err(error);
                         }
+                        return Err(error);
                     }
                     if let Err(error) =
                         self.retire_callback_binding(CallbackKind::ToolhelpNotify, callback_id)
@@ -245,17 +243,17 @@ impl Win16State {
                 }
                 Err(primary) => {
                     let mut failure = primary;
-                    if let Some(id) = task_exit_id {
-                        if let Err(cleanup) = self.toolhelp_task_exit.event_callback_aborted(
+                    if let Some(id) = task_exit_id
+                        && let Err(cleanup) = self.toolhelp_task_exit.event_callback_aborted(
                             id,
                             callback_id,
                             event.termination_id.is_some(),
-                        ) {
-                            failure = failure.with_cleanup(
+                        )
+                    {
+                        failure = failure.with_cleanup(
                                 "ToolHelp callback entry retained its primary failure and task-exit drain rollback failure",
                                 cleanup,
                             );
-                        }
                     }
                     if let Err(cleanup) =
                         self.retire_callback_binding(CallbackKind::ToolhelpNotify, callback_id)
@@ -382,14 +380,12 @@ impl Win16State {
         } else {
             if matches!(progress, Win16ToolhelpNotifyProgress::Complete { .. })
                 && let Some(id) = frame.termination_id
-            {
-                if let Err(error) = self
+                && let Err(error) = self
                     .toolhelp_task_exit
                     .validate_notification_completion(id, callback_id)
-                {
-                    self.toolhelp_notify_frames.push(frame);
-                    return Err(error);
-                }
+            {
+                self.toolhelp_notify_frames.push(frame);
+                return Err(error);
             }
             None
         };
@@ -477,9 +473,7 @@ impl Win16State {
                 ended,
                 super::super::CallbackKind::ToolhelpNotify,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 active_call,
             ) {
                 self.toolhelp_notify_frames.push(frame);
@@ -487,14 +481,13 @@ impl Win16State {
             }
             frame.active_call = None;
         }
-        if let Some((mut returned_call, handled)) = frame.returned_call.take() {
-            if let Err(error) =
+        if let Some((mut returned_call, handled)) = frame.returned_call.take()
+            && let Err(error) =
                 self.release_guest_far_callback_owner(&mut returned_call, dos, memory)
-            {
-                frame.returned_call = Some((returned_call, handled));
-                self.toolhelp_notify_frames.push(frame);
-                return Err(error);
-            }
+        {
+            frame.returned_call = Some((returned_call, handled));
+            self.toolhelp_notify_frames.push(frame);
+            return Err(error);
         }
         if let Err(error) = self.release_callback_buffers(&mut frame.payload_buffers) {
             self.toolhelp_notify_frames.push(frame);

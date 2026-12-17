@@ -99,7 +99,7 @@ fn registered_messages_reach_the_hidden_window_through_send_post_and_dispatch() 
             ..msg
         };
         assert!(
-            matches!(win16_message_loop::dispatch_message(state,msg).unwrap(), Win16WindowResult::Dispatched(value) if value as i32 == -211)
+            matches!(win16_message_loop::dispatch_message(state,msg).unwrap(), Win16WindowResult::Dispatched(value) if value == -211)
         );
         assert_eq!(RECEIVED.take(), Some((0, 0)));
 

@@ -145,12 +145,10 @@ pub(super) fn tabbed_text(
 pub(super) fn ext_text_out(
     dcs: &Win16Dcs,
     dc: Win16HostDc,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
     options: u32,
     rect: Option<Win16DrawingRect>,
-    bytes: &[u8],
-    spacing: Option<&[i32]>,
+    (bytes, spacing): (&[u8], Option<&[i32]>),
     code_page: Option<u16>,
 ) -> Result<bool, RuntimeError> {
     let Some(dc_use) = dcs.lease_dc(dc)? else {

@@ -66,29 +66,32 @@ impl Win16State {
             })
     }
 
+    /// Record the allocation before either lock or write can fail. The caller
+    /// owns all partial buffers on every exit and uses the same cleanup path.
     pub(in crate::win16_runtime) fn allocate_callback_buffer(
         &mut self,
         memory: &mut Memory,
         bytes: &[u8],
-    ) -> Result<(CallbackBuffer, u32, u32), (RuntimeError, Option<CallbackBuffer>)> {
+        buffers: &mut Vec<CallbackBuffer>,
+    ) -> Result<(u32, u32), RuntimeError> {
         if bytes.len() > MAX_GUEST_CALLBACK_BUFFER {
-            return Err((
-                RuntimeError::new(
-                    Kind::ResourceExhausted,
-                    "asynchronous callback buffer exceeds one Win16 selector extent",
-                ),
-                None,
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "asynchronous callback buffer exceeds one Win16 selector extent",
             ));
         }
-        let length = bytes.len().max(1);
-        let size = u32::try_from(length).map_err(|error| {
-            (
-                RuntimeError::with_source(
-                    Kind::ResourceExhausted,
-                    "callback buffer length exceeds the Win16 heap limit",
-                    error,
-                ),
-                None,
+        let size = u32::try_from(bytes.len().max(1)).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "callback buffer length exceeds the Win16 heap limit",
+                error,
+            )
+        })?;
+        buffers.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve callback buffer ownership before allocation",
+                error,
             )
         })?;
         let allocation = self
@@ -99,52 +102,32 @@ impl Win16State {
                 size,
                 AllocationFlags::fixed().with_zero_init(),
             )
-            .map_err(|error| {
-                let error = match error {
-                    Win16Error::OutOfMemory | Win16Error::HandleTableFull => RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "Win16 heap cannot allocate an asynchronous callback buffer",
-                    ),
-                    other => crate::runtime_error(other),
-                };
-                (error, None)
+            .map_err(|error| match error {
+                Win16Error::OutOfMemory | Win16Error::HandleTableFull => RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "Win16 heap cannot allocate an asynchronous callback buffer",
+                ),
+                other => crate::runtime_error(other),
             })?;
-        let pointer = match self.heap.lock(allocation, &mut self.selectors, memory) {
-            Ok(pointer) => pointer,
-            Err(error) => {
-                return Err((
-                    crate::runtime_error(error),
-                    Some(CallbackBuffer {
-                        allocation: Some(allocation),
-                        ..CallbackBuffer::default()
-                    }),
-                ));
-            }
-        };
-        if let Err(error) = self.selectors.write(memory, pointer, bytes) {
-            return Err((
-                crate::runtime_error(error),
-                Some(CallbackBuffer {
-                    allocation: Some(allocation),
-                    locked: true,
-                    ..CallbackBuffer::default()
-                }),
-            ));
-        }
-        Ok((
-            CallbackBuffer {
-                allocation: Some(allocation),
-                locked: true,
-                ..CallbackBuffer::default()
-            },
-            pointer.far_value(),
-            length as u32,
-        ))
+        let index = buffers.len();
+        buffers.push(CallbackBuffer {
+            allocation: Some(allocation),
+            ..CallbackBuffer::default()
+        });
+        let pointer = self
+            .heap
+            .lock(allocation, &mut self.selectors, memory)
+            .map_err(crate::runtime_error)?;
+        buffers[index].locked = true;
+        self.selectors
+            .write(memory, pointer, bytes)
+            .map_err(crate::runtime_error)?;
+        Ok((pointer.far_value(), size))
     }
 
     pub(in crate::win16_runtime) fn release_callback_buffers(
         &mut self,
-        buffers: &mut Vec<CallbackBuffer>,
+        buffers: &mut [CallbackBuffer],
     ) -> Result<(), RuntimeError> {
         let mut failure = None;
         for index in (0..buffers.len()).rev() {

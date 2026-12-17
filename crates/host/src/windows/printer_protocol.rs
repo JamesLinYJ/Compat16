@@ -543,22 +543,19 @@ impl Write for BoundedJsonBuffer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let Some(next_len) = self.bytes.len().checked_add(bytes.len()) else {
             self.failure = Some(BoundedWriteFailure::Limit);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "printer worker frame length overflow",
             ));
         };
         if next_len > MAX_FRAME_BYTES {
             self.failure = Some(BoundedWriteFailure::Limit);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "printer worker frame exceeds channel budget",
             ));
         }
         if let Err(error) = self.bytes.try_reserve(bytes.len()) {
             self.failure = Some(BoundedWriteFailure::Allocation(error));
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "printer worker frame buffer allocation failed",
             ));
         }

@@ -92,13 +92,14 @@ impl GuestMemory for TestMemory {
         let end = start
             .checked_add(u64::try_from(length).map_err(|_| MemoryError::AddressOverflow)?)
             .ok_or(MemoryError::AddressOverflow)?;
-        if let Some((readonly_start, readonly_end)) = self.readonly {
-            if start < u64::from(readonly_end) && u64::from(readonly_start) < end {
-                return Err(MemoryError::ReadOnly {
-                    address: address.0,
-                    length,
-                });
-            }
+        if let Some((readonly_start, readonly_end)) = self.readonly
+            && start < u64::from(readonly_end)
+            && u64::from(readonly_start) < end
+        {
+            return Err(MemoryError::ReadOnly {
+                address: address.0,
+                length,
+            });
         }
         Ok(())
     }
@@ -547,8 +548,10 @@ fn global_discard_preserves_primary_type_and_overlays_the_guest_owner_until_rebi
                 GMEM_MOVEABLE,
                 Some(primary),
                 &mut memory,
-                &mut selectors,
-                &mut updates
+                crate::global::SelectorChanges {
+                    table: &mut selectors,
+                    updates: &mut updates
+                }
             ),
             Err(Win16Error::SelectorBlockInterior)
         );
@@ -564,8 +567,10 @@ fn global_discard_preserves_primary_type_and_overlays_the_guest_owner_until_rebi
                 GMEM_MOVEABLE,
                 Some(primary),
                 &mut memory,
-                &mut selectors,
-                &mut updates
+                crate::global::SelectorChanges {
+                    table: &mut selectors,
+                    updates: &mut updates
+                }
             ),
             Ok(handle)
         );
@@ -607,8 +612,10 @@ fn global_discard_preserves_primary_type_and_overlays_the_guest_owner_until_rebi
                 GMEM_MOVEABLE,
                 Some(discarded),
                 &mut memory,
-                &mut selectors,
-                &mut updates
+                crate::global::SelectorChanges {
+                    table: &mut selectors,
+                    updates: &mut updates
+                }
             ),
             Ok(handle)
         );
@@ -675,8 +682,10 @@ fn global_discard_only_publishes_owner_and_type_on_the_primary_descriptor() {
             GMEM_MOVEABLE,
             Some(head),
             &mut memory,
-            &mut selectors,
-            &mut updates
+            crate::global::SelectorChanges {
+                table: &mut selectors,
+                updates: &mut updates
+            }
         ),
         Ok(handle)
     );
@@ -720,8 +729,10 @@ fn global_realloc_moveable_flag_can_relocate_a_fixed_block_without_converting_it
             0,
             Some(primary),
             &mut memory,
-            &mut selectors,
-            &mut updates
+            crate::global::SelectorChanges {
+                table: &mut selectors,
+                updates: &mut updates
+            }
         ),
         Err(Win16Error::OutOfMemory)
     );
@@ -734,8 +745,10 @@ fn global_realloc_moveable_flag_can_relocate_a_fixed_block_without_converting_it
             GMEM_MOVEABLE | GMEM_ZEROINIT,
             Some(primary),
             &mut memory,
-            &mut selectors,
-            &mut updates
+            crate::global::SelectorChanges {
+                table: &mut selectors,
+                updates: &mut updates
+            }
         ),
         Ok(fixed)
     );
@@ -805,8 +818,10 @@ fn global_realloc_moveable_flag_does_not_override_fixed_block_retention_pins() {
                 GMEM_MOVEABLE,
                 None,
                 &mut memory,
-                &mut selectors,
-                &mut updates
+                crate::global::SelectorChanges {
+                    table: &mut selectors,
+                    updates: &mut updates
+                }
             ),
             Err(Win16Error::Locked)
         );

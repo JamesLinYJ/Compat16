@@ -88,6 +88,18 @@ pub(super) fn rect_poke(
     })
 }
 
+pub(super) fn retire_item_atom(
+    state: &mut Win16State,
+    index: usize,
+    host: &mut impl RuntimeHost,
+) -> Result<(), RuntimeError> {
+    if let Some(atom) = state.ole1_client_documents.pending_dde_methods[index].item_atom {
+        host.win16_global_delete_atom(atom)?;
+        state.ole1_client_documents.pending_dde_methods[index].item_atom = None;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::rect_poke;
@@ -101,16 +113,4 @@ mod tests {
         assert_eq!(format, 7);
         assert_eq!(global.bytes, [0, 0, 7, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
     }
-}
-
-pub(super) fn retire_item_atom(
-    state: &mut Win16State,
-    index: usize,
-    host: &mut impl RuntimeHost,
-) -> Result<(), RuntimeError> {
-    if let Some(atom) = state.ole1_client_documents.pending_dde_methods[index].item_atom {
-        host.win16_global_delete_atom(atom)?;
-        state.ole1_client_documents.pending_dde_methods[index].item_atom = None;
-    }
-    Ok(())
 }

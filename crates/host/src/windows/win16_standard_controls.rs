@@ -251,131 +251,131 @@ pub(super) fn invoke(
             dialog_result: None,
         }));
     }
-    if let Message::Edit(Edit::LineIndex { line }) = &call.message {
-        if let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
+    if let Message::Edit(Edit::LineIndex { line }) = &call.message
+        && let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
             state,
             &call,
             hwnd,
             runtime::Win16HostSystemClass::Edit,
             invocation,
-        )? {
-            let native = invoke_message(invocation, hwnd, EM_LINEINDEX, *line as isize as usize, 0)
-                .value as i32;
-            let value = if native < 0 {
-                native as u32
+        )?
+    {
+        let native =
+            invoke_message(invocation, hwnd, EM_LINEINDEX, *line as isize as usize, 0).value as i32;
+        let value = if native < 0 {
+            native as u32
+        } else {
+            u32::try_from(map.native_to_guest(native as usize)?).map_err(|_| {
+                RuntimeError::new(
+                    Kind::CompatibilityGap,
+                    "guest edit line index exceeds the Win32 result range",
+                )
+            })?
+        };
+        return Ok(Some(Win16HostMessageResult {
+            value,
+            output: runtime::Win16HostMessageOutput::None,
+            dialog_result: None,
+        }));
+    }
+    if let Message::Edit(Edit::LineFromCharacter { character }) = &call.message
+        && let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
+            state,
+            &call,
+            hwnd,
+            runtime::Win16HostSystemClass::Edit,
+            invocation,
+        )?
+    {
+        let character = map_guest_offset(Some(&map), *character)?;
+        return Ok(Some(invoke_message(
+            invocation,
+            hwnd,
+            EM_LINEFROMCHAR,
+            character as usize,
+            0,
+        )));
+    }
+    if let Message::Edit(Edit::LineLength { character }) = &call.message
+        && let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
+            state,
+            &call,
+            hwnd,
+            runtime::Win16HostSystemClass::Edit,
+            invocation,
+        )?
+    {
+        let value = if *character == -1 {
+            line_length_guest_bytes(invocation, hwnd, &map)?
+        } else if *character >= 0 {
+            if *character as usize > map.guest_len() {
+                return Ok(Some(Win16HostMessageResult {
+                    value: 0,
+                    output: runtime::Win16HostMessageOutput::None,
+                    dialog_result: None,
+                }));
+            }
+            let position = map_guest_offset(Some(&map), *character)? as usize;
+            let native_length =
+                invoke_message(invocation, hwnd, EM_LINELENGTH, position, 0).value as i32;
+            if native_length <= 0 {
+                native_length as u32
             } else {
-                u32::try_from(map.native_to_guest(native as usize)?).map_err(|_| {
+                let line =
+                    invoke_message(invocation, hwnd, EM_LINEFROMCHAR, position, 0).value as i32;
+                if line < 0 {
+                    return Err(RuntimeError::new(
+                        Kind::HostFailure,
+                        "native edit returned no line for a checked character index",
+                    ));
+                }
+                let start =
+                    invoke_message(invocation, hwnd, EM_LINEINDEX, line as usize, 0).value as i32;
+                if start < 0 {
+                    return Err(RuntimeError::new(
+                        Kind::HostFailure,
+                        "native edit returned no start for a checked line",
+                    ));
+                }
+                let end = (start as usize)
+                    .checked_add(native_length as usize)
+                    .filter(|end| *end <= map.native_len())
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "native edit line range exceeds its owned text snapshot",
+                        )
+                    })?;
+                let guest_start = map.native_to_guest(start as usize)?;
+                let guest_end = map.native_to_guest(end)?;
+                u32::try_from(guest_end.checked_sub(guest_start).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::HostFailure,
+                        "native edit line position map is reversed",
+                    )
+                })?)
+                .map_err(|_| {
                     RuntimeError::new(
                         Kind::CompatibilityGap,
-                        "guest edit line index exceeds the Win32 result range",
+                        "guest edit line length exceeds the Win32 result range",
                     )
                 })?
-            };
-            return Ok(Some(Win16HostMessageResult {
-                value,
-                output: runtime::Win16HostMessageOutput::None,
-                dialog_result: None,
-            }));
-        }
-    }
-    if let Message::Edit(Edit::LineFromCharacter { character }) = &call.message {
-        if let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
-            state,
-            &call,
-            hwnd,
-            runtime::Win16HostSystemClass::Edit,
-            invocation,
-        )? {
-            let character = map_guest_offset(Some(&map), *character)?;
-            return Ok(Some(invoke_message(
+            }
+        } else {
+            invoke_message(
                 invocation,
                 hwnd,
-                EM_LINEFROMCHAR,
-                character as isize as usize,
+                EM_LINELENGTH,
+                *character as isize as usize,
                 0,
-            )));
-        }
-    }
-    if let Message::Edit(Edit::LineLength { character }) = &call.message {
-        if let Some(map) = super::win16_control_outputs::text_index_map_for_builtin(
-            state,
-            &call,
-            hwnd,
-            runtime::Win16HostSystemClass::Edit,
-            invocation,
-        )? {
-            let value = if *character == -1 {
-                line_length_guest_bytes(invocation, hwnd, &map)?
-            } else if *character >= 0 {
-                if *character as usize > map.guest_len() {
-                    return Ok(Some(Win16HostMessageResult {
-                        value: 0,
-                        output: runtime::Win16HostMessageOutput::None,
-                        dialog_result: None,
-                    }));
-                }
-                let position = map_guest_offset(Some(&map), *character)? as usize;
-                let native_length =
-                    invoke_message(invocation, hwnd, EM_LINELENGTH, position, 0).value as i32;
-                if native_length <= 0 {
-                    native_length as u32
-                } else {
-                    let line =
-                        invoke_message(invocation, hwnd, EM_LINEFROMCHAR, position, 0).value as i32;
-                    if line < 0 {
-                        return Err(RuntimeError::new(
-                            Kind::HostFailure,
-                            "native edit returned no line for a checked character index",
-                        ));
-                    }
-                    let start = invoke_message(invocation, hwnd, EM_LINEINDEX, line as usize, 0)
-                        .value as i32;
-                    if start < 0 {
-                        return Err(RuntimeError::new(
-                            Kind::HostFailure,
-                            "native edit returned no start for a checked line",
-                        ));
-                    }
-                    let end = (start as usize)
-                        .checked_add(native_length as usize)
-                        .filter(|end| *end <= map.native_len())
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                Kind::HostFailure,
-                                "native edit line range exceeds its owned text snapshot",
-                            )
-                        })?;
-                    let guest_start = map.native_to_guest(start as usize)?;
-                    let guest_end = map.native_to_guest(end)?;
-                    u32::try_from(guest_end.checked_sub(guest_start).ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::HostFailure,
-                            "native edit line position map is reversed",
-                        )
-                    })?)
-                    .map_err(|_| {
-                        RuntimeError::new(
-                            Kind::CompatibilityGap,
-                            "guest edit line length exceeds the Win32 result range",
-                        )
-                    })?
-                }
-            } else {
-                invoke_message(
-                    invocation,
-                    hwnd,
-                    EM_LINELENGTH,
-                    *character as isize as usize,
-                    0,
-                )
-                .value
-            };
-            return Ok(Some(Win16HostMessageResult {
-                value,
-                output: runtime::Win16HostMessageOutput::None,
-                dialog_result: None,
-            }));
-        }
+            )
+            .value
+        };
+        return Ok(Some(Win16HostMessageResult {
+            value,
+            output: runtime::Win16HostMessageOutput::None,
+            dialog_result: None,
+        }));
     }
     if matches!(&call.message, Message::Edit(Edit::GetPasswordCharacter)) {
         let native = invoke_message(invocation, hwnd, EM_GETPASSWORDCHAR, 0, 0);
@@ -787,7 +787,7 @@ fn password_char_to_guest(
     character: u16,
 ) -> Result<u16, RuntimeError> {
     let codec = state.borrow().text_codec;
-    let converted = codec.from_wide(&[character]).map_err(|error| {
+    let converted = codec.encode_from_utf16(&[character]).map_err(|error| {
         super::win16_window_position::report_diagnostic(
             state,
             Kind::CompatibilityGap,

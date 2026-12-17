@@ -85,7 +85,7 @@ impl Win16State {
                 let call = Win16HostKeyboardCall::ToAscii {
                     virtual_key,
                     scan_code,
-                    key_state: Box::new(key_state),
+                    key_state,
                     flags,
                 };
                 let Win16HostKeyboardResult::ToAscii { count, characters } =

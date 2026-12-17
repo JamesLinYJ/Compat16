@@ -1,5 +1,13 @@
 //! Publish exact callback owners before entering fallible guest setup.
 
+use crate::invocation::{Win16Call, WindowCallbackTarget};
+
+pub(super) struct ProcedureBinding {
+    pub address: u32,
+    pub instance: u16,
+    pub procedure_source: WindowProcedureSource,
+}
+
 use std::sync::Arc;
 
 use super::*;
@@ -38,54 +46,74 @@ impl Win16State {
 
     pub(in crate::win16_runtime) fn begin_host_window_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback,
-        native_window: Win16HostWindow,
-        window: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        target: WindowCallbackTarget,
         procedure: WindowProcedure,
         message: Win16HostMessage,
         creation: Option<&WindowCreateRequest>,
-        source: crate::Win16NativeCallbackSource,
-        destroyed: bool,
+        (source, destroyed): (crate::Win16NativeCallbackSource, bool),
     ) -> Result<(), RuntimeError> {
-        self.begin_host_procedure_callback(
+        let Win16Call {
             registers,
             memory,
             host,
+        } = call_state;
+        let WindowCallbackTarget {
             operation_id,
             callback,
             native_window,
             window,
-            procedure.address,
-            procedure.instance,
-            WindowProcedureSource::RegisteredClass(procedure.class),
+        } = target;
+
+        self.begin_host_procedure_callback(
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            WindowCallbackTarget {
+                operation_id,
+                callback,
+                native_window,
+                window,
+            },
+            ProcedureBinding {
+                address: procedure.address,
+                instance: procedure.instance,
+                procedure_source: WindowProcedureSource::RegisteredClass(procedure.class),
+            },
             message,
             creation,
-            source,
-            destroyed,
+            (source, destroyed),
         )
     }
 
     pub(super) fn begin_host_procedure_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback,
-        native_window: Win16HostWindow,
-        window: u16,
-        address: u32,
-        instance: u16,
-        procedure_source: WindowProcedureSource,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        target: WindowCallbackTarget,
+        binding: ProcedureBinding,
         message: Win16HostMessage,
         creation: Option<&WindowCreateRequest>,
-        source: crate::Win16NativeCallbackSource,
-        destroyed: bool,
+        (source, destroyed): (crate::Win16NativeCallbackSource, bool),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let WindowCallbackTarget {
+            operation_id,
+            callback,
+            native_window,
+            window,
+        } = target;
+        let ProcedureBinding {
+            address,
+            instance,
+            procedure_source,
+        } = binding;
+
         let guest_notification = match &message {
             Win16HostMessage::GuestNotification(notification) => Some(*notification),
             _ => None,
@@ -262,14 +290,18 @@ impl Win16State {
     pub(super) fn retain_default_dialog_parent_callback(
         &mut self,
         registers: &Registers,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback,
-        native_window: Win16HostWindow,
-        window: u16,
+        target: WindowCallbackTarget,
         class_root: WindowClassRoot,
         source: crate::Win16NativeCallbackSource,
         destroyed: bool,
     ) -> Result<CallbackFrameId, RuntimeError> {
+        let WindowCallbackTarget {
+            operation_id,
+            callback,
+            native_window,
+            window,
+        } = target;
+
         let callback_id = self.reserve_window_callback_frame()?;
         self.publish_window_callback_frame(WindowCallbackFrame {
             callback_id,

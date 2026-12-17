@@ -221,7 +221,7 @@ fn guest_product_name<const N: usize>(
     name: [u16; N],
 ) -> Result<[u8; N], RuntimeError> {
     let length = name.iter().position(|unit| *unit == 0).unwrap_or(N);
-    let encoded = codec.from_wide_bounded(&name[..length], N.saturating_sub(1))?;
+    let encoded = codec.encode_from_utf16_bounded(&name[..length], N.saturating_sub(1))?;
     let mut bytes = [0; N];
     bytes[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(bytes)
@@ -284,7 +284,7 @@ pub(super) fn get_error_text(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(wide.len());
-    let encoded = codec.from_wide_bounded(&wide[..text_length], capacity - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(&wide[..text_length], capacity - 1)?;
     let mut bytes = encoded.bytes;
     bytes.try_reserve(1).map_err(|source| {
         RuntimeError::with_source(
@@ -827,10 +827,10 @@ impl Win16MidiHost {
             })?;
         for index in (0..count).rev() {
             if self.devices[index].closing {
-                if !self.devices[index].orphaned {
-                    if let Some(receipt) = plans[index].take() {
-                        closed.push(receipt);
-                    }
+                if !self.devices[index].orphaned
+                    && let Some(receipt) = plans[index].take()
+                {
+                    closed.push(receipt);
                 }
                 continue;
             }

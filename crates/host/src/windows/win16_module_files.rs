@@ -100,22 +100,21 @@ pub(crate) fn read_module(
         Err(error) if error.kind() == Kind::InvalidInput => Vec::new(),
         Err(error) => return Err(error),
     };
-    if let Some(directory) = application_directory(&application_path)? {
-        if let Some(result) = try_search_directory(codec, &directory, &file_name)? {
-            return Ok(result);
-        }
+    if let Some(directory) = application_directory(&application_path)?
+        && let Some(result) = try_search_directory(codec, &directory, &file_name)?
+    {
+        return Ok(result);
     }
-    if let Some(current) = current_directory_wide()? {
-        if let Some(result) = try_search_directory(codec, &current, &file_name)? {
-            return Ok(result);
-        }
+    if let Some(current) = current_directory_wide()?
+        && let Some(result) = try_search_directory(codec, &current, &file_name)?
+    {
+        return Ok(result);
     }
-    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")? {
-        if let Some(result) =
+    if let Some(configured) = optional_env_wide("VDM_SYSTEM_DIR")?
+        && let Some(result) =
             try_search_directory(codec, trim_path_quotes(&configured), &file_name)?
-        {
-            return Ok(result);
-        }
+    {
+        return Ok(result);
     }
     for (api, operation) in [
         (
@@ -134,10 +133,10 @@ pub(crate) fn read_module(
             Err(error) => return Err(error),
         }
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(result) = search_path_components(codec, &path, &file_name)? {
-            return Ok(result);
-        }
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(result) = search_path_components(codec, &path, &file_name)?
+    {
+        return Ok(result);
     }
     Ok(Err(2))
 }
@@ -278,10 +277,8 @@ fn search_path_with<T>(
     let mut component_too_long = false;
     for unit in path.encode_wide().chain(std::iter::once(b';' as u16)) {
         if unit == b';' as u16 {
-            if !component_too_long {
-                if let Some(result) = search(trim_path_quotes(&component))? {
-                    return Ok(Some(result));
-                }
+            if !component_too_long && let Some(result) = search(trim_path_quotes(&component))? {
+                return Ok(Some(result));
             }
             component.clear();
             component_too_long = false;

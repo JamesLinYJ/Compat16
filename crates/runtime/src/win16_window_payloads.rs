@@ -17,7 +17,7 @@ use win16_abi::window_geometry::MinMaxInfo16;
 
 #[path = "win16_window_queued_messages.rs"]
 mod queued_messages;
-pub(in crate::win16_runtime) use queued_messages::{guest_msg_point, guest_msg_point_in_range};
+pub(in crate::win16_runtime) use queued_messages::guest_msg_point_in_range;
 #[path = "win16_nonclient_payloads.rs"]
 pub(super) mod nonclient_payloads;
 #[path = "win16_window_position_payloads.rs"]

@@ -1,5 +1,7 @@
 //! PE32 loader APIs backed by guest identities and checked system-provider gates.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 
 use crate::win32_import_catalog::{self, Win32ImportService as A};
@@ -31,8 +33,7 @@ pub(super) fn dispatch(
             state,
             gate,
             cpu,
-            memory,
-            host,
+            GuestIo { memory, host },
             modules,
             a[0],
             gate.service == A::LoadLibraryW,
@@ -47,8 +48,7 @@ pub(super) fn dispatch(
                 state,
                 gate,
                 cpu,
-                memory,
-                host,
+                GuestIo { memory, host },
                 modules,
                 a[0],
                 gate.service == A::LoadLibraryExW,
@@ -68,12 +68,10 @@ pub(super) fn dispatch(
         A::GetModuleFileNameA | A::GetModuleFileNameW => module_file_name(
             state,
             gate,
-            memory,
-            host,
+            GuestIo { memory, host },
             modules,
             a[0],
-            a[1],
-            a[2],
+            (a[1], a[2]),
             gate.service == A::GetModuleFileNameW,
         ),
         _ => Err(invariant("loader dispatcher received a non-loader service")),
@@ -266,12 +264,13 @@ fn load(
     state: &mut Win32ImportState,
     gate: Win32ServiceGate,
     cpu: &mut x86_cpu::Cpu,
-    memory: &mut Memory,
-    host: &mut impl RuntimeHost,
+    io: GuestIo<'_, impl crate::RuntimeHost>,
     modules: &mut impl Win32GuestModuleResolver,
     pointer: u32,
     wide: bool,
 ) -> Result<Win32GuestReturn, RuntimeError> {
+    let GuestIo { memory, host } = io;
+
     let name = memory::read_string(memory, pointer, wide)?;
     if name.is_empty() {
         state.set_last_error(126);
@@ -650,14 +649,14 @@ fn get_proc(
 fn module_file_name(
     state: &mut Win32ImportState,
     gate: Win32ServiceGate,
-    memory: &mut Memory,
-    host: &mut impl RuntimeHost,
+    io: GuestIo<'_, impl crate::RuntimeHost>,
     modules: &mut impl Win32GuestModuleResolver,
     handle: u32,
-    pointer: u32,
-    capacity: u32,
+    (pointer, capacity): (u32, u32),
     wide: bool,
 ) -> Result<Win32GuestReturn, RuntimeError> {
+    let GuestIo { memory, host } = io;
+
     let identity = state.system_module_for_handle(handle);
     let size = usize::try_from(capacity)
         .ok()

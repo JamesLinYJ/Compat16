@@ -1,3 +1,9 @@
+type MciSourceSnapshot = (
+    Vec<Win16HostMciNotificationRouteOwner>,
+    Vec<Win16HostMciNotification>,
+    Vec<Arc<RuntimeError>>,
+);
+
 use super::*;
 use runtime::{DiagnosticKind as Kind, Win16HostMciNotificationRouteOwner};
 
@@ -178,16 +184,7 @@ impl MciNotificationLedger {
         self.source_admission_closed = true;
     }
 
-    pub(super) fn source_snapshot(
-        &self,
-    ) -> Result<
-        (
-            Vec<Win16HostMciNotificationRouteOwner>,
-            Vec<Win16HostMciNotification>,
-            Vec<Arc<RuntimeError>>,
-        ),
-        RuntimeError,
-    > {
+    pub(super) fn source_snapshot(&self) -> Result<MciSourceSnapshot, RuntimeError> {
         let mut routes = Vec::new();
         routes
             .try_reserve_exact(self.pending_count)
@@ -265,19 +262,15 @@ impl MciNotificationLedger {
     pub(super) fn cancel(&mut self, id: Win16HostMciNotificationId) {
         let mut removed = false;
         self.by_device.retain(|_, routes| {
-            if !removed {
-                if let Some(index) = routes.iter().position(|route| route.id == id) {
-                    routes.remove(index);
-                    removed = true;
-                }
+            if !removed && let Some(index) = routes.iter().position(|route| route.id == id) {
+                routes.remove(index);
+                removed = true;
             }
             !routes.is_empty()
         });
-        if !removed {
-            if let Some(index) = self.any_device.iter().position(|route| route.id == id) {
-                self.any_device.remove(index);
-                removed = true;
-            }
+        if !removed && let Some(index) = self.any_device.iter().position(|route| route.id == id) {
+            self.any_device.remove(index);
+            removed = true;
         }
         if removed {
             self.pending_count = self.pending_count.saturating_sub(1);

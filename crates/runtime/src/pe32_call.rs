@@ -9,8 +9,8 @@ mod frame;
 mod thunk;
 
 pub(crate) use environment::{
-    Pe32GuestCodeRange, Pe32GuestExecutionEnvironment, Pe32GuestStackRange, Pe32SegmentAccess,
-    Pe32SegmentMapping,
+    Pe32GuestCodeRange, Pe32GuestExecutionEnvironment, Pe32GuestStackRange, Pe32InitialSelectors,
+    Pe32SegmentAccess, Pe32SegmentMapping,
 };
 pub(crate) use frame::{
     Pe32CallConvention, Pe32CallNonce, Pe32ExecutingCall, Pe32ReturnObservation, begin_pe32_call,

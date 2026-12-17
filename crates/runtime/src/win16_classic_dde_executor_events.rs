@@ -1,5 +1,7 @@
 //! Classic DDE executor support for queued event publication and retirement.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -63,9 +65,7 @@ impl Win16State {
             operation,
             None,
             disposition,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
         )?;
         Ok(true)
@@ -92,10 +92,7 @@ impl Win16State {
             return Ok(());
         }
         let result = (|| -> Result<(), RuntimeError> {
-            let materialized = match self.materialize_classic_dde_event_atoms(&host_event, host) {
-                Ok(event) => event,
-                Err(error) => return Err(error),
-            };
+            let materialized = self.materialize_classic_dde_event_atoms(&host_event, host)?;
             let mut event = materialized;
             self.materialize_classic_dde_event_global(&mut event, memory, host)?;
 
@@ -205,13 +202,11 @@ impl Win16State {
                 continuation,
             } => {
                 self.enter_classic_dde_guest_callback(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     far,
                     &args,
                     return_kind,
-                    continuation,
+                    *continuation,
                     host,
                 )?;
             }
@@ -499,15 +494,14 @@ impl Win16State {
         // An API-owned Release wait is a different ledger from the DDE
         // protocol transaction and from a DDE-triggered release cascade.
         // Advance it only when this exact EventId was in its latest receipt.
-        if let Some(wait) = self.pending_ole1_release_for_endpoint(event.owner, event.endpoint)? {
-            if wait.worker_generation == event.worker_generation
-                && wait.pending_events.contains(&event.event_id)
-                && !self.acknowledge_release_event(wait.callback_id, event)?
-            {
-                return Err(dde_invariant(
-                    "OLE1 API Release wait rejected an exact EventAcknowledged terminal",
-                ));
-            }
+        if let Some(wait) = self.pending_ole1_release_for_endpoint(event.owner, event.endpoint)?
+            && wait.worker_generation == event.worker_generation
+            && wait.pending_events.contains(&event.event_id)
+            && !self.acknowledge_release_event(wait.callback_id, event)?
+        {
+            return Err(dde_invariant(
+                "OLE1 API Release wait rejected an exact EventAcknowledged terminal",
+            ));
         }
 
         // Client ACK and TERMINATE responses retain their exact journal entry

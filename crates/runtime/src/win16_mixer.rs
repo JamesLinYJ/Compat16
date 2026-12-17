@@ -3,6 +3,8 @@
 //! Guest handles are session words. The host token is never a guest address,
 //! and this path does not open a physical mixer or wave device.
 
+use crate::invocation::GuestIo;
+
 use std::collections::BTreeMap;
 
 use guest_core::{GuestMemory, memory::Memory};
@@ -119,7 +121,14 @@ impl Win16State {
                 callback,
                 instance,
                 flags,
-            } => self.mixer_open(handle_out, device, callback, instance, flags, memory, host),
+            } => self.mixer_open(
+                handle_out,
+                device,
+                callback,
+                instance,
+                flags,
+                GuestIo { memory, host },
+            ),
             Win16MixerRequest::Close { handle } => self.close(handle, host),
             Win16MixerRequest::Message {
                 handle,
@@ -205,9 +214,10 @@ impl Win16State {
         callback: u32,
         instance: u32,
         flags: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         if flags & CALLBACK_TYPEMASK != 0 {
             return Ok(MMSYSERR_NOTSUPPORTED);
         }

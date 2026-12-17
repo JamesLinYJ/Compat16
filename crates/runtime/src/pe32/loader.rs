@@ -153,8 +153,14 @@ impl Pe32LoadTransaction {
 #[must_use = "a PE32 load failure may own an allocation or pending detach retry token"]
 pub(crate) struct Pe32LoadFailure {
     primary: RuntimeError,
-    cleanup: Option<RuntimeError>,
-    recovery: Option<Pe32LoadRecovery>,
+    rollback: Option<Box<FailedRollback>>,
+}
+
+/// A failed rollback always carries the exact resource that needs a retry.
+#[derive(Debug)]
+struct FailedRollback {
+    error: RuntimeError,
+    recovery: Pe32LoadRecovery,
 }
 
 #[derive(Debug)]
@@ -168,15 +174,18 @@ impl Pe32LoadFailure {
     pub(crate) fn into_parts(
         self,
     ) -> (RuntimeError, Option<RuntimeError>, Option<Pe32LoadRecovery>) {
-        (self.primary, self.cleanup, self.recovery)
+        match self.rollback {
+            Some(rollback) => (self.primary, Some(rollback.error), Some(rollback.recovery)),
+            None => (self.primary, None, None),
+        }
     }
 }
 
 impl std::fmt::Display for Pe32LoadFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "PE32 load failed: {}", self.primary)?;
-        if let Some(cleanup) = &self.cleanup {
-            write!(f, "; rollback also failed: {cleanup}")?;
+        if let Some(rollback) = &self.rollback {
+            write!(f, "; rollback also failed: {}", rollback.error)?;
         }
         Ok(())
     }
@@ -198,8 +207,10 @@ fn module_failure(
         Ok(()) => primary_failure(primary),
         Err(cleanup) => Pe32LoadFailure {
             primary,
-            cleanup: Some(cleanup),
-            recovery: Some(Pe32LoadRecovery::Module(transaction)),
+            rollback: Some(Box::new(FailedRollback {
+                error: cleanup,
+                recovery: Pe32LoadRecovery::Module(transaction),
+            })),
         },
     }
 }
@@ -350,8 +361,10 @@ fn quarantine_failure(
 ) -> Pe32LoadFailure {
     Pe32LoadFailure {
         primary,
-        cleanup: Some(cleanup),
-        recovery: Some(Pe32LoadRecovery::Module(transaction)),
+        rollback: Some(Box::new(FailedRollback {
+            error: cleanup,
+            recovery: Pe32LoadRecovery::Module(transaction),
+        })),
     }
 }
 
@@ -364,8 +377,10 @@ fn unbound_failure(
         Ok(()) => primary_failure(primary),
         Err(cleanup) => Pe32LoadFailure {
             primary,
-            cleanup: Some(cleanup),
-            recovery: Some(Pe32LoadRecovery::Unbound(lease)),
+            rollback: Some(Box::new(FailedRollback {
+                error: cleanup,
+                recovery: Pe32LoadRecovery::Unbound(lease),
+            })),
         },
     }
 }
@@ -373,8 +388,7 @@ fn unbound_failure(
 fn primary_failure(primary: RuntimeError) -> Pe32LoadFailure {
     Pe32LoadFailure {
         primary,
-        cleanup: None,
-        recovery: None,
+        rollback: None,
     }
 }
 

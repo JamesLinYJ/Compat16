@@ -153,10 +153,11 @@ impl Win16State {
                     message,
                     destroyed,
                     host,
-                    value,
-                    None,
-                    callback,
-                    crate::Win16WindowCallbackProcedure::WindowProcedure,
+                    (value, None),
+                    (
+                        callback,
+                        crate::Win16WindowCallbackProcedure::WindowProcedure,
+                    ),
                 )?;
                 let result = self
                     .window_callbacks
@@ -199,10 +200,11 @@ impl Win16State {
                     message,
                     destroyed,
                     host,
-                    value as u16 as u32,
-                    dialog_result,
-                    callback,
-                    crate::Win16WindowCallbackProcedure::DialogProcedure,
+                    (value as u16 as u32, dialog_result),
+                    (
+                        callback,
+                        crate::Win16WindowCallbackProcedure::DialogProcedure,
+                    ),
                 )?;
                 let result = self
                     .window_callbacks
@@ -339,10 +341,11 @@ impl Win16State {
         message: u16,
         destroyed: bool,
         host: &mut impl RuntimeHost,
-        value: u32,
-        dialog_result: Option<u32>,
-        callback: crate::Win16HostCallback,
-        procedure: crate::Win16WindowCallbackProcedure,
+        (value, dialog_result): (u32, Option<u32>),
+        (callback, procedure): (
+            crate::Win16HostCallback,
+            crate::Win16WindowCallbackProcedure,
+        ),
     ) -> Result<(), RuntimeError> {
         let (tree_retired, clipboard_retired, trace_observed) = self
             .window_callbacks

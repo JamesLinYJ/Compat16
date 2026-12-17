@@ -54,11 +54,11 @@ impl Win16State {
                 "cached DDE completion does not match the exact top operation frame",
             ));
         }
-        let memory = GlobalMemoryTeardownAccess::from_parts(
+        let memory = GlobalMemoryTeardownAccess {
             heap,
             selectors,
             selector_backing_leases,
-            &mut modules.records,
+            modules: &mut modules.records,
             global_handles,
             global_selectors,
             discarded_handles,
@@ -67,8 +67,8 @@ impl Win16State {
             mapls_selectors,
             mapls_bases,
             module_reap_pending,
-        );
-        let mut access = DdeCompletionAccess::from_parts(
+        };
+        let mut access = DdeCompletionAccess {
             memory,
             dde,
             dde_callbacks,
@@ -77,7 +77,7 @@ impl Win16State {
             callback_kinds,
             callback_frame_ids,
             callback_scheduler,
-        );
+        };
         access.retire_cached_normal_source(continuation, operation, host)
     }
 

@@ -46,10 +46,10 @@ pub(in crate::windows::win16_windows) fn untranslated(
             .response
             .send(Ok(Win16WindowStep::Untranslated { message }));
     }
-    if message == WM_NCDESTROY {
-        if let Some((identity, _, _, _)) = worker_window::identify_window(state, hwnd) {
-            worker_window::remove_window_maps(state, identity.window, hwnd);
-        }
+    if message == WM_NCDESTROY
+        && let Some((identity, _, _, _)) = worker_window::identify_window(state, hwnd)
+    {
+        worker_window::remove_window_maps(state, identity.window, hwnd);
     }
     result
 }

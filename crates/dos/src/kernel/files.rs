@@ -161,11 +161,11 @@ impl DosKernel {
             self.failure(regs, DosHostError::new(DosErrorCode::InvalidHandle));
             return Ok(DosAction::Continue);
         };
-        if let Handle::File(file) = target {
-            if let Err(error) = host.file_close(file) {
-                self.failure(regs, error);
-                return Ok(DosAction::Continue);
-            }
+        if let Handle::File(file) = target
+            && let Err(error) = host.file_close(file)
+        {
+            self.failure(regs, error);
+            return Ok(DosAction::Continue);
         }
         self.handles.remove(&handle);
         self.file_table.remove_handle(handle);

@@ -129,12 +129,13 @@ impl WindowCallbackFrame {
     pub(in crate::win16_runtime) fn guest(
         callback_id: CallbackFrameId,
         saved: Registers,
-        payload: GuestWindowPayload,
-        guest_notification: Option<Win16GuestNotification>,
+        (payload, guest_notification): (GuestWindowPayload, Option<Win16GuestNotification>),
         callback_address: u32,
         class_root: WindowClassRoot,
-        host_operation: Option<crate::Win16HostWindowOperationId>,
-        native_source: Option<crate::Win16NativeCallbackSource>,
+        (host_operation, native_source): (
+            Option<crate::Win16HostWindowOperationId>,
+            Option<crate::Win16NativeCallbackSource>,
+        ),
         continuation: WindowCallbackContinuation,
     ) -> Self {
         Self {

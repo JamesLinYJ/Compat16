@@ -5,6 +5,17 @@
 //! layouts; neither selector FAR values nor guest memory addresses cross the
 //! host boundary.
 
+type PreparedNetbiosPayload = (
+    crate::Win16HostNetbiosPayload,
+    Option<GuestOutputRange>,
+    Option<u16>,
+    u16,
+    u8,
+    [u8; 16],
+);
+
+use crate::invocation::Win16Call;
+
 use guest_core::memory::Memory;
 use guest_core::{GuestMemory, Registers, Selector};
 use win16_abi::{Access, SegmentedPointer};
@@ -156,14 +167,15 @@ pub(super) fn execute(
     validation.length = ncb.length.get();
     if asynchronous {
         state.submit_netbios_async(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             call,
             validation,
             ncb,
-            ncb_output,
-            output_range,
+            (ncb_output, output_range),
             return_to,
         )
     } else {
@@ -302,17 +314,7 @@ pub(super) fn prepare_payload(
     state: &Win16State,
     memory: &Memory,
     ncb: &Ncb16Wire,
-) -> Result<
-    (
-        crate::Win16HostNetbiosPayload,
-        Option<GuestOutputRange>,
-        Option<u16>,
-        u16,
-        u8,
-        [u8; 16],
-    ),
-    RuntimeError,
-> {
+) -> Result<PreparedNetbiosPayload, RuntimeError> {
     let command = ncb.command_code();
     if matches!(command, NCBASTAT | NCBSSTAT) {
         let buffer = ncb.buffer_far_value();

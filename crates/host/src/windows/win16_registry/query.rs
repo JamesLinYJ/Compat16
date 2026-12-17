@@ -129,7 +129,7 @@ pub(super) fn query_value(
             return Ok(query_result(ERROR_INVALID_DATA, 0, Vec::new()));
         }
         wide.truncate(returned_native as usize / 2);
-        let mut bytes = match codec.from_wide(&wide) {
+        let mut bytes = match codec.encode_from_utf16(&wide) {
             Ok(encoded) => encoded.bytes,
             Err(error) if guest_output_conversion_failure(&error) => {
                 return Ok(query_result(ERROR_NO_UNICODE_TRANSLATION, 0, Vec::new()));

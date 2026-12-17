@@ -228,10 +228,10 @@ impl Win16State {
         // A buffered read leaves the native cursor at the end of the prefetched
         // window (`disk_offset`). The guest cursor is `file_offset + next`.
         // Re-anchor before a relative seek so SEEK_CUR 0 stays on that cursor.
-        if origin == SEEK_CUR {
-            if let Some(code) = self.reanchor_buffered_cursor(guest, host)? {
-                return Ok(code);
-            }
+        if origin == SEEK_CUR
+            && let Some(code) = self.reanchor_buffered_cursor(guest, host)?
+        {
+            return Ok(code);
         }
         let Some(native) = self.media_services.mmio_handle(guest) else {
             return Ok(u32::MAX);
@@ -470,10 +470,11 @@ impl Win16State {
             installed.info = previous.info;
         }
         self.media_services.set_mmio_buffer(guest, installed);
-        if let Some(previous) = previous {
-            if previous.owned != 0 && previous.owned != owned {
-                self.release_mmio_allocation(previous.owned)?;
-            }
+        if let Some(previous) = previous
+            && previous.owned != 0
+            && previous.owned != owned
+        {
+            self.release_mmio_allocation(previous.owned)?;
         }
         Ok(0)
     }

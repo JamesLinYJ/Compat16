@@ -1,5 +1,7 @@
 //! Roll back owned Automation values created during a failed copy.
 
+use crate::invocation::AutomationStorage;
+
 use std::collections::BTreeSet;
 
 use guest_core::OwnerId;
@@ -40,10 +42,12 @@ pub(super) fn rollback_cloned_elements(
                 release_variant(
                     state,
                     value,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     reject_interface,
                     &mut released,
                 )
@@ -52,10 +56,10 @@ pub(super) fn rollback_cloned_elements(
                 })
             }
         };
-        if let Err(error) = result {
-            if first_error.is_none() {
-                first_error = Some(error);
-            }
+        if let Err(error) = result
+            && first_error.is_none()
+        {
+            first_error = Some(error);
         }
     }
     first_error.map_or(Ok(()), Err)
@@ -73,10 +77,12 @@ pub(super) fn rollback_variant(
     release_variant(
         state,
         value,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
         &mut BTreeSet::new(),
     )

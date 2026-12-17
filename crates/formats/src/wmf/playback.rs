@@ -31,7 +31,7 @@ pub fn validate_wmf_record_playback(
     let mut ignored = false;
     let words = match function & 0xff {
         0x00 => {
-            if function != 0 || p.len() != 0 {
+            if function != 0 || !p.is_empty() {
                 return invalid();
             }
             0

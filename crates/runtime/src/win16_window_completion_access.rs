@@ -170,10 +170,9 @@ impl WindowProjectionAccess<'_> {
                 parent_was_updated,
                 ..
             } = continuation
+                && *created == child
             {
-                if *created == child {
-                    *parent_was_updated = true;
-                }
+                *parent_was_updated = true;
             }
         }
     }

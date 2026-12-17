@@ -234,7 +234,7 @@ fn decode_inner(
     };
     let mut bytes = [0_u8; MAX_INSTRUCTION_LENGTH];
     let candidate = cache
-        .as_ref()
+        .as_mut()
         .and_then(|cache| cache.lookup(cs, start_ip, bits, protected_eip32));
     let mut candidate_matches = true;
     for length in 1..=MAX_INSTRUCTION_LENGTH {

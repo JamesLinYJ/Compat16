@@ -33,7 +33,7 @@ pub(super) fn wide_fixed_to_guest<const N: usize>(
     source: &[u16; N],
 ) -> Result<[u8; N], RuntimeError> {
     let source_len = source.iter().position(|unit| *unit == 0).unwrap_or(N);
-    let encoded = codec.from_wide_bounded(&source[..source_len], N.saturating_sub(1))?;
+    let encoded = codec.encode_from_utf16_bounded(&source[..source_len], N.saturating_sub(1))?;
     let mut output = [0; N];
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(output)
@@ -58,7 +58,7 @@ pub(super) fn wide_to_guest_buffer(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(source.len());
-    let encoded = codec.from_wide_bounded(&source[..source_len], byte_capacity - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(&source[..source_len], byte_capacity - 1)?;
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(output)
 }

@@ -8,14 +8,18 @@
 #[path = "system/paging_access.rs"]
 mod paging_access;
 pub(crate) use paging_access::PagingAddressSpace;
-#[path = "memory_access/cpu_bus.rs"]
-mod cpu_bus;
+mod chunks;
 #[path = "memory_access/debug.rs"]
 mod debug;
-#[path = "memory_access/prepare.rs"]
-mod prepare;
 #[path = "memory_access/request.rs"]
 mod request;
+use chunks::Chunks;
+#[path = "memory_access/cpu_bus.rs"]
+mod cpu_bus;
+pub(crate) mod plain;
+#[path = "memory_access/prepare.rs"]
+mod prepare;
+pub(crate) mod repeat;
 #[path = "memory_access/segment_faults.rs"]
 mod segment_faults;
 #[path = "memory_access/target_validation.rs"]
@@ -63,8 +67,8 @@ pub(crate) struct PreparedAccess {
     origin: Option<AccessOrigin>,
     can_read: bool,
     can_write: bool,
-    read_chunks: Vec<PhysicalChunk>,
-    write_chunks: Vec<PhysicalChunk>,
+    read_chunks: Chunks,
+    write_chunks: Chunks,
 }
 
 impl PreparedAccess {
@@ -82,8 +86,8 @@ struct AccessParts {
     len: usize,
     can_read: bool,
     can_write: bool,
-    read_chunks: Vec<PhysicalChunk>,
-    write_chunks: Vec<PhysicalChunk>,
+    read_chunks: Chunks,
+    write_chunks: Chunks,
 }
 
 /// Collection of fully preflighted accesses for operations such as stack-frame
@@ -195,7 +199,9 @@ pub(crate) struct CpuMemoryAccess<'a, M: GuestMemory, S: SegmentResolver> {
     system: &'a mut CpuSystem,
     site: AccessSite,
     access_context_eflags: Option<u32>,
-    owner: Arc<()>,
+    // A pure register instruction with a certified fetch creates no plans.
+    // Allocate the per-bus identity only when a checked plan actually escapes.
+    owner: std::cell::OnceCell<Arc<()>>,
     epoch: u64,
     data_breakpoint_hits: DataBreakpointHits,
     processor_event_error_ext: bool,
@@ -214,7 +220,7 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
             system,
             site,
             access_context_eflags: None,
-            owner: Arc::new(()),
+            owner: std::cell::OnceCell::new(),
             epoch: 0,
             data_breakpoint_hits: DataBreakpointHits::default(),
             processor_event_error_ext: false,
@@ -286,9 +292,13 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         self.access_context_eflags.unwrap_or(self.site.eflags)
     }
 
+    fn plan_owner(&self) -> Arc<()> {
+        Arc::clone(self.owner.get_or_init(|| Arc::new(())))
+    }
+
     fn invalidate_plans(&mut self) {
         if self.epoch == u64::MAX {
-            self.owner = Arc::new(());
+            self.owner.take();
             self.epoch = 0;
         } else {
             self.epoch += 1;
@@ -384,7 +394,10 @@ impl<'a, M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'a, M, S> {
         bytes_len: usize,
         write: bool,
     ) -> Result<(), CpuError> {
-        if !Arc::ptr_eq(&access.owner, &self.owner)
+        if !self
+            .owner
+            .get()
+            .is_some_and(|owner| Arc::ptr_eq(&access.owner, owner))
             || access.epoch != self.epoch
             || access.len != bytes_len
             || (write && !access.can_write)
@@ -643,28 +656,4 @@ impl<M: GuestMemory, S: SegmentResolver> CpuBus for CpuMemoryAccess<'_, M, S> {
                 == Some(CpuExecutionMode::Protected)
         }
     }
-}
-
-fn coalesce_addresses(addresses: Vec<PhysAddr>) -> Result<Vec<PhysicalChunk>, CpuError> {
-    let mut chunks: Vec<PhysicalChunk> = Vec::new();
-    chunks
-        .try_reserve_exact(addresses.len())
-        .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
-    for (buffer_offset, address) in addresses.into_iter().enumerate() {
-        if let Some(previous) = chunks.last_mut() {
-            if u64::from(previous.address.0) + previous.len as u64 == u64::from(address.0) {
-                previous.len = previous
-                    .len
-                    .checked_add(1)
-                    .ok_or(CpuError::Memory(MemoryError::AddressOverflow))?;
-                continue;
-            }
-        }
-        chunks.push(PhysicalChunk {
-            address,
-            buffer_offset,
-            len: 1,
-        });
-    }
-    Ok(chunks)
 }

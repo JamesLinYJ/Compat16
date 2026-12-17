@@ -202,7 +202,7 @@ impl RuntimeHost for CaretHost {
             Win16WindowCall::GetCaretPos => CaretCall::GetPos,
             _ => panic!("unexpected window call"),
         };
-        let result = self.result.take().unwrap_or_else(|| match &call {
+        let result = self.result.take().unwrap_or(match &call {
             CaretCall::GetPos => Win16WindowCallResult::Point(None),
             _ => Win16WindowCallResult::Boolean(false),
         });

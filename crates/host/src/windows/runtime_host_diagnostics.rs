@@ -75,13 +75,8 @@ pub(super) fn observe_dos_service(
         Some(trace) => trace.record(instruction_count, before, after),
         None => return,
     };
-    let reached_limit = host
-        .dos_service_trace
-        .as_ref()
-        .is_some_and(service_trace::DosServiceTrace::is_full);
-    if reached_limit {
-        host.dos_service_trace = None;
-    }
+    // The trace caps services and display events independently. An INT 21h
+    // polling loop must not suppress later window paint evidence.
     if let Err(error) = write_result {
         host.dos_service_trace = None;
         host.report_diagnostic(

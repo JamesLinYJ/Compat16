@@ -5,6 +5,8 @@
 //! frame. Source owners retain their receipt until that frame restores context
 //! and transfers callback buffers to their retained memory owners.
 
+use crate::invocation::GuestExecution;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -428,9 +430,7 @@ impl Win16State {
             .into());
         }
         self.begin_asynchronous_guest_callback_entry_from_source(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             request.callback,
             Win16CallbackEntry::FarCall {
                 arguments: request.arguments,

@@ -105,13 +105,13 @@ pub fn query_win16_ansi(
     let first = parts.next();
     let mut current = &root;
     let skip_root = first.is_some_and(|part| part.eq_ignore_ascii_case(b"VS_VERSION_INFO"));
-    if let Some(first) = first {
-        if !skip_root {
-            let Some(child) = find_child(block, current, first) else {
-                return Ok(None);
-            };
-            current = child;
-        }
+    if let Some(first) = first
+        && !skip_root
+    {
+        let Some(child) = find_child(block, current, first) else {
+            return Ok(None);
+        };
+        current = child;
     }
     for part in parts {
         let Some(child) = find_child(block, current, part) else {
@@ -374,14 +374,14 @@ fn serialize_node<E>(
 }
 
 fn utf16_string(block: &[u8], range: Range<usize>) -> Result<Vec<u16>, VersionBlockError> {
-    if range.start > range.end || range.end > block.len() || range.len() % 2 != 0 {
+    if range.start > range.end || range.end > block.len() || !range.len().is_multiple_of(2) {
         return Err(VersionBlockError::InvalidValueRange);
     }
     let mut output = Vec::new();
     output
         .try_reserve_exact(range.len() / 2)
         .map_err(|_| VersionBlockError::AllocationFailed)?;
-    for pair in block[range].chunks_exact(2) {
+    for pair in block[range].as_chunks::<2>().0 {
         output.push(u16::from_le_bytes([pair[0], pair[1]]));
     }
     Ok(output)

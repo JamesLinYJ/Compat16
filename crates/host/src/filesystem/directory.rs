@@ -204,7 +204,7 @@ impl Filesystem {
         // SAFETY: The aligned buffer is large enough for the fixed structure
         // and UTF-16 tail. The source/destination handles are capability-opened.
         unsafe {
-            (*info).Anonymous.ReplaceIfExists = false;
+            (*info).Anonymous.ReplaceIfExists = 0;
             (*info).RootDirectory = destination_directory.as_raw_handle() as HANDLE;
             (*info).FileNameLength = file_name_bytes_u32;
             let file_name = std::ptr::addr_of_mut!((*info).FileName).cast::<u16>();

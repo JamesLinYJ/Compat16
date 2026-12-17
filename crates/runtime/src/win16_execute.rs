@@ -155,20 +155,20 @@ impl Runtime {
             state.report_program_load(host)?;
             linked?;
         }
-        if self.instructions == 0 {
-            if let Some(state) = self.win16.as_ref() {
-                let unavailable = state.unavailable_imports();
-                if !unavailable.is_empty() {
-                    let examples = unavailable
-                        .iter()
-                        .take(6)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
+        if self.instructions == 0
+            && let Some(state) = self.win16.as_ref()
+        {
+            let unavailable = state.unavailable_imports();
+            if !unavailable.is_empty() {
+                let examples = unavailable
+                    .iter()
+                    .take(6)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                         format!("Win16 module imports {} APIs without an ABI bridge; first: {examples}. Execution stops only if one is called", unavailable.len()),
                     ));
-                }
             }
         }
         let mut scheduler = schedule::ExecutionSchedule::new(self.instructions);
@@ -306,58 +306,59 @@ impl Runtime {
             if self.cpu.take_pending_x87_irq13() {
                 self.ports.request_irq(13).map_err(crate::runtime_error)?;
             }
-            if self.cpu.has_architectural_context() && self.cpu.can_accept_maskable_interrupt() {
-                if let Some(vector) = self.ports.acknowledge_interrupt() {
-                    let observe = self.win16.as_ref().is_some_and(|state| {
-                        state.can_observe_toolhelp_interrupt(
-                            &self.cpu,
-                            vector,
-                            self.cpu.regs.eip,
-                            &self.memory,
-                        )
-                    });
-                    if observe {
-                        let event = self.cpu.deferred_external_interrupt(vector);
-                        self.win16
-                            .as_mut()
-                            .ok_or_else(|| {
-                                RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "Win16 execution state is missing",
-                                )
-                            })?
-                            .begin_toolhelp_cpu_interrupt_callback(
-                                event,
-                                &mut self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                host,
-                            )?;
-                    } else {
-                        let context = {
-                            let state = self.win16.as_ref().ok_or_else(|| {
-                                RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "Win16 execution state is missing",
-                                )
-                            })?;
-                            Win16Segments {
-                                selectors: &state.selectors,
-                                memory_len: self.memory.len(),
-                            }
-                        };
-                        let writer = self.cpu.regs.clone();
-                        let mut memory = crate::trace::GuestMemoryWriteObserver::new(
-                            self.memory.bus(),
-                            self.memory_write_watch.as_mut(),
-                            self.instructions,
-                            &writer,
-                            crate::trace::GuestWriteBoundary::InterruptEntry,
-                        );
-                        self.cpu
-                            .deliver_external_interrupt(vector, &mut memory, &context)
-                            .map_err(crate::runtime_error)?;
-                    }
+            if self.cpu.has_architectural_context()
+                && self.cpu.can_accept_maskable_interrupt()
+                && let Some(vector) = self.ports.acknowledge_interrupt()
+            {
+                let observe = self.win16.as_ref().is_some_and(|state| {
+                    state.can_observe_toolhelp_interrupt(
+                        &self.cpu,
+                        vector,
+                        self.cpu.regs.eip,
+                        &self.memory,
+                    )
+                });
+                if observe {
+                    let event = self.cpu.deferred_external_interrupt(vector);
+                    self.win16
+                        .as_mut()
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "Win16 execution state is missing",
+                            )
+                        })?
+                        .begin_toolhelp_cpu_interrupt_callback(
+                            event,
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            host,
+                        )?;
+                } else {
+                    let context = {
+                        let state = self.win16.as_ref().ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "Win16 execution state is missing",
+                            )
+                        })?;
+                        Win16Segments {
+                            selectors: &state.selectors,
+                            memory_len: self.memory.len(),
+                        }
+                    };
+                    let writer = self.cpu.regs.clone();
+                    let mut memory = crate::trace::GuestMemoryWriteObserver::new(
+                        self.memory.bus(),
+                        self.memory_write_watch.as_mut(),
+                        self.instructions,
+                        &writer,
+                        crate::trace::GuestWriteBoundary::InterruptEntry,
+                    );
+                    self.cpu
+                        .deliver_external_interrupt(vector, &mut memory, &context)
+                        .map_err(crate::runtime_error)?;
                 }
             }
             let (callback_gate, native_procedure_gate, service_gate) = {
@@ -869,55 +870,53 @@ impl Runtime {
                         && !wave_callback_entered
                         && !midi_callback_entered
                         && !toolhelp_callback_entered
+                        && let Some(event) = host.win16_take_guest_callback()?
                     {
-                        if let Some(event) = host.win16_take_guest_callback()? {
-                            source_progress = true;
-                            let callback = event.callback;
-                            let began = state.begin_asynchronous_guest_callback(
-                                &mut self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                event,
-                            );
-                            began?;
-                            state.note_multimedia_timer_callback_entered(callback, host)?;
-                        }
+                        source_progress = true;
+                        let callback = event.callback;
+                        let began = state.begin_asynchronous_guest_callback(
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            event,
+                        );
+                        began?;
+                        state.note_multimedia_timer_callback_entered(callback, host)?;
                     }
                     // An unsolicited DDE callback runs only when the ordinary
                     // mailbox callback did not leave a guest call active.
                     // Its full CPU context remains keyed by the native frame
                     // until that exact frame is acknowledged.
-                    if !classic_dde_owned && state.callback_kinds.is_empty() {
-                        if let Some(step) = host.win16_dde_poll_callback()? {
-                            source_progress = true;
-                            let frame = step.frame;
-                            state.capture_dde_guest_context(
-                                &self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                frame,
-                            )?;
-                            let origin =
-                                super::dde_callback::Win16DdeCallbackOrigin::GuestExecution {
-                                    frame,
-                                };
-                            if let Some((origin, next)) = state.begin_dde_callback(
-                                step,
-                                origin,
+                    if !classic_dde_owned
+                        && state.callback_kinds.is_empty()
+                        && let Some(step) = host.win16_dde_poll_callback()?
+                    {
+                        source_progress = true;
+                        let frame = step.frame;
+                        state.capture_dde_guest_context(
+                            &self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            frame,
+                        )?;
+                        let origin =
+                            super::dde_callback::Win16DdeCallbackOrigin::GuestExecution { frame };
+                        if let Some((origin, next)) = state.begin_dde_callback(
+                            step,
+                            origin,
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            host,
+                        )? {
+                            state.route_dde_callback_step(
                                 &mut self.cpu,
                                 &mut self.dos,
                                 &mut self.memory,
                                 host,
-                            )? {
-                                state.route_dde_callback_step(
-                                    &mut self.cpu,
-                                    &mut self.dos,
-                                    &mut self.memory,
-                                    host,
-                                    origin,
-                                    next,
-                                )?;
-                            }
+                                origin,
+                                next,
+                            )?;
                         }
                     }
                 }

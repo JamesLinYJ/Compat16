@@ -1,5 +1,7 @@
 //! Socket data transfer and select helpers for the synchronous WinSock bridge.
 
+use crate::invocation::GuestIo;
+
 use compat_services::win16_network::{FdSet16, WSAEFAULT, WSAEINVAL, WSAENOTSOCK};
 use guest_core::memory::Memory;
 use win16_abi::{Win16GuestInOutBuffer, Win16SelectInput, Win16SocketSetInput};
@@ -58,12 +60,12 @@ impl Win16State {
         &mut self,
         task: u16,
         guest_socket: u16,
-        output_far: u32,
-        raw_capacity: u16,
+        (output_far, raw_capacity): (u32, u16),
         flags: i16,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(socket) = self.network.host_socket(guest_socket) else {
             return Ok(self.fail_int(task, WSAENOTSOCK));
         };
@@ -103,10 +105,10 @@ impl Win16State {
                 "WinSock receive byte count disagrees with its copied buffer",
             ));
         }
-        if let Some(output) = output {
-            if let Err(error) = self.commit_outputs(memory, vec![(output, bytes)]) {
-                return Ok(self.fail_int(task, Self::map_range_error(error)?));
-            }
+        if let Some(output) = output
+            && let Err(error) = self.commit_outputs(memory, vec![(output, bytes)])
+        {
+            return Ok(self.fail_int(task, Self::map_range_error(error)?));
         }
         Ok(Self::int_return(count))
     }
@@ -115,13 +117,13 @@ impl Win16State {
         &mut self,
         task: u16,
         guest_socket: u16,
-        output_far: u32,
-        raw_capacity: u16,
+        (output_far, raw_capacity): (u32, u16),
         flags: i16,
         address: Option<Win16GuestInOutBuffer>,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(socket) = self.network.host_socket(guest_socket) else {
             return Ok(self.fail_int(task, WSAENOTSOCK));
         };
@@ -201,12 +203,12 @@ impl Win16State {
         &mut self,
         task: u16,
         guest_socket: u16,
-        output_far: u32,
-        raw_capacity: u16,
+        (output_far, raw_capacity): (u32, u16),
         flags_far: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(socket) = self.network.host_socket(guest_socket) else {
             return Ok(self.fail_int(task, WSAENOTSOCK));
         };
@@ -305,10 +307,10 @@ impl Win16State {
                 "WinSock gethostname exceeded the captured guest capacity",
             ));
         }
-        if let Some(output) = output {
-            if let Err(error) = self.commit_outputs(memory, vec![(output, bytes)]) {
-                return Ok(self.fail_int(task, Self::map_range_error(error)?));
-            }
+        if let Some(output) = output
+            && let Err(error) = self.commit_outputs(memory, vec![(output, bytes)])
+        {
+            return Ok(self.fail_int(task, Self::map_range_error(error)?));
         }
         Ok(0)
     }

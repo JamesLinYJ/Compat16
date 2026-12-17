@@ -1,5 +1,7 @@
 //! USER geometry request marshalling.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use super::*;
 
 const SWP_NOZORDER: u16 = 0x0004;
@@ -105,26 +107,34 @@ impl Win16State {
                     )
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     call,
                     output,
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
             Request::User(win16_abi::Win16UserRequest::Geometry(
                 win16_abi::Win16UserGeometryRequest::SetCursorPos { x, y },
             )) => self.submit_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16WindowCall::SetCursorPos { x, y },
                 Win16WindowCallOutput::Boolean,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 None,
             ),
             Request::User(win16_abi::Win16UserRequest::Geometry(
@@ -144,13 +154,17 @@ impl Win16State {
                     })
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::ClipCursor { rect },
                     Win16WindowCallOutput::Boolean,
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -169,13 +183,17 @@ impl Win16State {
                     Rect16::SIZE,
                 )?;
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::GetClipCursor,
                     Win16WindowCallOutput::Rect(output),
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -194,13 +212,17 @@ impl Win16State {
                     POINT16_SIZE,
                 )?;
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::GetCursorPos,
                     Win16WindowCallOutput::Point(output),
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -528,17 +550,21 @@ impl Win16State {
                     window: self.native_window(window),
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     call,
                     Win16WindowCallOutput::WindowRect {
                         range: output,
                         api: "GetWindowRect",
                         guest_window: window,
                     },
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -557,17 +583,21 @@ impl Win16State {
                     window: self.native_window(window),
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     call,
                     Win16WindowCallOutput::WindowRect {
                         range: output,
                         api: "GetClientRect",
                         guest_window: window,
                     },
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -595,13 +625,17 @@ impl Win16State {
                     point: host_point,
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     call,
                     Win16WindowCallOutput::ConvertedPoint(output),
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -629,13 +663,17 @@ impl Win16State {
                     point: host_point,
                 };
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     call,
                     Win16WindowCallOutput::ConvertedPoint(output),
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -683,30 +721,29 @@ impl Win16State {
                             error,
                         )
                     })?;
-                for bytes in bytes.chunks_exact(Point16::SIZE) {
-                    let point = Point16::decode(bytes.try_into().map_err(|_| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "Win16 MapWindowPoints input is not a POINT16",
-                        )
-                    })?);
+                for bytes in bytes.as_chunks::<{ Point16::SIZE }>().0 {
+                    let point = Point16::decode(bytes);
                     points.push(Win16HostPoint {
                         x: i32::from(point.x),
                         y: i32::from(point.y),
                     });
                 }
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::MapWindowPoints {
                         from: self.native_window(from),
                         to: self.native_window(to),
                         points,
                     },
                     Win16WindowCallOutput::Points { range, count },
-                    return_to,
-                    return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }

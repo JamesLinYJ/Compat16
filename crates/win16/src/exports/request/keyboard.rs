@@ -26,7 +26,7 @@ pub enum Win16KeyboardRequest {
     ToAscii {
         virtual_key: u16,
         scan_code: u16,
-        key_state: [u8; 256],
+        key_state: Box<[u8; 256]>,
         output: u32,
         flags: u16,
     },
@@ -74,8 +74,8 @@ pub fn decode_keyboard_export(
         4 => {
             let key_state_far = dword(arguments, 2)?;
             let pointer = selectors.pointer_from_far(key_state_far)?;
-            let mut key_state = [0_u8; 256];
-            selectors.read(memory, pointer, &mut key_state)?;
+            let mut key_state = Box::new([0_u8; 256]);
+            selectors.read(memory, pointer, key_state.as_mut_slice())?;
             Win16KeyboardRequest::ToAscii {
                 virtual_key: word(arguments, 0)?,
                 scan_code: word(arguments, 1)?,

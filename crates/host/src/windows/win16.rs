@@ -4,7 +4,6 @@ mod dos_file_io;
 mod file_ioctl;
 pub(super) mod file_metadata;
 
-use super::bindings::{LZClose, LZRead, LZSeek};
 #[cfg(test)]
 use super::guest_text::GuestTextCodec;
 use runtime::Win16HostFile;
@@ -22,6 +21,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_BEGIN, FILE_CURRENT, FILE_END, FILE_SHARE_READ, FILE_SHARE_WRITE, ReadFile, SetEndOfFile,
     SetFilePointerEx, WriteFile,
 };
+use windows_sys::Win32::Storage::FileSystem::{LZClose, LZRead, LZSeek};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, MSG, MSGF_DIALOGBOX, MSGF_MESSAGEBOX, MessageBoxW, SetWindowsHookExW,

@@ -692,13 +692,15 @@ impl Win16State {
                 }
             }
         }
-        if !pending.progress.output_projected {
-            if let Some(output) = pending.progress.output.as_ref() {
-                let range = output.range.try_clone()?;
-                let bytes = output.bytes.clone();
-                match self.commit_outputs(memory, vec![(range, bytes)]) {
-                    Ok(()) => pending.progress.output_projected = true,
-                    Err(error) => match error.kind() {
+        if !pending.progress.output_projected
+            && let Some(output) = pending.progress.output.as_ref()
+        {
+            let range = output.range.try_clone()?;
+            let bytes = output.bytes.clone();
+            match self.commit_outputs(memory, vec![(range, bytes)]) {
+                Ok(()) => pending.progress.output_projected = true,
+                Err(error) => {
+                    match error.kind() {
                         Kind::GuestFault => {
                             pending.progress.output_error = Some(WSAEFAULT as u16);
                             pending.progress.output_projected = true;
@@ -716,7 +718,7 @@ impl Win16State {
                         _ => return Err(error.with_context(
                             "WinSock async resolver output could not be committed transactionally",
                         )),
-                    },
+                    }
                 }
             }
         }

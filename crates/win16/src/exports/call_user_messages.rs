@@ -189,7 +189,7 @@ pub(super) fn decode(
                 selectors,
                 memory,
             )?;
-            let mut state = [0_u8; 256];
+            let mut state = Box::new([0_u8; 256]);
             state.copy_from_slice(&bytes);
             Ok(Win16ApiRequest::User(super::Win16UserRequest::Messages(
                 super::Win16UserMessagesRequest::SetKeyboardState { state },

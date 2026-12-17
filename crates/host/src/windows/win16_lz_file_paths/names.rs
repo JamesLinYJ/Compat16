@@ -20,7 +20,7 @@ pub(super) fn compressed_leaf(
     codec: GuestTextCodec,
     leaf: &str,
 ) -> Result<Option<String>, RuntimeError> {
-    let encoded = codec.from_wide(&leaf.encode_utf16().collect::<Vec<_>>())?;
+    let encoded = codec.encode_from_utf16(&leaf.encode_utf16().collect::<Vec<_>>())?;
     if encoded.used_default_char == Some(true) {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -80,19 +80,18 @@ pub(super) fn expanded(
     let Some(dot) = extension(source, &spans) else {
         return Ok(output);
     };
-    if last.is_ascii_alphabetic() {
-        if let Some(first) = spans
+    if last.is_ascii_alphabetic()
+        && let Some(first) = spans
             .iter()
             .filter(|span| span.guest_bytes.len() == 1)
             .map(|span| source[span.guest_bytes.start])
             .find(u8::is_ascii_alphabetic)
-        {
-            last = if first.is_ascii_lowercase() {
-                last.to_ascii_lowercase()
-            } else {
-                last.to_ascii_uppercase()
-            };
-        }
+    {
+        last = if first.is_ascii_lowercase() {
+            last.to_ascii_lowercase()
+        } else {
+            last.to_ascii_uppercase()
+        };
     }
     let ext: Vec<_> = spans
         .iter()

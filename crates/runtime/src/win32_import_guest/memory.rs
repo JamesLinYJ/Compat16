@@ -242,11 +242,11 @@ impl GuestOutput {
 
 pub(super) fn commit(memory: &mut Memory, outputs: &mut [GuestOutput]) -> Result<(), RuntimeError> {
     for (index, output) in outputs.iter().enumerate() {
-        if !output.staged.is_empty() {
-            if let Err(error) = memory.write_physical(PhysAddr(output.address), &output.staged) {
-                let primary = crate::runtime_error(memory.storage_failure().unwrap_or(error));
-                return Err(rollback(memory, outputs, index + 1, primary));
-            }
+        if !output.staged.is_empty()
+            && let Err(error) = memory.write_physical(PhysAddr(output.address), &output.staged)
+        {
+            let primary = crate::runtime_error(memory.storage_failure().unwrap_or(error));
+            return Err(rollback(memory, outputs, index + 1, primary));
         }
     }
     Ok(())

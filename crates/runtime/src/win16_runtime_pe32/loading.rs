@@ -1,9 +1,8 @@
 //! PE32 library search and iterative load-group dispatch.
 
-use std::error::Error;
+use crate::invocation::Pe32Execution;
 
-use guest_core::memory::Memory;
-use x86_cpu::Cpu;
+use std::error::Error;
 
 use crate::win32_import_state::Win32ImportState;
 use crate::{
@@ -39,16 +38,20 @@ impl Pe32ThunkDispatcher {
 
     pub(super) fn load_library(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         name: &[u8],
         reserved_file: u32,
         flags: u32,
         application_path: &[u8],
         step_limit: u64,
     ) -> Result<u32, RuntimeError> {
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
         let path_bearing = name.iter().any(|byte| matches!(*byte, b'/' | b'\\' | b':'));
         let requested = match query_basename_key(name) {
             Ok(name) => name,
@@ -73,10 +76,8 @@ impl Pe32ThunkDispatcher {
             None
         };
         let search_name = explicit_path.as_deref().unwrap_or(name);
-        if !path_bearing {
-            if let Some(index) = self.find_basename(&requested) {
-                return self.retain_loaded(index);
-            }
+        if !path_bearing && let Some(index) = self.find_basename(&requested) {
+            return self.retain_loaded(index);
         }
 
         let file = match host.win16_read_module(search_name, application_path) {
@@ -134,7 +135,17 @@ impl Pe32ThunkDispatcher {
         if let Some(index) = existing {
             return self.retain_loaded(index);
         }
-        match self.load_parsed_file(cpu, memory, imports, host, file, actual_name, step_limit) {
+        match self.load_parsed_file(
+            Pe32Execution {
+                cpu,
+                memory,
+                imports,
+                host,
+            },
+            file,
+            actual_name,
+            step_limit,
+        ) {
             Ok(handle) => Ok(handle),
             Err(error) => guest_load_failure(imports, host, error),
         }
@@ -142,15 +153,30 @@ impl Pe32ThunkDispatcher {
 
     pub(super) fn load_parsed_file(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         file: Win16ModuleImage,
         basename: Vec<u8>,
         step_limit: u64,
     ) -> Result<u32, RuntimeError> {
-        group::load_parsed_file(self, cpu, memory, imports, host, file, basename, step_limit)
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
+        group::load_parsed_file(
+            self,
+            Pe32Execution {
+                cpu,
+                memory,
+                imports,
+                host,
+            },
+            file,
+            basename,
+            step_limit,
+        )
     }
 
     pub(super) fn find_basename(&self, basename: &[u8]) -> Option<usize> {

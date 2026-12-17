@@ -589,7 +589,7 @@ fn video_scroll_preserves_rectangle_and_fills_vacated_cells() {
     let mut video = VideoDevice::new();
     video.put_cell(1, 0, b'A', 0x1f);
     video.put_cell(1, 1, b'B', 0x2e);
-    video.scroll(0, 1, 1, 1, 1, 0x4f, false);
+    video.scroll((0, 1), (1, 1), 1, 0x4f, false);
     let cells = video.snapshot().cells;
     assert_eq!(
         cells[1],

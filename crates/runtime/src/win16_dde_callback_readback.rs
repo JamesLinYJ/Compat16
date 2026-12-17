@@ -330,7 +330,7 @@ fn project_wildconnect_pairs(
         )
     })?;
     let mut terminated = false;
-    for record in bytes.chunks_exact(8) {
+    for record in bytes.as_chunks::<8>().0 {
         let service = u32::from_le_bytes(
             record[0..4]
                 .try_into()
@@ -596,7 +596,7 @@ impl DdeCompletionAccess<'_> {
                 )
             })?;
         let mut terminated = false;
-        for record in bytes.chunks_exact(8) {
+        for record in bytes.as_chunks::<8>().0 {
             let service = u32::from_le_bytes(
                 record[0..4]
                     .try_into()

@@ -190,12 +190,12 @@ pub(super) fn prepare(
                     .resolve_mci_device(*device_id)
                     .is_some_and(|entry| entry.device_type == Some(515));
                 let has_supported_layout = overlay_device
-                    && match (*message, parameters) {
+                    && matches!(
+                        (*message, parameters),
                         (0x0844, Win16MciParameters::Generic { .. })
-                        | (0x0844, Win16MciParameters::Rectangle { .. })
-                        | (0x0845, Win16MciParameters::Rectangle { .. }) => true,
-                        _ => false,
-                    };
+                            | (0x0844, Win16MciParameters::Rectangle { .. })
+                            | (0x0845, Win16MciParameters::Rectangle { .. })
+                    );
                 if !has_supported_layout {
                     host.report_diagnostic(&Diagnostic::warning(
                         Kind::CompatibilityGap,

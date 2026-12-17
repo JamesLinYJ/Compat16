@@ -113,6 +113,13 @@ fn read_command_tail(
     let pointer = memory.resolve_caller_pointer(segment, offset)?;
     memory.read_caller_range(pointer, 0, &mut input, DosSpanPolicy::OffsetWrap)?;
     let length = usize::from(input[0]);
+    // MS-DOS 4 EXEC.ASM (exec_build_header) copies the command area without
+    // parsing its terminator. Some DOS extenders point an empty command at
+    // the zero environment word of the EXEC block itself. Preserve the two
+    // zero bytes, excluding unrelated pointer bytes from the child's PSP.
+    if length == 0 && input[1] == 0 {
+        return Ok([0; EXEC_COMMAND_TAIL_BYTES]);
+    }
     if length > EXEC_COMMAND_MAX || input[1 + length] != b'\r' {
         return Err(DosError::MalformedGuestInput(
             "INT 21h/4Bh command tail length or terminator is invalid",

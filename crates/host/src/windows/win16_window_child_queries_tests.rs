@@ -81,19 +81,21 @@ impl NativeQueries {
     fn operation(&self, operation: Win16WindowOperation) -> Win16WindowResult {
         let (response, receive) = mpsc::channel();
         self.worker
-            .send(WorkerCommand::Begin {
-                id: self.next_id(),
-                operation,
-                win_exec: None,
-                control_color_return: None,
-                native_bitmaps: BTreeMap::new(),
-                native_font: None,
-                toolbar_bitmap_leases: BTreeMap::new(),
-                native_regions: BTreeMap::new(),
-                gray_string_brush: None,
-                metafile: None,
-                response,
-            })
+            .send(WorkerCommand::Begin(Box::new(
+                crate::windows::win16_windows::win16_window_worker::BeginWindowCommand {
+                    id: self.next_id(),
+                    operation,
+                    win_exec: None,
+                    control_color_return: None,
+                    native_bitmaps: BTreeMap::new(),
+                    native_font: None,
+                    toolbar_bitmap_leases: BTreeMap::new(),
+                    native_regions: BTreeMap::new(),
+                    gray_string_brush: None,
+                    metafile: None,
+                    response,
+                },
+            )))
             .unwrap_or_else(|_| panic!("send native USER query operation"));
         match receive
             .recv_timeout(Duration::from_secs(10))

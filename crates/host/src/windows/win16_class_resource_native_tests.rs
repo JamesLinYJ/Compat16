@@ -213,7 +213,7 @@ fn class_resource_native_replacement_reaches_only_the_registered_class() {
     );
     // SAFETY: GetSysColorBrush reads the host color table and returns an
     // OS-owned brush that needs no release.
-    let brush = unsafe { GetSysColorBrush(COLOR_WINDOW as i32) } as usize;
+    let brush = unsafe { GetSysColorBrush(COLOR_WINDOW) } as usize;
     assert_ne!(brush, 0);
     assert!(replace(
         &host,

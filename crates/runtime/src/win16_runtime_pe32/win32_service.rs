@@ -1,5 +1,7 @@
 //! Shared-identity adapter for KERNEL32 module and export queries.
 
+use crate::invocation::Pe32Execution;
+
 use guest_core::memory::Memory;
 use x86_cpu::Cpu;
 
@@ -26,10 +28,10 @@ impl Win32GuestModuleResolver for Pe32ThunkDispatcher {
         let visible_group = self.active_load_group_for_current_call();
         if let Some(path) = full_path_bytes(name)? {
             for (index, module) in self.modules.iter().enumerate() {
-                if windows_path_eq(&module.path, &path) {
-                    if let Some(handle) = self.visible_guest_handle(index, visible_group)? {
-                        return Ok(Some(handle));
-                    }
+                if windows_path_eq(&module.path, &path)
+                    && let Some(handle) = self.visible_guest_handle(index, visible_group)?
+                {
+                    return Ok(Some(handle));
                 }
             }
             return Ok(None);
@@ -38,10 +40,10 @@ impl Win32GuestModuleResolver for Pe32ThunkDispatcher {
             return Ok(None);
         };
         for (index, module) in self.modules.iter().enumerate() {
-            if module.basename.eq_ignore_ascii_case(&key) {
-                if let Some(handle) = self.visible_guest_handle(index, visible_group)? {
-                    return Ok(Some(handle));
-                }
+            if module.basename.eq_ignore_ascii_case(&key)
+                && let Some(handle) = self.visible_guest_handle(index, visible_group)?
+            {
+                return Ok(Some(handle));
             }
         }
         Ok(None)
@@ -137,7 +139,17 @@ impl Win32GuestModuleResolver for Pe32ThunkDispatcher {
             return self.retain_loaded(index);
         }
         let remaining = self.remaining_active_steps();
-        match self.load_parsed_file(cpu, memory, state, host, file, basename, remaining) {
+        match self.load_parsed_file(
+            Pe32Execution {
+                cpu,
+                memory,
+                imports: state,
+                host,
+            },
+            file,
+            basename,
+            remaining,
+        ) {
             Ok(handle) => Ok(handle),
             Err(error) => super::loading::guest_load_failure(state, host, error),
         }

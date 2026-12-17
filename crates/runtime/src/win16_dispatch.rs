@@ -1,5 +1,7 @@
 //! Win16 service-gate dispatch over decoded project ABI requests.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use super::*;
 use win16_abi::{
     ReturnAddressWidth, Win16ApiRequest, Win16CallFrame, Win16ExportAbiKind, Win16RegisterContext,
@@ -70,7 +72,7 @@ impl Win16State {
         let decoded = decode_export_call_with_register_context(
             descriptor,
             frame,
-            Win16RegisterContext::from(&*registers),
+            Win16RegisterContext::from(registers),
             &self.selectors,
             memory,
         )
@@ -202,9 +204,7 @@ impl Win16State {
                 return self.begin_load_module(
                     module,
                     *parameters,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                     return_to,
                 );
@@ -221,7 +221,13 @@ impl Win16State {
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::LoadResource { module, info },
             )) => {
-                return self.begin_load_resource(cpu, dos, memory, host, *module, *info, return_to);
+                return self.begin_load_resource(
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                    *module,
+                    *info,
+                    return_to,
+                );
             }
             Win16ApiRequest::Kernel(win16_abi::Win16KernelRequest::Resources(
                 win16_abi::Win16KernelResourcesRequest::LockResource { data },
@@ -232,12 +238,12 @@ impl Win16State {
             Win16ApiRequest::Ole1(request) => {
                 return self.begin_ole1_request(
                     request,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
-                    return_to,
-                    descriptor.return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind: descriptor.return_kind,
+                    },
                 );
             }
             Win16ApiRequest::KernelDiagnostics(request) => {
@@ -290,8 +296,13 @@ impl Win16State {
                 return self.begin_window_enumeration(cpu, dos, memory, host, request, return_to);
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Hooks(request)) => {
-                return self
-                    .dispatch_user_hooks(request, cpu, dos, memory, host, descriptor, return_to);
+                return self.dispatch_user_hooks(
+                    request,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                    descriptor,
+                    return_to,
+                );
             }
             request => request,
         };
@@ -339,8 +350,7 @@ impl Win16State {
         let result = match dispatch_route {
             super::dispatch_routes::DispatchRoute::Kernel => self.dispatch_kernel(
                 request,
-                &mut cpu.regs,
-                memory,
+                (&mut cpu.regs, memory),
                 dos,
                 host,
                 descriptor,
@@ -349,18 +359,22 @@ impl Win16State {
             super::dispatch_routes::DispatchRoute::User => {
                 self.dispatch_user(request, &mut cpu.regs, memory, host, descriptor, return_to)
             }
-            super::dispatch_routes::DispatchRoute::Gdi => {
-                self.dispatch_gdi(request, cpu, dos, memory, host, descriptor, return_to)
-            }
+            super::dispatch_routes::DispatchRoute::Gdi => self.dispatch_gdi(
+                request,
+                GuestExecution { cpu, dos, memory },
+                host,
+                descriptor,
+                return_to,
+            ),
             super::dispatch_routes::DispatchRoute::Libraries => match request {
                 Win16ApiRequest::Multimedia(call) => self.acm_compat_api(
                     call,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
-                    return_to,
-                    descriptor.return_kind,
+                    ReturnSite {
+                        return_to,
+                        return_kind: descriptor.return_kind,
+                    },
                 ),
                 request => self.dispatch_libraries(
                     request,

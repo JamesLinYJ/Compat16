@@ -28,10 +28,9 @@ impl Win16State {
         if let (Some(selector), Some(data)) = (
             record.builtin_data_selector,
             record.builtin_data_exports.as_ref(),
-        ) {
-            if selector.raw().0 == input {
-                return Some((input, u32::try_from(data.bytes.len()).ok()?));
-            }
+        ) && selector.raw().0 == input
+        {
+            return Some((input, u32::try_from(data.bytes.len()).ok()?));
         }
         let loaded = record.loaded.as_ref()?;
         loaded

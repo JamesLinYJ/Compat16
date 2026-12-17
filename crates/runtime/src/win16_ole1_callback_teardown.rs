@@ -1,5 +1,6 @@
-impl Win16State {
+use crate::invocation::GuestExecution;
 
+impl Win16State {
     pub(in crate::win16_runtime) fn cancel_ole1_callback_for_teardown(
         &mut self,
         ended: &super::super::execute::Win16TaskExecutionEnded,
@@ -104,9 +105,7 @@ impl Win16State {
                 ended,
                 CallbackKind::Ole1,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.ole1_callbacks
@@ -211,21 +210,20 @@ impl Win16State {
             ) => {
                 self.ole1_client_documents.finish_operation(operation_id);
                 let proxy_id = self.ole1_client_documents.proxy_for_operation(operation_id);
-                if let Some(proxy_id) = proxy_id {
-                    if self
+                if let Some(proxy_id) = proxy_id
+                    && self
                         .ole1_client_proxy(proxy_id)
                         .is_some_and(|binding| binding.object.is_none())
-                    {
-                        self.ole1_callbacks
-                            .last_mut()
-                            .expect("OLE1 frame checked")
-                            .pending_proxy_retirement = Some(proxy_id);
-                        self.queue_ole1_client_operation_proxy_for_teardown(proxy_id)?;
-                        self.ole1_callbacks
-                            .last_mut()
-                            .expect("OLE1 frame checked")
-                            .pending_proxy_retirement = None;
-                    }
+                {
+                    self.ole1_callbacks
+                        .last_mut()
+                        .expect("OLE1 frame checked")
+                        .pending_proxy_retirement = Some(proxy_id);
+                    self.queue_ole1_client_operation_proxy_for_teardown(proxy_id)?;
+                    self.ole1_callbacks
+                        .last_mut()
+                        .expect("OLE1 frame checked")
+                        .pending_proxy_retirement = None;
                 }
                 self.ole1_callbacks
                     .last_mut()
@@ -280,10 +278,10 @@ impl Win16State {
                 // began. Operation ids are never reused, so a stale callback
                 // cannot cancel a later operation on the same object.
                 self.ole1_client_documents.finish_operation(operation_id);
-            } else if binding.object.is_none() {
-                if let Some(operation_id) = call.proxy_operation_id {
-                    self.ole1_client_documents.finish_operation(operation_id);
-                }
+            } else if binding.object.is_none()
+                && let Some(operation_id) = call.proxy_operation_id
+            {
+                self.ole1_client_documents.finish_operation(operation_id);
             }
 
             let retire_unassociated_operation_proxy = binding.operation_id.is_some()
@@ -360,8 +358,8 @@ impl Win16State {
             self.ole1_callbacks.push(frame);
             return Err(error);
         }
-        if let Win16Ole1CallbackStage::ServerRelease(target) = frame.stage {
-            if self
+        if let Win16Ole1CallbackStage::ServerRelease(target) = frame.stage
+            && self
                 .ole1_server_state
                 .pending_release_completion(callback_id.0)
                 .is_some_and(|entry| {
@@ -369,16 +367,17 @@ impl Win16State {
                         && entry.phase
                             == super::super::win16_ole1_server_state::Ole1ReleasePhase::Committed
                 })
-            {
-                self.ole1_server_state
-                    .finalize_release_completion(callback_id.0, target)
-                    .map_err(|status| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            format!("teardown OLE1 server Release journal could not be finalized ({status})"),
-                        )
-                    })?;
-            }
+        {
+            self.ole1_server_state
+                .finalize_release_completion(callback_id.0, target)
+                .map_err(|status| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        format!(
+                            "teardown OLE1 server Release journal could not be finalized ({status})"
+                        ),
+                    )
+                })?;
         }
         Ok(())
     }

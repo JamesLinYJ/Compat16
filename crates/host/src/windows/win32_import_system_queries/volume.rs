@@ -1,3 +1,28 @@
+struct VolumeFields {
+    volume_capacity: u32,
+    filesystem_capacity: u32,
+    volume_present: bool,
+    filesystem_present: bool,
+    want_serial: bool,
+    want_maximum_component: bool,
+    want_flags: bool,
+}
+
+struct VolumeTextBuffer<'a> {
+    buffer: &'a mut [u16],
+    capacity: u32,
+    present: bool,
+}
+
+struct VolumeProperties<'a> {
+    serial: &'a mut u32,
+    want_serial: bool,
+    maximum_component: &'a mut u32,
+    want_maximum_component: bool,
+    flags: &'a mut u32,
+    want_flags: bool,
+}
+
 use std::ptr;
 
 use runtime::{
@@ -54,13 +79,15 @@ pub(super) fn execute(
         } => volume_info(
             root,
             wide,
-            volume_name_capacity,
-            filesystem_name_capacity,
-            volume_name_buffer_present,
-            filesystem_name_buffer_present,
-            want_serial,
-            want_maximum_component,
-            want_flags,
+            VolumeFields {
+                volume_capacity: volume_name_capacity,
+                filesystem_capacity: filesystem_name_capacity,
+                volume_present: volume_name_buffer_present,
+                filesystem_present: filesystem_name_buffer_present,
+                want_serial,
+                want_maximum_component,
+                want_flags,
+            },
             codec,
         ),
     }
@@ -179,19 +206,22 @@ fn disk_free_space_ex(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn volume_info(
     root: Option<S>,
     guest_wide: bool,
-    volume_capacity: u32,
-    filesystem_capacity: u32,
-    volume_present: bool,
-    filesystem_present: bool,
-    want_serial: bool,
-    want_maximum_component: bool,
-    want_flags: bool,
+    fields: VolumeFields,
     codec: GuestTextCodec,
 ) -> Result<Win32HostImportResult, RuntimeError> {
+    let VolumeFields {
+        volume_capacity,
+        filesystem_capacity,
+        volume_present,
+        filesystem_present,
+        want_serial,
+        want_maximum_component,
+        want_flags,
+    } = fields;
+
     let root = native_root(codec, root, guest_wide)?;
     let mut serial = 0u32;
     let mut maximum_component = 0u32;
@@ -201,18 +231,24 @@ fn volume_info(
         let mut filesystem = wide_buffer(filesystem_capacity, filesystem_present)?;
         let success = query_volume_information(
             &root,
-            &mut volume,
-            volume_capacity,
-            volume_present,
-            &mut filesystem,
-            filesystem_capacity,
-            filesystem_present,
-            &mut serial,
-            want_serial,
-            &mut maximum_component,
-            want_maximum_component,
-            &mut flags,
-            want_flags,
+            VolumeTextBuffer {
+                buffer: &mut volume,
+                capacity: volume_capacity,
+                present: volume_present,
+            },
+            VolumeTextBuffer {
+                buffer: &mut filesystem,
+                capacity: filesystem_capacity,
+                present: filesystem_present,
+            },
+            VolumeProperties {
+                serial: &mut serial,
+                want_serial,
+                maximum_component: &mut maximum_component,
+                want_maximum_component,
+                flags: &mut flags,
+                want_flags,
+            },
         );
         let error = (!success).then(api_error);
         let volume_name = if success && volume_present {
@@ -248,22 +284,28 @@ fn volume_info(
     // host maximum instead of those guest sizes.
     let native_success = query_volume_information(
         &root,
-        &mut volume,
-        if volume_present { MAX_VOLUME_TEXT } else { 0 },
-        volume_present,
-        &mut filesystem,
-        if filesystem_present {
-            MAX_VOLUME_TEXT
-        } else {
-            0
+        VolumeTextBuffer {
+            buffer: &mut volume,
+            capacity: if volume_present { MAX_VOLUME_TEXT } else { 0 },
+            present: volume_present,
         },
-        filesystem_present,
-        &mut serial,
-        want_serial,
-        &mut maximum_component,
-        want_maximum_component,
-        &mut flags,
-        want_flags,
+        VolumeTextBuffer {
+            buffer: &mut filesystem,
+            capacity: if filesystem_present {
+                MAX_VOLUME_TEXT
+            } else {
+                0
+            },
+            present: filesystem_present,
+        },
+        VolumeProperties {
+            serial: &mut serial,
+            want_serial,
+            maximum_component: &mut maximum_component,
+            want_maximum_component,
+            flags: &mut flags,
+            want_flags,
+        },
     );
     if !native_success {
         return Ok(result(
@@ -321,22 +363,31 @@ fn logical_drives() -> u32 {
     unsafe { GetLogicalDrives() }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn query_volume_information(
     root: &Option<Vec<u16>>,
-    volume: &mut [u16],
-    volume_capacity: u32,
-    volume_present: bool,
-    filesystem: &mut [u16],
-    filesystem_capacity: u32,
-    filesystem_present: bool,
-    serial: &mut u32,
-    want_serial: bool,
-    maximum_component: &mut u32,
-    want_maximum_component: bool,
-    flags: &mut u32,
-    want_flags: bool,
+    volume_output: VolumeTextBuffer<'_>,
+    filesystem_output: VolumeTextBuffer<'_>,
+    properties: VolumeProperties<'_>,
 ) -> bool {
+    let VolumeTextBuffer {
+        buffer: volume,
+        capacity: volume_capacity,
+        present: volume_present,
+    } = volume_output;
+    let VolumeTextBuffer {
+        buffer: filesystem,
+        capacity: filesystem_capacity,
+        present: filesystem_present,
+    } = filesystem_output;
+    let VolumeProperties {
+        serial,
+        want_serial,
+        maximum_component,
+        want_maximum_component,
+        flags,
+        want_flags,
+    } = properties;
+
     let root_ptr = root.as_ref().map_or(ptr::null(), Vec::as_ptr);
     let volume_ptr = if volume_present {
         volume.as_mut_ptr()

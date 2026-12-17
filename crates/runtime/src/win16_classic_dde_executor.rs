@@ -5,6 +5,8 @@
 //! guest-memory/callback helpers; transport receipts never stand in for a
 //! protocol acknowledgement.
 
+use crate::invocation::GuestExecution;
+
 use std::sync::Arc;
 
 use dos_kernel::DosKernel;
@@ -210,7 +212,13 @@ impl Win16State {
         let (identity, step, owner, _resume_parent) = self
             .classic_dde_top_operation_detail()
             .ok_or_else(|| dde_invariant("classic DDE operation disappeared at its safe point"))?;
-        self.service_classic_dde_operation_with_owner(identity, step, owner, cpu, dos, memory, host)
+        self.service_classic_dde_operation_with_owner(
+            identity,
+            step,
+            owner,
+            GuestExecution { cpu, dos, memory },
+            host,
+        )
     }
 
     fn service_classic_dde_operation_with_owner(
@@ -218,23 +226,31 @@ impl Win16State {
         identity: Win16ClassicDdeOperationIdentity,
         step: Win16HostClassicDdeStep,
         owner: ClassicDdeOperationOwner,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         match step {
             Win16HostClassicDdeStep::Started(_) => {
                 let _ = self.resume_classic_dde_host_call(identity, None, host)?;
                 Ok(false)
             }
-            Win16HostClassicDdeStep::Callback(step) => {
-                self.route_classic_dde_callback_step(identity, owner, step, cpu, dos, memory, host)
-            }
+            Win16HostClassicDdeStep::Callback(step) => self.route_classic_dde_callback_step(
+                identity,
+                owner,
+                step,
+                GuestExecution { cpu, dos, memory },
+                host,
+            ),
             Win16HostClassicDdeStep::Complete { .. }
-            | Win16HostClassicDdeStep::StartedFailure(_) => {
-                self.consume_classic_dde_terminal(identity, owner, step, cpu, dos, memory, host)
-            }
+            | Win16HostClassicDdeStep::StartedFailure(_) => self.consume_classic_dde_terminal(
+                identity,
+                owner,
+                step,
+                GuestExecution { cpu, dos, memory },
+                host,
+            ),
         }
     }
 
@@ -243,11 +259,11 @@ impl Win16State {
         identity: Win16ClassicDdeOperationIdentity,
         operation_owner: ClassicDdeOperationOwner,
         step: Arc<Win16HostClassicDdeCallbackStep>,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if super::classic_dde_operation::owner_id(&operation_owner) != identity.owner
             || step.owner != identity.owner
             || step.operation_id != identity.id
@@ -304,13 +320,11 @@ impl Win16State {
                 continuation,
             } => {
                 self.enter_classic_dde_guest_callback(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     far,
                     &args,
                     return_kind,
-                    continuation,
+                    *continuation,
                     host,
                 )?;
                 Ok(true)
@@ -423,21 +437,21 @@ impl Win16State {
 
     pub(super) fn enter_classic_dde_guest_callback(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         far: u32,
         args: &[super::far_callback::Win16FarCallbackArgument],
         return_kind: Win16FarCallbackReturn,
         continuation: super::win16_ole1_server_callback::Ole1ServerDdeContinuation,
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let close_document_proof = continuation.close_document_proof;
         let prepared_document_proof = match &continuation.completion {
             super::win16_ole1_server_callback::Ole1ServerCallbackCompletion::DdeExecute {
                 prepared_document: Some(proof),
                 ..
-            } => Some(proof.clone()),
+            } => Some(*proof),
             _ => None,
         };
         let entry = (|| {
@@ -450,9 +464,7 @@ impl Win16State {
                 )
             })?;
             let guest_frame = self.enter_guest_far_callback_checked(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 far,
                 args,
                 Win16FarCallbackConvention::Pascal,
@@ -475,15 +487,14 @@ impl Win16State {
             Ok(entry) => entry,
             Err(error) => {
                 let mut failure = error;
-                if let Some(proof) = prepared_document_proof {
-                    if let Err(cleanup) =
+                if let Some(proof) = prepared_document_proof
+                    && let Err(cleanup) =
                         self.cancel_prepared_server_document_callback(proof, memory, host)
-                    {
-                        failure = failure.with_cleanup(
-                            "cancel exact prepared OLE1 document after checked-entry failure",
-                            cleanup,
-                        );
-                    }
+                {
+                    failure = failure.with_cleanup(
+                        "cancel exact prepared OLE1 document after checked-entry failure",
+                        cleanup,
+                    );
                 }
                 if let Err(cleanup) = cancel_classic_dde_close_document_proof(
                     &mut self.ole1_server_state,
@@ -583,13 +594,11 @@ impl Win16State {
             Ole1ServerGuestCallbackFinish::Complete => Ok(false),
             Ole1ServerGuestCallbackFinish::GuestCallback { plan, continuation } => {
                 self.enter_classic_dde_guest_callback(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     plan.procedure,
                     &plan.arguments,
                     plan.return_kind,
-                    continuation,
+                    *continuation,
                     host,
                 )?;
                 Ok(true)

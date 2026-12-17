@@ -233,7 +233,8 @@ fn console_stream_status(
     let info = host
         .standard_ioctl_info(stream)
         .map_err(|error| status_for_error(&error, direction))?;
-    let is_expected_console = match (stream, direction, info) {
+    let is_expected_console = matches!(
+        (stream, direction, info),
         (
             DosIoctlStream::Input,
             HostDirection::Read,
@@ -241,17 +242,15 @@ fn console_stream_status(
                 standard_input: true,
                 ..
             },
-        ) => true,
-        (
+        ) | (
             DosIoctlStream::Output,
             HostDirection::Write,
             DosIoctlObjectInfo::CharacterDevice {
                 standard_output: true,
                 ..
             },
-        ) => true,
-        _ => false,
-    };
+        )
+    );
     if is_expected_console {
         Ok(())
     } else {

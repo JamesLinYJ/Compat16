@@ -282,8 +282,10 @@ fn cr4_instructions_are_rejected_without_changing_i486_state() {
         memory.write_physical(PhysAddr(0), &code).unwrap();
         let mut system = CpuSystem::reset();
         let old_system = system;
-        let mut registers = Registers::default();
-        registers.eax = 1 << 5;
+        let mut registers = Registers {
+            eax: 1 << 5,
+            ..Default::default()
+        };
         let old_registers = registers.clone();
         let resolver = RealModeSegments;
         let error = {

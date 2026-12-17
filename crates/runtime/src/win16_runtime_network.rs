@@ -5,6 +5,8 @@
 //! and exact source ACK. Blocking-call callback pumping remains a separately
 //! tracked compatibility gap until network calls have resumable continuations.
 
+use crate::invocation::GuestIo;
+
 use compat_services::win16_network::{
     WSADATA16_SIZE, WSAEFAULT, WSAEINVAL, WSAENOBUFS, WSAENOTSOCK, WSAEOPNOTSUPP, WSANOTINITIALISED,
 };
@@ -150,7 +152,13 @@ impl Win16State {
                 level,
                 option,
                 value,
-            } => self.winsock_get_option(task, socket, level, option, value, memory, host),
+            } => self.winsock_get_option(
+                task,
+                socket,
+                (level, option),
+                value,
+                GuestIo { memory, host },
+            ),
             Win16WinsockRequest::SetSocketOption {
                 socket,
                 level,
@@ -219,11 +227,9 @@ impl Win16State {
             } => self.winsock_receive(
                 task,
                 socket,
-                output.far_pointer,
-                output.capacity,
+                (output.far_pointer, output.capacity),
                 flags,
-                memory,
-                host,
+                GuestIo { memory, host },
             ),
             Win16WinsockRequest::ReceiveFrom {
                 socket,
@@ -233,12 +239,10 @@ impl Win16State {
             } => self.winsock_receive_from(
                 task,
                 socket,
-                output.far_pointer,
-                output.capacity,
+                (output.far_pointer, output.capacity),
                 flags,
                 address,
-                memory,
-                host,
+                GuestIo { memory, host },
             ),
             Win16WinsockRequest::Select(input) => self.winsock_select(task, input, memory, host),
             Win16WinsockRequest::Send {
@@ -320,7 +324,14 @@ impl Win16State {
                 message,
                 lookup,
                 output,
-            } => self.winsock_async_query(task, window, message, lookup, output, memory, host),
+            } => self.winsock_async_query(
+                task,
+                window,
+                message,
+                lookup,
+                output,
+                GuestIo { memory, host },
+            ),
             Win16WinsockRequest::CancelAsyncRequest { task: guest_task } => {
                 self.winsock_cancel_async_request(task, guest_task, host)
             }
@@ -349,11 +360,9 @@ impl Win16State {
             } => self.winsock_receive_ex(
                 task,
                 socket,
-                output.far_pointer,
-                output.capacity,
+                (output.far_pointer, output.capacity),
                 flags_output,
-                memory,
-                host,
+                GuestIo { memory, host },
             ),
             Win16WinsockRequest::DefaultHook => {
                 Ok(self.unsupported(task, 2000, "default blocking hook", 0, host))
@@ -636,7 +645,7 @@ impl Win16State {
         let socket_is_blocking = |socket: Win16HostSocket| {
             self.network
                 .host_socket_nonblocking(socket)
-                .map_or(true, |nonblocking| !nonblocking)
+                .is_none_or(|nonblocking| !nonblocking)
         };
         let may_block = match &call {
             Win16HostNetworkCall::Accept { socket, .. }
@@ -648,7 +657,7 @@ impl Win16State {
             | Win16HostNetworkCall::SendTo { socket, .. } => socket_is_blocking(*socket),
             Win16HostNetworkCall::Query(_) => true,
             Win16HostNetworkCall::Select { timeout, .. } => {
-                timeout.map_or(true, |value| value.iter().any(|byte| *byte != 0))
+                timeout.is_none_or(|value| value.iter().any(|byte| *byte != 0))
             }
             _ => false,
         };
@@ -658,7 +667,7 @@ impl Win16State {
         }
         let result = host.win16_network(call);
         if mark_blocking {
-            let _ = self.network.clear_blocking(task);
+            self.network.clear_blocking(task);
         }
         result
     }
@@ -950,12 +959,12 @@ impl Win16State {
         &mut self,
         task: u16,
         guest_socket: u16,
-        level: i16,
-        option: i16,
+        (level, option): (i16, i16),
         value: Win16GuestInOutBuffer,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(socket) = self.network.host_socket(guest_socket) else {
             return Ok(self.fail_int(task, WSAENOTSOCK));
         };

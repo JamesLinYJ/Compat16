@@ -8,6 +8,25 @@ use super::{
 use crate::CpuArchitecturalStateError;
 use crate::registers::SegmentRegister;
 
+impl Cpu {
+    /// Machine-owned debug register switch. This is independent of MOV DRx,
+    /// which retains its guest privilege checks and general-detect behavior.
+    pub fn install_debug_registers(&mut self, addresses: [u32; 4], control: u32) {
+        self.system.debug.addresses = addresses;
+        self.system.debug.control = control & crate::system::DR7_WRITABLE_MASK;
+        self.system.debug.status = 0;
+        self.deferred_data_breakpoint_hits = Default::default();
+    }
+
+    pub fn take_debug_status(&mut self) -> u32 {
+        std::mem::take(&mut self.system.debug.status)
+    }
+
+    pub fn page_fault_address(&self) -> u32 {
+        self.system.cr2
+    }
+}
+
 /// Explicit machine-owned data-segment loads at a real-address ABI boundary.
 /// Omitted registers retain their hidden caches, including unreal-mode limits.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

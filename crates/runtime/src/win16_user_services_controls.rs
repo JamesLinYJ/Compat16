@@ -4,6 +4,8 @@
 //! Guest output pointers remain in the runtime continuation and are validated
 //! before the USER worker is entered.
 
+use crate::invocation::GuestMessage;
+
 use guest_core::memory::Memory;
 use win16_abi::{
     Access, Rect16, Win16ClassName, Win16DialogTemplateRef, Win16ReturnKind,
@@ -254,7 +256,7 @@ pub(super) enum Win16UserFamilyPreparation {
     },
     WindowService {
         operation: Win16HostUserServiceOperation,
-        continuation: Win16UserFamilyContinuation,
+        continuation: Box<Win16UserFamilyContinuation>,
     },
 }
 
@@ -297,12 +299,12 @@ impl Win16UserFamilyPreparation {
     ) -> Self {
         Self::WindowService {
             operation,
-            continuation: Win16UserFamilyContinuation {
+            continuation: Box::new(Win16UserFamilyContinuation {
                 return_kind,
                 completion,
                 dialog_window: None,
                 dialog_window_destroyed: false,
-            },
+            }),
         }
     }
 }
@@ -382,7 +384,15 @@ impl Win16State {
                     return Ok(Prepared::immediate(0, return_kind));
                 };
                 let Some((translated, output)) = self.translate_window_message(
-                    dialog, message, w_param, l_param, memory, host, false,
+                    dialog,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
+                    memory,
+                    host,
+                    false,
                 )?
                 else {
                     return Ok(Prepared::immediate(0, return_kind));
@@ -391,7 +401,7 @@ impl Win16State {
                     Win16HostUserServiceOperation::Dialog(DialogOperation::DefaultProcedure {
                         dialog: native_dialog,
                         callback,
-                        message: translated,
+                        message: Box::new(translated),
                     }),
                     return_kind,
                     FamilyCompletion::DialogDefaultProcedure { output },

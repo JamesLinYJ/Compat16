@@ -1,5 +1,7 @@
 //! Win16 drawing exports, guest-handle translation, and return-width packing.
 
+use crate::invocation::{BlitRegion, DibSource, GuestIo};
+
 use guest_core::memory::Memory;
 use win16_abi::{SegmentedPointer, Win16ApiRequest};
 
@@ -36,36 +38,52 @@ pub(super) fn stretch_dibits(
     memory: &Memory,
     host: &mut impl RuntimeHost,
     guest_dc: u16,
-    destination_x: i16,
-    destination_y: i16,
-    destination_width: i16,
-    destination_height: i16,
-    source_x: i16,
-    source_y: i16,
-    source_width: i16,
-    source_height: i16,
-    info_far: u32,
-    bits_far: u32,
-    usage: u16,
-    rop: u32,
+    destination_region: BlitRegion,
+    source_region: BlitRegion,
+    dib_source: DibSource,
 ) -> Result<u32, RuntimeError> {
+    let BlitRegion {
+        x: destination_x,
+        y: destination_y,
+        width: destination_width,
+        height: destination_height,
+    } = destination_region;
+    let BlitRegion {
+        x: source_x,
+        y: source_y,
+        width: source_width,
+        height: source_height,
+    } = source_region;
+    let DibSource {
+        info_far,
+        bits_far,
+        usage,
+        rop,
+    } = dib_source;
+
     dib::stretch_dibits(
         state,
         memory,
         host,
         guest_dc,
-        destination_x,
-        destination_y,
-        destination_width,
-        destination_height,
-        source_x,
-        source_y,
-        source_width,
-        source_height,
-        info_far,
-        bits_far,
-        usage,
-        rop,
+        BlitRegion {
+            x: destination_x,
+            y: destination_y,
+            width: destination_width,
+            height: destination_height,
+        },
+        BlitRegion {
+            x: source_x,
+            y: source_y,
+            width: source_width,
+            height: source_height,
+        },
+        DibSource {
+            info_far,
+            bits_far,
+            usage,
+            rop,
+        },
     )
 }
 
@@ -222,14 +240,15 @@ impl Win16State {
 
     fn transform_points(
         &mut self,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
         guest_dc: u16,
         count: i16,
         points: Vec<win16_abi::Point16>,
         output_far: u32,
         dp_to_lp: bool,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         if count <= 0 {
             return Ok(0);
         }

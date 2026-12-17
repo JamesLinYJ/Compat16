@@ -265,6 +265,43 @@ fn real_mode_exec_publishes_inherited_jft_before_first_child_instruction() {
 }
 
 #[test]
+fn exec_resident_child_keeps_its_interrupt_and_reports_status_only_once() {
+    let child = vec![
+        0xba, 0x10, 0x01, // mov dx,0110h
+        0xb8, 0x60, 0x25, 0xcd, 0x21, // set INT 60h to DS:0110h
+        0xba, 0x12, 0x00, // 18 paragraphs including PSP
+        0xb8, 0x2a, 0x31, 0xcd, 0x21, // terminate and stay resident, AL=42
+        0xb0, 0x5a, 0xcf, // INT 60h: mov al,5ah / iret
+    ];
+    let mut parent = parent_exec_com();
+    let after_status = [
+        0x89, 0xc3, // save first AH=4Dh in BX
+        0xb4, 0x4d, 0xcd, 0x21, 0x89, 0xc1, // second status goes in CX
+        0xcd, 0x60, // call resident handler
+        0xb4, 0x4c, 0xcd, 0x21,
+    ];
+    parent[26..26 + after_status.len()].copy_from_slice(&after_status);
+    let mut runtime = Runtime::load(&parent, &[], b"PARENT.COM").unwrap();
+    let mut host = ExecHost {
+        child_image: Some(child),
+        ..Default::default()
+    };
+    assert_eq!(runtime.run(&mut host, 120).unwrap(), 0x5a);
+    assert_eq!(runtime.cpu.regs.bx(), 0x032a);
+    assert_eq!(runtime.cpu.regs.cx(), 0);
+    let psp = runtime.memory.read_u16(PhysAddr(0x60 * 4 + 2)).unwrap();
+    assert_ne!(psp, runtime.dos.psp_segment());
+    assert_eq!(
+        runtime.memory.read_u16(real_address(psp - 1, 1)).unwrap(),
+        psp
+    );
+    assert_eq!(
+        runtime.memory.read_u16(real_address(psp - 1, 3)).unwrap(),
+        0x12
+    );
+}
+
+#[test]
 fn real_mode_exec_resumes_parent_after_one_child_exit() {
     let mut host = ExecHost {
         child_image: Some(vec![0xb8, 0x2a, 0x4c, 0xcd, 0x21]),
@@ -439,6 +476,42 @@ fn assert_child_fcbs(
         .read(real_address(child, 0x100), &mut image)
         .unwrap();
     assert_eq!(image, [0xcd, 0x20]);
+}
+
+#[test]
+fn exec_accepts_a_zero_length_tail_pointing_at_its_own_parameter_block() {
+    let (mut runtime, mut host) = fixture();
+    let parent = runtime.dos.psp_segment();
+    let mut block = parameter_block([(0, 0); 2]);
+    block[2..4].copy_from_slice(&0x300_u16.to_le_bytes());
+    block[4..6].copy_from_slice(&parent.to_le_bytes());
+    runtime
+        .memory
+        .write(real_address(parent, 0x180), PATH)
+        .unwrap();
+    runtime
+        .memory
+        .write(real_address(parent, 0x300), &block)
+        .unwrap();
+    let mut regs = Registers {
+        ds: parent,
+        es: parent,
+        ..Default::default()
+    };
+    regs.set_dx(0x180);
+    regs.set_bx(0x300);
+    regs.set_ax(0x4b00);
+    let action = runtime
+        .dos
+        .interrupt(0x21, &mut regs, &mut runtime.memory.bus(), &mut host)
+        .unwrap();
+    assert_child_fcbs(&mut runtime, &mut host, regs, action, [true; 2]);
+    let mut tail = [0xff; 128];
+    runtime
+        .memory
+        .read(real_address(runtime.dos.psp_segment(), 0x80), &mut tail)
+        .unwrap();
+    assert_eq!(tail, [0; 128]);
 }
 
 #[test]

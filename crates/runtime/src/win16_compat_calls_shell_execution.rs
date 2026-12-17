@@ -1,5 +1,7 @@
 //! Checked runtime continuations for the public Win16 SHELL API family.
 
+use crate::invocation::Win16Call;
+
 use std::sync::Arc;
 
 use guest_core::{Registers, memory::Memory};
@@ -615,9 +617,11 @@ impl Win16State {
                 .program_path = Some(image.path.clone());
         }
         self.begin_reserved_shell_operation(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             Win16WindowOperation::ShellExecution(operation),
             identity,
             ExternalApplicationKind::Activation,
@@ -670,9 +674,11 @@ impl Win16State {
                         Err(error) => return Err(error),
                     };
                 self.begin_reserved_shell_operation(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowOperation::ShellExecution(
                         Win16HostShellExecutionOperation::WinExec {
                             command_line,
@@ -729,9 +735,11 @@ impl Win16State {
                     show,
                 };
                 self.begin_reserved_shell_operation(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowOperation::ShellExecution(operation),
                     identity,
                     ExternalApplicationKind::Activation,
@@ -767,9 +775,11 @@ impl Win16State {
                 let operation =
                     Win16HostShellExecutionOperation::FindExecutable { file, directory };
                 self.begin_reserved_shell_operation(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowOperation::ShellExecution(operation),
                     identity,
                     ExternalApplicationKind::Association,
@@ -842,15 +852,19 @@ impl Win16State {
 
     fn begin_reserved_shell_operation(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         operation: Win16WindowOperation,
         identity: u16,
         kind: ExternalApplicationKind,
         continuation: WindowReturn,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let source = operation.native_operation_kind();
         if let Err(error) = self.push_window_operation(registers.clone(), return_to, continuation) {
             return Err(rollback_preserving_primary(self, identity, kind, error));

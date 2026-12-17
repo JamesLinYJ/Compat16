@@ -2,18 +2,20 @@ use super::*;
 
 pub(super) fn create_notify_window(
     context: &NotifyWindowContext,
-) -> Result<(HWND, [u16; 32], HINSTANCE), MciNotifyWindowCreateFailure> {
+) -> Result<(HWND, [u16; 32], HINSTANCE), Box<MciNotifyWindowCreateFailure>> {
     let class_id = NEXT_WINDOW_CLASS
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |value: u64| {
             value.checked_add(1)
         })
-        .map_err(|_| MciNotifyWindowCreateFailure {
-            primary: RuntimeError::new(
-                Kind::ResourceExhausted,
-                "MCI window class identity exhausted",
-            ),
-            cleanup: None,
-            registered_class: None,
+        .map_err(|_| {
+            Box::new(MciNotifyWindowCreateFailure {
+                primary: RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "MCI window class identity exhausted",
+                ),
+                cleanup: None,
+                registered_class: None,
+            })
         })?;
     let mut class_name = [0_u16; 32];
     let prefix = b"Win16MciNotify";
@@ -36,11 +38,11 @@ pub(super) fn create_notify_window(
     class_name[start + digits.len()] = 0;
     let instance = crate::windows::win32_safe::current_module();
     if instance.is_null() {
-        return Err(MciNotifyWindowCreateFailure {
+        return Err(Box::new(MciNotifyWindowCreateFailure {
             primary: last_error("get MCI owner module handle"),
             cleanup: None,
             registered_class: None,
-        });
+        }));
     }
     let class = WNDCLASSW {
         lpfnWndProc: Some(mci_notification_window_proc),
@@ -50,11 +52,11 @@ pub(super) fn create_notify_window(
     };
     // SAFETY: RegisterClassW reads a caller-owned WNDCLASSW whose string pointers stay live for the call.
     if unsafe { RegisterClassW(&class) } == 0 {
-        return Err(MciNotifyWindowCreateFailure {
+        return Err(Box::new(MciNotifyWindowCreateFailure {
             primary: last_error("register hidden MCI notification class"),
             cleanup: None,
             registered_class: None,
-        });
+        }));
     }
     let context_pointer = (context as *const NotifyWindowContext).cast::<core::ffi::c_void>();
     // SAFETY: CreateWindowExW receives caller-owned class and title strings that stay live for the call. The creation parameter is null or a live record.
@@ -79,7 +81,7 @@ pub(super) fn create_notify_window(
         let primary = last_error("create hidden MCI notification window");
         // SAFETY: UnregisterClassW receives the class name and instance that registered the class.
         let unregistered = unsafe { UnregisterClassW(class_name.as_ptr(), instance) } != 0;
-        return Err(MciNotifyWindowCreateFailure {
+        return Err(Box::new(MciNotifyWindowCreateFailure {
             primary,
             cleanup: (!unregistered)
                 .then(|| last_error("unregister failed MCI notification class")),
@@ -87,7 +89,7 @@ pub(super) fn create_notify_window(
                 name: class_name,
                 instance,
             }),
-        });
+        }));
     }
     Ok((window, class_name, instance))
 }

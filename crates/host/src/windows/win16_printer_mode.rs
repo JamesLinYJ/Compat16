@@ -136,16 +136,16 @@ pub(super) fn execute(
     let words = output.copy_prefix(count)?;
     let mut current = copy_bytes(&words.as_bytes()[..capacity])?;
     checked_native(&current)?;
-    if let Some(preferences) = preferences::read(printer.0)? {
-        if compatible(&current, &preferences) {
-            current = preferences;
-        }
+    if let Some(preferences) = preferences::read(printer.0)?
+        && compatible(&current, &preferences)
+    {
+        current = preferences;
     }
-    if request.mode & DM_MODIFY != 0 {
-        if let Some(input) = &request.input {
-            let input = super::win16_devmode::printer_input(input, codec)?;
-            merge::apply(&mut current, input.as_bytes())?;
-        }
+    if request.mode & DM_MODIFY != 0
+        && let Some(input) = &request.input
+    {
+        let input = super::win16_devmode::printer_input(input, codec)?;
+        merge::apply(&mut current, input.as_bytes())?;
     }
     let input = super::win16_gdi::NativeDevMode::from_bytes(&current)?;
     // As in WOW, feed the per-user defaults even without DM_MODIFY. DM_UPDATE

@@ -440,9 +440,7 @@ pub(super) fn execute(
                             response,
                         )?;
                     }
-                    WaitResult::Command(command) => {
-                        worker_window::process_command(state, command);
-                    }
+                    WaitResult::CommandProcessed => {}
                 }
             })();
             let retired = worker_window::end_user_wait(
@@ -539,14 +537,11 @@ pub(super) fn execute(
                 (crate::windows::win32_safe::kill_timer(hwnd, native_id));
                 return Ok(Win16MessageCallResult::Timer(None));
             }
-            if let Some(previous) = previous {
-                if (previous.hwnd, previous.native_id) != (hwnd as usize, native_id) {
-                    (crate::windows::win32_safe::kill_timer(
-                        previous.hwnd as HWND,
-                        previous.native_id,
-                    ));
-                    worker_window::retire_native_timer(state, previous.host_id);
-                }
+            if let Some(previous) = previous
+                && (previous.hwnd, previous.native_id) != (hwnd as usize, native_id)
+            {
+                (crate::windows::win32_safe::kill_timer(previous.hwnd as HWND, previous.native_id));
+                worker_window::retire_native_timer(state, previous.host_id);
             }
             Ok(Win16MessageCallResult::Timer(Some(host_id)))
         }
@@ -685,7 +680,7 @@ pub(super) fn execute(
             GetQueueStatus(u32::from(flags))
         })),
         Win16MessageCall::GetKeyboardState => {
-            let mut keys = [0_u8; 256];
+            let mut keys = Box::new([0_u8; 256]);
             // SAFETY: GetKeyboardState writes into a caller-owned 256-byte array.
             let succeeded = unsafe { GetKeyboardState(keys.as_mut_ptr()) } != 0;
             if succeeded {
@@ -987,13 +982,13 @@ fn validate_window_input_tag(
     message: u16,
     parameter: Win16MessageParam,
 ) -> Result<(), RuntimeError> {
-    if let Win16MessageParam::WindowInput(input) = parameter {
-        if !Win16WindowInputMessage::accepts(message) || input.message_id() != message {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "typed window-input payload was used for a different message",
-            ));
-        }
+    if let Win16MessageParam::WindowInput(input) = parameter
+        && (!Win16WindowInputMessage::accepts(message) || input.message_id() != message)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "typed window-input payload was used for a different message",
+        ));
     }
     Ok(())
 }

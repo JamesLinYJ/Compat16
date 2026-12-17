@@ -138,14 +138,13 @@ impl ModuleRegistry {
         input: u16,
         selectors: &win16_abi::SelectorTable,
     ) -> Option<u16> {
-        if let Some(handle) = self.by_handle(input) {
-            if self
+        if let Some(handle) = self.by_handle(input)
+            && self
                 .records
                 .get(&handle)
                 .is_some_and(|record| record.external_application.is_none())
-            {
-                return Some(handle);
-            }
+        {
+            return Some(handle);
         }
         let current = selectors
             .reference(guest_core::Selector(input))
@@ -155,18 +154,18 @@ impl ModuleRegistry {
             if is_external_guest_identity(record) {
                 return None;
             }
-            if let Some(reference) = record.builtin_data_selector {
-                if let Ok(held) = selectors.describe(reference) {
-                    let direct = reference.raw().0 == input;
-                    let alias = current.is_some_and(|current| {
-                        current.present
-                            && held.present
-                            && current.base == held.base
-                            && current.limit <= held.limit
-                    });
-                    if held.present && (direct || alias) {
-                        return Some(handle);
-                    }
+            if let Some(reference) = record.builtin_data_selector
+                && let Ok(held) = selectors.describe(reference)
+            {
+                let direct = reference.raw().0 == input;
+                let alias = current.is_some_and(|current| {
+                    current.present
+                        && held.present
+                        && current.base == held.base
+                        && current.limit <= held.limit
+                });
+                if held.present && (direct || alias) {
+                    return Some(handle);
                 }
             }
             record.allocations.iter().find_map(|allocation| {

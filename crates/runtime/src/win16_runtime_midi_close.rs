@@ -343,20 +343,20 @@ impl Win16State {
             live.pending_unprepare_projection = None;
             live.pending_unprepare_native_result = None;
         }
-        if let Some(receipt) = &record.pending_close_projection {
-            if !record.close_projection_committed {
-                self.commit_unprepared_header_flags(&record, receipt, memory)
-                    .map_err(|error| {
-                        error.with_context(
-                            "project retained MIDI close-stage unprepare before header reuse",
-                        )
-                    })?;
-                self.midi.headers[index].close_projection_committed = true;
-                self.midi.headers[index].pending_close_native_result = None;
-                self.midi.headers[index].guest_flags = (record.guest_flags
-                    & !(MHDR_DONE | MHDR_PREPARED | MHDR_INQUEUE))
-                    | (receipt.flags & (MHDR_DONE | MHDR_PREPARED | MHDR_INQUEUE));
-            }
+        if let Some(receipt) = &record.pending_close_projection
+            && !record.close_projection_committed
+        {
+            self.commit_unprepared_header_flags(&record, receipt, memory)
+                .map_err(|error| {
+                    error.with_context(
+                        "project retained MIDI close-stage unprepare before header reuse",
+                    )
+                })?;
+            self.midi.headers[index].close_projection_committed = true;
+            self.midi.headers[index].pending_close_native_result = None;
+            self.midi.headers[index].guest_flags = (record.guest_flags
+                & !(MHDR_DONE | MHDR_PREPARED | MHDR_INQUEUE))
+                | (receipt.flags & (MHDR_DONE | MHDR_PREPARED | MHDR_INQUEUE));
         }
         let record = self.midi.headers[index].clone();
         if self.has_runtime_header_callback(&record) {

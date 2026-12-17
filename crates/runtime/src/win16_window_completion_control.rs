@@ -1,5 +1,7 @@
 //! Exact USER result caching, CPU-bound retry and source retirement.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use super::*;
 use dos_kernel::DosKernel;
 use x86_cpu::{CallEffectPolicy, CallResumeBoundary, Cpu};
@@ -267,9 +269,11 @@ impl Win16State {
         };
         let prior_proof = self.window_follow_up_source_proof(frame_id)?;
         self.begin_prepared_window_follow_up_on_top(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             frame_id,
             prior_proof,
             operation,
@@ -395,9 +399,11 @@ impl Win16State {
                 };
                 if let Some((operation, continuation)) = prepared {
                     return self.begin_prepared_window_follow_up_on_top(
-                        &mut cpu.regs,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers: &mut cpu.regs,
+                            memory,
+                            host,
+                        },
                         frame_id,
                         proof,
                         operation,
@@ -458,9 +464,11 @@ impl Win16State {
                         dialog,
                         native_dialog,
                         Some(child),
-                        message,
-                        w_param,
-                        l_param,
+                        GuestMessage {
+                            message,
+                            w_param,
+                            l_param,
+                        },
                         memory,
                         host,
                     ) {
@@ -500,18 +508,17 @@ impl Win16State {
                         completion.journal.phase = projected_phase;
                         phase = projected_phase;
                     }
-                    super::super::message_calls::SendMessagePreparation::Prepared {
-                        operation,
-                        continuation,
-                    } => {
+                    super::super::message_calls::SendMessagePreparation::Prepared(prepared) => {
                         return self.begin_prepared_window_follow_up_on_top(
-                            &mut cpu.regs,
-                            memory,
-                            host,
+                            Win16Call {
+                                registers: &mut cpu.regs,
+                                memory,
+                                host,
+                            },
                             frame_id,
                             prior_proof,
-                            operation,
-                            Some(continuation),
+                            prepared.operation,
+                            Some(prepared.continuation),
                         );
                     }
                 }

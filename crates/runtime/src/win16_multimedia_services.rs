@@ -1,10 +1,10 @@
 //! Multimedia version, device-count, MCI-string, and AVI lifecycle services.
 
 use super::*;
-use guest_core::memory::Memory;
 use guest_core::Registers;
+use guest_core::memory::Memory;
 use win16_abi::strings::read_ansi_z;
-use win16_abi::{Win16MultimediaCall, Win16ReturnKind, MAX_WIN16_STRING_BYTES};
+use win16_abi::{MAX_WIN16_STRING_BYTES, Win16MultimediaCall, Win16ReturnKind};
 
 pub(super) fn is_multimedia_service_export(module: &str, name: &str) -> bool {
     if module.eq_ignore_ascii_case("MMSYSTEM") {
@@ -58,8 +58,10 @@ impl super::super::Win16State {
                 let capacity = usize::from(word(call, 2)?);
                 let callback_guest = word(call, 3)?;
                 if callback_guest != 0 {
-                    return Err(RuntimeError::new(Kind::CompatibilityGap,
-                        "Win16 MCI callback-window notifications have no guest message translation"));
+                    return Err(RuntimeError::new(
+                        Kind::CompatibilityGap,
+                        "Win16 MCI callback-window notifications have no guest message translation",
+                    ));
                 }
                 let output = self.prepare_multimedia_output(memory, output_pointer, capacity)?;
                 let buffer = zeroed_buffer(capacity)?;
@@ -74,12 +76,8 @@ impl super::super::Win16State {
             }
             if name.eq_ignore_ascii_case("mciGetDeviceID") {
                 let raw = pointer(call, 0)?;
-                let device_name = read_ansi_z(
-                    &self.selectors,
-                    memory,
-                    raw,
-                    MAX_WIN16_STRING_BYTES,
-                ).map_err(crate::runtime_error)?;
+                let device_name = read_ansi_z(&self.selectors, memory, raw, MAX_WIN16_STRING_BYTES)
+                    .map_err(crate::runtime_error)?;
                 let value = scalar(host.win16_multimedia(
                     Win16HostMultimediaOperation::MciGetDeviceId { device_name },
                 )?)?;
@@ -91,10 +89,11 @@ impl super::super::Win16State {
                 let capacity = usize::from(word(call, 2)?);
                 let output = self.prepare_multimedia_output(memory, output_pointer, capacity)?;
                 let buffer = zeroed_buffer(capacity)?;
-                let reply = host.win16_multimedia(Win16HostMultimediaOperation::MciGetErrorString {
-                    error,
-                    buffer,
-                })?;
+                let reply =
+                    host.win16_multimedia(Win16HostMultimediaOperation::MciGetErrorString {
+                        error,
+                        buffer,
+                    })?;
                 let (result, bytes) = buffer_result(reply)?;
                 commit_text_result(output, memory, capacity, bytes)?;
                 return self.finish_multimedia(registers, return_to, result, return_kind);
@@ -106,9 +105,8 @@ impl super::super::Win16State {
                 return self.finish_multimedia(registers, return_to, value, return_kind);
             }
             if let Some(api) = device_count_api(name) {
-                let value = scalar(host.win16_multimedia(
-                    Win16HostMultimediaOperation::DeviceCount(api),
-                )?)?;
+                let value =
+                    scalar(host.win16_multimedia(Win16HostMultimediaOperation::DeviceCount(api))?)?;
                 return self.finish_multimedia(registers, return_to, value, return_kind);
             }
             if let Some(api) = error_text_api(name) {
@@ -137,9 +135,7 @@ impl super::super::Win16State {
             let operation = if name.eq_ignore_ascii_case("VideoForWindowsVersion") {
                 Win16HostMultimediaOperation::Version(Win16MultimediaVersionApi::VideoForWindows)
             } else {
-                Win16HostMultimediaOperation::DeviceCount(
-                    Win16MultimediaDeviceApi::VideoCapture,
-                )
+                Win16HostMultimediaOperation::DeviceCount(Win16MultimediaDeviceApi::VideoCapture)
             };
             let value = scalar(host.win16_multimedia(operation)?)?;
             return self.finish_multimedia(registers, return_to, value, return_kind);
@@ -147,19 +143,30 @@ impl super::super::Win16State {
         if module.eq_ignore_ascii_case("AVIFILE") {
             let initialize = name.eq_ignore_ascii_case("AVIFileInit");
             let next_init_count = if initialize {
-                Some(self.multimedia.avi_file_init_count.checked_add(1).ok_or_else(|| {
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "Win16 AVIFile initialization count is exhausted")
-                })?)
+                Some(
+                    self.multimedia
+                        .avi_file_init_count
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::ResourceExhausted,
+                                "Win16 AVIFile initialization count is exhausted",
+                            )
+                        })?,
+                )
             } else {
                 None
             };
-            match host.win16_multimedia(
-                Win16HostMultimediaOperation::AviFileLifecycle { initialize },
-            )? {
+            match host
+                .win16_multimedia(Win16HostMultimediaOperation::AviFileLifecycle { initialize })?
+            {
                 Win16HostMultimediaResult::Unit => {}
-                _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "AVIFile host service returned a value for a void operation")),
+                _ => {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "AVIFile host service returned a value for a void operation",
+                    ));
+                }
             }
             if let Some(count) = next_init_count {
                 self.multimedia.avi_file_init_count = count;
@@ -169,8 +176,10 @@ impl super::super::Win16State {
             }
             return self.finish_multimedia(registers, return_to, 0, return_kind);
         }
-        Err(RuntimeError::new(Kind::InternalInvariant,
-            "Win16 multimedia services dispatcher received an unassigned export"))
+        Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 multimedia services dispatcher received an unassigned export",
+        ))
     }
 }
 

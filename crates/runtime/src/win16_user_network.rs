@@ -312,7 +312,7 @@ fn matching_error_text(status: u32, value: HostValue, requested: u16) -> Option<
 }
 
 fn required_text_length(text: &[u8]) -> usize {
-    text.len().checked_add(1).unwrap_or(usize::MAX)
+    text.len().saturating_add(1)
 }
 
 /// Matches XP NTVDM's MapWin32ErrorToWN16 table; unknown values retain the

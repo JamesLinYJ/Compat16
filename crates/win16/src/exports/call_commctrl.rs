@@ -168,17 +168,19 @@ fn signature_matches(declared: &[ExportArgumentType], arguments: &[Win16Argument
         .iter()
         .copied()
         .zip(arguments.iter().copied())
-        .all(|(kind, value)| match (kind, value) {
-            (ExportArgumentType::Word | ExportArgumentType::SignedWord, Win16Argument::Word(_)) => {
-                true
-            }
-            (
-                ExportArgumentType::Long
-                | ExportArgumentType::Pointer
-                | ExportArgumentType::SegmentedPointer
-                | ExportArgumentType::String,
-                Win16Argument::Dword(_),
-            ) => true,
-            _ => false,
+        .all(|(kind, value)| {
+            matches!(
+                (kind, value),
+                (
+                    ExportArgumentType::Word | ExportArgumentType::SignedWord,
+                    Win16Argument::Word(_)
+                ) | (
+                    ExportArgumentType::Long
+                        | ExportArgumentType::Pointer
+                        | ExportArgumentType::SegmentedPointer
+                        | ExportArgumentType::String,
+                    Win16Argument::Dword(_),
+                )
+            )
         })
 }

@@ -108,17 +108,17 @@ impl DosKernel {
             ) {
                 Ok(view) => view,
                 Err(cause) => {
-                    if let Some(lease) = new_backing_lease.take() {
-                        if let Err(rollback) = self.release_block_lease(memory, &lease, false) {
-                            // The shared registry keeps the caller association
-                            // reachable for teardown retry despite this local
-                            // handle leaving scope.
-                            return Err(DosError::RollbackFailure {
-                                operation: "expose default PSP DTA alias",
-                                cause: Box::new(cause),
-                                rollback: Box::new(rollback),
-                            });
-                        }
+                    if let Some(lease) = new_backing_lease.take()
+                        && let Err(rollback) = self.release_block_lease(memory, &lease, false)
+                    {
+                        // The shared registry keeps the caller association
+                        // reachable for teardown retry despite this local
+                        // handle leaving scope.
+                        return Err(DosError::RollbackFailure {
+                            operation: "expose default PSP DTA alias",
+                            cause: Box::new(cause),
+                            rollback: Box::new(rollback),
+                        });
                     }
                     return Err(cause);
                 }

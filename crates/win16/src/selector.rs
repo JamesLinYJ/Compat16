@@ -294,10 +294,8 @@ impl SelectorTable {
             .ok_or(Win16Error::SelectorTableFull)?;
         let generation = self.take_generation()?;
         self.install_block(
-            block_index,
-            count,
-            base,
-            size,
+            (block_index, count),
+            (base, size),
             rights,
             resize_policy,
             generation,
@@ -592,10 +590,8 @@ impl SelectorTable {
 
         let old = plan.old_descriptor;
         self.install_block_with_access_flags(
-            old.block_index,
-            plan.new_count,
-            plan.base,
-            plan.size,
+            (old.block_index, plan.new_count),
+            (plan.base, plan.size),
             plan.rights,
             plan.access_flags,
             old.resize_policy,
@@ -835,10 +831,8 @@ impl SelectorTable {
     fn restore_descriptor(&mut self, old: Descriptor) {
         if old.present {
             self.install_block_with_access_flags(
-                old.block_index,
-                old.segment_count,
-                old.base,
-                old.block_size,
+                (old.block_index, old.segment_count),
+                (old.base, old.block_size),
                 old.rights,
                 old.access_flags,
                 old.resize_policy,
@@ -861,8 +855,8 @@ impl SelectorTable {
         }
         let mut run_start = 1;
         let mut run_len = 0;
-        for index in 1..self.entries.len() {
-            if self.entries[index].is_none() {
+        for (index, entry) in self.entries.iter().enumerate().skip(1) {
+            if entry.is_none() {
                 if run_len == 0 {
                     run_start = index;
                 }
@@ -879,19 +873,15 @@ impl SelectorTable {
 
     fn install_block(
         &mut self,
-        block_index: usize,
-        count: usize,
-        base: PhysAddr,
-        size: u32,
+        (block_index, count): (usize, usize),
+        (base, size): (PhysAddr, u32),
         rights: AccessRights,
         resize_policy: AllocationResizePolicy,
         generation: u64,
     ) {
         self.install_block_with_access_flags(
-            block_index,
-            count,
-            base,
-            size,
+            (block_index, count),
+            (base, size),
             rights,
             guest_api::canonical_access_flags(rights),
             resize_policy,
@@ -901,10 +891,8 @@ impl SelectorTable {
 
     fn install_block_with_access_flags(
         &mut self,
-        block_index: usize,
-        count: usize,
-        base: PhysAddr,
-        size: u32,
+        (block_index, count): (usize, usize),
+        (base, size): (PhysAddr, u32),
         rights: AccessRights,
         access_flags: u16,
         resize_policy: AllocationResizePolicy,
@@ -1007,6 +995,6 @@ fn segment_count(size: u32) -> Result<usize, Win16Error> {
     if size == 0 {
         return Err(Win16Error::InvalidSize);
     }
-    let count = (u64::from(size) + SEGMENT_BYTES - 1) / SEGMENT_BYTES;
+    let count = u64::from(size).div_ceil(SEGMENT_BYTES);
     usize::try_from(count).map_err(|_| Win16Error::InvalidRange)
 }

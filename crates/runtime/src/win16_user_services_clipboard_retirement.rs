@@ -179,7 +179,7 @@ impl Win16State {
                 ));
             }
             for _ in 0..displaced {
-                if !self.clipboard_state.consume_retired_reservation(*reserved) {
+                if !self.clipboard_state.consume_retired_reservation(reserved) {
                     return Err(RuntimeError::new(
                         Kind::InternalInvariant,
                         "clipboard owner reservation accounting changed during transfer",
@@ -223,10 +223,10 @@ impl Win16State {
                             let owner = &mut self.clipboard_state.retired[index];
                             if let Some(error) = owner.cause.remember_retained(retained) {
                                 remember_clipboard_failure(&mut failure, error);
-                            } else if reservation.is_none() {
-                                if let Some(error) = owner.cause.retry_cause() {
-                                    remember_clipboard_failure(&mut failure, error);
-                                }
+                            } else if reservation.is_none()
+                                && let Some(error) = owner.cause.retry_cause()
+                            {
+                                remember_clipboard_failure(&mut failure, error);
                             }
                             index += 1;
                         }
@@ -306,9 +306,9 @@ impl Win16State {
                                 "failed clipboard owner transfer lost its retry record",
                             )
                         })?;
-                        return Err(owner
+                        Err(owner
                             .cause
-                            .remember_error(error.with_context(cleanup_context)));
+                            .remember_error(error.with_context(cleanup_context)))
                     }
                 }
             }

@@ -1,3 +1,5 @@
+use crate::invocation::AutomationStorage;
+
 use std::collections::BTreeSet;
 
 use super::super::super::read_safe_array_huge_bytes;
@@ -8,13 +10,17 @@ pub(in crate::win16_automation::guest_ops) fn clone_safe_array(
     state: &mut Win16AutomationState,
     source_far: u32,
     expected: Option<u16>,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     depth: usize,
 ) -> Result<u32, AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     let (source_descriptor, data) = state
         .read_safe_array(selectors, memory, source_far)
         .map_err(AutomationFailure::from)?;
@@ -27,12 +33,8 @@ pub(in crate::win16_automation::guest_ops) fn clone_safe_array(
             cloned_elements
                 .try_reserve_exact(data.len() / 4)
                 .map_err(|_| AutomationFailure::HResult(E_OUTOFMEMORY))?;
-            for (index, chunk) in data.chunks_exact(4).enumerate() {
-                let input_far = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for (index, chunk) in data.as_chunks::<4>().0.iter().enumerate() {
+                let input_far = u32::from_le_bytes(*chunk);
                 if input_far == 0 {
                     continue;
                 }
@@ -75,12 +77,8 @@ pub(in crate::win16_automation::guest_ops) fn clone_safe_array(
         }
         Some(VT_DISPATCH) | Some(VT_UNKNOWN) => {
             let output = zeroed(data.len())?;
-            for chunk in data.chunks_exact(4) {
-                let interface = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for chunk in data.as_chunks::<4>().0 {
+                let interface = u32::from_le_bytes(*chunk);
                 if interface == 0 {
                     continue;
                 }
@@ -107,7 +105,7 @@ pub(in crate::win16_automation::guest_ops) fn clone_safe_array(
             cloned_elements
                 .try_reserve_exact(data.len() / 16)
                 .map_err(|_| AutomationFailure::HResult(E_OUTOFMEMORY))?;
-            for (index, chunk) in data.chunks_exact(16).enumerate() {
+            for (index, chunk) in data.as_chunks::<16>().0.iter().enumerate() {
                 let source = Variant16::decode(chunk).map_err(|error| {
                     AutomationFailure::HResult(
                         if matches!(
@@ -123,10 +121,12 @@ pub(in crate::win16_automation::guest_ops) fn clone_safe_array(
                 let copied = match clone_variant(
                     state,
                     source,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     reject_interface,
                     depth,
                 ) {
@@ -178,13 +178,17 @@ pub(in crate::win16_automation::guest_ops) fn destroy_safe_array_with_type(
     state: &mut Win16AutomationState,
     far: u32,
     expected_type: Option<u16>,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     released: &mut BTreeSet<u32>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if !released.insert(far) {
         return Ok(());
     }
@@ -201,10 +205,12 @@ pub(in crate::win16_automation::guest_ops) fn destroy_safe_array_with_type(
         release_array_contents(
             state,
             &descriptor,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             released,
         )?;
@@ -217,13 +223,17 @@ pub(in crate::win16_automation::guest_ops) fn destroy_safe_array_with_type(
 pub(in crate::win16_automation::guest_ops) fn release_array_contents(
     state: &mut Win16AutomationState,
     descriptor: &SafeArray16,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     released: &mut BTreeSet<u32>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if descriptor.data == 0 {
         return Ok(());
     }
@@ -239,12 +249,8 @@ pub(in crate::win16_automation::guest_ops) fn release_array_contents(
         .map_err(AutomationFailure::from)?;
     match element_type_from_descriptor(descriptor, None)? {
         Some(VT_BSTR) => {
-            for chunk in data.chunks_exact(4) {
-                let far = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for chunk in data.as_chunks::<4>().0 {
+                let far = u32::from_le_bytes(*chunk);
                 if far != 0 && released.insert(far) {
                     state
                         .release_bstr(heap, selectors, owner, far)
@@ -253,12 +259,8 @@ pub(in crate::win16_automation::guest_ops) fn release_array_contents(
             }
         }
         Some(VT_DISPATCH) | Some(VT_UNKNOWN) => {
-            for chunk in data.chunks_exact(4) {
-                let interface = u32::from_le_bytes(
-                    chunk
-                        .try_into()
-                        .map_err(|_| AutomationFailure::HResult(E_INVALIDARG))?,
-                );
+            for chunk in data.as_chunks::<4>().0 {
+                let interface = u32::from_le_bytes(*chunk);
                 if interface != 0 {
                     reject_interface(LeaseAction::Release, interface)
                         .map_err(AutomationFailure::from)?;
@@ -266,16 +268,18 @@ pub(in crate::win16_automation::guest_ops) fn release_array_contents(
             }
         }
         Some(VT_VARIANT) => {
-            for chunk in data.chunks_exact(16) {
+            for chunk in data.as_chunks::<16>().0 {
                 let value = Variant16::decode(chunk)
                     .map_err(|_| AutomationFailure::HResult(DISP_E_BADVARTYPE))?;
                 release_variant(
                     state,
                     value,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     reject_interface,
                     released,
                 )?;

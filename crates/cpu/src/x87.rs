@@ -195,7 +195,7 @@ fn should_note_pointer(mnemonic: Mnemonic) -> bool {
 }
 
 fn note_instruction(regs: &Registers, state: &mut X87State, instruction: &NormalizedInstruction) {
-    state.instruction_pointer = instruction.decoded.start_ip as u32;
+    state.instruction_pointer = instruction.decoded.start_ip;
     state.instruction_segment = regs.cs;
     // Filled from the decoder's 11-bit escape-opcode/ModRM field.
     state.opcode = instruction.decoded.x87_opcode.unwrap_or(0);

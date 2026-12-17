@@ -159,10 +159,10 @@ fn parent_program(command: &[u8], expected: Option<u16>, check_child: bool, show
     code.emit(&[0x1e]); // Preserve DS while editing the live guest env.
     code.call(131);
     code.emit(&[0x8e, 0xda]); // DS = returned environment selector in DX.
-    for (index, pair) in ENVIRONMENT.chunks_exact(2).enumerate() {
+    for (index, pair) in ENVIRONMENT.as_chunks::<2>().0.iter().enumerate() {
         code.emit(&[0xc7, 0x06]);
         code.word((index * 2) as u16);
-        code.word(u16::from_le_bytes(pair.try_into().unwrap()));
+        code.word(u16::from_le_bytes(*pair));
     }
     code.emit(&[0x1f, 0x1e]); // Restore DS; push command far pointer segment.
     code.immediate(0x68, 64); // Offset.

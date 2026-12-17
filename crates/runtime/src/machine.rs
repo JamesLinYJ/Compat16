@@ -24,6 +24,7 @@ pub struct Runtime {
     pub(crate) ports: MachinePorts,
     pub(crate) port_clock: DeviceClock,
     pub(crate) xms: XmsService,
+    pub(crate) dpmi: Option<Box<crate::dpmi_host::Server>>,
     pub(crate) arenas: PhysicalArenaMap,
     pub(crate) instructions: u64,
     pub(crate) rendered_video_version: u64,
@@ -355,19 +356,31 @@ impl Runtime {
             if self.cpu.take_pending_x87_irq13() {
                 self.ports.request_irq(13).map_err(runtime_error)?;
             }
-            if self.cpu.can_accept_maskable_interrupt() {
-                if let Some(vector) = self.ports.acknowledge_interrupt() {
-                    let writer = self.cpu.regs.clone();
-                    let mut memory = GuestMemoryWriteObserver::new(
-                        self.memory.bus(),
-                        self.memory_write_watch.as_mut(),
-                        self.instructions,
-                        &writer,
-                        GuestWriteBoundary::InterruptEntry,
-                    );
-                    enter_interrupt(&mut self.cpu, &mut memory, vector)?;
+            if self.cpu.can_accept_maskable_interrupt()
+                && let Some(vector) = self.ports.acknowledge_interrupt()
+            {
+                if self.dpmi.as_ref().is_some_and(|s| {
+                    s.claims(
+                        self.process_frames.len(),
+                        x86_cpu::CpuEventSource::ExternalInterrupt,
+                        vector,
+                    )
+                }) {
+                    let event = self.cpu.deferred_external_interrupt(vector).observation();
+                    self.dpmi_event(host, event)?;
                     halted = false;
+                    continue;
                 }
+                let writer = self.cpu.regs.clone();
+                let mut memory = GuestMemoryWriteObserver::new(
+                    self.memory.bus(),
+                    self.memory_write_watch.as_mut(),
+                    self.instructions,
+                    &writer,
+                    GuestWriteBoundary::InterruptEntry,
+                );
+                enter_interrupt(&mut self.cpu, &mut memory, vector)?;
+                halted = false;
             }
             if halted {
                 self.pump_host_events(host)?;
@@ -397,6 +410,18 @@ impl Runtime {
                     .start_cpu_callback_if_enabled(&mut self.cpu, &mut memory)?;
             }
             self.check_memory_storage()?;
+            if ((self.cpu.regs.cs == 0xf000 && (0x4000..0x5800).contains(&self.cpu.regs.eip))
+                || self.dpmi_gate())
+                && self.dpmi_firmware()?
+            {
+                // A gate transfer has no guest opcode. Count the boundary
+                // so even cyclic raw-mode switches obey the guest budget.
+                self.instructions += 1;
+                if self.instructions.is_multiple_of(4096) {
+                    self.pump_host_events(host)?;
+                }
+                continue;
+            }
             if self.cpu.allows_real_mode_service_intercepts() {
                 if real_address(self.cpu.regs.cs, self.cpu.regs.ip())
                     == real_address(XMS_ENTRY.segment, XMS_ENTRY.offset)
@@ -420,8 +445,16 @@ impl Runtime {
                         )
                         .map_err(runtime_error)?;
                 } else if let Some(vector) = service_vector(self.cpu.regs.cs, self.cpu.regs.ip()) {
+                    if self.dpmi.is_some()
+                        && (vector == 0x20
+                            || (vector == 0x21 && matches!(self.cpu.regs.ah(), 0 | 0x31 | 0x4c)))
+                        && self.dpmi_notify_exit()?
+                    {
+                        continue;
+                    }
                     if let DosAction::Exit(code) = self.call_interrupt_service(vector, host)? {
                         self.check_memory_storage()?;
+                        self.dpmi_finish(true)?;
                         if !self.finish_child_process(host, code)? {
                             if child_execution {
                                 return Err(RuntimeError::new(
@@ -445,7 +478,11 @@ impl Runtime {
             // A service can switch processes. Sample the CPU that will execute
             // this instruction, including the child's entry and the parent's IRET.
             if let Some(trace) = &mut self.instruction_trace {
-                trace.record(self.instructions, &self.cpu.regs, &mut self.memory);
+                let pages = self
+                    .dpmi
+                    .as_ref()
+                    .and_then(|s| s.pages(self.process_frames.len()));
+                trace.record(self.instructions, &self.cpu, &mut self.memory, pages);
             }
             self.check_memory_storage()?;
             // Eligible loops contain only register operations and certified
@@ -456,24 +493,102 @@ impl Runtime {
                 .saturating_sub(self.instructions)
                 .min(4096 - self.instructions % 4096)
                 .min(256) as u32;
+            let pages = self
+                .dpmi
+                .as_ref()
+                .and_then(|s| s.pages(self.process_frames.len()));
             if self.instruction_trace.is_none()
                 && self.memory_write_watch.is_none()
-                && self.cpu.regs.cs != dos_kernel::SYSTEM_SEGMENT
-                && (u32::from(self.cpu.regs.cs) << 4) + 0xffff < 0xa0000
+                && (pages.is_some()
+                    || (self.cpu.regs.cs != dos_kernel::SYSTEM_SEGMENT
+                        && (u32::from(self.cpu.regs.cs) << 4) + 0xffff < 0xa0000))
             {
-                if let Some(retired) = self
-                    .cpu
-                    .try_run_jit_loop(&mut self.memory.bus(), &x86_cpu::RealModeSegments, quantum)
-                    .map_err(runtime_error)?
-                {
+                let run = if let Some(pages) = pages {
+                    self.cpu
+                        .try_run_jit_loop(&mut self.memory.bus(), pages, quantum)
+                } else {
+                    self.cpu.try_run_jit_loop(
+                        &mut self.memory.bus(),
+                        &x86_cpu::RealModeSegments,
+                        quantum,
+                    )
+                };
+                if let Some(retired) = run.map_err(runtime_error)? {
                     self.instructions += u64::from(retired);
-                    if self.instructions % 4096 == 0 {
+                    if self.instructions.is_multiple_of(4096) {
                         self.pump_host_events(host)?;
                     }
                     continue;
                 }
             }
             let step_number = self.instructions;
+            if pages.is_some()
+                || self
+                    .dpmi
+                    .as_ref()
+                    .is_some_and(|s| s.observe_real(self.process_frames.len()))
+            {
+                let outcome = if let Some(pages) = pages {
+                    crate::cpu_execution::step_observing_events(
+                        &mut self.cpu,
+                        self.memory.bus(),
+                        &mut self.ports,
+                        pages,
+                        self.memory_write_watch.as_mut(),
+                        step_number,
+                    )
+                } else {
+                    crate::cpu_execution::step_observing_events(
+                        &mut self.cpu,
+                        self.memory.bus(),
+                        &mut self.ports,
+                        &x86_cpu::RealModeSegments,
+                        self.memory_write_watch.as_mut(),
+                        step_number,
+                    )
+                };
+                self.capture_memory_watch_cpu_history();
+                self.check_memory_storage()?;
+                self.instructions += 1;
+                match outcome.map_err(runtime_error)? {
+                    x86_cpu::CpuObservedStepOutcome::EventDeferred(event) => {
+                        let info = event.observation();
+                        if self.dpmi.as_ref().is_some_and(|s| {
+                            s.claims(self.process_frames.len(), info.source, info.vector)
+                        }) {
+                            self.dpmi_event(host, info)?
+                        } else {
+                            let writer = self.cpu.regs.clone();
+                            let mut memory = GuestMemoryWriteObserver::new(
+                                self.memory.bus(),
+                                self.memory_write_watch.as_mut(),
+                                self.instructions,
+                                &writer,
+                                GuestWriteBoundary::InterruptEntry,
+                            );
+                            self.cpu
+                                .resume_deferred_event(
+                                    event,
+                                    &mut memory,
+                                    &x86_cpu::RealModeSegments,
+                                )
+                                .map_err(|e| runtime_error(e.into_parts().0))?;
+                        }
+                    }
+                    x86_cpu::CpuObservedStepOutcome::Executed(StepOutcome::Continue) => {}
+                    x86_cpu::CpuObservedStepOutcome::Executed(StepOutcome::Halt) => halted = true,
+                    x86_cpu::CpuObservedStepOutcome::Executed(StepOutcome::Interrupt(_)) => {
+                        return Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "unobserved DPMI interrupt",
+                        ));
+                    }
+                }
+                if self.instructions.is_multiple_of(4096) {
+                    self.pump_host_events(host)?;
+                }
+                continue;
+            }
             let step = crate::cpu_execution::step_with_io(
                 &mut self.cpu,
                 self.memory.bus(),
@@ -503,7 +618,7 @@ impl Runtime {
                     }
                 }
             }
-            if self.instructions % 4096 == 0 {
+            if self.instructions.is_multiple_of(4096) {
                 self.pump_host_events(host)?;
             }
         }
@@ -558,7 +673,7 @@ impl Runtime {
             let vga = self.devices.video.vga();
             let version = vga.generation();
             if self.rendered_graphics_version != Some(version) {
-                let frame = self.graphics_frame_decoder.decode(&vga).ok_or_else(|| {
+                let frame = self.graphics_frame_decoder.decode(vga).ok_or_else(|| {
                     RuntimeError::new(
                         Kind::InternalInvariant,
                         "graphics mode has no framebuffer decoder",

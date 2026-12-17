@@ -102,7 +102,7 @@ fn blit_clips_both_sources_and_destinations_and_rejects_other_rops_atomically() 
     source.set_pixel(1, 1, Color::rgb(4, 0, 0));
     let mut dest = Surface::new(2, 2, Color::WHITE).unwrap();
     let copied = dest
-        .bit_blt(-1, 0, &source, 0, 0, 2, 2, None, RasterOp::SrcCopy)
+        .bit_blt((-1, 0), &source, (0, 0), (2, 2), None, RasterOp::SrcCopy)
         .unwrap();
     assert_eq!(copied, Rect::new(0, 0, 1, 2));
     assert_eq!(dest.pixel(0, 0), Some(Color::rgb(2, 0, 0)));
@@ -111,13 +111,10 @@ fn blit_clips_both_sources_and_destinations_and_rejects_other_rops_atomically() 
     let before = dest.clone();
     assert_eq!(
         dest.bit_blt(
-            0,
-            0,
+            (0, 0),
             &source,
-            0,
-            0,
-            2,
-            2,
+            (0, 0),
+            (2, 2),
             None,
             RasterOp::Unsupported(0x00cc_0020)
         ),
@@ -133,7 +130,7 @@ fn overlapping_self_blit_uses_memmove_order() {
         surface.set_pixel(0, y, Color::rgb(y as u8 + 1, 0, 0));
     }
     surface
-        .bit_blt_within(0, 1, 0, 0, 1, 3, None, RasterOp::SrcCopy)
+        .bit_blt_within((0, 1), (0, 0), (1, 3), None, RasterOp::SrcCopy)
         .unwrap();
     assert_eq!(
         surface

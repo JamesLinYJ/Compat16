@@ -9,6 +9,11 @@ mod floating;
 mod loops;
 #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod mapping;
+#[cfg(any(
+    kani,
+    all(windows, any(target_arch = "aarch64", target_arch = "x86_64"))
+))]
+mod predictor;
 #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
 mod regions;
 
@@ -54,10 +59,16 @@ pub struct JitStatistics {
     pub block_invalidations: u64,
     pub persistent_hits: u64,
     pub persistent_writes: u64,
+    pub plain_fetch_hits: u64,
+    pub repeat_batches: u64,
+    pub repeat_elements: u64,
+    pub loop_buffer_hits: u64,
 }
 
 pub(super) struct IntegerTranslator {
     engine: ExecutionEngine,
+    pub(super) plain_fetch_hits: u64,
+    pub(super) repeat: crate::memory_access::repeat::RepeatUnit,
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
     cache: compat16_jit::TraceEngine,
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -70,6 +81,8 @@ pub(super) struct IntegerTranslator {
 impl Default for IntegerTranslator {
     fn default() -> Self {
         Self {
+            plain_fetch_hits: 0,
+            repeat: Default::default(),
             engine: if cfg!(all(
                 windows,
                 any(target_arch = "aarch64", target_arch = "x86_64")
@@ -95,6 +108,7 @@ impl IntegerTranslator {
         decoded: DecodedInstruction,
         cs: u16,
         decode_cache: &mut crate::x86_decode::DecodeCache,
+        managed: bool,
     ) {
         #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
         {
@@ -102,6 +116,7 @@ impl IntegerTranslator {
                 self.current = None;
                 return;
             }
+            self.cache.prefer_regions(managed);
             self.current = match decode_cache.integer_ir(cs, decoded.start_ip) {
                 Some(ir) => ir,
                 None => {
@@ -118,7 +133,7 @@ impl IntegerTranslator {
             }
         }
         #[cfg(not(all(windows, any(target_arch = "aarch64", target_arch = "x86_64"))))]
-        let _ = (decoded, cs, decode_cache);
+        let _ = (decoded, cs, decode_cache, managed);
     }
     #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
     pub(super) fn set_artifact_store(
@@ -204,11 +219,20 @@ impl IntegerTranslator {
                 block_invalidations: stats.block_invalidations,
                 persistent_hits: stats.persistent_hits,
                 persistent_writes: stats.persistent_writes,
+                loop_buffer_hits: self.loops.buffer_hits,
+                plain_fetch_hits: self.plain_fetch_hits,
+                repeat_batches: self.repeat.batches,
+                repeat_elements: self.repeat.elements,
             }
         }
         #[cfg(not(all(windows, any(target_arch = "aarch64", target_arch = "x86_64"))))]
         {
-            JitStatistics::default()
+            JitStatistics {
+                plain_fetch_hits: self.plain_fetch_hits,
+                repeat_batches: self.repeat.batches,
+                repeat_elements: self.repeat.elements,
+                ..JitStatistics::default()
+            }
         }
     }
     pub(crate) fn binary_float(

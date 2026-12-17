@@ -136,11 +136,11 @@ impl Win16State {
             Win16WindowOperation::CommonDialog(Win16HostCommonDialogOperation::PrinterMode(
                 operation,
             )),
-            WindowReturn::CommonDialog(Win16CommonDialogContinuation {
+            WindowReturn::CommonDialog(Box::new(Win16CommonDialogContinuation {
                 return_kind,
                 guest_failure_value: u16::MAX.into(),
                 output: Win16CommonDialogOutput::PrinterMode { output },
-            }),
+            })),
             return_to,
         )
     }

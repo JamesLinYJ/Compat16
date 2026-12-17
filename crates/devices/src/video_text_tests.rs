@@ -154,7 +154,7 @@ fn text_refresh_and_sync_wrap_at_the_end_of_the_32k_aperture() {
 fn scroll_clips_bottom_and_right_to_the_active_text_geometry() {
     let mut video = VideoDevice::new();
     video.put_cell(0, 1, b'A', 0x07);
-    video.scroll(0, 0, u8::MAX, u8::MAX, 1, 0x07, false);
+    video.scroll((0, 0), (u8::MAX, u8::MAX), 1, 0x07, false);
 
     assert_eq!(video.snapshot().cells[0].character, b'A');
     assert_eq!(

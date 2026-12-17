@@ -375,7 +375,7 @@ fn format_spec(
     if sound_format.channels == 0
         || sound_format.samples_per_second == 0
         || bytes_per_sample == 0
-        || sound_format.bits_per_sample % 8 != 0
+        || !sound_format.bits_per_sample.is_multiple_of(8)
     {
         return None;
     }

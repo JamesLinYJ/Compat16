@@ -1,7 +1,9 @@
 //! Runtime ownership for Winsock asynchronous notifications and lookups.
 
+use crate::invocation::GuestIo;
+
 use compat_services::win16_network::{WSAEFAULT, WSAEINVAL, WSAENOBUFS};
-use guest_core::{Selector, memory::Memory};
+use guest_core::Selector;
 use win16_abi::{Win16AsyncLookup, Win16GuestBuffer};
 
 use super::Win16State;
@@ -55,10 +57,8 @@ impl Win16State {
             };
             generation
         };
-        if events != 0 {
-            if self.network.reserve_async_select().is_err() {
-                return Ok(self.fail_int(task, WSAENOBUFS));
-            }
+        if events != 0 && self.network.reserve_async_select().is_err() {
+            return Ok(self.fail_int(task, WSAENOBUFS));
         }
         if old_route.is_some() && self.network.reserve_retired_async_selects(1).is_err() {
             return Ok(self.fail_int(task, WSAENOBUFS));
@@ -136,9 +136,10 @@ impl Win16State {
         message: u16,
         lookup: Win16AsyncLookup,
         output: Win16GuestBuffer,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let task_identity = self.winsock_task_identity(task)?;
         let Some(host_window) = self.window_handles.get(&window).copied() else {
             return Ok(self.fail_pointer(task, WSAEINVAL));

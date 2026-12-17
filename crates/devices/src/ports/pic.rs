@@ -312,13 +312,18 @@ impl Pic8259Pair {
         );
         let master_line = self.master.highest_pending(Some(master_requests))?;
         self.master.acknowledge(master_line);
-        if master_line == 2 {
-            if let Some(slave_line) = cascade {
-                self.slave.acknowledge(slave_line);
-                return Some(self.slave.vector_base | slave_line);
-            }
+        if master_line == 2
+            && let Some(slave_line) = cascade
+        {
+            self.slave.acknowledge(slave_line);
+            return Some(self.slave.vector_base | slave_line);
         }
         Some(self.master.vector_base | master_line)
+    }
+
+    /// Currently programmed interrupt vector bases (ICW2), master first.
+    pub fn vector_bases(&self) -> (u8, u8) {
+        (self.master.vector_base, self.slave.vector_base)
     }
 
     pub fn master_irr(&self) -> u8 {

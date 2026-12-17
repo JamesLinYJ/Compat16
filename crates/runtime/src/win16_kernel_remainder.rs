@@ -155,14 +155,13 @@ impl Win16State {
     fn module_local_heap_selector(record: &super::module_registry::ModuleRecord) -> Option<u16> {
         if let Some(definition) = record.definition.as_ref() {
             let number = definition.header.automatic_data_segment;
-            if number != 0 {
-                if let Some(selector) = record
+            if number != 0
+                && let Some(selector) = record
                     .loaded
                     .as_ref()
                     .and_then(|loaded| loaded.segment_selector(number))
-                {
-                    return Some(selector.0);
-                }
+            {
+                return Some(selector.0);
             }
         }
         record

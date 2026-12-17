@@ -1,5 +1,7 @@
 //! Guest CPU continuations for DLL initialization and WEP teardown.
 
+use crate::invocation::GuestExecution;
+
 use super::module_loading::ModuleRemoval;
 use super::module_registry::ModuleState;
 use super::*;
@@ -478,10 +480,9 @@ impl Win16State {
             references.push(guest_code_reference(frame.return_to.0, frame.return_to.1));
             if excluded_active_frame != Some(index)
                 && let Some(active) = frame.active
+                && let Some(record) = self.modules.records.get(&active)
             {
-                if let Some(record) = self.modules.records.get(&active) {
-                    references.push(u32::from(record.handle) << 16);
-                }
+                references.push(u32::from(record.handle) << 16);
             }
         }
         let mut roots: Vec<_> = references
@@ -681,9 +682,7 @@ impl Win16State {
             }
             let wep_argument = [super::far_callback::Win16FarCallbackArgument::Word(0)];
             let callback = self.enter_guest_far_callback_checked_with_registers(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 guest_code_reference(entry.selector.0, entry.offset),
                 if loading { &[] } else { &wep_argument },
                 super::far_callback::Win16FarCallbackConvention::Pascal,

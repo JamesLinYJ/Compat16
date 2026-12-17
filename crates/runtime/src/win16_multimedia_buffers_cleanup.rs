@@ -450,18 +450,17 @@ fn drain_wave_notifications_for_shutdown(
                         && device.generation == pending.source.generation
                         && device.producer_quiescence_sequence.is_some()
                 });
-                if quiescent {
-                    if let Some(proof) =
+                if quiescent
+                    && let Some(proof) =
                         state.wave_producer_quiescence_receipt(source_receipt, None)?
-                    {
-                        state.cancel_pending_wave_notification(
-                            pending.notification_id,
-                            WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(
-                                proof,
-                            ),
-                        )?;
-                        continue;
-                    }
+                {
+                    state.cancel_pending_wave_notification(
+                        pending.notification_id,
+                        WaveCallbackCancellationReason::OwnerTerminatedAfterProducerQuiescence(
+                            proof,
+                        ),
+                    )?;
+                    continue;
                 }
                 if current_owner != Some(task.owner)
                     || state.current_task_handle().ok() != Some(task.guest_htask)

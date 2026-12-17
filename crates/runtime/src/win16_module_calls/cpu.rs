@@ -1,4 +1,6 @@
 //! Checked CPU ownership for loader operations and each DLL entry invocation.
+use crate::invocation::GuestExecution;
+
 use super::super::far_callback::Win16FarCallbackFrame;
 use super::*;
 use x86_cpu::{CallEffectPolicy, CallResumeBoundary};
@@ -213,9 +215,7 @@ impl Win16State {
                 ended,
                 CallbackKind::Module,
                 id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut call,
             );
             self.module_callbacks

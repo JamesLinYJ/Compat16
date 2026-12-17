@@ -321,12 +321,12 @@ impl Win16State {
                         (0, 0)
                     }
                 };
-                if let Some(allocation) = self.global_handles.get(&handle).copied() {
-                    if let Some(frame) = self.window_callbacks.last_mut().filter(|frame| {
+                if let Some(allocation) = self.global_handles.get(&handle).copied()
+                    && let Some(frame) = self.window_callbacks.last_mut().filter(|frame| {
                         frame.entry_phase == super::windows::WindowCallbackEntryPhase::Preparing
-                    }) {
-                        frame.guest_drop_generation = Some(allocation);
-                    }
+                    })
+                {
+                    frame.guest_drop_generation = Some(allocation);
                 }
                 Ok(GuestWindowPayload {
                     message,

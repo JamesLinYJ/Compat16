@@ -21,8 +21,7 @@ impl Win32ImportSystem {
     pub(super) fn compensate_unpublished_reference(
         &mut self,
         id: u64,
-        raw: windows_sys::Win32::Foundation::HMODULE,
-        path: Vec<u16>,
+        (raw, path): (windows_sys::Win32::Foundation::HMODULE, Vec<u16>),
         owner: Win32HostModuleOwner,
         fresh: Vec<OwnedModuleReference>,
         primary: RuntimeError,
@@ -251,8 +250,7 @@ impl Win32ImportSystem {
                 Err(primary) => {
                     return Err(self.compensate_unpublished_reference(
                         id,
-                        raw,
-                        resolved,
+                        (raw, resolved),
                         owner,
                         fresh_owners,
                         primary,
@@ -281,8 +279,7 @@ impl Win32ImportSystem {
                 Err(primary) => {
                     return Err(self.compensate_unpublished_reference(
                         id,
-                        raw,
-                        resolved,
+                        (raw, resolved),
                         owner,
                         fresh_owners,
                         primary,

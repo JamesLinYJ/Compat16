@@ -1,7 +1,7 @@
 use super::*;
 
 fn pump_until_resume(
-    state: &Arc<WorkerThreadState>,
+    state: &std::rc::Rc<WorkerThreadState>,
     operation: Win16HostMciOperationId,
     frame: Win16HostMciYieldFrame,
     device: runtime::Win16HostMciDevice,
@@ -38,7 +38,7 @@ pub(in crate::windows::win16_mci_owner::worker) unsafe extern "system" fn mci_yi
 ) -> u32 {
     let invocation = ACTIVE_YIELDS.with(|active| {
         active.borrow().last().map(|entry| YieldInvocation {
-            state: Arc::clone(&entry.state),
+            state: std::rc::Rc::clone(&entry.state),
             operation: entry.operation,
             response: entry.response.clone(),
             failure_slot: Arc::clone(&entry.failure_slot),

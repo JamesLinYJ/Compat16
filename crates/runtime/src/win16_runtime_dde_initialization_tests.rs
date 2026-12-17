@@ -433,11 +433,8 @@ fn begin_request(
     );
     let context = runtime.cpu.capture_context();
     let state = runtime.win16.as_mut().unwrap();
-    let owner = state.capture_legacy_cpu_call_frame(
-        &mut runtime.cpu,
-        &mut runtime.dos,
-        &mut runtime.memory,
-    )?;
+    let owner =
+        state.capture_legacy_cpu_call_frame(&runtime.cpu, &mut runtime.dos, &mut runtime.memory)?;
     assert!(state.window_dispatch_context.replace(context).is_none());
     assert!(state.active_dispatch_call_owner.replace(owner).is_none());
     let result = state.begin_dde_request(

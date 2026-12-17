@@ -116,22 +116,21 @@ fn returns_scalar_zero(name: &str) -> bool {
     if upper == "ENUMFONTFUNC" {
         return true;
     }
-    if let Some((owner, suffix)) = upper.rsplit_once('_') {
-        if !owner.is_empty()
-            && matches!(
-                suffix,
-                "ADDREF"
-                    | "RELEASE"
-                    | "ALLOC"
-                    | "REALLOC"
-                    | "FREE"
-                    | "GETSIZE"
-                    | "DIDALLOC"
-                    | "HEAPMINIMIZE"
-            )
-        {
-            return true;
-        }
+    if let Some((owner, suffix)) = upper.rsplit_once('_')
+        && !owner.is_empty()
+        && matches!(
+            suffix,
+            "ADDREF"
+                | "RELEASE"
+                | "ALLOC"
+                | "REALLOC"
+                | "FREE"
+                | "GETSIZE"
+                | "DIDALLOC"
+                | "HEAPMINIMIZE"
+        )
+    {
+        return true;
     }
     matches!(
         upper.as_str(),

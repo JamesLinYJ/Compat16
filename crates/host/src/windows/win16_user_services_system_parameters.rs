@@ -194,20 +194,22 @@ fn logfont_to_native(
     codec: crate::windows::guest_text::GuestTextCodec,
     font: Win16HostLogFont,
 ) -> Result<Option<LOGFONTW>, RuntimeError> {
-    let mut native = LOGFONTW::default();
-    native.lfHeight = i32::from(font.height);
-    native.lfWidth = i32::from(font.width);
-    native.lfEscapement = i32::from(font.escapement);
-    native.lfOrientation = i32::from(font.orientation);
-    native.lfWeight = i32::from(font.weight);
-    native.lfItalic = font.italic;
-    native.lfUnderline = font.underline;
-    native.lfStrikeOut = font.strikeout;
-    native.lfCharSet = font.char_set;
-    native.lfOutPrecision = font.out_precision;
-    native.lfClipPrecision = font.clip_precision;
-    native.lfQuality = font.quality;
-    native.lfPitchAndFamily = font.pitch_and_family;
+    let mut native = LOGFONTW {
+        lfHeight: i32::from(font.height),
+        lfWidth: i32::from(font.width),
+        lfEscapement: i32::from(font.escapement),
+        lfOrientation: i32::from(font.orientation),
+        lfWeight: i32::from(font.weight),
+        lfItalic: font.italic,
+        lfUnderline: font.underline,
+        lfStrikeOut: font.strikeout,
+        lfCharSet: font.char_set,
+        lfOutPrecision: font.out_precision,
+        lfClipPrecision: font.clip_precision,
+        lfQuality: font.quality,
+        lfPitchAndFamily: font.pitch_and_family,
+        ..Default::default()
+    };
     let Some(face_name) =
         crate::windows::win16_gdi::fonts::create_logfont_face_wide(codec, &font.face_name)?
     else {

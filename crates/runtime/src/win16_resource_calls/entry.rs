@@ -1,4 +1,6 @@
 //! Publish the exact API owner before resource-cache, heap or guest effects.
+use crate::invocation::GuestExecution;
+
 use super::super::far_callback::{
     Win16FarCallbackArgument as A, Win16FarCallbackConvention, Win16FarCallbackReturn,
 };
@@ -51,14 +53,14 @@ impl Win16State {
 
     fn resource_direct_return(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         value: u32,
         kind: Win16ReturnKind,
         operation: Option<&'static str>,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let frame = self
             .resource_callbacks
             .last_mut()
@@ -76,20 +78,18 @@ impl Win16State {
 
     pub(in crate::win16_runtime) fn begin_load_resource(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         module: u16,
         info: u16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.publish_resource_call(cpu, dos, memory, ResourceReturn::Load, return_to)?;
         let Some(metadata) = self.resource_metadata(module, info) else {
             return self.resource_direct_return(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
                 0,
                 Win16ReturnKind::Word,
@@ -102,9 +102,7 @@ impl Win16State {
             .key = Some(metadata.key);
         if let Some(data) = self.retain_loaded_resource(metadata.key)? {
             return self.resource_direct_return(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
                 u32::from(data),
                 Win16ReturnKind::Word,
@@ -129,9 +127,7 @@ impl Win16State {
         // A failed lock alone does not establish that its data was discarded.
         if pointer != 0 || !self.discarded_handles.contains(&data) {
             return self.resource_direct_return(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
                 pointer,
                 Win16ReturnKind::FarPointer,
@@ -143,9 +139,7 @@ impl Win16State {
             .and_then(|key| self.resource_metadata(key.module, key.info));
         let Some(metadata) = metadata else {
             return self.resource_direct_return(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
                 0,
                 Win16ReturnKind::FarPointer,
@@ -227,9 +221,7 @@ impl Win16State {
         entry.ds = entry.ss;
         entry.es = entry.ss;
         let callback = self.enter_guest_far_callback_checked_with_registers(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &[A::Word(data), A::Word(instance), A::Word(metadata.key.info)],
             Win16FarCallbackConvention::Pascal,

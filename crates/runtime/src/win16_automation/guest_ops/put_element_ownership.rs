@@ -1,5 +1,7 @@
 //! Allocation-identity and extent checks for SAFEARRAY element replacement.
 
+use crate::invocation::{AutomationView, ReleaseVisits};
+
 use super::super::super::{
     AllocationKind, checked_safe_array_huge_chunks, expected_array_data_length,
 };
@@ -84,22 +86,30 @@ pub(super) fn preflight_replacement(
     old: Variant16,
     protected: &ProtectedStorage,
     heap: &GlobalHeap,
-    selectors: &SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    view: AutomationView<'_>,
     reject: &mut impl FnMut(AutomationInterfaceAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationView {
+        selectors,
+        memory,
+        owner,
+    } = view;
+
     let mut arrays = BTreeSet::new();
     let mut bstrs = BTreeSet::new();
     super::super::variant::preflight_variant_release(
         state,
         old,
-        selectors,
-        memory,
-        owner,
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         reject,
-        &mut arrays,
-        &mut bstrs,
+        ReleaseVisits {
+            arrays: &mut arrays,
+            bstrs: &mut bstrs,
+        },
         0,
         true,
     )?;

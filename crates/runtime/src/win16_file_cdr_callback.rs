@@ -1,5 +1,7 @@
 //! Task-owned KERNEL FileCDR registration and synchronous callback lifetime.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::{DosCallAddressSpace, DosSpanPolicy};
 use guest_core::{OwnerId, Registers, memory::Memory};
 use win16_abi::{Access, GlobalHandle, global::GMEM_ZEROINIT};
@@ -216,7 +218,6 @@ impl Win16State {
         } else {
             None
         };
-        drop(address_space);
 
         let source = match self.kernel_file_system.resolve_guest_path(
             owner,
@@ -418,9 +419,7 @@ impl Win16State {
                 .write(memory, pointer, &notice.payload)
                 .map_err(crate::runtime_error)?;
             self.enter_guest_far_callback_checked(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 notice.procedure,
                 &[
                     Win16FarCallbackArgument::Word(notice.opcode),
@@ -536,9 +535,7 @@ impl Win16State {
             ended,
             CallbackKind::FileCdr,
             callback_id,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             &mut invocation.call,
         ) {
             self.kernel_file_system

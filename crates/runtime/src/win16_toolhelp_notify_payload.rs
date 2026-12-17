@@ -97,18 +97,8 @@ impl Win16State {
         bytes: &[u8],
         buffers: &mut Vec<super::callback_scheduler::CallbackBuffer>,
     ) -> Result<u32, RuntimeError> {
-        match self.allocate_callback_buffer(memory, bytes) {
-            Ok((owner, far, _)) => {
-                buffers.push(owner);
-                Ok(far)
-            }
-            Err((error, partial)) => {
-                if let Some(partial) = partial {
-                    buffers.push(partial);
-                }
-                Err(error)
-            }
-        }
+        self.allocate_callback_buffer(memory, bytes, buffers)
+            .map(|(far, _)| far)
     }
 
     pub(super) fn finish_toolhelp_notify_payload_setup_failure(

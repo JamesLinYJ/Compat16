@@ -53,7 +53,7 @@ impl Win16State {
         let owner = self.current_task_owner()?;
         self.kernel_file_system.ensure_owner(owner)?;
         let path = self.kernel_file_system.current_directory_canonical(owner)?;
-        host.activate_win16_dos_directory(owner, &path)
+        host.activate_win16_dos_directory(owner, path)
     }
 
     /// Intercept DOS drive and cwd services whose state must be scoped to the
@@ -889,10 +889,10 @@ fn normalize_guest_path(
     })?;
     match result {
         Win16HostFileSystemResult::NormalizedPath(canonical) => {
-            if let Some(canonical) = &canonical {
-                if canonical.drive != path.drive {
-                    return Err(invariant("normalized host path changed its drive"));
-                }
+            if let Some(canonical) = &canonical
+                && canonical.drive != path.drive
+            {
+                return Err(invariant("normalized host path changed its drive"));
             }
             Ok(canonical)
         }

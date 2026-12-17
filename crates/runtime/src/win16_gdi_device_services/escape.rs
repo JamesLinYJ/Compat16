@@ -17,8 +17,7 @@ impl Win16State {
         memory: &mut Memory,
         dc: u16,
         escape: i16,
-        input_size: i16,
-        input: u32,
+        (input_size, input): (i16, u32),
         output: u32,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {

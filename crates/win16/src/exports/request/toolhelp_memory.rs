@@ -14,12 +14,14 @@ pub fn decode_toolhelp_memory(
 ) -> Result<Option<Win16ToolhelpMemoryRequest>, Win16Error> {
     match (ordinal, arguments) {
         (71, [Win16Argument::Dword(output)]) => {
-            Ok(Some(Win16ToolhelpMemoryRequest::SystemHeapInfo { output: *output }))
+            Ok(Some(Win16ToolhelpMemoryRequest::SystemHeapInfo {
+                output: *output,
+            }))
         }
         (71, _) => Err(Win16Error::InvalidRange),
-        (72, [Win16Argument::Dword(output)]) => {
-            Ok(Some(Win16ToolhelpMemoryRequest::MemManInfo { output: *output }))
-        }
+        (72, [Win16Argument::Dword(output)]) => Ok(Some(Win16ToolhelpMemoryRequest::MemManInfo {
+            output: *output,
+        })),
         (72, _) => Err(Win16Error::InvalidRange),
         _ => Ok(None),
     }

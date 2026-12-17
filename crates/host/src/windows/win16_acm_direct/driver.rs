@@ -252,7 +252,7 @@ pub(super) fn details(
     let Some(native_id) = host.driver_id(driver_id) else {
         return Ok(ResultValue::DriverDetails {
             result: MMSYSERR_INVALHANDLE,
-            details: empty_details(),
+            details: Box::new(empty_details()),
         });
     };
     let mut native = ACMDRIVERDETAILSW::default();
@@ -386,7 +386,10 @@ pub(super) fn details(
         licensing,
         features,
     };
-    Ok(ResultValue::DriverDetails { result, details })
+    Ok(ResultValue::DriverDetails {
+        result,
+        details: Box::new(details),
+    })
 }
 
 pub(super) fn empty_details() -> Win16HostAcmDriverDetails {

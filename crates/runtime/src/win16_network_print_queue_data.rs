@@ -82,7 +82,7 @@ impl Win16State {
                     .get_mut(&owner)
                     .expect("queue lease reservation")
                     .cancel_queue_data_lease_reservation();
-                return Ok(completion::queue_status(other)?);
+                return completion::queue_status(other);
             }
         };
         let projection = (|| {

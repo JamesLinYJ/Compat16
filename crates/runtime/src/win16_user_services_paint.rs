@@ -1,5 +1,7 @@
 //! Win16 USER paint calls and window-scoped device-context leases.
 
+use crate::invocation::Win16Call;
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{
     Access, Win16ReturnKind,
@@ -75,14 +77,18 @@ impl Win16State {
 
     pub(super) fn begin_user_get_dc_ex(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         region: u16,
         flags: u32,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         // USER ignores hrgnClip without either region flag. Never turn an
         // ignored guest word into a host object identity.
         let region = if flags & 0xc0 != 0 && region != 0 {

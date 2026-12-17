@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_COMMAND, WM_DESTROY, WM_HSCROLL, WM_SYSCOMMAND, WM_USER, WM_VSCROLL,
 };
 
-use super::win16_window_worker::{self as worker, WorkerCommand, WorkerState};
+use super::win16_window_worker::{self as worker, WorkerState};
 
 #[path = "win16_message_loop_drop.rs"]
 mod drop_files;
@@ -58,7 +58,7 @@ pub(super) fn thread_input_uses_guest_bits(message: u16) -> bool {
 }
 
 pub(super) enum WaitResult {
-    Command(WorkerCommand),
+    CommandProcessed,
     NativeInput,
     PendingGuestWork { generation: u64 },
 }
@@ -108,7 +108,7 @@ pub(super) fn get_message(
             return Ok(MessagePoll::Error);
         }
         match wait::wait_for_input_or_command_with_filter(state, Some(native_filter))? {
-            WaitResult::Command(command) => worker::process_command(state, command),
+            WaitResult::CommandProcessed => {}
             WaitResult::NativeInput => {}
             WaitResult::PendingGuestWork { generation } => {
                 return Ok(MessagePoll::PendingGuestWork { generation });
@@ -665,15 +665,14 @@ fn require_guest_source(message: Win16HostQueuedMessage) -> Result<(), RuntimeEr
 }
 
 fn validate_window_input_tag(message: Win16HostQueuedMessage) -> Result<(), RuntimeError> {
-    if let Win16MessageParam::WindowInput(input) = message.l_param {
-        if !Win16WindowInputMessage::accepts(message.message)
-            || input.message_id() != message.message
-        {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "typed window-input payload was used for a different message",
-            ));
-        }
+    if let Win16MessageParam::WindowInput(input) = message.l_param
+        && (!Win16WindowInputMessage::accepts(message.message)
+            || input.message_id() != message.message)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "typed window-input payload was used for a different message",
+        ));
     }
     Ok(())
 }

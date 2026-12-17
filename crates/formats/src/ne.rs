@@ -301,7 +301,7 @@ pub fn parse_ne(bytes: &[u8]) -> Result<NeModule, FormatError> {
     let entries = parse_entries(entry_table, &header, &segments)?;
     parse_segment_fixups(
         bytes,
-        &import_names_table,
+        import_names_table,
         &imported_modules,
         &entries,
         &mut segments,

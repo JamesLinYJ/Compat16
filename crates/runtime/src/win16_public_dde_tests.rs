@@ -1,3 +1,5 @@
+use crate::invocation::GuestMessage;
+
 use super::*;
 use crate::win16_runtime::{
     CallbackFrameId,
@@ -54,22 +56,23 @@ pub(in crate::win16_runtime) fn preparing(
     let mut frame = WindowCallbackFrame::guest(
         CallbackFrameId(id),
         runtime.cpu.regs.clone(),
-        GuestWindowPayload {
-            message: 0,
-            w_param: 0,
-            l_param: 0,
-            allocation: None,
-            output: None,
-            callback_dc: None,
-            command_control: None,
-            command_parent: None,
-            common_dialog_request: None,
-        },
-        None,
+        (
+            GuestWindowPayload {
+                message: 0,
+                w_param: 0,
+                l_param: 0,
+                allocation: None,
+                output: None,
+                callback_dc: None,
+                command_control: None,
+                command_parent: None,
+                common_dialog_request: None,
+            },
+            None,
+        ),
         0,
         WindowClassRoot::Unresolved,
-        Some(Win16HostWindowOperationId(id)),
-        None,
+        (Some(Win16HostWindowOperationId(id)), None),
         continuation,
     );
     frame.entry_phase = WindowCallbackEntryPhase::Preparing;
@@ -300,9 +303,11 @@ fn default_and_call_window_proc_recover_only_the_exact_active_typed_message() {
                 let (translated, _) = state
                     .translate_window_message(
                         window,
-                        message,
-                        alias,
-                        l_param,
+                        GuestMessage {
+                            message,
+                            w_param: alias,
+                            l_param,
+                        },
                         &mut runtime.memory,
                         &mut NoHost,
                         native_procedure,

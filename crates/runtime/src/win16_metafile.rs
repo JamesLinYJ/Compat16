@@ -1,5 +1,7 @@
 //! Classic WMF APIs backed by real checked Win16 HGLOBAL allocations.
 
+use crate::invocation::Win16Call;
+
 #[path = "win16_metafile_record.rs"]
 mod record;
 
@@ -290,15 +292,19 @@ fn invariant(message: &'static str) -> RuntimeError {
 impl Win16State {
     pub(super) fn begin_enum_metafile(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         dc: u16,
         metafile: u16,
         procedure: u32,
         parameter: u32,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let native_dc = self.guest_gdi.dc(dc);
         let bits = self.copy_global_bytes(metafile, memory)?;
         registers.es = 0;

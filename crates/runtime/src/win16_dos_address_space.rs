@@ -465,11 +465,11 @@ impl Win16DosAddressSpace<'_> {
                 .selectors
                 .describe(alias.selector)
                 .map_err(|error| selector_failure("validate DOS alias", error))?;
-            let expected_limit = u32::try_from(allocation_length - 1).map_err(|error| {
-                DosError::caller_address_space(
+            let expected_limit = allocation_length.checked_sub(1).ok_or_else(|| {
+                address_failure(
                     FailureKind::InternalInvariant,
                     "validate DOS alias layout",
-                    error,
+                    "the allocation for a cached DOS alias is empty",
                 )
             })?;
             if !descriptor.present

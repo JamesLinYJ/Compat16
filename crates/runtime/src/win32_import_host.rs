@@ -170,7 +170,7 @@ pub enum Win32HostFindData {
         file_size_low: u32,
         reserved0: u32,
         reserved1: u32,
-        file_name: [u8; 260],
+        file_name: Box<[u8; 260]>,
         alternate_file_name: [u8; 14],
     },
     Wide {
@@ -185,7 +185,7 @@ pub enum Win32HostFindData {
         file_size_low: u32,
         reserved0: u32,
         reserved1: u32,
-        file_name: [u16; 260],
+        file_name: Box<[u16; 260]>,
         alternate_file_name: [u16; 14],
     },
 }

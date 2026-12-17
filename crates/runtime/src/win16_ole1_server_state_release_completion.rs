@@ -1,5 +1,4 @@
 impl Ole1ServerState {
-
     /// Begin the resource phase after an exact checked server/document
     /// Release callback has returned. A duplicate finish for the same
     /// callback is accepted only when every generation-bound field matches.
@@ -311,8 +310,7 @@ impl Ole1ServerState {
                     generation,
                     server,
                     server_generation,
-                    endpoint,
-                    endpoint_worker_generation,
+                    (endpoint, endpoint_worker_generation),
                     document_atom,
                 )
                 .map(|document| document.owner),
@@ -343,8 +341,7 @@ impl Ole1ServerState {
         generation: u64,
         server: Ole1ServerHandle,
         server_generation: u64,
-        endpoint: Win16HostClassicDdeEndpoint,
-        endpoint_worker_generation: u64,
+        (endpoint, endpoint_worker_generation): (Win16HostClassicDdeEndpoint, u64),
         document_atom: u16,
     ) -> Option<&Ole1ServerDocumentRecord> {
         let document = self.documents.get(&handle)?;

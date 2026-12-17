@@ -103,12 +103,11 @@ impl Win16State {
                 .last()
                 .filter(|frame| frame.id == frame_id)
                 .is_some_and(|frame| frame.terminal_context_restored);
-            if !already_restored {
-                if let Err(error) = self
+            if !already_restored
+                && let Err(error) = self
                     .restore_legacy_cpu_frame_after_task_execution_ended(ended, owner, cpu, memory)
-                {
-                    return self.retain_operation_failure(frame_id, error);
-                }
+            {
+                return self.retain_operation_failure(frame_id, error);
             }
             let frame = self
                 .window_operations

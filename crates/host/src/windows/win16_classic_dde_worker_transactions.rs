@@ -1,3 +1,11 @@
+pub(super) struct IncomingConversation {
+    pub owner: guest_core::OwnerId,
+    pub worker_generation: u64,
+    pub endpoint: Win16HostClassicDdeEndpoint,
+    pub peer: Win16HostClassicDdePeer,
+    pub conversation: Option<Win16ClassicDdeConversationId>,
+}
+
 use super::*;
 
 pub(super) fn find_execute_ack_transaction(
@@ -119,42 +127,22 @@ fn item_ack_matches(value: &Win16ClassicDdeAckValue, item: Option<&Win16ClassicD
     matches!(value, Win16ClassicDdeAckValue::ItemAtom(reply) if atoms_equal(reply.as_ref(), item))
 }
 
-#[cfg(test)]
-mod item_ack_tests {
-    use super::*;
-
-    #[test]
-    fn only_an_explicit_null_item_ack_matches_wildcard_unadvise() {
-        use Win16ClassicDdeAckValue::{ExecuteTransfer, InitiateAtoms, ItemAtom, Unmatched};
-
-        assert!(item_ack_matches(&ItemAtom(None), None));
-        for other in [
-            ItemAtom(Some(Win16ClassicDdeAtom::Integer(42))),
-            ExecuteTransfer(None),
-            ExecuteTransfer(Some(Win16ClassicDdeTransferId(42))),
-            InitiateAtoms {
-                application: None,
-                topic: None,
-            },
-            Unmatched,
-        ] {
-            assert!(!item_ack_matches(&other, None));
-        }
-    }
-}
-
 pub(super) fn bind_incoming_event_transaction(
     state: &Rc<RefCell<WorkerState>>,
-    owner: guest_core::OwnerId,
-    worker_generation: u64,
-    endpoint: Win16HostClassicDdeEndpoint,
-    peer: Win16HostClassicDdePeer,
-    conversation: Option<Win16ClassicDdeConversationId>,
+    route: IncomingConversation,
     message_id: u16,
     message: &Win16ClassicDdeMessage,
     event_id: Win16ClassicDdeEventId,
     matching: Option<Win16ClassicDdeTransactionId>,
 ) -> Result<Option<Win16ClassicDdeTransactionId>, RuntimeError> {
+    let IncomingConversation {
+        owner,
+        worker_generation,
+        endpoint,
+        peer,
+        conversation,
+    } = route;
+
     let requires_local_ack = message_requires_local_ack(message);
     if let Some(transaction) = matching {
         let mut worker = state.borrow_mut();
@@ -320,7 +308,7 @@ pub(super) fn discard_unpublished_borrowed_execute(
             || transaction.message != runtime::WM_DDE_EXECUTE
             || transaction.transfer != Some(transfer)
             || transaction.source_event_id != Some(event.event_id)
-            || transaction.requires_local_ack != true
+            || !transaction.requires_local_ack
             || transaction.local_acknowledged.is_some()
         {
             return Err(invariant(
@@ -384,5 +372,29 @@ pub(super) fn atoms_equal(
             Some(Win16ClassicDdeAtom::Name { name_bytes: b, .. }),
         ) => a == b,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod item_ack_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_null_item_ack_matches_wildcard_unadvise() {
+        use Win16ClassicDdeAckValue::{ExecuteTransfer, InitiateAtoms, ItemAtom, Unmatched};
+
+        assert!(item_ack_matches(&ItemAtom(None), None));
+        for other in [
+            ItemAtom(Some(Win16ClassicDdeAtom::Integer(42))),
+            ExecuteTransfer(None),
+            ExecuteTransfer(Some(Win16ClassicDdeTransferId(42))),
+            InitiateAtoms {
+                application: None,
+                topic: None,
+            },
+            Unmatched,
+        ] {
+            assert!(!item_ack_matches(&other, None));
+        }
     }
 }

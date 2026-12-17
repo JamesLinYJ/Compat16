@@ -1,15 +1,21 @@
+use crate::invocation::AutomationStorage;
+
 use super::*;
 
 pub(super) fn execute_safe_array_call(
     state: &mut Win16AutomationState,
     ordinal: u16,
     arguments: &[Arg],
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(AutomationInterfaceAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     match ordinal {
         15 => execute_safe_array_create(state, arguments, heap, selectors, memory, owner),
         17..=24 => execute_safe_array_query(state, ordinal, arguments, selectors, memory),
@@ -19,10 +25,12 @@ pub(super) fn execute_safe_array_call(
                 guest_address(arguments, 0)?,
                 guest_address(arguments, 1)?,
                 guest_address(arguments, 2)?,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 reject_interface,
             );
             Ok(Win16AutomationGuestResult::HResult(match result {
@@ -48,10 +56,12 @@ pub(super) fn execute_safe_array_call(
             state,
             ordinal,
             arguments,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
         ),
     }
@@ -69,7 +79,15 @@ fn execute_safe_array_create(
     let dimensions = word(arguments, 1)?;
     let raw_bounds = exact_bytes(arguments, 2)?;
     let far = match state.create_safe_array(
-        vartype, dimensions, raw_bounds, heap, selectors, memory, owner,
+        vartype,
+        dimensions,
+        raw_bounds,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
     ) {
         Ok(far) => far,
         Err(AutomationFailure::HResult(_) | AutomationFailure::HResultRuntime { .. }) => 0,
@@ -155,12 +173,16 @@ fn execute_safe_array_lifecycle(
     state: &mut Win16AutomationState,
     ordinal: u16,
     arguments: &[Arg],
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(AutomationInterfaceAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     match ordinal {
         16 => {
             let far = guest_address(arguments, 0)?;
@@ -187,10 +209,12 @@ fn execute_safe_array_lifecycle(
                 array,
                 indices,
                 output,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 reject_interface,
             );
             Ok(Win16AutomationGuestResult::HResult(match result {
@@ -205,10 +229,12 @@ fn execute_safe_array_lifecycle(
                 state,
                 source,
                 output,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 reject_interface,
             );
             Ok(Win16AutomationGuestResult::HResult(match result {
@@ -294,11 +320,15 @@ impl Win16AutomationState {
         vartype: u16,
         dimensions: u16,
         raw_bounds: Option<&[u8]>,
-        heap: &mut GlobalHeap,
-        selectors: &mut SelectorTable,
-        memory: &mut Memory,
-        owner: OwnerId,
+        storage: AutomationStorage<'_, &mut Memory>,
     ) -> Result<u32, AutomationFailure> {
+        let AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        } = storage;
+
         let element_size = safe_array_element_width(vartype)
             .ok_or(AutomationFailure::HResult(DISP_E_BADVARTYPE))?;
         let raw_bounds = raw_bounds.ok_or(AutomationFailure::HResult(E_INVALIDARG))?;

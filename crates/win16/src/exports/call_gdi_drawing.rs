@@ -458,7 +458,7 @@ pub(super) fn read_points(
     points
         .try_reserve_exact(point_count)
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for pair in bytes.chunks_exact(4) {
+    for pair in bytes.as_chunks::<4>().0 {
         points.push(Point16 {
             x: i16::from_le_bytes([pair[0], pair[1]]),
             y: i16::from_le_bytes([pair[2], pair[3]]),
@@ -479,7 +479,7 @@ pub(super) fn read_i16_values(
     values
         .try_reserve_exact(count)
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         values.push(i16::from_le_bytes([pair[0], pair[1]]));
     }
     Ok(values)

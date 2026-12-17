@@ -83,7 +83,6 @@ impl super::DdeCompletionAccess<'_> {
             (R::ConnectList { instance, .. }, V::ConversationList(Some(host_list))) => self
                 .dde
                 .add_conversation_list(*instance, host_list)
-                .map(u32::from)
                 .ok_or_else(|| {
                     RuntimeError::new(
                         Kind::ResourceExhausted,
@@ -169,7 +168,7 @@ impl super::DdeCompletionAccess<'_> {
             ) => self.finish_conversation_info(
                 *conversation,
                 *guest_size,
-                info,
+                *info,
                 continuation.outputs.conversation_info.as_ref(),
                 memory,
             )?,
@@ -196,10 +195,10 @@ impl super::DdeCompletionAccess<'_> {
                             let removed = self.dde.remove_data_after_guest_free(*data)
                                 .map_err(|_| invariant(
                                     "successful DdeFreeDataHandle contradicted its guest token state"))?;
-                            if let Some(removed) = removed {
-                                if let Some(block) = removed.access_block {
-                                    self.free_runtime_dde_block(block.identity)?;
-                                }
+                            if let Some(removed) = removed
+                                && let Some(block) = removed.access_block
+                            {
+                                self.free_runtime_dde_block(block.identity)?;
                             }
                         }
                         R::FreeString { string, .. } => {

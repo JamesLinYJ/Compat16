@@ -651,11 +651,11 @@ impl Win16State {
             ));
         }
         let result = record.result().clone();
-        let memory_access = super::super::global_teardown::GlobalMemoryTeardownAccess::from_parts(
+        let memory_access = super::super::global_teardown::GlobalMemoryTeardownAccess {
             heap,
             selectors,
             selector_backing_leases,
-            &mut modules.records,
+            modules: &mut modules.records,
             global_handles,
             global_selectors,
             discarded_handles,
@@ -664,9 +664,9 @@ impl Win16State {
             mapls_selectors,
             mapls_bases,
             module_reap_pending,
-        );
-        let mut access = super::super::runtime_dde::DdeCompletionAccess::from_parts(
-            memory_access,
+        };
+        let mut access = super::super::runtime_dde::DdeCompletionAccess {
+            memory: memory_access,
             dde,
             dde_callbacks,
             dde_retired_callback_tokens,
@@ -674,7 +674,7 @@ impl Win16State {
             callback_kinds,
             callback_frame_ids,
             callback_scheduler,
-        );
+        };
         super::super::runtime_dde::finish_dde_operation(
             &mut access,
             continuation,
@@ -830,11 +830,11 @@ impl Win16State {
             ));
         };
 
-        let memory = super::super::global_teardown::GlobalMemoryTeardownAccess::from_parts(
+        let memory = super::super::global_teardown::GlobalMemoryTeardownAccess {
             heap,
             selectors,
             selector_backing_leases,
-            &mut modules.records,
+            modules: &mut modules.records,
             global_handles,
             global_selectors,
             discarded_handles,
@@ -843,8 +843,8 @@ impl Win16State {
             mapls_selectors,
             mapls_bases,
             module_reap_pending,
-        );
-        let mut access = super::super::runtime_dde::DdeCompletionAccess::from_parts(
+        };
+        let mut access = super::super::runtime_dde::DdeCompletionAccess {
             memory,
             dde,
             dde_callbacks,
@@ -853,7 +853,7 @@ impl Win16State {
             callback_kinds,
             callback_frame_ids,
             callback_scheduler,
-        );
+        };
         access.consume_dde_source_retirements(continuation, host)
     }
 }

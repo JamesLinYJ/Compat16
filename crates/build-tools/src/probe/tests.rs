@@ -4,7 +4,7 @@ use super::{ProbeFormat, dos_probe_bytes, probe_file_contents, probe_file_name};
 fn com_probe_uses_dos_file_services_and_carries_the_expected_proof() {
     let image = dos_probe_bytes(ProbeFormat::Com).expect("COM probe assembles");
     assert!(image.len() < 0xff00);
-    assert!(image.windows(2).any(|window| window == &[0xcd, 0x21]));
+    assert!(image.windows(2).any(|window| window == [0xcd, 0x21]));
     let mut filename = probe_file_name().as_bytes().to_vec();
     filename.push(0);
     assert!(

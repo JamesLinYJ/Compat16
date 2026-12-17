@@ -203,13 +203,12 @@ impl Win16State {
     ) -> Option<NeSegmentInfo> {
         let module_handle = (procedure_or_module_segment >> 16) as u16;
         let segment_number = procedure_or_module_segment as u16;
-        if let Some(record) = self.modules.records.get(&module_handle) {
-            if record.handle == module_handle
-                && record.external_application.is_none()
-                && !matches!(record.state, ModuleState::Unloading | ModuleState::Retired)
-            {
-                return self.ne_segment_by_number(record.handle, segment_number);
-            }
+        if let Some(record) = self.modules.records.get(&module_handle)
+            && record.handle == module_handle
+            && record.external_application.is_none()
+            && !matches!(record.state, ModuleState::Unloading | ModuleState::Retired)
+        {
+            return self.ne_segment_by_number(record.handle, segment_number);
         }
 
         let procedure = self

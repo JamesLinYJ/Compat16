@@ -532,25 +532,23 @@ impl Win16DdeHost {
             .worker
             .as_ref()
             .is_some_and(|worker| worker.is_finished());
-        if worker_finished {
-            if let Some(worker) = self.worker.take() {
-                match worker.join() {
-                    Ok(()) => receipt.worker_status = Win16DdeAbortWorkerStatus::Joined,
-                    Err(_) => {
-                        receipt.worker_status = Win16DdeAbortWorkerStatus::Panicked;
-                        record_failure(
-                            receipt,
-                            Win16DdeAbortPhase::JoinWorker,
-                            None,
-                            None,
-                            None,
-                            Win16DdeCleanupStatus::Unresolved,
-                            RuntimeError::new(
-                                Kind::HostFailure,
-                                "DDE owner thread panicked before joining",
-                            ),
-                        );
-                    }
+        if worker_finished && let Some(worker) = self.worker.take() {
+            match worker.join() {
+                Ok(()) => receipt.worker_status = Win16DdeAbortWorkerStatus::Joined,
+                Err(_) => {
+                    receipt.worker_status = Win16DdeAbortWorkerStatus::Panicked;
+                    record_failure(
+                        receipt,
+                        Win16DdeAbortPhase::JoinWorker,
+                        None,
+                        None,
+                        None,
+                        Win16DdeCleanupStatus::Unresolved,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "DDE owner thread panicked before joining",
+                        ),
+                    );
                 }
             }
         }

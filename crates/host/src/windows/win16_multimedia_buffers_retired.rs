@@ -82,7 +82,7 @@ pub(super) fn release_device_reservation(device: &mut WaveDevice) -> Result<(), 
 }
 
 pub(super) fn dispose_or_retain(device: WaveDevice) -> Result<(), RuntimeError> {
-    let owner_thread = device.owner_thread.clone();
+    let owner_thread = device.owner_thread;
     retain(device, owner_thread, None);
     retry_current_thread()
 }
@@ -230,12 +230,12 @@ pub(super) fn barrier_current_thread() -> Result<(), RuntimeError> {
 
 fn attempt_cleanup(device: &mut WaveDevice) -> Result<bool, RuntimeError> {
     if !device.native_closed {
-        if let Some(callback) = device.callback.as_ref() {
+        if let Some(callback) = device.callback.as_ref()
+            && callback.active_callbacks() != 0
+        {
+            callback.wait_for_change(Duration::from_millis(25));
             if callback.active_callbacks() != 0 {
-                callback.wait_for_change(Duration::from_millis(25));
-                if callback.active_callbacks() != 0 {
-                    return Ok(false);
-                }
+                return Ok(false);
             }
         }
 

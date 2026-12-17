@@ -123,8 +123,7 @@ impl Win16State {
         instance: u16,
         resource_id: u16,
         flags: u16,
-        color_map_far: u32,
-        color_map_count: u16,
+        (color_map_far, color_map_count): (u32, u16),
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
         // SDK 3.1 declares this BOOL `bDiscardable`. Resource bytes stay in
@@ -351,7 +350,7 @@ fn read_color_map(
             error,
         )
     })?;
-    for entry in bytes.chunks_exact(8) {
+    for entry in bytes.as_chunks::<8>().0 {
         let wire = ColorMap16Wire::read_from_bytes(entry).map_err(|_| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -399,7 +398,7 @@ fn apply_color_map(
     table_bytes: usize,
     maps: &[ColorMapEntry],
 ) -> Result<(), RuntimeError> {
-    if table_bytes % 4 != 0 {
+    if !table_bytes.is_multiple_of(4) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "CreateMappedBitmap RGBQUAD table has a partial entry",
@@ -417,7 +416,7 @@ fn apply_color_map(
             "CreateMappedBitmap color table exceeds its captured info bytes",
         ));
     };
-    for color in table.chunks_exact_mut(4) {
+    for color in table.as_chunks_mut::<4>().0 {
         let color_ref =
             u32::from(color[2]) | (u32::from(color[1]) << 8) | (u32::from(color[0]) << 16);
         if let Some(map) = maps.iter().find(|map| map.from == color_ref) {

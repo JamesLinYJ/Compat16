@@ -73,10 +73,9 @@ pub(super) fn win16_window_begin(
             | Win16WindowOperation::MessageCall(
                 runtime::Win16MessageCall::WaitMessage | runtime::Win16MessageCall::Yield { .. }
             )
-    ) {
-        if let Some(reporter) = &host.program_load_reporter {
-            reporter.ready()?;
-        }
+    ) && let Some(reporter) = &host.program_load_reporter
+    {
+        reporter.ready()?;
     }
     let win_exec = if let Win16WindowOperation::ShellExecution(
         ref call @ (runtime::Win16HostShellExecutionOperation::WinExec { .. }
@@ -350,11 +349,24 @@ pub(super) fn render_graphics(
     frame: &devices::vga::VgaFrame,
 ) -> Result<(), RuntimeError> {
     let keys = host.vga_window.render(frame).map_err(vga_runtime_error)?;
+    if let Some(trace) = &mut host.dos_service_trace
+        && host.vga_window.windowed()
+        && host.vga_window.painted()
+        && frame.pixels.windows(2).any(|p| p[0] != p[1])
+    {
+        trace
+            .display("vga", frame.width, frame.height)
+            .map_err(|e| {
+                RuntimeError::with_source(Kind::HostFailure, "trace VGA presentation", e)
+            })?;
+    }
     // Text-mode mouse samples cannot be interpreted against a graphics
     // frame; discard pending samples and allow the first resumed text
     // sample to be observed even if it matches the last pre-graphics one.
-    host.mouse_inputs.clear();
-    host.last_mouse_input = None;
+    if !host.vga_window.windowed() {
+        host.mouse_inputs.clear();
+        host.last_mouse_input = None;
+    }
     host.queue_vga_keys(keys)
 }
 
@@ -369,7 +381,9 @@ pub(super) fn render_text(
             "invalid text snapshot dimensions",
         ));
     }
-    host.vga_window.hide().map_err(vga_runtime_error)?;
+    if !host.vga_window.windowed() {
+        host.vga_window.hide().map_err(vga_runtime_error)?;
+    }
     host.mouse_mapper
         .set_text_size(u16::from(screen.columns), u16::from(screen.rows));
     let mut cells = Vec::with_capacity(expected);
@@ -402,6 +416,27 @@ pub(super) fn render_text(
                 Attributes: u16::from(cell.attribute) | dbcs,
             });
         }
+    }
+    if host.vga_window.windowed() {
+        let frame = crate::windowing::TextFrame::new(screen, cells);
+        let keys = host
+            .vga_window
+            .render_text(frame)
+            .map_err(vga_runtime_error)?;
+        if let Some(trace) = &mut host.dos_service_trace
+            && host.vga_window.painted()
+            && screen
+                .cells
+                .iter()
+                .any(|c| !matches!(c.character, 0 | 32) && c.attribute & 15 != c.attribute >> 4)
+        {
+            trace
+                .display("text", screen.columns.into(), screen.rows.into())
+                .map_err(|e| {
+                    RuntimeError::with_source(Kind::HostFailure, "trace text presentation", e)
+                })?;
+        }
+        return host.queue_vga_keys(keys);
     }
     let size = COORD {
         X: i16::from(screen.columns),

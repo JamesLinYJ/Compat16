@@ -552,7 +552,7 @@ fn metafile_nested_guest_enumeration_preserves_outer_callback_and_cpu_owners() {
 fn metafile_huge_record_callback_checks_and_releases_every_selector() {
     let (mut runtime, mut host, dc) = fixture();
     let bytes = record(0x7777, &vec![0u16; 40000]);
-    enum_records(&mut runtime, &mut host, dc, &[bytes.clone()]);
+    enum_records(&mut runtime, &mut host, dc, std::slice::from_ref(&bytes));
     let before = runtime.win16.as_ref().unwrap().heap.allocation_count();
     enter_callback(&mut runtime);
     let state = runtime.win16.as_ref().unwrap();

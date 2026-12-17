@@ -1,5 +1,7 @@
 //! Typed asynchronous FAR-call callback entry.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use x86_cpu::{CallEffectPolicy, Cpu};
@@ -87,9 +89,7 @@ impl Win16State {
                     ended,
                     super::CallbackKind::Asynchronous,
                     callback_id,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     frame,
                 ),
         }

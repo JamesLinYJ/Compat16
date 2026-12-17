@@ -47,7 +47,10 @@ fn complete_trace_flushes_each_terminated_row_before_returning() {
     let first = format!("@0 {enter}\n").into_bytes();
     assert!(writer.buffer().is_empty());
     assert_eq!(writer.get_ref().bytes, first);
-    assert_eq!(writer.get_ref().flushed, [first.clone()]);
+    assert_eq!(
+        writer.get_ref().flushed.as_slice(),
+        std::slice::from_ref(&first)
+    );
 
     write_complete_row(&mut writer, 1, &leave).unwrap();
     let both = format!("@0 {enter}\n@1 {leave}\n").into_bytes();

@@ -32,7 +32,7 @@ impl Win16State {
             // as op 1 before releasing installed state. This CPU has no x87-
             // disable hook, so the install count is lifecycle bookkeeping,
             // not a gate on later guest x87 instructions.
-            0 | 1 | 2 => {
+            0..=2 => {
                 let succeeded = match operation {
                     0 => match self.win87em_install_count.checked_add(1) {
                         Some(count) => {

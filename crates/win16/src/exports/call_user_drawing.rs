@@ -161,7 +161,7 @@ fn read_tabbed_text_input(
     let mut tabs = Vec::new();
     tabs.try_reserve_exact(tab_count)
         .map_err(|_| Win16Error::OutOfMemory)?;
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         tabs.push(i16::from_le_bytes([pair[0], pair[1]]));
     }
     Ok((text, Some(tabs)))

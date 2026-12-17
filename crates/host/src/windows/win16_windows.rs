@@ -633,26 +633,26 @@ impl Win16Windows {
             _ => None,
         };
         super::win16_gdi::flush_thread_batch();
-        let command = WorkerCommand::Begin {
-            id,
-            operation,
-            win_exec,
-            control_color_return: control_color_return.clone(),
-            native_bitmaps,
-            native_font,
-            toolbar_bitmap_leases,
-            native_regions,
-            gray_string_brush,
-            metafile: metafile.clone(),
-            response: reply,
-        };
-        if let Err(command) = worker.send_begin(command) {
+        let command = WorkerCommand::Begin(Box::new(
+            crate::windows::win16_windows::win16_window_worker::BeginWindowCommand {
+                id,
+                operation,
+                win_exec,
+                control_color_return: control_color_return.clone(),
+                native_bitmaps,
+                native_font,
+                toolbar_bitmap_leases,
+                native_regions,
+                gray_string_brush,
+                metafile: metafile.clone(),
+                response: reply,
+            },
+        ));
+        if let Err(error) = worker.send(command) {
             let primary = worker_stopped("send Begin to Win16 native window worker");
-            return match command {
-                WorkerCommand::Begin {
-                    toolbar_bitmap_leases,
-                    ..
-                } => {
+            return match error.0 {
+                WorkerCommand::Begin(command) => {
+                    let toolbar_bitmap_leases = command.toolbar_bitmap_leases;
                     let cleanup =
                         worker.release_unconsumed_toolbar_bitmap_leases(id, toolbar_bitmap_leases);
                     Err(combine_begin_cleanup(primary, cleanup))

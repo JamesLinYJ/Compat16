@@ -1,7 +1,5 @@
 //! Segment, page, backing-store, and alignment preparation for CPU accesses.
 
-use std::sync::Arc;
-
 use guest_core::{GuestMemory, MemoryError};
 
 use crate::{
@@ -38,7 +36,7 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
             AccessRequest::SystemLinear { address, len, kind } => {
                 let parts = self.prepare_system_linear(address, len, kind)?;
                 Ok(PreparedAccess {
-                    owner: Arc::clone(&self.owner),
+                    owner: self.plan_owner(),
                     epoch: self.epoch,
                     len: parts.len,
                     linear_start: parts.linear_start,
@@ -108,19 +106,8 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
             ));
         }
 
-        let mut read_addresses = Vec::new();
-        let mut write_addresses = Vec::new();
-        if kind.reads() {
-            read_addresses
-                .try_reserve_exact(span.len)
-                .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
-        }
-        if kind.writes() {
-            write_addresses
-                .try_reserve_exact(span.len)
-                .map_err(|_| CpuError::Memory(MemoryError::AllocationFailed))?;
-        }
-
+        let mut read_chunks = super::Chunks::default();
+        let mut write_chunks = super::Chunks::default();
         for index in 0..span.len {
             let byte_offset = offset
                 .checked_add(
@@ -131,8 +118,9 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                     super::segment_faults::limit_fault(span, offset, kind, self.site.ip)
                 })?;
             if kind.reads() {
-                read_addresses.push(
-                    self.resolve_logical_byte(span.selector, byte_offset, kind, false)
+                read_chunks.append(super::PhysicalChunk {
+                    address: self
+                        .resolve_logical_byte(span.selector, byte_offset, kind, false)
                         .map_err(|error| {
                             super::segment_faults::map_stack_error(
                                 error,
@@ -140,11 +128,14 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                                 self.site.ip,
                             )
                         })?,
-                );
+                    buffer_offset: index,
+                    len: 1,
+                })?;
             }
             if kind.writes() {
-                write_addresses.push(
-                    self.resolve_logical_byte(span.selector, byte_offset, kind, true)
+                write_chunks.append(super::PhysicalChunk {
+                    address: self
+                        .resolve_logical_byte(span.selector, byte_offset, kind, true)
                         .map_err(|error| {
                             super::segment_faults::map_stack_error(
                                 error,
@@ -152,16 +143,15 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
                                 self.site.ip,
                             )
                         })?,
-                );
+                    buffer_offset: index,
+                    len: 1,
+                })?;
             }
         }
 
-        if kind == AccessKind::DataReadWrite && read_addresses != write_addresses {
+        if kind == AccessKind::DataReadWrite && *read_chunks != *write_chunks {
             return Err(self.error_site());
         }
-
-        let read_chunks = super::coalesce_addresses(read_addresses)?;
-        let write_chunks = super::coalesce_addresses(write_addresses)?;
         self.validate_chunks(&read_chunks, true)?;
         self.validate_chunks(&write_chunks, false)?;
         Ok(self.prepared_logical(
@@ -189,7 +179,7 @@ impl<M: GuestMemory, S: SegmentResolver> CpuMemoryAccess<'_, M, S> {
         alignment_cpl: Option<u8>,
     ) -> PreparedAccess {
         PreparedAccess {
-            owner: Arc::clone(&self.owner),
+            owner: self.plan_owner(),
             epoch: self.epoch,
             len: parts.len,
             linear_start: parts.linear_start,

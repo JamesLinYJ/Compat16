@@ -3,6 +3,24 @@ use crate::{FormatError, NeModule};
 
 const MAX_NE_SEGMENT_SIZE: u32 = 0x1_0000;
 
+/// Fileless Win16 segments request a minimum zero-filled allocation. The
+/// Windows 3.1 global allocator rounds blocks to paragraphs (Pietrek,
+/// Windows Internals, ch. 2, p. 127). A one-byte empty segment can therefore
+/// hold a word sentinel. Keep file, fixup and entry bounds at the declared
+/// size. DGROUP has its own stack, heap and growth rules.
+pub(super) fn reservation_size(module: &NeModule, segment: &crate::NeSegment, size: u32) -> u32 {
+    if module.header.target_os == 2
+        && segment.file_offset.is_none()
+        && segment.file_size == 0
+        && segment.number != module.header.automatic_data_segment
+    {
+        // The loader has checked 1..=65536 and 65536 is already aligned.
+        size.next_multiple_of(16)
+    } else {
+        size
+    }
+}
+
 pub(super) fn allocation_size(
     module: &NeModule,
     segment_number: u16,

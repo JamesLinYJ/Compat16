@@ -18,9 +18,11 @@ fn registers() -> Registers {
     }
 }
 fn host(page: CodePage) -> TestHost {
-    let mut host = TestHost::default();
-    host.drive = 2;
-    host.code_page = Some(page);
+    let mut host = TestHost {
+        drive: 2,
+        code_page: Some(page),
+        ..Default::default()
+    };
     host.current_directories
         .insert(2, b"C:\\WORK\\SUB".to_vec());
     host

@@ -1,5 +1,7 @@
 //! Exact COM callback-frame routing and acknowledgement for OLE1 client calls.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -23,15 +25,13 @@ impl Win16State {
         }
         let procedure = match self.ole1_client_callback_address(call.client_far, memory) {
             Ok(procedure) => procedure,
-            Err(error) => match error.status_or_runtime() {
-                Ok(status) => {
-                    return Err(RuntimeError::new(
-                        Kind::GuestFault,
-                        format!("OLE1 COM callback target is not callable (status {status})"),
-                    ));
-                }
-                Err(error) => return Err(error),
-            },
+            Err(error) => {
+                let status = error.status_or_runtime()?;
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    format!("OLE1 COM callback target is not callable (status {status})"),
+                ));
+            }
         };
         self.ole1_callbacks.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(
@@ -79,9 +79,7 @@ impl Win16State {
             },
         ];
         if self.enter_ole1_client_proxy_guest_call(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback_id,
             Win16Ole1CallbackStage::ClientComAdviseNotification { call, callback },
             procedure,

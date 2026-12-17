@@ -77,8 +77,7 @@ pub(super) fn extract_icon_ex(
     application_path: &[u8],
     index: i16,
     requested_count: u16,
-    large: bool,
-    small: bool,
+    (large, small): (bool, bool),
     count_query: bool,
 ) -> Result<Option<Win16HostShellIconResult>, RuntimeError> {
     let source = match read_ne_source(host, path, application_path)? {
@@ -424,10 +423,10 @@ fn release_partial(
 ) -> RuntimeError {
     let mut first_release_error = None;
     for icon in large.iter().chain(small).flatten().copied().chain(pending) {
-        if let Err(error) = host.win16_release_icon(icon) {
-            if first_release_error.is_none() {
-                first_release_error = Some(error);
-            }
+        if let Err(error) = host.win16_release_icon(icon)
+            && first_release_error.is_none()
+        {
+            first_release_error = Some(error);
         }
     }
     match first_release_error {

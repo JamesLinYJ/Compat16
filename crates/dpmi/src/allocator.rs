@@ -10,7 +10,6 @@ use crate::types::{
 #[derive(Clone, Debug)]
 struct Block {
     owner: OwnerId,
-    handle: DpmiHandle,
     page_start: u32,
     page_count: u32,
     size: u32,
@@ -42,9 +41,9 @@ impl DpmiMemory {
         arena_size: u32,
     ) -> Result<Self, DpmiError> {
         if arena_size == 0
-            || arena_size % DPMI_PAGE_SIZE != 0
-            || physical_start.0 % DPMI_PAGE_SIZE != 0
-            || linear_start.0 % DPMI_PAGE_SIZE != 0
+            || !arena_size.is_multiple_of(DPMI_PAGE_SIZE)
+            || !physical_start.0.is_multiple_of(DPMI_PAGE_SIZE)
+            || !linear_start.0.is_multiple_of(DPMI_PAGE_SIZE)
         {
             return Err(DpmiError::InvalidArenaConfiguration);
         }
@@ -80,46 +79,101 @@ impl DpmiMemory {
     }
 
     /// Allocate a zero-filled, page-aligned block owned by `owner`.
-    ///
-    /// The free list and handle sequence change only after the selected guest
-    /// range has been validated and initialized successfully.
     pub fn allocate(
         &mut self,
         owner: OwnerId,
         size: u32,
         memory: &mut impl GuestMemory,
     ) -> Result<Allocation, DpmiError> {
-        let page_count = pages_for_size(size)?;
-        let handle = self.peek_handle()?;
-        let (page_start, free_count) = self
-            .find_free_extent(page_count)
-            .ok_or(DpmiError::LinearMemoryUnavailable)?;
-        let physical = self.physical_at_page(page_start)?;
-        let capacity = bytes_for_pages(page_count)?;
-        self.zero_guest_range(memory, physical, capacity)?;
+        self.allocate_with(owner, None, size, |block, capacity| {
+            Self::zero_guest_range(memory, block.physical, capacity)
+        })
+    }
 
-        self.consume_free_extent(page_start, free_count, page_count);
-        self.blocks.insert(
-            handle,
-            Block {
-                owner,
-                handle,
-                page_start,
-                page_count,
-                size,
-            },
-        );
+    /// Allocate a page-aligned subrange of an existing extent (0504h).
+    pub fn allocate_at(
+        &mut self,
+        owner: OwnerId,
+        linear: LinearAddr,
+        size: u32,
+        memory: &mut impl GuestMemory,
+    ) -> Result<Allocation, DpmiError> {
+        self.allocate_with(owner, Some(linear), size, |block, capacity| {
+            Self::zero_guest_range(memory, block.physical, capacity)
+        })
+    }
+
+    /// Stage backing before publishing a new extent. A paging host reserving
+    /// address space alone must keep the pages inaccessible until initialized.
+    /// `capacity` includes the padding through the final page boundary.
+    pub fn allocate_with(
+        &mut self,
+        owner: OwnerId,
+        fixed: Option<LinearAddr>,
+        size: u32,
+        prepare: impl FnOnce(LinearMapping, u32) -> Result<(), DpmiError>,
+    ) -> Result<Allocation, DpmiError> {
+        let count = pages_for_size(size)?;
+        let (start, available, page) = if let Some(linear) = fixed {
+            if !linear.0.is_multiple_of(DPMI_PAGE_SIZE) {
+                return Err(DpmiError::InvalidLinearAddress);
+            }
+            let page = linear
+                .0
+                .checked_sub(self.arena.linear_start.0)
+                .ok_or(DpmiError::LinearMemoryUnavailable)?
+                / DPMI_PAGE_SIZE;
+            let (&start, &available) = self
+                .free_pages
+                .range(..=page)
+                .next_back()
+                .ok_or(DpmiError::LinearMemoryUnavailable)?;
+            (start, available, page)
+        } else {
+            let (start, available) = self
+                .find_free_extent(count)
+                .ok_or(DpmiError::LinearMemoryUnavailable)?;
+            (start, available, start)
+        };
+        let prefix = page - start;
+        if prefix + count > available {
+            return Err(DpmiError::LinearMemoryUnavailable);
+        }
+        let handle = self.peek_handle()?;
+        let block = Block {
+            owner,
+            page_start: page,
+            page_count: count,
+            size,
+        };
+        let mapping = self.mapping_for(&block)?;
+        prepare(mapping, bytes_for_pages(count)?)?;
+        self.consume_free_extent(start, available, prefix + count);
+        if prefix > 0 {
+            self.free_pages.insert(start, prefix);
+        }
+        self.blocks.insert(handle, block);
         self.commit_handle();
+        Ok(Allocation {
+            handle,
+            linear: mapping.linear,
+            size,
+        })
+    }
+
+    pub fn lookup(&self, owner: OwnerId, handle: DpmiHandle) -> Result<Allocation, DpmiError> {
+        if self
+            .blocks
+            .get(&handle)
+            .is_none_or(|block| block.owner != owner)
+        {
+            return Err(DpmiError::InvalidHandle);
+        }
         self.allocation_for(handle)
     }
 
-    /// Resize a block while preserving `min(old_size, new_size)` bytes.
-    ///
-    /// A successful resize always returns a fresh handle and invalidates the
-    /// old one. Growth first tries adjacent free pages; if that cannot satisfy
-    /// the request, it stages a zero-filled replacement, copies the preserved
-    /// bytes, and only then commits the new mapping. Failed staging leaves the
-    /// old allocation and free-list metadata intact.
+    /// Preserve the old payload and zero new bytes on growth. Only the
+    /// portion beyond the copy needs clearing when the block moves.
     pub fn resize(
         &mut self,
         owner: OwnerId,
@@ -127,90 +181,72 @@ impl DpmiMemory {
         new_size: u32,
         memory: &mut impl GuestMemory,
     ) -> Result<Allocation, DpmiError> {
-        let new_page_count = pages_for_size(new_size)?;
+        self.resize_with(owner, handle, new_size, |old, new, capacity| {
+            if old.physical != new.physical {
+                Self::copy_guest_range(memory, old.physical, new.physical, old.size)?;
+            }
+            Self::zero_guest_range(
+                memory,
+                add_address(new.physical, old.size)?,
+                capacity - old.size,
+            )
+        })
+    }
+
+    /// Resize with a host-defined backing policy. On growth `prepare` stages
+    /// the preserved pages and initializes new storage. Old and new extents
+    /// either start at the same page or do not overlap. A staging failure
+    /// leaves the previous handle, extent and free list intact.
+    pub fn resize_with(
+        &mut self,
+        owner: OwnerId,
+        handle: DpmiHandle,
+        new_size: u32,
+        prepare: impl FnOnce(LinearMapping, LinearMapping, u32) -> Result<(), DpmiError>,
+    ) -> Result<Allocation, DpmiError> {
+        let count = pages_for_size(new_size)?;
         let old = self
             .blocks
             .get(&handle)
-            .filter(|block| block.owner == owner)
+            .filter(|b| b.owner == owner)
             .cloned()
             .ok_or(DpmiError::InvalidHandle)?;
-        let new_handle = self.peek_handle()?;
-        let new_capacity = bytes_for_pages(new_page_count)?;
-        let old_physical = self.physical_at_page(old.page_start)?;
-
-        if new_page_count == old.page_count {
-            if new_size > old.size {
-                let grown_at = add_address(old_physical, old.size)?;
-                self.zero_guest_range(memory, grown_at, new_size - old.size)?;
-            }
-            let mut block = old.clone();
-            block.size = new_size;
-            block.handle = new_handle;
-            self.blocks.remove(&handle);
-            self.blocks.insert(new_handle, block);
-            self.commit_handle();
-            return self.allocation_for(new_handle);
+        let next = self.peek_handle()?;
+        let following = old.page_start + old.page_count;
+        let extra = count.saturating_sub(old.page_count);
+        let adjacent = self.free_pages.get(&following).copied().unwrap_or(0);
+        let (page_start, available) = if extra <= adjacent {
+            (old.page_start, adjacent)
+        } else {
+            self.find_free_extent(count)
+                .ok_or(DpmiError::LinearMemoryUnavailable)?
+        };
+        let new = Block {
+            owner,
+            page_start,
+            page_count: count,
+            size: new_size,
+        };
+        let mapping = self.mapping_for(&new)?;
+        if new_size > old.size {
+            prepare(self.mapping_for(&old)?, mapping, bytes_for_pages(count)?)?;
         }
-
-        if new_page_count < old.page_count {
-            let released_start = old.page_start + new_page_count;
-            let released_count = old.page_count - new_page_count;
-            let mut block = old.clone();
-            block.page_count = new_page_count;
-            block.size = new_size;
-            block.handle = new_handle;
-            self.blocks.remove(&handle);
-            self.blocks.insert(new_handle, block);
-            self.release_extent(released_start, released_count);
-            self.commit_handle();
-            return self.allocation_for(new_handle);
+        if page_start != old.page_start {
+            self.consume_free_extent(page_start, available, count);
+            self.release_extent(old.page_start, old.page_count);
+        } else if extra != 0 {
+            self.consume_free_extent(following, available, extra);
+        } else if count < old.page_count {
+            self.release_extent(page_start + count, old.page_count - count);
         }
-
-        let following_page = old.page_start + old.page_count;
-        if let Some(free_count) = self.free_pages.get(&following_page).copied() {
-            let additional_pages = new_page_count - old.page_count;
-            if free_count >= additional_pages {
-                let old_logical_end = add_address(old_physical, old.size)?;
-                self.zero_guest_range(memory, old_logical_end, new_size - old.size)?;
-                self.consume_free_extent(following_page, free_count, additional_pages);
-                let mut block = old.clone();
-                block.page_count = new_page_count;
-                block.size = new_size;
-                block.handle = new_handle;
-                self.blocks.remove(&handle);
-                self.blocks.insert(new_handle, block);
-                self.commit_handle();
-                return self.allocation_for(new_handle);
-            }
-        }
-
-        let (replacement_start, replacement_free_count) = self
-            .find_free_extent(new_page_count)
-            .ok_or(DpmiError::LinearMemoryUnavailable)?;
-        let replacement_physical = self.physical_at_page(replacement_start)?;
-        self.zero_guest_range(memory, replacement_physical, new_capacity)?;
-        self.copy_guest_range(
-            memory,
-            old_physical,
-            replacement_physical,
-            old.size.min(new_size),
-        )?;
-
-        self.consume_free_extent(replacement_start, replacement_free_count, new_page_count);
         self.blocks.remove(&handle);
-        self.release_extent(old.page_start, old.page_count);
-        self.blocks.insert(
-            new_handle,
-            Block {
-                owner: old.owner,
-                handle: new_handle,
-                page_start: replacement_start,
-                page_count: new_page_count,
-                size: new_size,
-            },
-        );
+        self.blocks.insert(next, new);
         self.commit_handle();
-        self.allocation_for(new_handle)
+        Ok(Allocation {
+            handle: next,
+            linear: mapping.linear,
+            size: new_size,
+        })
     }
 
     /// Free a block only when both its opaque handle and owner match.
@@ -381,20 +417,19 @@ impl DpmiMemory {
         }
 
         if let Some((&previous_start, &previous_count)) = self.free_pages.range(..start).next_back()
+            && previous_start + previous_count == start
         {
-            if previous_start + previous_count == start {
-                self.free_pages.remove(&previous_start);
-                start = previous_start;
-                count += previous_count;
-            }
+            self.free_pages.remove(&previous_start);
+            start = previous_start;
+            count += previous_count;
         }
 
         let end = start + count;
-        if let Some((&next_start, &next_count)) = self.free_pages.range(end..).next() {
-            if next_start == end {
-                self.free_pages.remove(&next_start);
-                count += next_count;
-            }
+        if let Some((&next_start, &next_count)) = self.free_pages.range(end..).next()
+            && next_start == end
+        {
+            self.free_pages.remove(&next_start);
+            count += next_count;
         }
         self.free_pages.insert(start, count);
     }
@@ -412,7 +447,6 @@ impl DpmiMemory {
     }
 
     fn zero_guest_range(
-        &self,
         memory: &mut impl GuestMemory,
         start: PhysAddr,
         length: u32,
@@ -432,7 +466,6 @@ impl DpmiMemory {
     }
 
     fn copy_guest_range(
-        &self,
         memory: &mut impl GuestMemory,
         source: PhysAddr,
         destination: PhysAddr,

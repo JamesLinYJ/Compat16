@@ -32,7 +32,7 @@ pub(in crate::win16_runtime) struct Win16CommonDialogCall {
 
 pub(in crate::win16_runtime) enum Win16CommonDialogPreparation {
     Immediate(u32),
-    WindowService(Win16CommonDialogCall),
+    WindowService(Box<Win16CommonDialogCall>),
 }
 
 #[derive(Clone)]
@@ -156,7 +156,7 @@ impl Win16State {
                     memory,
                     host,
                     Win16WindowOperation::CommonDialog(call.operation),
-                    WindowReturn::CommonDialog(call.continuation),
+                    WindowReturn::CommonDialog(Box::new(call.continuation)),
                     return_to,
                 );
                 match (started, request_id) {

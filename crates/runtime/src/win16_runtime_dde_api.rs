@@ -71,80 +71,77 @@ impl Win16State {
             output,
             offset,
         } = &request
-        {
-            if let Some(block) = self
+            && let Some(block) = self
                 .dde
                 .access_block(*data)
                 .filter(|block| block.writable && self.dde.data_is_writable(*data) == Some(true))
-            {
-                let instance = self
-                    .dde
-                    .instance_for_data(*data)
-                    .ok_or_else(|| invariant("active DDE access snapshot lost its data owner"))?;
-                let snapshot =
-                    self.read_dde_snapshot(memory, block.far_pointer, block.byte_length)?;
-                let start = usize::try_from(*offset).map_err(|_| {
-                    RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "DDE GetData offset exceeds host address width",
-                    )
-                })?;
-                let available = snapshot.get(start..).unwrap_or_default();
-                let copied = if output.far_pointer == 0 {
-                    snapshot.len()
-                } else {
-                    available
-                        .len()
-                        .min(usize::try_from(output.capacity).map_err(|_| {
-                            RuntimeError::new(
-                                Kind::ResourceExhausted,
-                                "DDE GetData capacity exceeds host address width",
-                            )
-                        })?)
-                };
-                let copied_dword = u32::try_from(copied).map_err(|_| {
-                    RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "DDE GetData snapshot result exceeds DWORD",
-                    )
-                })?;
-                if output.far_pointer != 0 {
-                    let pointer = self
-                        .selectors
-                        .pointer_from_far(output.far_pointer)
-                        .map_err(crate::runtime_error)?;
-                    let range = DdeHugeOutputRange::capture(
-                        self,
-                        memory,
-                        pointer,
-                        usize::try_from(output.capacity).map_err(|_| {
-                            RuntimeError::new(
-                                Kind::ResourceExhausted,
-                                "DDE GetData capacity exceeds host address width",
-                            )
-                        })?,
-                    )?;
-                    let mut bytes = Vec::new();
-                    bytes.try_reserve_exact(copied).map_err(|error| {
-                        RuntimeError::with_source(
+        {
+            let instance = self
+                .dde
+                .instance_for_data(*data)
+                .ok_or_else(|| invariant("active DDE access snapshot lost its data owner"))?;
+            let snapshot = self.read_dde_snapshot(memory, block.far_pointer, block.byte_length)?;
+            let start = usize::try_from(*offset).map_err(|_| {
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "DDE GetData offset exceeds host address width",
+                )
+            })?;
+            let available = snapshot.get(start..).unwrap_or_default();
+            let copied = if output.far_pointer == 0 {
+                snapshot.len()
+            } else {
+                available
+                    .len()
+                    .min(usize::try_from(output.capacity).map_err(|_| {
+                        RuntimeError::new(
                             Kind::ResourceExhausted,
-                            "copy DDE GetData access snapshot result",
-                            error,
+                            "DDE GetData capacity exceeds host address width",
                         )
-                    })?;
-                    bytes.extend_from_slice(&available[..copied]);
-                    range.commit(self, memory, bytes)?;
-                }
-                self.dde.set_last_error(instance, dde_error::NO_ERROR);
-                return self.complete_return(
-                    registers,
-                    return_to.0,
-                    return_to.1,
-                    return_to.2,
-                    copied_dword,
-                    return_kind,
-                );
+                    })?)
+            };
+            let copied_dword = u32::try_from(copied).map_err(|_| {
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "DDE GetData snapshot result exceeds DWORD",
+                )
+            })?;
+            if output.far_pointer != 0 {
+                let pointer = self
+                    .selectors
+                    .pointer_from_far(output.far_pointer)
+                    .map_err(crate::runtime_error)?;
+                let range = DdeHugeOutputRange::capture(
+                    self,
+                    memory,
+                    pointer,
+                    usize::try_from(output.capacity).map_err(|_| {
+                        RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "DDE GetData capacity exceeds host address width",
+                        )
+                    })?,
+                )?;
+                let mut bytes = Vec::new();
+                bytes.try_reserve_exact(copied).map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "copy DDE GetData access snapshot result",
+                        error,
+                    )
+                })?;
+                bytes.extend_from_slice(&available[..copied]);
+                range.commit(self, memory, bytes)?;
             }
+            self.dde.set_last_error(instance, dde_error::NO_ERROR);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                copied_dword,
+                return_kind,
+            );
         }
 
         // A null HSZ is the empty string once the instance exists. Windows
@@ -274,7 +271,7 @@ impl Win16State {
             memory,
             host,
             Win16WindowOperation::Dde(prepared.call),
-            WindowReturn::Dde(continuation),
+            WindowReturn::Dde(Box::new(continuation)),
             return_to,
         )
     }

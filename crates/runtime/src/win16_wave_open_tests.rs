@@ -1,3 +1,5 @@
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use super::super::{WaveCallbackRoute, WaveTaskIdentity};
 use super::*;
 use crate::{Win16HostTaskQueue, Win16HostWaveEvent, Win16HostWaveEventKind};
@@ -42,11 +44,15 @@ fn wave_open_rejects_duplicate_tokens_for_all_retained_owner_states() {
                         far(selector, 0),
                         0,
                         format,
-                        callback_far,
-                        7,
-                        CALLBACK_FUNCTION,
-                        &mut runtime.memory,
-                        &mut host,
+                        crate::invocation::DeviceCallback {
+                            callback_far,
+                            instance: 7,
+                            flags: CALLBACK_FUNCTION
+                        },
+                        crate::invocation::GuestIo {
+                            memory: &mut runtime.memory,
+                            host: &mut host
+                        },
                     )
                     .unwrap(),
                 0
@@ -73,11 +79,15 @@ fn wave_open_rejects_duplicate_tokens_for_all_retained_owner_states() {
                             far(selector, 2),
                             0,
                             format,
-                            callback_far,
-                            9,
-                            flags,
-                            &mut runtime.memory,
-                            &mut host,
+                            DeviceCallback {
+                                callback_far,
+                                instance: 9,
+                                flags,
+                            },
+                            GuestIo {
+                                memory: &mut runtime.memory,
+                                host: &mut host,
+                            },
                         )
                         .unwrap_err();
                     assert_eq!(error.kind(), Kind::InternalInvariant);
@@ -113,11 +123,15 @@ fn wave_open_rejects_duplicate_tokens_for_all_retained_owner_states() {
                         far(selector, 4),
                         0,
                         format,
-                        0,
-                        0,
-                        0,
-                        &mut runtime.memory,
-                        &mut host,
+                        crate::invocation::DeviceCallback {
+                            callback_far: 0,
+                            instance: 0,
+                            flags: 0
+                        },
+                        crate::invocation::GuestIo {
+                            memory: &mut runtime.memory,
+                            host: &mut host
+                        },
                     )
                     .unwrap(),
                 0
@@ -152,11 +166,15 @@ fn wave_zero_device_token_is_rejected_before_any_publication_or_close() {
                         far(selector, 0),
                         0,
                         far(selector, 0x100),
-                        callback,
-                        0,
-                        flags,
-                        &mut runtime.memory,
-                        &mut host,
+                        DeviceCallback {
+                            callback_far: callback,
+                            instance: 0,
+                            flags,
+                        },
+                        GuestIo {
+                            memory: &mut runtime.memory,
+                            host: &mut host,
+                        },
                     )
                     .unwrap_err();
                 assert!(error.to_string().contains("zero device token"));
@@ -196,11 +214,15 @@ fn wave_malformed_reply_with_unclaimed_token_keeps_the_host_inventory_barrier() 
                 output,
                 0,
                 far(selector, 0x100),
-                callback,
-                0,
-                flags,
-                &mut runtime.memory,
-                &mut host,
+                DeviceCallback {
+                    callback_far: callback,
+                    instance: 0,
+                    flags,
+                },
+                GuestIo {
+                    memory: &mut runtime.memory,
+                    host: &mut host,
+                },
             )
             .unwrap_err();
         assert_eq!(error.kind(), Kind::InternalInvariant);

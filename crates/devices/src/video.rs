@@ -322,10 +322,8 @@ impl VideoDevice {
                 self.ensure_text(function)?;
                 let old_cells = self.cells.clone();
                 self.scroll(
-                    high_byte(regs.ecx),
-                    low_byte(regs.ecx),
-                    high_byte(regs.edx),
-                    low_byte(regs.edx),
+                    (high_byte(regs.ecx), low_byte(regs.ecx)),
+                    (high_byte(regs.edx), low_byte(regs.edx)),
                     regs.al(),
                     high_byte(regs.ebx),
                     function == 0x07,
@@ -581,10 +579,8 @@ impl VideoDevice {
     /// outside the active mode's text geometry are clipped as BIOS does.
     pub fn scroll(
         &mut self,
-        top: u8,
-        left: u8,
-        bottom: u8,
-        right: u8,
+        (top, left): (u8, u8),
+        (bottom, right): (u8, u8),
         lines: u8,
         attribute: u8,
         down: bool,
@@ -592,12 +588,9 @@ impl VideoDevice {
         let (columns, rows) = self.dimensions();
         let changed = scroll_cells(
             &mut self.cells,
-            columns,
-            rows,
-            top,
-            left,
-            bottom,
-            right,
+            (columns, rows),
+            (top, left),
+            (bottom, right),
             lines,
             attribute,
             down,
@@ -641,10 +634,8 @@ impl VideoDevice {
         if usize::from(cursor.row) >= rows {
             cursor.row = (rows - 1) as u8;
             self.scroll(
-                0,
-                0,
-                cursor.row,
-                (columns - 1) as u8,
+                (0, 0),
+                (cursor.row, (columns - 1) as u8),
                 1,
                 attribute.unwrap_or(0x07),
                 false,
@@ -677,7 +668,7 @@ impl VideoDevice {
         let mut bytes = vec![0; columns * rows * 2];
         text_memory::read_wrapped(memory, base, offset, &mut bytes)?;
         let mut changed = false;
-        for (index, pair) in bytes.chunks_exact(2).enumerate() {
+        for (index, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
             let cell = TextCell {
                 character: pair[0],
                 attribute: pair[1],
@@ -852,12 +843,9 @@ impl VideoDevice {
     }
 
     fn visible_page(&self) -> usize {
-        let page_cells = self.page_cells();
-        if page_cells == 0 {
-            0
-        } else {
-            self.display_start_cell_wrapped() / page_cells
-        }
+        self.display_start_cell_wrapped()
+            .checked_div(self.page_cells())
+            .unwrap_or(0)
     }
 
     fn display_start_cell_wrapped(&self) -> usize {
@@ -1001,12 +989,9 @@ fn write_repeated_cells(
 
 fn scroll_cells(
     cells: &mut Vec<TextCell>,
-    columns: usize,
-    rows: usize,
-    top: u8,
-    left: u8,
-    bottom: u8,
-    right: u8,
+    (columns, rows): (usize, usize),
+    (top, left): (u8, u8),
+    (bottom, right): (u8, u8),
     lines: u8,
     attribute: u8,
     down: bool,

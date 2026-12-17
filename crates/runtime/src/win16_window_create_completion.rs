@@ -395,14 +395,12 @@ impl Win16State {
                             .window_operations
                             .last_mut()
                             .filter(|frame| frame.id == frame_id)
+                            && let Some(completion) = frame.completion.as_mut()
+                            && let WindowReturn::Create {
+                                parent_was_updated, ..
+                            } = &mut completion.continuation
                         {
-                            if let Some(completion) = frame.completion.as_mut()
-                                && let WindowReturn::Create {
-                                    parent_was_updated, ..
-                                } = &mut completion.continuation
-                            {
-                                *parent_was_updated = true;
-                            }
+                            *parent_was_updated = true;
                         }
                     }
                     let frame = self

@@ -235,7 +235,7 @@ impl RuntimeHost for KeyboardHost {
         match operation {
             Win16WindowOperation::MessageCall(Win16MessageCall::GetKeyboardState) => {}
             Win16WindowOperation::MessageCall(Win16MessageCall::SetKeyboardState { state }) => {
-                self.snapshots.push(state);
+                self.snapshots.push(*state);
             }
             Win16WindowOperation::MessageCall(Win16MessageCall::ReleaseCapture) => {
                 self.zero_arg_calls.push(19)
@@ -435,7 +435,7 @@ fn getter(succeeded: bool) -> KeyboardHost {
     KeyboardHost {
         result: Some(Win16MessageCallResult::KeyboardState {
             succeeded,
-            state: pattern(),
+            state: Box::new(pattern()),
         }),
         ..Default::default()
     }

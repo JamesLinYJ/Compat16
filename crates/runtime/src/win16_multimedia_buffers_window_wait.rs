@@ -157,77 +157,65 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        if let Some(pending) = self.wave_audio.pending_callbacks.front() {
-            if let WaveCallbackDispatchState::RollbackRetained(callback_id)
+        if let Some(pending) = self.wave_audio.pending_callbacks.front()
+            && let WaveCallbackDispatchState::RollbackRetained(callback_id)
             | WaveCallbackDispatchState::SourceReleasePending(callback_id) = pending.dispatch
-            {
-                if !self.retry_wave_pre_entry_cleanup(callback_id)? {
-                    return Err(wave_invariant(
-                        "WAVE rollback row has no exact asynchronous cleanup receipt",
+            && !self.retry_wave_pre_entry_cleanup(callback_id)?
+        {
+            return Err(wave_invariant(
+                "WAVE rollback row has no exact asynchronous cleanup receipt",
+            ));
+        }
+        // One dispatch either binds a frame or returns its cleanup error.
+        let Some((receipt, request)) = self.dispatch_one_pending_wave_notification(host)? else {
+            return Ok(false);
+        };
+        match self.begin_asynchronous_guest_callback_request_source(cpu, dos, memory, request, true)
+        {
+            Ok(Some(callback_id)) => {
+                self.bind_pending_wave_callback_frame(receipt, callback_id)?;
+                Ok(true)
+            }
+            Ok(None) => {
+                self.retain_unavailable_wave_callback(receipt)?;
+                Err(RuntimeError::new(
+                    Kind::HostFailure,
+                    "WAVE callback registration retired while its source receipt remained queued",
+                ))
+            }
+            Err(AsynchronousCallbackBeginFailure::Rejected { error }) => {
+                if let Err(cleanup) = self.release_pending_wave_notification_dispatch(receipt) {
+                    return Err(error.with_cleanup(
+                        "WAVE callback entry and exact reservation release both failed",
+                        cleanup,
                     ));
                 }
+                Err(error.with_context(format!(
+                    "WAVE callback source {}:{}:{} rejected before guest entry",
+                    receipt.source.id, receipt.source.generation, receipt.source.sequence,
+                )))
             }
-        }
-        // A stale callback registration may cancel one source while another
-        // completion from the same native wake is already queued. Retry only
-        // within the queue length captured here; one wake can never spin.
-        let dispatch_budget = self.wave_audio.pending_callbacks.len();
-        for _ in 0..=dispatch_budget {
-            let Some((receipt, request)) = self.dispatch_one_pending_wave_notification(host)?
-            else {
-                return Ok(false);
-            };
-            match self
-                .begin_asynchronous_guest_callback_request_source(cpu, dos, memory, request, true)
-            {
-                Ok(Some(callback_id)) => {
-                    self.bind_pending_wave_callback_frame(receipt, callback_id)?;
-                    return Ok(true);
-                }
-                Ok(None) => {
-                    self.retain_unavailable_wave_callback(receipt)?;
-                    return Err(RuntimeError::new(
-                        Kind::HostFailure,
-                        "WAVE callback registration retired while its source receipt remained queued",
+            Err(AsynchronousCallbackBeginFailure::RollbackRetained {
+                callback_id,
+                callback_token,
+                error,
+            }) => {
+                if callback_token != receipt.callback {
+                    return Err(error.with_cleanup(
+                        "WAVE rollback receipt changed its callback token",
+                        wave_invariant("retained callback token does not match WAVE source"),
                     ));
                 }
-                Err(AsynchronousCallbackBeginFailure::Rejected { error }) => {
-                    if let Err(cleanup) = self.release_pending_wave_notification_dispatch(receipt) {
-                        return Err(error.with_cleanup(
-                            "WAVE callback entry and exact reservation release both failed",
-                            cleanup,
-                        ));
-                    }
-                    return Err(error.with_context(format!(
-                        "WAVE callback source {}:{}:{} rejected before guest entry",
-                        receipt.source.id, receipt.source.generation, receipt.source.sequence,
-                    )));
-                }
-                Err(AsynchronousCallbackBeginFailure::RollbackRetained {
-                    callback_id,
-                    callback_token,
-                    error,
-                }) => {
-                    if callback_token != receipt.callback {
-                        return Err(error.with_cleanup(
-                            "WAVE rollback receipt changed its callback token",
-                            wave_invariant("retained callback token does not match WAVE source"),
-                        ));
-                    }
-                    self.retain_pending_wave_rollback(receipt, callback_id)?;
-                    return Err(error.with_context(format!(
-                        "WAVE callback source {}:{}:{} retains pre-entry rollback frame {}",
-                        receipt.source.id,
-                        receipt.source.generation,
-                        receipt.source.sequence,
-                        callback_id.0,
-                    )));
-                }
+                self.retain_pending_wave_rollback(receipt, callback_id)?;
+                Err(error.with_context(format!(
+                    "WAVE callback source {}:{}:{} retains pre-entry rollback frame {}",
+                    receipt.source.id,
+                    receipt.source.generation,
+                    receipt.source.sequence,
+                    callback_id.0,
+                )))
             }
         }
-        Err(wave_invariant(
-            "WAVE callback dispatch exceeded its source-count budget",
-        ))
     }
 
     pub(in crate::win16_runtime) fn owns_terminal_wave_post_source(
@@ -255,12 +243,11 @@ impl Win16State {
                 && failure.operation.kind == *kind
                 && failure.state == *state
                 && failure.worker_generation == *worker_generation
+                && owner.replace(index).is_some()
             {
-                if owner.replace(index).is_some() {
-                    return Err(wave_invariant(
-                        "one USER POST operation is retained by multiple WAVE source rows",
-                    ));
-                }
+                return Err(wave_invariant(
+                    "one USER POST operation is retained by multiple WAVE source rows",
+                ));
             }
         }
         Ok(owner.is_some())
@@ -293,8 +280,7 @@ impl Win16State {
                 && failure.operation.kind == *kind
                 && failure.state == *state
                 && failure.worker_generation == *worker_generation
-            {
-                if owner
+                && owner
                     .replace((
                         index,
                         pending.notification_id,
@@ -302,11 +288,10 @@ impl Win16State {
                         failure.clone(),
                     ))
                     .is_some()
-                {
-                    return Err(wave_invariant(
-                        "one USER POST operation is retained by multiple WAVE source rows",
-                    ));
-                }
+            {
+                return Err(wave_invariant(
+                    "one USER POST operation is retained by multiple WAVE source rows",
+                ));
             }
         }
         let (index, notification_id, source, failure) = owner.ok_or_else(|| {

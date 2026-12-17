@@ -37,7 +37,7 @@ pub(super) fn validate_source_retired_step(
             .dde_host_mut()?
             .normal_completion_result(operation)
             .as_ref()
-            != Some(&result)
+            != Some(result)
     {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -76,11 +76,7 @@ impl Win16Windows {
             let cached_proof = Arc::clone(proof);
             drop(retired);
             if !cached_proof.has_valid_identity()
-                || self
-                    .dde_sources
-                    .pending
-                    .iter()
-                    .any(|pending| *pending == source)
+                || self.dde_sources.pending.contains(&source)
                 || self.dde_callback_has_parent(operation)
                 || !self
                     .dde_host_mut()?

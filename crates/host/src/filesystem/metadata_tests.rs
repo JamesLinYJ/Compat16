@@ -29,7 +29,7 @@ fn fixed_zone(bias: i32) -> DYNAMIC_TIME_ZONE_INFORMATION {
         Bias: bias,
         // Custom settings exercise the non-Ex fixed-rule branch. Empty
         // transition months additionally disable DST in this base fixture.
-        DynamicDaylightTimeDisabled: true,
+        DynamicDaylightTimeDisabled: 1,
         ..Default::default()
     }
 }
@@ -64,7 +64,7 @@ fn named_zone(name: &str) -> DYNAMIC_TIME_ZONE_INFORMATION {
             .position(|&unit| unit == 0)
             .unwrap();
         if zone.TimeZoneKeyName[..length] == key {
-            zone.DynamicDaylightTimeDisabled = false;
+            zone.DynamicDaylightTimeDisabled = 0;
             return zone;
         }
     }
@@ -132,7 +132,7 @@ fn dos_timestamp_native_respects_disabled_daylight_saving_time() {
     let zone = DYNAMIC_TIME_ZONE_INFORMATION {
         // Retain a valid registry key, but honor the explicitly disabled DST
         // settings rather than restoring the registered daylight transitions.
-        DynamicDaylightTimeDisabled: true,
+        DynamicDaylightTimeDisabled: 1,
         StandardDate: SYSTEMTIME::default(),
         DaylightDate: SYSTEMTIME::default(),
         ..named_zone("Eastern Standard Time")
@@ -209,7 +209,7 @@ fn dos_timestamp_native_uses_supplied_fixed_rules_for_custom_settings() {
     let unnamed = seasonal_zone();
     let unnamed_dynamic = DYNAMIC_TIME_ZONE_INFORMATION {
         // A missing registry key still leaves usable fixed transition fields.
-        DynamicDaylightTimeDisabled: false,
+        DynamicDaylightTimeDisabled: 0,
         ..unnamed
     };
     let named_fixed = DYNAMIC_TIME_ZONE_INFORMATION {
@@ -232,7 +232,7 @@ fn dos_timestamp_native_uses_supplied_fixed_rules_for_custom_settings() {
 #[test]
 fn dos_timestamp_native_does_not_hide_named_dynamic_zone_lookup_errors() {
     let mut zone = seasonal_zone();
-    zone.DynamicDaylightTimeDisabled = false;
+    zone.DynamicDaylightTimeDisabled = 0;
     let key: Vec<u16> = "Compat16 nonexistent timezone fixture"
         .encode_utf16()
         .collect();
@@ -354,7 +354,7 @@ fn dos_timestamp_set_uses_historical_named_zone_rules_and_fixed_custom_rules() {
     let named = named_zone("Eastern Standard Time");
     let custom = seasonal_zone();
     let unnamed_dynamic = DYNAMIC_TIME_ZONE_INFORMATION {
-        DynamicDaylightTimeDisabled: false,
+        DynamicDaylightTimeDisabled: 0,
         ..custom
     };
     let named_fixed = DYNAMIC_TIME_ZONE_INFORMATION {
@@ -379,7 +379,7 @@ fn dos_timestamp_set_uses_historical_named_zone_rules_and_fixed_custom_rules() {
 #[test]
 fn dos_timestamp_set_respects_disabled_dst_with_a_named_zone_key() {
     let zone = DYNAMIC_TIME_ZONE_INFORMATION {
-        DynamicDaylightTimeDisabled: true,
+        DynamicDaylightTimeDisabled: 1,
         StandardDate: SYSTEMTIME::default(),
         DaylightDate: SYSTEMTIME::default(),
         ..named_zone("Eastern Standard Time")
@@ -440,7 +440,7 @@ fn dos_timestamp_set_accepts_documented_daylight_occurrence_of_repeated_hour() {
 #[test]
 fn dos_timestamp_set_does_not_fall_back_when_named_history_lookup_fails() {
     let mut zone = seasonal_zone();
-    zone.DynamicDaylightTimeDisabled = false;
+    zone.DynamicDaylightTimeDisabled = 0;
     let key: Vec<u16> = "Compat16 nonexistent timezone fixture"
         .encode_utf16()
         .collect();

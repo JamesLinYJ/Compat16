@@ -291,7 +291,7 @@ fn append_producer_causes(
     prior_causes: &[Arc<RuntimeError>],
 ) -> Result<(), RuntimeError> {
     let mut missing = 0usize;
-    for cause in prior_causes.iter().chain(first_cause.into_iter()) {
+    for cause in prior_causes.iter().chain(first_cause) {
         if !receipt
             .resolved_causes
             .iter()
@@ -310,7 +310,7 @@ fn append_producer_causes(
                 error,
             )
         })?;
-    for cause in prior_causes.iter().chain(first_cause.into_iter()) {
+    for cause in prior_causes.iter().chain(first_cause) {
         if !receipt
             .resolved_causes
             .iter()

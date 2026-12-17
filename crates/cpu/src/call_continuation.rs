@@ -278,7 +278,7 @@ impl Cpu {
             .map_err(CpuEventObserverCompletionError::Stack)?
         };
         let mut registers = self.regs.clone();
-        let mut system = self.system.clone();
+        let mut system = self.system;
         registers.ss = stack_selector;
         registers.set_sp(stack_pointer);
         system.segments[1] = stack_cache;

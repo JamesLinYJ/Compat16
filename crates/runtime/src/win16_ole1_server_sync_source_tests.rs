@@ -263,15 +263,17 @@ fn ole1_sync_failed_source_ack_does_not_repost_a_committed_terminate() {
     let server = state
         .register_server(
             OWNER,
-            b"TEST".to_vec(),
-            1,
-            2,
-            0x1000_0080,
-            1,
-            Ole1ServerUse::Multi,
-            ENDPOINT,
-            GENERATION,
-            b"SERVER.EXE".to_vec(),
+            crate::win16_runtime::win16_ole1_server_state::ServerRegistration {
+                class_name: b"TEST".to_vec(),
+                class_atom: 1,
+                executable_atom: 2,
+                server_far: 0x1000_0080,
+                instance: 1,
+                use_mode: Ole1ServerUse::Multi,
+                endpoint: ENDPOINT,
+                endpoint_worker_generation: GENERATION,
+                registered_server_value: b"SERVER.EXE".to_vec(),
+            },
         )
         .unwrap();
     let binding = Ole1ConversationBinding {
@@ -312,15 +314,17 @@ fn ole1_sync_failed_retirement_ack_preserves_registry_commit_and_atom_deletions(
     let server = state
         .register_server(
             OWNER,
-            b"TEST".to_vec(),
-            1,
-            2,
-            0x1000_0080,
-            1,
-            Ole1ServerUse::Multi,
-            ENDPOINT,
-            GENERATION,
-            b"SERVER.EXE".to_vec(),
+            crate::win16_runtime::win16_ole1_server_state::ServerRegistration {
+                class_name: b"TEST".to_vec(),
+                class_atom: 1,
+                executable_atom: 2,
+                server_far: 0x1000_0080,
+                instance: 1,
+                use_mode: Ole1ServerUse::Multi,
+                endpoint: ENDPOINT,
+                endpoint_worker_generation: GENERATION,
+                registered_server_value: b"SERVER.EXE".to_vec(),
+            },
         )
         .unwrap();
     state.mark_server_revoking(OWNER, server).unwrap();

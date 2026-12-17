@@ -1,5 +1,7 @@
 //! Runtime services for checked GDI bitmap, DIB, palette, and print calls.
 
+use crate::invocation::{BlitRegion, DibSource};
+
 use guest_core::memory::Memory;
 use win16_abi::{
     DibColorTableKind, DibRgbQuad16, DocInfo16, GdiDeviceRequest, PaletteEntry16,
@@ -63,7 +65,7 @@ impl Win16State {
                 input_size,
                 input,
                 output,
-            } => self.gdi_escape(memory, dc, escape, input_size, input, output, host),
+            } => self.gdi_escape(memory, dc, escape, (input_size, input), output, host),
             Request::GetObject {
                 object,
                 count,
@@ -91,11 +93,13 @@ impl Win16State {
                 memory,
                 bitmap,
                 dc,
-                start_scan,
-                scan_lines,
-                bits,
-                info,
-                color_usage,
+                super::gdi_bitmap_transfer::DibScanlines {
+                    start_scan,
+                    scan_lines,
+                    bits_far: bits,
+                    info_far: info,
+                    color_usage,
+                },
                 host,
             ),
             Request::GetDibits {
@@ -110,11 +114,13 @@ impl Win16State {
                 memory,
                 bitmap,
                 dc,
-                start_scan,
-                scan_lines,
-                bits,
-                info,
-                color_usage,
+                super::gdi_bitmap_transfer::DibScanlines {
+                    start_scan,
+                    scan_lines,
+                    bits_far: bits,
+                    info_far: info,
+                    color_usage,
+                },
                 host,
             ),
             Request::SetDibitsToDevice {
@@ -133,17 +139,20 @@ impl Win16State {
             } => self.set_dibits_to_device(
                 memory,
                 dc,
-                destination_x,
-                destination_y,
-                width,
-                height,
-                source_x,
-                source_y,
-                start_scan,
-                scan_lines,
-                bits,
-                info,
-                color_usage,
+                BlitRegion {
+                    x: destination_x,
+                    y: destination_y,
+                    width,
+                    height,
+                },
+                (source_x, source_y),
+                super::gdi_bitmap_transfer::DibScanlines {
+                    start_scan,
+                    scan_lines,
+                    bits_far: bits,
+                    info_far: info,
+                    color_usage,
+                },
                 host,
             ),
             Request::CreateDibitmap {
@@ -159,9 +168,11 @@ impl Win16State {
                     dc,
                     header,
                     init_flags,
-                    bits,
-                    info,
-                    color_usage,
+                    super::gdi_object_factories::BitmapPixels {
+                        bits_far: bits,
+                        info_far: info,
+                        color_usage,
+                    },
                     host,
                 )
                 .map(u32::from),
@@ -184,18 +195,24 @@ impl Win16State {
                 memory,
                 host,
                 dc,
-                destination_x,
-                destination_y,
-                destination_width,
-                destination_height,
-                source_x,
-                source_y,
-                source_width,
-                source_height,
-                info,
-                bits,
-                usage,
-                rop,
+                BlitRegion {
+                    x: destination_x,
+                    y: destination_y,
+                    width: destination_width,
+                    height: destination_height,
+                },
+                BlitRegion {
+                    x: source_x,
+                    y: source_y,
+                    width: source_width,
+                    height: source_height,
+                },
+                DibSource {
+                    info_far: info,
+                    bits_far: bits,
+                    usage,
+                    rop,
+                },
             ),
             Request::CreateDiscardableBitmap { dc, width, height } => {
                 self.create_discardable_bitmap(dc, width, height, host)
@@ -219,7 +236,14 @@ impl Win16State {
                 count,
                 entries,
                 output,
-            } => self.palette_entries(memory, kind, palette, start, count, entries, output, host),
+            } => self.palette_entries(
+                memory,
+                kind,
+                palette,
+                (start, count),
+                (entries, output),
+                host,
+            ),
             Request::ResizePalette { palette, count } => self.resize_palette(palette, count, host),
             Request::GetNearestPaletteIndex { palette, color } => {
                 self.nearest_palette_index(palette, color, host)
@@ -241,7 +265,7 @@ impl Win16State {
                 count,
                 entries,
                 output,
-            } => self.dib_color_table(memory, kind, dc, start, count, entries, output, host),
+            } => self.dib_color_table(memory, kind, dc, (start, count), (entries, output), host),
             Request::WinGCreateDc => self.create_compatible_dc(0, host).map(u32::from),
             Request::WinGRecommendDibFormat { info } => {
                 self.recommend_win_g_dib_format(memory, info, host)
@@ -299,15 +323,19 @@ impl Win16State {
                 source_height,
             } => self.wing_stretch_blt(
                 destination,
-                destination_x,
-                destination_y,
-                destination_width,
-                destination_height,
+                BlitRegion {
+                    x: destination_x,
+                    y: destination_y,
+                    width: destination_width,
+                    height: destination_height,
+                },
                 source,
-                source_x,
-                source_y,
-                source_width,
-                source_height,
+                BlitRegion {
+                    x: source_x,
+                    y: source_y,
+                    width: source_width,
+                    height: source_height,
+                },
                 host,
             ),
             Request::GetBitmapDimension { bitmap } => {

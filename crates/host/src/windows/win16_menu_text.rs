@@ -113,7 +113,7 @@ pub(super) fn get_menu_string(
 
     let codec = state.borrow().text_codec;
     if capacity == 0 {
-        let encoded = codec.from_wide(&wide[..length])?;
+        let encoded = codec.encode_from_utf16(&wide[..length])?;
         let count = encoded.bytes.len() as i16;
         return Ok(Win16MenuResult::MenuString {
             count,
@@ -122,7 +122,8 @@ pub(super) fn get_menu_string(
     }
 
     let output_capacity = usize::try_from(capacity).unwrap_or(0);
-    let bounded = codec.from_wide_bounded(&wide[..length], output_capacity.saturating_sub(1))?;
+    let bounded =
+        codec.encode_from_utf16_bounded(&wide[..length], output_capacity.saturating_sub(1))?;
     let count = i16::try_from(bounded.bytes.len()).map_err(|_| {
         RuntimeError::new(
             Kind::CompatibilityGap,

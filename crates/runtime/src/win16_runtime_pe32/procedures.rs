@@ -1,11 +1,12 @@
 //! Direct export aliases and generic-call target validation.
 
+use crate::invocation::Pe32Execution;
+
 use guest_core::memory::Memory;
 use win16_abi::SelectorTable;
 use win16_abi::generic_thunk::{
     Win16GenericThunkDisposition, Win16GenericThunkFrame, resolve_get_vdm_pointer32w,
 };
-use x86_cpu::Cpu;
 
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
@@ -215,14 +216,18 @@ impl Pe32ThunkDispatcher {
 
     pub(super) fn call_procedure(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut crate::win32_import_state::Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         selectors: &SelectorTable,
         frame: Win16GenericThunkFrame,
         step_limit: u64,
     ) -> Result<u32, RuntimeError> {
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
         if frame.disposition == Win16GenericThunkDisposition::ReturnZero {
             if frame.stack_cleanup.callee_pop_bytes.is_none() {
                 return Err(RuntimeError::new(
@@ -324,7 +329,16 @@ impl Pe32ThunkDispatcher {
         };
         if let Some(gate) = imports.service_gate(procedure_alias) {
             return self.call_typed_service(
-                cpu, memory, imports, host, gate, convention, arguments, step_limit,
+                Pe32Execution {
+                    cpu,
+                    memory,
+                    imports,
+                    host,
+                },
+                gate,
+                convention,
+                arguments,
+                step_limit,
             );
         }
         if imports
@@ -392,15 +406,19 @@ impl Pe32ThunkDispatcher {
 
     fn call_typed_service(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         gate: Win32ServiceGate,
         convention: Pe32CallConvention,
         arguments: &[u32],
         step_limit: u64,
     ) -> Result<u32, RuntimeError> {
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
         if imports.service_gate(gate.address) != Some(gate) {
             return Err(RuntimeError::new(
                 Kind::GuestFault,
@@ -432,10 +450,12 @@ impl Pe32ThunkDispatcher {
 
         let budget_owner = self.begin_budget(step_limit)?;
         let result = self.call_typed_service_inner(
-            cpu,
-            memory,
-            imports,
-            host,
+            Pe32Execution {
+                cpu,
+                memory,
+                imports,
+                host,
+            },
             gate,
             descriptor.result,
             arguments,
@@ -446,14 +466,18 @@ impl Pe32ThunkDispatcher {
 
     fn call_typed_service_inner(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         gate: Win32ServiceGate,
         result_kind: Win32ImportReturn,
         arguments: &[u32],
     ) -> Result<u32, RuntimeError> {
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
         self.charge_service_boundary()?;
         let value = crate::win32_import_guest::execute_typed_service_call(
             imports, gate, cpu, memory, host, self, arguments,

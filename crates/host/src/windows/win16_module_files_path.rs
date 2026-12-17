@@ -55,13 +55,13 @@ pub(super) fn win16_module_path(
     };
     // GetShortPathNameW can also return the unchanged long path (for example
     // on ReFS). Do not invent an alias or assume that API success shortened it.
-    if let Some(short) = short_path_units(selected)? {
-        if same_native_file(original, &short)? {
-            match encode_exact_guest_path(codec, &short) {
-                Ok(bytes) => return Ok(bytes),
-                Err(error) if error.kind() == Kind::InvalidInput => {}
-                Err(error) => return Err(error),
-            }
+    if let Some(short) = short_path_units(selected)?
+        && same_native_file(original, &short)?
+    {
+        match encode_exact_guest_path(codec, &short) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) if error.kind() == Kind::InvalidInput => {}
+            Err(error) => return Err(error),
         }
     }
     encode_exact_guest_path(codec, selected)
@@ -71,7 +71,7 @@ pub(super) fn encode_exact_guest_path(
     codec: GuestTextCodec,
     wide: &[u16],
 ) -> Result<Vec<u8>, RuntimeError> {
-    let encoded = codec.from_wide(wide)?;
+    let encoded = codec.encode_from_utf16(wide)?;
     if encoded.used_default_char == Some(true) || codec.to_wide(&encoded.bytes)? != wide {
         return Err(RuntimeError::new(
             Kind::InvalidInput,

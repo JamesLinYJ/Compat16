@@ -1,5 +1,7 @@
 //! Menu request submission and completion projection.
 
+use crate::invocation::Win16Call;
+
 use super::*;
 
 impl Win16State {
@@ -22,15 +24,19 @@ impl Win16State {
 
     pub(super) fn submit_menu_call(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         operation: Win16MenuOperation,
         kind: MenuCallKind,
         return_kind: Win16ReturnKind,
         output: Option<super::super::guest_ranges::GuestOutputRange>,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         self.begin_window_operation(
             registers,
             memory,

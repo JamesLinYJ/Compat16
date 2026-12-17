@@ -218,11 +218,13 @@ pub fn load_com(
     ensure_memory_range(memory.len(), stack_address, 2)?;
     memory.write(PhysAddr(load_address), bytes)?;
 
-    let mut registers = Registers::default();
-    registers.cs = psp_segment;
-    registers.ds = psp_segment;
-    registers.es = psp_segment;
-    registers.ss = psp_segment;
+    let mut registers = Registers {
+        cs: psp_segment,
+        ds: psp_segment,
+        es: psp_segment,
+        ss: psp_segment,
+        ..Default::default()
+    };
     registers.set_ip(COM_LOAD_OFFSET as u16);
     registers.set_sp(0xfffe);
     Ok(LoadedImage {
@@ -356,11 +358,13 @@ pub fn load_mz(
     ensure_memory_range(memory.len(), load_address, parsed.image.len())?;
     memory.write(PhysAddr(load_address), &parsed.image)?;
 
-    let mut registers = Registers::default();
-    registers.cs = cs;
-    registers.ds = psp_segment;
-    registers.es = psp_segment;
-    registers.ss = ss;
+    let mut registers = Registers {
+        cs,
+        ds: psp_segment,
+        es: psp_segment,
+        ss,
+        ..Default::default()
+    };
     registers.set_ip(parsed.header.initial_ip);
     registers.set_sp(parsed.header.initial_sp);
     Ok(LoadedImage {

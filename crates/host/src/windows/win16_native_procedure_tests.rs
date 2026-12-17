@@ -101,9 +101,7 @@ impl<'a> HiddenWindows<'a> {
         let token = match win16_window_identity::adopt_created_owned(self.state, hwnd) {
             Ok(token) => token,
             Err(error) => {
-                {
-                    crate::windows::win32_safe::destroy_window(hwnd)
-                };
+                crate::windows::win32_safe::destroy_window(hwnd);
                 panic!("adopt hidden window: {error}");
             }
         };
@@ -144,9 +142,7 @@ mod public_dde;
 impl Drop for HiddenWindows<'_> {
     fn drop(&mut self) {
         for (token, hwnd) in self.windows.drain(..).rev() {
-            {
-                crate::windows::win32_safe::destroy_window(hwnd)
-            };
+            crate::windows::win32_safe::destroy_window(hwnd);
             remove_window_maps(self.state, token, hwnd);
         }
     }

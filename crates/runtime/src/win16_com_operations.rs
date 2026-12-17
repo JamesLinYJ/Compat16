@@ -1,5 +1,7 @@
 //! Win16State COM safe-point and guest-call continuation adapters.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use super::Win16State;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ComHostCallbackRoute,
@@ -23,19 +25,21 @@ use terminal_owner_validation::validate_com_result_owner;
 impl Win16State {
     /// Capture the exact guest call and selector roots before publishing the
     /// host operation. The caller must not start host work until this succeeds.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn reserve_com_guest_operation(
         &mut self,
-        cpu: &x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut guest_core::memory::Memory,
+        execution: GuestExecution<'_>,
         owner: Win16ComHostOwnerIdentity,
         callback_route: Win16ComHostCallbackRoute,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         origin: Win16ComOperationOrigin,
         request: Win16ComHostRequest,
     ) -> Result<Win16ComGuestOperationId, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let guest_owner = self.current_task_owner()?;
         let id = self.com_operations.reserve_id(owner)?;
         let saved_registers = cpu.regs.clone();
@@ -54,13 +58,17 @@ impl Win16State {
         };
         if let Err(primary) = self.com_operations.insert(
             id,
-            owner,
-            guest_owner,
-            legacy_cpu_frame,
-            saved_context,
-            saved_registers,
-            return_to,
-            return_kind,
+            table::ComCaller {
+                owner,
+                guest_owner,
+                legacy_cpu_frame,
+                saved_context,
+                saved_registers,
+            },
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             callback_route,
             origin,
             request,
@@ -528,12 +536,12 @@ impl Win16State {
         let receipts = &self.ole1_client_documents.sealed_com_callback_receipts;
         let mut matching_index = None;
         for (index, step) in receipts.iter().enumerate() {
-            if sealed_callback_receipt_matches(step, expected) {
-                if matching_index.replace(index).is_some() {
-                    return Err(invariant(
-                        "sealed COM callback cancellation receipt is duplicated",
-                    ));
-                }
+            if sealed_callback_receipt_matches(step, expected)
+                && matching_index.replace(index).is_some()
+            {
+                return Err(invariant(
+                    "sealed COM callback cancellation receipt is duplicated",
+                ));
             }
         }
         let Some(matching_index) = matching_index else {
@@ -621,11 +629,10 @@ impl Win16State {
             if matches!(
                 self.com_operations.phase_summary(id)?,
                 PhaseSummary::Terminal
-            ) {
-                if !self.com_operations.terminal_acknowledged(id)? {
-                    self.validate_com_terminal_owner(id, owner)?;
-                    self.acknowledge_com_guest_terminal(id, host)?;
-                }
+            ) && !self.com_operations.terminal_acknowledged(id)?
+            {
+                self.validate_com_terminal_owner(id, owner)?;
+                self.acknowledge_com_guest_terminal(id, host)?;
             }
         }
         Ok(())

@@ -192,7 +192,7 @@ pub(super) fn logical_span(
     reference: super::super::x86_decode::MemoryOperand,
     len: usize,
 ) -> Result<LogicalSpan, CpuError> {
-    let offset = memory_offset(regs, reference).ok_or_else(|| CpuError::UnsupportedOpcode {
+    let offset = memory_offset(regs, reference).ok_or(CpuError::UnsupportedOpcode {
         opcode: 0,
         ip: regs.eip,
     })?;

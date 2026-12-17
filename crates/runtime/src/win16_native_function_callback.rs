@@ -1,5 +1,7 @@
 //! Checked native function callbacks with explicit FAR PASCAL arguments.
 
+use crate::invocation::{GuestExecution, Win16Call};
+
 #[path = "win16_native_function_callback_finish.rs"]
 mod finish;
 #[path = "win16_metafile_callback.rs"]
@@ -157,16 +159,22 @@ impl Win16State {
 
     pub(super) fn retain_window_property_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         callback: Win16HostCallback,
         native_window: Win16HostWindow,
         name: Win16HostPropertyCallbackName,
         data: u16,
-        host_operation: crate::Win16HostWindowOperationId,
-        native_source: crate::Win16NativeCallbackSource,
+        (host_operation, native_source): (
+            crate::Win16HostWindowOperationId,
+            crate::Win16NativeCallbackSource,
+        ),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let (procedure, guest_window) = self.pending_window_property_enum().ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -293,9 +301,7 @@ impl Win16State {
         }
 
         let entered = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &arguments,
             // Each API declares its complete prototype-order argument vector;

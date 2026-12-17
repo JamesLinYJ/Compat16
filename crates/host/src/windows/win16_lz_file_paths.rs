@@ -68,32 +68,29 @@ fn open_once(
         && style & 0x8000 == 0
         && u16::from_le_bytes([opened.ofstruct[2], opened.ofstruct[3]])
             == ERROR_FILE_NOT_FOUND as u16
-    {
-        if let Some(mut fallback) = path
+        && let Some(mut fallback) = path
             .components
             .last()
             .filter(|leaf| leaf.source == runtime::Win16PathComponentSource::GuestInput)
             .cloned()
-        {
-            if let Some(name) = names::compressed_leaf(codec, &fallback.text)? {
-                let mut compressed = path.clone();
-                fallback.text = name.clone();
-                fallback.source = runtime::Win16PathComponentSource::GuestInput;
-                *compressed
-                    .components
-                    .last_mut()
-                    .expect("existing LZ filename") = fallback;
-                opened = super::win16_open_file::open(
-                    filesystem,
-                    files,
-                    codec,
-                    &compressed,
-                    search_name.map(|_| name.as_str()),
-                    style,
-                    opened.ofstruct,
-                )?;
-            }
-        }
+        && let Some(name) = names::compressed_leaf(codec, &fallback.text)?
+    {
+        let mut compressed = path.clone();
+        fallback.text = name.clone();
+        fallback.source = runtime::Win16PathComponentSource::GuestInput;
+        *compressed
+            .components
+            .last_mut()
+            .expect("existing LZ filename") = fallback;
+        opened = super::win16_open_file::open(
+            filesystem,
+            files,
+            codec,
+            &compressed,
+            search_name.map(|_| name.as_str()),
+            style,
+            opened.ofstruct,
+        )?;
     }
     let Some(source) = opened.file else {
         return Ok(Win16HostLzOpen {
@@ -102,7 +99,7 @@ fn open_once(
             ofstruct: opened.ofstruct,
         });
     };
-    if !super::win16_compat_calls_lzexpand::is_lz_read_style(i32::from(style)) {
+    if !super::win16_compat_calls_lzexpand::is_lz_read_style(style) {
         return Ok(Win16HostLzOpen {
             result: 0,
             file: Some(source),

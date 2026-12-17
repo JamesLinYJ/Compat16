@@ -249,7 +249,7 @@ pub(super) fn decode(
         | Win16ExportId::MidiInReset
         | Win16ExportId::MidiInGetId
         | Win16ExportId::MidiInMessage => {
-            Win16ApiRequest::Midi(super::super::call_midi::decode(descriptor, &arguments)?)
+            Win16ApiRequest::Midi(super::super::call_midi::decode(descriptor, arguments)?)
         }
         Win16ExportId::MmsystemWaveOutGetNumDevs
         | Win16ExportId::MmsystemWaveOutGetDevCaps
@@ -459,7 +459,7 @@ pub(super) fn decode(
         | Win16ExportId::CommctrlMakeDragList
         | Win16ExportId::CommctrlInitCommonControls
         | Win16ExportId::CommctrlCreateToolbarEx => {
-            super::super::call_commctrl::decode(descriptor, &arguments, selectors, memory)?
+            super::super::call_commctrl::decode(descriptor, arguments, selectors, memory)?
         }
         Win16ExportId::WingCreateDc
         | Win16ExportId::WingRecommendDibFormat
@@ -474,27 +474,27 @@ pub(super) fn decode(
             gdi_device_calls::decode(
                 descriptor.module().as_bytes(),
                 descriptor.ordinal(),
-                &arguments,
+                arguments,
                 selectors,
                 memory,
             )?
             .ok_or(Win16Error::InvalidRange)?,
         ),
         Win16ExportId::WinspoolDeviceCapabilities => {
-            Win16ApiRequest::Printer(decode_device_capabilities(&arguments, selectors, memory)?)
+            Win16ApiRequest::Printer(decode_device_capabilities(arguments, selectors, memory)?)
         }
         Win16ExportId::ShellExtractIcon
         | Win16ExportId::ShellExtractAssociatedIcon
         | Win16ExportId::ShellInternalExtractIcon
         | Win16ExportId::ShellExtractIconEx => Win16ApiRequest::ShellIcon(
-            decode_shell_icon_export(descriptor.ordinal(), &arguments, selectors, memory)?,
+            decode_shell_icon_export(descriptor.ordinal(), arguments, selectors, memory)?,
         ),
         Win16ExportId::ShellExecute
         | Win16ExportId::ShellFindExecutable
         | Win16ExportId::ShellAbout => {
             Win16ApiRequest::ShellExecution(super::super::request::decode_shell_execution_export(
                 descriptor.ordinal(),
-                &arguments,
+                arguments,
                 selectors,
                 memory,
             )?)
@@ -504,10 +504,10 @@ pub(super) fn decode(
         | Win16ExportId::ShellDragFinish
         | Win16ExportId::ShellDragQueryPoint
         | Win16ExportId::ShellFormatDrive => Win16ApiRequest::ShellDrop(
-            super::super::request::decode_shell_drop_export(descriptor.ordinal(), &arguments)?,
+            super::super::request::decode_shell_drop_export(descriptor.ordinal(), arguments)?,
         ),
         Win16ExportId::ShellDriveType => {
-            Win16ApiRequest::ShellDrive(super::super::request::decode_shell_drive_type(&arguments)?)
+            Win16ApiRequest::ShellDrive(super::super::request::decode_shell_drive_type(arguments)?)
         }
         Win16ExportId::ToolhelpLocalInfo
         | Win16ExportId::ToolhelpLocalFirst
@@ -533,7 +533,7 @@ pub(super) fn decode(
         | Win16ExportId::ToolhelpNotifyRegister
         | Win16ExportId::ToolhelpNotifyUnregister
         | Win16ExportId::SystemGetSystemMsecCount => {
-            kernel_service_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            kernel_service_calls::decode(descriptor.id, arguments, selectors, memory)?
                 .ok_or(Win16Error::InvalidRange)?
         }
         Win16ExportId::KeyboardAnsiToOem => Win16ApiRequest::Libraries(
@@ -544,10 +544,10 @@ pub(super) fn decode(
                 source: crate::strings::read_ansi_z(
                     selectors,
                     memory,
-                    dword_argument(&arguments, 0)?,
+                    dword_argument(arguments, 0)?,
                     u32::MAX as usize,
                 )?,
-                destination: dword_argument(&arguments, 1)?,
+                destination: dword_argument(arguments, 1)?,
             }),
         ),
         Win16ExportId::KeyboardToAscii
@@ -561,12 +561,12 @@ pub(super) fn decode(
         | Win16ExportId::KeyboardGetKeyNameText
         | Win16ExportId::KeyboardAnsiToOemBuff
         | Win16ExportId::KeyboardOemToAnsiBuff => Win16ApiRequest::Keyboard(
-            decode_keyboard_export(descriptor.id.ordinal(), &arguments, selectors, memory)?,
+            decode_keyboard_export(descriptor.id.ordinal(), arguments, selectors, memory)?,
         ),
         Win16ExportId::WifemanMiscIsDbcsLeadByte => {
             Win16ApiRequest::Libraries(super::Win16LibraryRequest::CodePage(
                 super::Win16LibraryCodePageRequest::IsDbcsLeadByte {
-                    value: decode_wifeman_dbcs_lead_byte(&arguments)?,
+                    value: decode_wifeman_dbcs_lead_byte(arguments)?,
                 },
             ))
         }
@@ -579,7 +579,7 @@ pub(super) fn decode(
         | Win16ExportId::ShellRegEnumKey => {
             Win16ApiRequest::ShellRegistry(Win16ShellRegistryRequest::decode_export(
                 descriptor.id.ordinal(),
-                &arguments,
+                arguments,
                 selectors,
                 memory,
             )?)
@@ -595,10 +595,10 @@ pub(super) fn decode(
                 source: crate::strings::read_ansi_z(
                     selectors,
                     memory,
-                    dword_argument(&arguments, 0)?,
+                    dword_argument(arguments, 0)?,
                     u32::MAX as usize,
                 )?,
-                destination: dword_argument(&arguments, 1)?,
+                destination: dword_argument(arguments, 1)?,
             }),
         ),
         Win16ExportId::ToolhelpGlobalHandleToSel
@@ -609,7 +609,7 @@ pub(super) fn decode(
         | Win16ExportId::ToolhelpGlobalEntryModule
         | Win16ExportId::ToolhelpInterruptRegister
         | Win16ExportId::ToolhelpInterruptUnregister => {
-            toolhelp_calls::decode(descriptor.id, &arguments)?
+            toolhelp_calls::decode(descriptor.id, arguments)?
         }
         Win16ExportId::VerGetFileResourceSize
         | Win16ExportId::VerGetFileResource
@@ -631,7 +631,7 @@ pub(super) fn decode(
         | Win16ExportId::LzexpandGetExpandedName
         | Win16ExportId::ShellDoEnvironmentSubst
         | Win16ExportId::ShellFindEnvironmentString => {
-            win16_service_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            win16_service_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::Ole2DispVariantChangeType
         | Win16ExportId::Ole2DispVarI2FromI4

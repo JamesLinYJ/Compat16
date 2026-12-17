@@ -302,17 +302,16 @@ pub(in super::super) fn retire_drop_files_for_window(
                 // This queue removal retires the private marker, not an HDROP.
                 if let Err(error) =
                     super::super::win16_guest_notifications::lookup(state, &native, true)
+                    && retirement_failure.is_none()
                 {
-                    if retirement_failure.is_none() {
-                        retirement_failure = Some(error);
-                    }
+                    retirement_failure = Some(error);
                 }
                 continue;
             }
-            if let Err(error) = retire_removed_drop_message(state, &native, true) {
-                if retirement_failure.is_none() {
-                    retirement_failure = Some(error);
-                }
+            if let Err(error) = retire_removed_drop_message(state, &native, true)
+                && retirement_failure.is_none()
+            {
+                retirement_failure = Some(error);
             }
         }
     }

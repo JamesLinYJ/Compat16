@@ -78,17 +78,17 @@ impl Win16State {
             if popup_id == 0 && popup_guest == 0 {
                 break;
             }
-            if popup_guest != 0 {
-                if let Some(menu) = self.guest_menus.resolve(popup_guest) {
-                    popup_ids.try_reserve(1).map_err(|error| {
-                        RuntimeError::with_source(
-                            Kind::ResourceExhausted,
-                            "capture MenuHelp popup mapping",
-                            error,
-                        )
-                    })?;
-                    popup_ids.push((popup_id, menu));
-                }
+            if popup_guest != 0
+                && let Some(menu) = self.guest_menus.resolve(popup_guest)
+            {
+                popup_ids.try_reserve(1).map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "capture MenuHelp popup mapping",
+                        error,
+                    )
+                })?;
+                popup_ids.push((popup_id, menu));
             }
             offset = offset.checked_add(4).ok_or_else(|| {
                 RuntimeError::new(Kind::GuestFault, "MenuHelp table offset overflow")

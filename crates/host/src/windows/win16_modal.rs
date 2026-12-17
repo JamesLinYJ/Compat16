@@ -251,13 +251,12 @@ pub(super) fn current_control() -> Option<Arc<ModalWorkerControl>> {
 
 pub(super) fn clear_worker_control(control: &Arc<ModalWorkerControl>) {
     WORKER_CONTROL.with(|slot| {
-        if let Ok(mut slot) = slot.try_borrow_mut() {
-            if slot
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && slot
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, control))
-            {
-                slot.take();
-            }
+        {
+            slot.take();
         }
     });
 }

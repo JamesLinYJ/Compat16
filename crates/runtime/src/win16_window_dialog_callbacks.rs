@@ -1,19 +1,25 @@
 //! Checked guest DLGPROC entry setup for native dialog callbacks.
 
+use crate::invocation::{Win16Call, WindowCallbackTarget};
+
 use super::*;
 
 impl Win16State {
     pub(in crate::win16_runtime) fn begin_dialog_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         operation_id: crate::Win16HostWindowOperationId,
         callback: Win16HostCallback,
         native_window: Win16HostWindow,
         message: Win16HostDialogMessage,
         source: crate::Win16NativeCallbackSource,
     ) -> Result<bool, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let is_init = matches!(&message, Win16HostDialogMessage::Init { .. });
         let focus_native = match &message {
             Win16HostDialogMessage::Init { focus, .. } => *focus,
@@ -110,10 +116,12 @@ impl Win16State {
             let owner = if self.has_pending_window_parent_mutation() {
                 Some(self.retain_default_dialog_parent_callback(
                     registers,
-                    operation_id,
-                    callback,
-                    native_window,
-                    window,
+                    WindowCallbackTarget {
+                        operation_id,
+                        callback,
+                        native_window,
+                        window,
+                    },
                     class_root,
                     source,
                     is_destroy,

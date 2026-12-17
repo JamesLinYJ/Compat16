@@ -7,5 +7,6 @@ mod transfer;
 mod wire;
 
 pub(crate) use transfer::{
-    execute_direct_tss, execute_task_gate, return_from_nested_task, switch_from_event_task_gate,
+    TaskGateBranch, TaskGateEvent, execute_direct_tss, execute_task_gate, return_from_nested_task,
+    switch_from_event_task_gate,
 };

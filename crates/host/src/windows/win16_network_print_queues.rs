@@ -4,6 +4,12 @@
 //! adapter retains only native printer/notification handles and returns
 //! owned DTOs; it never stores or posts a guest window handle.
 
+type QueueChanges = (
+    Vec<Win16HostNetworkQueueWatch>,
+    Option<Win16HostNetworkQueueWatch>,
+    Option<u32>,
+);
+
 use std::collections::HashMap;
 use std::ptr;
 
@@ -388,16 +394,7 @@ impl Win16NetworkPrintQueues {
         }
     }
 
-    fn peek_changes(
-        &mut self,
-    ) -> Result<
-        (
-            Vec<Win16HostNetworkQueueWatch>,
-            Option<Win16HostNetworkQueueWatch>,
-            Option<u32>,
-        ),
-        RuntimeError,
-    > {
+    fn peek_changes(&mut self) -> Result<QueueChanges, RuntimeError> {
         let mut changed = Vec::new();
         changed
             .try_reserve_exact(self.watches.len())

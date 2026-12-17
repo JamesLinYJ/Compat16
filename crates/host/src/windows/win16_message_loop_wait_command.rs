@@ -10,7 +10,7 @@ use windows_sys::Win32::Foundation::{WAIT_ABANDONED_0, WAIT_FAILED, WAIT_OBJECT_
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MsgWaitForMultipleObjectsEx, QS_ALLINPUT};
 
-use super::{WorkerCommand, WorkerState};
+use super::{WorkerState, worker::WorkerCommand};
 
 pub(in crate::windows::win16_windows) fn wait_for_worker_command(
     state: &Rc<RefCell<WorkerState>>,

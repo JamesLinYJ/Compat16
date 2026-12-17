@@ -211,17 +211,19 @@ impl Win16State {
             return Ok(ResourceRelease::Return(data));
         };
 
-        if let Some(entry) = self.resources.loaded.get(&key) {
-            if entry.data == data && entry.identity == identity && entry.references > 1 {
-                let references = entry.references - 1;
-                self.set_resource_discardability(key, identity, references)?;
-                self.resources
-                    .loaded
-                    .get_mut(&key)
-                    .expect("validated resource release owner")
-                    .references = references;
-                return Ok(ResourceRelease::Return(0));
-            }
+        if let Some(entry) = self.resources.loaded.get(&key)
+            && entry.data == data
+            && entry.identity == identity
+            && entry.references > 1
+        {
+            let references = entry.references - 1;
+            self.set_resource_discardability(key, identity, references)?;
+            self.resources
+                .loaded
+                .get_mut(&key)
+                .expect("validated resource release owner")
+                .references = references;
+            return Ok(ResourceRelease::Return(0));
         }
 
         let info = self.heap.info(identity).map_err(crate::runtime_error)?;
@@ -233,10 +235,11 @@ impl Win16State {
             // Reference release and guest locking have independent lifetimes.
             // GlobalHeap pins keep backing live until the last lock is released.
             self.set_resource_discardability(key, identity, 0)?;
-            if let Some(entry) = self.resources.loaded.get_mut(&key) {
-                if entry.data == data && entry.identity == identity {
-                    entry.references = 0;
-                }
+            if let Some(entry) = self.resources.loaded.get_mut(&key)
+                && entry.data == data
+                && entry.identity == identity
+            {
+                entry.references = 0;
             }
             return Ok(ResourceRelease::Return(0));
         }

@@ -1,5 +1,7 @@
 //! Win16 class-procedure replacement, saved chains, and code-owner lifetime.
 
+use crate::invocation::{Win16Call, WindowCallbackTarget};
+
 use super::*;
 use crate::win16_runtime::{
     module_memory::ModuleAllocation,
@@ -41,13 +43,17 @@ fn callback_instance_movable_data_handle_enters_wndproc_as_a_selector() {
         let procedure = state.window_procedures[&hwnd];
         state
             .begin_host_window_callback(
-                &mut runtime.cpu.regs,
-                &mut runtime.memory,
-                &mut host,
-                crate::Win16HostWindowOperationId(1),
-                crate::Win16HostCallback(2),
-                native,
-                hwnd,
+                Win16Call {
+                    registers: &mut runtime.cpu.regs,
+                    memory: &mut runtime.memory,
+                    host: &mut host,
+                },
+                WindowCallbackTarget {
+                    operation_id: crate::Win16HostWindowOperationId(1),
+                    callback: crate::Win16HostCallback(2),
+                    native_window: native,
+                    window: hwnd,
+                },
                 procedure,
                 crate::Win16HostMessage::Scalar {
                     kind: crate::Win16ScalarMessage::KeyDown,
@@ -55,12 +61,14 @@ fn callback_instance_movable_data_handle_enters_wndproc_as_a_selector() {
                     l_param: 9,
                 },
                 None,
-                crate::Win16NativeCallbackSource::WindowMessage {
-                    window: native,
-                    class: Some(class.class),
-                    message: 0x100,
-                },
-                false,
+                (
+                    crate::Win16NativeCallbackSource::WindowMessage {
+                        window: native,
+                        class: Some(class.class),
+                        message: 0x100,
+                    },
+                    false,
+                ),
             )
             .unwrap();
         assert_eq!(runtime.cpu.regs.ax(), selector);
@@ -291,13 +299,17 @@ fn class_data_registered_callback_still_requires_its_exact_native_class_source()
         assert!(
             state
                 .begin_host_window_callback(
-                    &mut runtime.cpu.regs,
-                    &mut runtime.memory,
-                    &mut host,
-                    crate::Win16HostWindowOperationId(1),
-                    crate::Win16HostCallback(2),
-                    native,
-                    hwnd,
+                    crate::invocation::Win16Call {
+                        registers: &mut runtime.cpu.regs,
+                        memory: &mut runtime.memory,
+                        host: &mut host
+                    },
+                    crate::invocation::WindowCallbackTarget {
+                        operation_id: crate::Win16HostWindowOperationId(1),
+                        callback: crate::Win16HostCallback(2),
+                        native_window: native,
+                        window: hwnd
+                    },
                     procedure,
                     crate::Win16HostMessage::Scalar {
                         kind: crate::Win16ScalarMessage::KeyDown,
@@ -305,8 +317,7 @@ fn class_data_registered_callback_still_requires_its_exact_native_class_source()
                         l_param: 9,
                     },
                     None,
-                    source,
-                    false
+                    (source, false)
                 )
                 .is_err()
         );

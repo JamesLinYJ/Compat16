@@ -4,6 +4,8 @@
 //! copied records are serialized into guest-owned memory one at a time; the
 //! normal instruction loop executes every guest callback and nested API call.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use guest_core::{OwnerId, Registers};
@@ -119,13 +121,13 @@ fn encode_font(
             bytes[at..at + 2].copy_from_slice(&narrowed.to_le_bytes());
         }
     }
-    if let FontEnumerationMode::FamiliesEx = mode {
-        if let Some(signature) = record.font_signature {
-            let at = metric + NEWTEXTMETRIC16_BYTES;
-            for (index, word) in signature.iter().enumerate() {
-                let offset = at + index * 4;
-                bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
-            }
+    if let FontEnumerationMode::FamiliesEx = mode
+        && let Some(signature) = record.font_signature
+    {
+        let at = metric + NEWTEXTMETRIC16_BYTES;
+        for (index, word) in signature.iter().enumerate() {
+            let offset = at + index * 4;
+            bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
     }
     Some(bytes)
@@ -154,17 +156,15 @@ impl Win16State {
 
     pub(super) fn begin_enum_fonts(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        mode: FontEnumerationMode,
-        dc: u16,
+        (mode, dc): (FontEnumerationMode, u16),
         face_name: Option<&[u8]>,
-        callback: u32,
-        parameter: i32,
+        (callback, parameter): (u32, i32),
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let Some(native_dc) = self.guest_gdi.dc(dc) else {
             return self.complete_return(
                 &mut cpu.regs,
@@ -186,7 +186,12 @@ impl Win16State {
             }
         };
         self.open_font_enumeration(
-            cpu, dos, memory, mode, callback, parameter, return_to, records,
+            GuestExecution { cpu, dos, memory },
+            mode,
+            callback,
+            parameter,
+            return_to,
+            records,
         )
     }
 
@@ -273,9 +278,7 @@ impl Win16State {
             flags,
         )?;
         self.open_font_enumeration(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             FontEnumerationMode::FamiliesEx,
             callback,
             parameter,
@@ -286,15 +289,15 @@ impl Win16State {
 
     fn open_font_enumeration(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         mode: FontEnumerationMode,
         callback: u32,
         parameter: i32,
         return_to: (u16, u16, u32),
         records: Option<Vec<Win16HostFontRecord>>,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         // None is a native DC that could not be leased. That is a failed call.
         let Some(mut records) = records else {
             return self.complete_return(
@@ -423,9 +426,7 @@ impl Win16State {
         let saved = frame.saved.clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &[
                 Win16FarCallbackArgument::GuestPointer {
@@ -612,9 +613,7 @@ impl Win16State {
                 ended,
                 CallbackKind::Font,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.font_callbacks

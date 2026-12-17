@@ -145,21 +145,22 @@ pub(super) fn create(
             else {
                 return Ok(None);
             };
-            let mut native = LOGFONTW::default();
-            native.lfHeight = i32::from(logfont.height);
-            native.lfWidth = i32::from(logfont.width);
-            native.lfEscapement = i32::from(logfont.escapement);
-            native.lfOrientation = i32::from(logfont.orientation);
-            native.lfWeight = i32::from(logfont.weight);
-            native.lfItalic = logfont.italic;
-            native.lfUnderline = logfont.underline;
-            native.lfStrikeOut = logfont.strikeout;
-            native.lfCharSet = logfont.char_set;
-            native.lfOutPrecision = logfont.out_precision;
-            native.lfClipPrecision = logfont.clip_precision;
-            native.lfQuality = logfont.quality;
-            native.lfPitchAndFamily = logfont.pitch_and_family;
-            native.lfFaceName = face_name;
+            let native = LOGFONTW {
+                lfHeight: i32::from(logfont.height),
+                lfWidth: i32::from(logfont.width),
+                lfEscapement: i32::from(logfont.escapement),
+                lfOrientation: i32::from(logfont.orientation),
+                lfWeight: i32::from(logfont.weight),
+                lfItalic: logfont.italic,
+                lfUnderline: logfont.underline,
+                lfStrikeOut: logfont.strikeout,
+                lfCharSet: logfont.char_set,
+                lfOutPrecision: logfont.out_precision,
+                lfClipPrecision: logfont.clip_precision,
+                lfQuality: logfont.quality,
+                lfPitchAndFamily: logfont.pitch_and_family,
+                lfFaceName: face_name,
+            };
             // SAFETY: `native` is a complete host LOGFONTW retained through
             // the synchronous native call.
             let font = unsafe { CreateFontIndirectW(&native) };

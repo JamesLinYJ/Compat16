@@ -193,7 +193,3 @@ fn transaction_end(port: u16, width: PortWidth) -> Option<u16> {
 #[cfg(test)]
 #[path = "ports/tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "vga/ports_tests.rs"]
-mod vga_ports_tests;

@@ -23,7 +23,7 @@ pub(in crate::windows) mod record;
 
 impl NativeMetafile {
     pub(in crate::windows) fn from_bits(bits: &[u8]) -> Option<Self> {
-        let bits = format::validate(bits)?.bytes;
+        let bits = format::validate(bits)?;
         let count = u32::try_from(bits.len()).ok()?;
         // SAFETY: fixed framing was checked against the complete owned slice.
         // Native GDI owns all record interpretation and copies this input.
@@ -60,7 +60,7 @@ impl NativeMetafile {
         if unsafe { GetMetaFileBitsEx(self.0, count, bytes.as_mut_ptr().cast()) } != count {
             return None;
         }
-        if format::validate(&bytes)?.bytes.len() != bytes.len() {
+        if format::validate(&bytes)?.len() != bytes.len() {
             return None;
         }
         // The disk representation is a complete memory-format WMF stream.

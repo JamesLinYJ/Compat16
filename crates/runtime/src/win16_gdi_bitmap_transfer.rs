@@ -1,5 +1,15 @@
 //! Win16 bitmap and DIB transfers, pointer validation, and guest writeback.
 
+use crate::invocation::BlitRegion;
+
+pub(super) struct DibScanlines {
+    pub start_scan: u16,
+    pub scan_lines: u16,
+    pub bits_far: u32,
+    pub info_far: u32,
+    pub color_usage: u16,
+}
+
 use super::Win16State;
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16GdiBitmapOperation as Operation,
@@ -69,19 +79,22 @@ impl Win16State {
         Ok(count as u32)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn set_dibits(
         &self,
         memory: &Memory,
         bitmap_handle: u16,
         dc_handle: u16,
-        start_scan: u16,
-        scan_lines: u16,
-        bits_far: u32,
-        info_far: u32,
-        color_usage: u16,
+        scanlines: DibScanlines,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let DibScanlines {
+            start_scan,
+            scan_lines,
+            bits_far,
+            info_far,
+            color_usage,
+        } = scanlines;
+
         let Some(bitmap) = self.guest_gdi.object(bitmap_handle) else {
             return Ok(0);
         };
@@ -110,19 +123,22 @@ impl Win16State {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn get_dibits(
         &self,
         memory: &mut Memory,
         bitmap_handle: u16,
         dc_handle: u16,
-        start_scan: u16,
-        scan_lines: u16,
-        bits_far: u32,
-        info_far: u32,
-        color_usage: u16,
+        scanlines: DibScanlines,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let DibScanlines {
+            start_scan,
+            scan_lines,
+            bits_far,
+            info_far,
+            color_usage,
+        } = scanlines;
+
         let Some(bitmap) = self.guest_gdi.object(bitmap_handle) else {
             return Ok(0);
         };
@@ -242,24 +258,29 @@ impl Win16State {
         Ok(reported)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn set_dibits_to_device(
         &self,
         memory: &Memory,
         dc_handle: u16,
-        destination_x: i16,
-        destination_y: i16,
-        width: i16,
-        height: i16,
-        source_x: i16,
-        source_y: i16,
-        start_scan: u16,
-        scan_lines: u16,
-        bits_far: u32,
-        info_far: u32,
-        color_usage: u16,
+        destination: BlitRegion,
+        (source_x, source_y): (i16, i16),
+        scanlines: DibScanlines,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let DibScanlines {
+            start_scan,
+            scan_lines,
+            bits_far,
+            info_far,
+            color_usage,
+        } = scanlines;
+        let BlitRegion {
+            x: destination_x,
+            y: destination_y,
+            width,
+            height,
+        } = destination;
+
         if width < 0 || height < 0 {
             return Ok(0);
         }

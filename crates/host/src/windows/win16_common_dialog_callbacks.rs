@@ -33,10 +33,10 @@ pub(super) fn terminal_guard(
 
 impl Drop for TerminalNotificationGuard {
     fn drop(&mut self) {
-        if let Some(notification) = self.notification.as_ref() {
-            if let Err(error) = dialogs::finish_terminal(&self.state, notification) {
-                super::win16_window_callbacks::fail_worker(&self.state, error);
-            }
+        if let Some(notification) = self.notification.as_ref()
+            && let Err(error) = dialogs::finish_terminal(&self.state, notification)
+        {
+            super::win16_window_callbacks::fail_worker(&self.state, error);
         }
     }
 }

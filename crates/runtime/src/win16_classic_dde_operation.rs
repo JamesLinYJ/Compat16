@@ -146,10 +146,7 @@ impl Win16State {
                 })?;
             self.classic_dde.pending_begins.push(pending.clone());
         }
-        let step = match host.win16_classic_dde_begin(call.clone()) {
-            Ok(step) => step,
-            Err(error) => return Err(error),
-        };
+        let step = host.win16_classic_dde_begin(call.clone())?;
         let Win16HostClassicDdeStep::Started(identity) = step else {
             return Err(dde_invariant(
                 "classic DDE host begin returned a step before publishing Started",

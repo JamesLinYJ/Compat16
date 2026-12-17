@@ -159,9 +159,9 @@ pub(super) fn execute(
                         _ => unreachable!("MCI yield disable returns source-phase evidence"),
                     }
                 } else {
-                    let mut current_data = 0_u32;
+                    let current_data = 0_u32;
                     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-                    match unsafe { mciGetYieldProc(native, &mut current_data) } {
+                    match unsafe { mciGetYieldProc(native, &current_data) } {
                         Some(proc) if proc as usize == mci_yield_proc as *const () as usize => {
                             return Err(RuntimeError::new(
                                 Kind::CompatibilityGap,
@@ -189,9 +189,9 @@ pub(super) fn execute(
         }
         Win16HostMciCall::GetYieldProc { device } => {
             let (native, _) = context.state.native_id(device)?;
-            let mut data = 0_u32;
+            let data = 0_u32;
             // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-            let proc = unsafe { mciGetYieldProc(native, &mut data) };
+            let proc = unsafe { mciGetYieldProc(native, &data) };
             let registration = context.state.current_yield_registration(device);
             let installed = proc.map(|value| value as usize)
                 == Some(mci_yield_proc as *const () as usize)
@@ -299,7 +299,7 @@ fn send_string(
         }
     };
     let notification_source_id = retirement::string_notification_source_id(
-        &context,
+        context,
         notify,
         allow_new_device,
         open_source_id,
@@ -399,10 +399,10 @@ fn send_string(
             bytes
         },
     );
-    if code != 0 {
-        if let Some(id) = notification {
-            cancel_notification(context, id);
-        }
+    if code != 0
+        && let Some(id) = notification
+    {
+        cancel_notification(context, id);
     }
     let mut opened = None;
     let mut closed = None;
@@ -453,7 +453,7 @@ fn send_string(
                     Ok(device) => {
                         if let Some(notification_id) = notification {
                             let binding = retirement::bind_open_notification(
-                                &context,
+                                context,
                                 notification_id,
                                 native_id,
                                 device,
@@ -517,11 +517,11 @@ fn send_string(
                 }
             }
             MciStringAction::Close { device, .. } => {
-                if code == 0 {
-                    if let Some(device) = device {
-                        context.state.retire_device(device)?;
-                        closed = Some(device);
-                    }
+                if code == 0
+                    && let Some(device) = device
+                {
+                    context.state.retire_device(device)?;
+                    closed = Some(device);
                 }
             }
             MciStringAction::CloseAll => {

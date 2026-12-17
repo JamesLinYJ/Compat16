@@ -417,8 +417,8 @@ impl Win16State {
                 "MIDI accepted USER post lost its exact source-retirement proof",
             ));
         }
-        if let Some(failure) = &pending.post_failure {
-            if pending.post_accepted
+        if let Some(failure) = &pending.post_failure
+            && (pending.post_accepted
                 || !pending.terminal_acknowledged
                 || pending.terminal_ack.as_ref().is_none_or(|ack| {
                     ack.operation != failure.operation
@@ -428,12 +428,11 @@ impl Win16State {
                         || !ack.modals.is_empty()
                 })
                 || disposition
-                    != Disposition::Cancelled(Win16HostMidiCancellationReason::OwnerTerminated)
-            {
-                return Err(midi_invariant(
-                    "MIDI source ACK preceded its exact USER terminal POST receipt",
-                ));
-            }
+                    != Disposition::Cancelled(Win16HostMidiCancellationReason::OwnerTerminated))
+        {
+            return Err(midi_invariant(
+                "MIDI source ACK preceded its exact USER terminal POST receipt",
+            ));
         }
         let completion_header = match (pending.host_header, pending.completion) {
             (Some(header), Some(completion)) => {
@@ -510,10 +509,10 @@ impl Win16State {
         host.win16_midi_ack_notification(identity.device, identity.sequence, disposition)?;
         self.midi.notification_progress = self.midi.notification_progress.wrapping_add(1);
         self.midi.dispatching = None;
-        if let Some((index, completion)) = completion_header {
-            if self.midi.headers[index].completed_pending == Some(completion) {
-                self.midi.headers[index].completed_pending = None;
-            }
+        if let Some((index, completion)) = completion_header
+            && self.midi.headers[index].completed_pending == Some(completion)
+        {
+            self.midi.headers[index].completed_pending = None;
         }
         if let Some(index) = close_device_index {
             self.midi.devices[index].closing = true;
