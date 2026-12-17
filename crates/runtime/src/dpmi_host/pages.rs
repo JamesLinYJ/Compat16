@@ -280,7 +280,10 @@ impl Client {
             let sel = u16::from_le_bytes(raw);
             let d = self.ldt.client(sel)?;
             let key = if d.access & 0xc == 4 {
-                d.base.wrapping_add(d.limit).wrapping_sub(1)
+                if d.limit == u32::MAX || (!d.wide() && d.limit >= 0xffff) {
+                    continue;
+                }
+                d.base.wrapping_add(d.limit).wrapping_add(1)
             } else {
                 d.base
             };

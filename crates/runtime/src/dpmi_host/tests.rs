@@ -502,6 +502,75 @@ fn moving_resize_updates_selected_segments_and_keeps_pte_and_lock_counts() {
     assert_eq!(request(&mut rt, &mut s, 0x50a), Err(0x8023));
 }
 
+#[test]
+fn moving_resize_updates_expand_down_segments_by_first_valid_byte() {
+    let (mut rt, mut s) = start();
+    let psp = rt.dos.psp_segment();
+    rt.cpu.regs.ecx = 4096;
+    rt.cpu.regs.edx = 1;
+    request(&mut rt, &mut s, 0x504).unwrap();
+    let base = rt.cpu.regs.ebx;
+    let old = rt.cpu.regs.esi;
+    rt.cpu.regs.ebx = base + 4096;
+    request(&mut rt, &mut s, 0x504).unwrap();
+
+    let mut make_expand_down = |seg_base: u32, limit: u32, rights: u16| -> u16 {
+        rt.cpu.regs.ecx = 1;
+        request(&mut rt, &mut s, 0).unwrap();
+        let sel = rt.cpu.regs.ax();
+        rt.cpu.regs.set_bx(sel);
+        rt.cpu.regs.set_cx(rights);
+        request(&mut rt, &mut s, 9).unwrap();
+        set_pair(&mut rt.cpu.regs, limit);
+        request(&mut rt, &mut s, 8).unwrap();
+        set_pair(&mut rt.cpu.regs, seg_base);
+        request(&mut rt, &mut s, 7).unwrap();
+        sel
+    };
+
+    // First valid byte is seg_base + limit + 1 == base.
+    let expand_at_start = make_expand_down(base.wrapping_sub(0x1000), 0x0fff, 0x00f6);
+    // First valid byte is base - 1 (outside old allocation).
+    let expand_before = make_expand_down(base.wrapping_sub(0x1001), 0x0fff, 0x00f6);
+    // Empty 16-bit and 32-bit expand-down segments have no valid offsets.
+    let expand_empty_16 = make_expand_down(base, 0xffff, 0x00f6);
+    let expand_empty_32 = make_expand_down(base, u32::MAX, 0x40f6);
+
+    for (index, sel) in [
+        expand_at_start,
+        expand_before,
+        expand_empty_16,
+        expand_empty_32,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rt.memory
+            .write_u16(real_address(psp, 0x300 + (index as u16) * 2), sel)
+            .unwrap();
+    }
+
+    rt.cpu.regs.esi = old;
+    rt.cpu.regs.edx = 3;
+    rt.cpu.regs.ecx = 8192;
+    rt.cpu.regs.ebx = 0x300;
+    rt.cpu.regs.edi = 4;
+    request(&mut rt, &mut s, 0x505).unwrap();
+    let new = rt.cpu.regs.ebx;
+    assert_ne!(base, new);
+
+    let c = &s.clients[0];
+    let updated = c.ldt.get(expand_at_start).unwrap();
+    assert_eq!(updated.base, new.wrapping_sub(0x1000));
+    assert_eq!(updated.range(0x1000, 1, false).unwrap(), PhysAddr(new));
+    assert_eq!(
+        c.ldt.get(expand_before).unwrap().base,
+        base.wrapping_sub(0x1001)
+    );
+    assert_eq!(c.ldt.get(expand_empty_16).unwrap().base, base);
+    assert_eq!(c.ldt.get(expand_empty_32).unwrap().base, base);
+}
+
 fn counted_loop(body: &[u8], iterations: u32) -> Vec<u8> {
     let mut code = entry(true);
     code.push(0xfa); // CLI keeps asynchronous timer ticks out of the measurement.
