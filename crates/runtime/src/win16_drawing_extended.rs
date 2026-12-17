@@ -195,12 +195,7 @@ impl Win16State {
                     y: i32::from(y),
                 })? {
                     HostResult::BoolPoint { success, point } => {
-                        if success {
-                            if let Some(output) = output {
-                                self.write_drawing_point(memory, output, point)?;
-                            }
-                        }
-                        Ok(u32::from(u16::from(success)))
+                        self.commit_mapping_point(memory, output, success, point)
                     }
                     _ => Err(wrong_result("SetWindowOrgEx")),
                 }
@@ -277,13 +272,7 @@ impl Win16State {
                 success,
                 width,
                 height,
-            } => {
-                if !success || signed_pair(width, height).is_none() {
-                    return Ok(0);
-                }
-                self.write_drawing_size(memory, output, width, height)?;
-                Ok(1)
-            }
+            } => self.commit_mapping_size(memory, Some(output), success, width, height),
             _ => Err(wrong_result("GetWindowExtEx/GetViewportExtEx")),
         }
     }
@@ -306,11 +295,7 @@ impl Win16State {
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolPoint { success, point } => {
-                if !success || signed_pair(point.x, point.y).is_none() {
-                    return Ok(0);
-                }
-                self.write_drawing_point(memory, output, point)?;
-                Ok(1)
+                self.commit_mapping_point(memory, Some(output), success, point)
             }
             _ => Err(wrong_result("GetWindowOrgEx/GetViewportOrgEx")),
         }
@@ -345,12 +330,7 @@ impl Win16State {
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolPoint { success, point } => {
-                if success {
-                    if let Some(output) = output {
-                        self.write_drawing_point(memory, output, point)?;
-                    }
-                }
-                Ok(u32::from(u16::from(success)))
+                self.commit_mapping_point(memory, output, success, point)
             }
             _ => Err(wrong_result("OffsetWindowOrgEx/OffsetViewportOrgEx")),
         }
@@ -400,14 +380,7 @@ impl Win16State {
                 success,
                 width,
                 height,
-            } => {
-                if success {
-                    if let Some(output) = output {
-                        self.write_drawing_size(memory, output, width, height)?;
-                    }
-                }
-                Ok(u32::from(u16::from(success)))
-            }
+            } => self.commit_mapping_size(memory, output, success, width, height),
             _ => Err(wrong_result("ScaleWindowExtEx/ScaleViewportExtEx")),
         }
     }
