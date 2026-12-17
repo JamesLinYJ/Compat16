@@ -75,7 +75,9 @@ impl Win16MultimediaCallback {
         match flags & CALLBACK_TYPEMASK {
             CALLBACK_NULL => Self::None,
             CALLBACK_FUNCTION => Self::Function { far_proc: value },
-            CALLBACK_WINDOW => Self::Window { guest_window: value as u16 },
+            CALLBACK_WINDOW => Self::Window {
+                guest_window: value as u16,
+            },
             CALLBACK_THREAD => Self::Task { guest_task: value },
             CALLBACK_EVENT => Self::Event { guest_event: value },
             kind => Self::Unknown { kind, value },
@@ -120,9 +122,15 @@ impl FourCc {
         Ok(Self(u32::from_le_bytes(bytes)))
     }
 
-    pub const fn from_raw(value: u32) -> Self { Self(value) }
-    pub const fn raw(self) -> u32 { self.0 }
-    pub const fn bytes(self) -> [u8; 4] { self.0.to_le_bytes() }
+    pub const fn from_raw(value: u32) -> Self {
+        Self(value)
+    }
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+    pub const fn bytes(self) -> [u8; 4] {
+        self.0.to_le_bytes()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,4 +152,6 @@ impl std::error::Error for FourCcError {}
 
 /// Convert a Win16 multimedia error code to the 16-bit result returned by
 /// WinMM APIs without interpreting ordinary error values as host failures.
-pub const fn error_word(code: u32) -> u16 { code as u16 }
+pub const fn error_word(code: u32) -> u16 {
+    code as u16
+}

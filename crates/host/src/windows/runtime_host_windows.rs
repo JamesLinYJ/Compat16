@@ -18,7 +18,8 @@ pub(super) fn win16_bind_task_queue(
     guest_htask: u16,
     task_selector_generation: u64,
 ) -> Result<Option<runtime::Win16HostTaskQueue>, RuntimeError> {
-    host.win16_windows.bind_task_queue(owner, guest_htask, task_selector_generation)
+    host.win16_windows
+        .bind_task_queue(owner, guest_htask, task_selector_generation)
 }
 
 pub(super) fn win16_retire_task_queue(
@@ -28,8 +29,8 @@ pub(super) fn win16_retire_task_queue(
     task_selector_generation: u64,
     queue: runtime::Win16HostTaskQueue,
 ) -> Result<bool, RuntimeError> {
-    host.win16_windows.retire_task_queue(owner, guest_htask,
-        task_selector_generation, queue)
+    host.win16_windows
+        .retire_task_queue(owner, guest_htask, task_selector_generation, queue)
 }
 
 pub(super) fn win16_register_window_class(
@@ -66,18 +67,28 @@ pub(super) fn win16_window_begin(
     host: &mut WindowsHost,
     operation: Win16WindowOperation,
 ) -> Result<Win16WindowStep, RuntimeError> {
-    if matches!(&operation, Win16WindowOperation::GetMessage { .. }
-        | Win16WindowOperation::MessageCall(runtime::Win16MessageCall::WaitMessage
-            | runtime::Win16MessageCall::Yield { .. })) {
-        if let Some(reporter) = &host.program_load_reporter { reporter.ready()?; }
+    if matches!(
+        &operation,
+        Win16WindowOperation::GetMessage { .. }
+            | Win16WindowOperation::MessageCall(
+                runtime::Win16MessageCall::WaitMessage | runtime::Win16MessageCall::Yield { .. }
+            )
+    ) && let Some(reporter) = &host.program_load_reporter
+    {
+        reporter.ready()?;
     }
     let win_exec = if let Win16WindowOperation::ShellExecution(
         ref call @ (runtime::Win16HostShellExecutionOperation::WinExec { .. }
-            | runtime::Win16HostShellExecutionOperation::LoadModule { .. })
-    ) = operation {
+        | runtime::Win16HostShellExecutionOperation::LoadModule { .. }),
+    ) = operation
+    {
         Some(super::win16_program_launch::prepare(host, call)?)
-    } else { None };
-    let result = host.win16_windows.begin(operation, &mut host.win16_objects, win_exec);
+    } else {
+        None
+    };
+    let result = host
+        .win16_windows
+        .begin(operation, &mut host.win16_objects, win_exec);
     drain_win16_dde_diagnostics(host);
     result
 }
@@ -101,7 +112,8 @@ pub(super) fn win16_ack_native_drop_retirement(
     host: &mut WindowsHost,
     receipt: runtime::Win16HostDropRetirementReceipt,
 ) -> Result<(), RuntimeError> {
-    host.win16_windows.acknowledge_native_drop_retirement(receipt)
+    host.win16_windows
+        .acknowledge_native_drop_retirement(receipt)
 }
 
 pub(super) fn win16_window_receive_pending(
@@ -159,7 +171,8 @@ pub(super) fn win16_window_source_retirement(
     operation: runtime::Win16NativeWindowOperationProof,
     worker_generation: u64,
 ) -> Result<Option<std::sync::Arc<runtime::Win16WindowSourceRetiredProof>>, RuntimeError> {
-    host.win16_windows.source_retirement(operation, worker_generation)
+    host.win16_windows
+        .source_retirement(operation, worker_generation)
 }
 
 pub(super) fn win16_window_retry_cached_completion(
@@ -212,7 +225,9 @@ pub(super) fn win16_dde_retire_completed_source(
     operation: runtime::Win16HostDdeOperation,
     result: &runtime::Win16HostDdeResult,
 ) -> Result<runtime::Win16HostDdeStep, RuntimeError> {
-    let result = host.win16_windows.dde_retire_completed_source(operation, result);
+    let result = host
+        .win16_windows
+        .dde_retire_completed_source(operation, result);
     drain_win16_dde_diagnostics(host);
     result
 }
@@ -226,7 +241,11 @@ pub(super) fn win16_dde_callback_retirement_is_pending(
     worker_generation: u64,
 ) -> Result<bool, RuntimeError> {
     let result = host.win16_windows.dde_callback_retirement_is_pending(
-        frame, parent, instance, owner, worker_generation,
+        frame,
+        parent,
+        instance,
+        owner,
+        worker_generation,
     );
     drain_win16_dde_diagnostics(host);
     result
@@ -240,9 +259,9 @@ pub(super) fn win16_dde_callback_retired(
     owner: runtime::Win16HostDdeOwner,
     worker_generation: u64,
 ) -> Result<(), RuntimeError> {
-    let result = host.win16_windows.dde_callback_retired(
-        frame, parent, instance, owner, worker_generation,
-    );
+    let result =
+        host.win16_windows
+            .dde_callback_retired(frame, parent, instance, owner, worker_generation);
     drain_win16_dde_diagnostics(host);
     result
 }
@@ -292,7 +311,8 @@ pub(super) fn win16_window_abort(
     let result = host.win16_windows.abort();
     if let Ok(receipt) = &result {
         host.win16_windows.release_graphics_after_abort();
-        host.win16_objects.acknowledge_metafile_storage_retirements()?;
+        host.win16_objects
+            .acknowledge_metafile_storage_retirements()?;
         for callback in &receipt.cancelled_callbacks {
             if let runtime::Win16NativeCallbackSource::GrayString { dc } = callback.source {
                 host.win16_objects.retire_function_bitmaps(dc);
@@ -329,11 +349,24 @@ pub(super) fn render_graphics(
     frame: &devices::vga::VgaFrame,
 ) -> Result<(), RuntimeError> {
     let keys = host.vga_window.render(frame).map_err(vga_runtime_error)?;
+    if let Some(trace) = &mut host.dos_service_trace
+        && host.vga_window.windowed()
+        && host.vga_window.painted()
+        && frame.pixels.windows(2).any(|p| p[0] != p[1])
+    {
+        trace
+            .display("vga", frame.width, frame.height)
+            .map_err(|e| {
+                RuntimeError::with_source(Kind::HostFailure, "trace VGA presentation", e)
+            })?;
+    }
     // Text-mode mouse samples cannot be interpreted against a graphics
     // frame; discard pending samples and allow the first resumed text
     // sample to be observed even if it matches the last pre-graphics one.
-    host.mouse_inputs.clear();
-    host.last_mouse_input = None;
+    if !host.vga_window.windowed() {
+        host.mouse_inputs.clear();
+        host.last_mouse_input = None;
+    }
     host.queue_vga_keys(keys)
 }
 
@@ -348,7 +381,9 @@ pub(super) fn render_text(
             "invalid text snapshot dimensions",
         ));
     }
-    host.vga_window.hide().map_err(vga_runtime_error)?;
+    if !host.vga_window.windowed() {
+        host.vga_window.hide().map_err(vga_runtime_error)?;
+    }
     host.mouse_mapper
         .set_text_size(u16::from(screen.columns), u16::from(screen.rows));
     let mut cells = Vec::with_capacity(expected);
@@ -381,6 +416,27 @@ pub(super) fn render_text(
                 Attributes: u16::from(cell.attribute) | dbcs,
             });
         }
+    }
+    if host.vga_window.windowed() {
+        let frame = crate::windowing::TextFrame::new(screen, cells);
+        let keys = host
+            .vga_window
+            .render_text(frame)
+            .map_err(vga_runtime_error)?;
+        if let Some(trace) = &mut host.dos_service_trace
+            && host.vga_window.painted()
+            && screen
+                .cells
+                .iter()
+                .any(|c| !matches!(c.character, 0 | 32) && c.attribute & 15 != c.attribute >> 4)
+        {
+            trace
+                .display("text", screen.columns.into(), screen.rows.into())
+                .map_err(|e| {
+                    RuntimeError::with_source(Kind::HostFailure, "trace text presentation", e)
+                })?;
+        }
+        return host.queue_vga_keys(keys);
     }
     let size = COORD {
         X: i16::from(screen.columns),

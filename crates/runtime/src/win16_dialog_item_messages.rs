@@ -4,30 +4,36 @@
 //! Runtime then assigns/reuses its guest alias and enters the same SendMessage
 //! marshalling path used for a directly supplied Win16 HWND.
 
-use guest_core::{Registers, memory::Memory};
+use crate::invocation::{GuestMessage, Win16Call};
+
+use guest_core::memory::Memory;
 use win16_abi::Win16ReturnKind;
 
-use super::{
-    SendMessagePreparation, Win16State, WindowReturn, prepare_send_message,
-};
+use super::{SendMessagePreparation, Win16State, WindowReturn, prepare_send_message};
 use crate::{
-    RuntimeError, RuntimeHost,
-    Win16HostDialogControlOperation as ControlOperation, Win16HostUserServiceOperation,
-    Win16WindowOperation,
+    RuntimeError, RuntimeHost, Win16HostDialogControlOperation as ControlOperation,
+    Win16HostUserServiceOperation, Win16WindowOperation,
 };
 
 pub(super) fn begin(
     state: &mut Win16State,
-    registers: &mut Registers,
-    memory: &mut Memory,
-    host: &mut impl RuntimeHost,
+    call_state: Win16Call<'_, impl crate::RuntimeHost>,
     dialog: u16,
     id: u16,
-    message: u16,
-    w_param: u16,
-    l_param: u32,
+    params: GuestMessage,
     return_to: (u16, u16, u32),
 ) -> Result<Option<u8>, RuntimeError> {
+    let Win16Call {
+        registers,
+        memory,
+        host,
+    } = call_state;
+    let GuestMessage {
+        message,
+        w_param,
+        l_param,
+    } = params;
+
     let Some(&native_dialog) = state.window_handles.get(&dialog).filter(|_| dialog != 0) else {
         return state.complete_return(
             registers,
@@ -68,12 +74,16 @@ pub(in crate::win16_runtime) fn prepare_dialog_item_send_message(
     dialog: u16,
     native_dialog: crate::Win16HostWindow,
     child: Option<crate::Win16HostWindow>,
-    message: u16,
-    w_param: u16,
-    l_param: u32,
+    params: GuestMessage,
     memory: &mut Memory,
     host: &mut impl RuntimeHost,
 ) -> Result<SendMessagePreparation, RuntimeError> {
+    let GuestMessage {
+        message,
+        w_param,
+        l_param,
+    } = params;
+
     if dialog == 0 || state.window_handles.get(&dialog) != Some(&native_dialog) {
         return Ok(SendMessagePreparation::Immediate {
             value: 0,

@@ -75,7 +75,13 @@ fn global_atom_references_survive_the_adding_applications_exit() {
 #[test]
 fn confirmed_global_atom_encoding_failure_has_no_guest_write() {
     let codec = GuestTextCodec::new(65001).unwrap();
-    assert_eq!(encode_found_name(codec, &[0xd800], 16).unwrap(), (vec![], 0));
+    assert_eq!(
+        encode_found_name(codec, &[0xd800], 16).unwrap(),
+        (vec![], 0)
+    );
     // A valid character that requires two UTF-8 bytes leaves room only for NUL.
-    assert_eq!(encode_found_name(codec, &[0x00e9], 2).unwrap(), (vec![0], 0));
+    assert_eq!(
+        encode_found_name(codec, &[0x00e9], 2).unwrap(),
+        (vec![0], 0)
+    );
 }

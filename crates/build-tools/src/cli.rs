@@ -6,7 +6,8 @@ use std::process::ExitCode;
 
 use build_tools::{
     ProbeFormat, VGA_PROBE_FILE_NAME, audit_win16_module, compile_catalog, dos_probe_bytes,
-    manifest::{Module, ValidatedCatalog, load_catalog}, vga_probe_bytes,
+    manifest::{Module, ValidatedCatalog, load_catalog},
+    vga_probe_bytes,
 };
 use win16_abi::exports::export_descriptors;
 
@@ -64,17 +65,24 @@ fn run_audit_win16_command(args: impl Iterator<Item = OsString>) -> Result<ExitC
     })?;
 
     let module = module.ok_or_else(|| format!("audit-win16 requires --module\n{}", usage()))?;
-    let root = catalog_root.ok_or_else(|| format!("audit-win16 requires --catalog\n{}", usage()))?;
+    let root =
+        catalog_root.ok_or_else(|| format!("audit-win16 requires --catalog\n{}", usage()))?;
     let catalog = load_catalog(&root).map_err(|error| error.to_string())?;
     let report = audit_win16_module(&catalog, &module, export_descriptors())
         .map_err(|error| error.to_string())?;
     println!("# input_catalog={}", tsv_field(&root.display().to_string()));
     print!("{}", report.to_tsv());
-    Ok(if report.has_differences() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+    Ok(if report.has_differences() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn unicode_module(value: OsString) -> Result<String, String> {
-    value.into_string().map_err(|_| "--module value must be valid Unicode".to_owned())
+    value
+        .into_string()
+        .map_err(|_| "--module value must be valid Unicode".to_owned())
 }
 
 fn tsv_field(value: &str) -> String {
@@ -105,7 +113,9 @@ fn run_catalog_command(
         return Err(format!("generate requires --output\n{}", usage()));
     }
     if is_generate && module_name.is_some() {
-        return Err("generate emits the whole validated catalog and does not accept --module".to_owned());
+        return Err(
+            "generate emits the whole validated catalog and does not accept --module".to_owned(),
+        );
     }
     if !is_generate && output.is_some() {
         return Err("inspect does not accept --output".to_owned());
@@ -128,11 +138,16 @@ fn run_catalog_command(
         println!(
             "generated {} declarations and {} bindings in {}",
             catalog.exports().count(),
-            catalog.exports().filter(|(_, export)| export.binding.is_some()).count(),
+            catalog
+                .exports()
+                .filter(|(_, export)| export.binding.is_some())
+                .count(),
             output.display()
         );
     } else if let Some(name) = module_name {
-        let module = catalog.module(&name).ok_or_else(|| format!("unknown catalog module `{name}`"))?;
+        let module = catalog
+            .module(&name)
+            .ok_or_else(|| format!("unknown catalog module `{name}`"))?;
         inspect_module(&catalog, module);
     } else {
         for module in &catalog.catalog().modules {
@@ -228,7 +243,9 @@ fn set_once<T>(slot: &mut Option<T>, value: T, option: &str) -> Result<(), Strin
 }
 
 fn inspect_module(catalog: &ValidatedCatalog, module: &Module) {
-    let exports = catalog.exports().filter(|(_, export)| export.module == module.id);
+    let exports = catalog
+        .exports()
+        .filter(|(_, export)| export.module == module.id);
     println!(
         "module {:?} source_module={:?} aliases={:?}",
         module.id, module.source_module, module.aliases
@@ -236,8 +253,12 @@ fn inspect_module(catalog: &ValidatedCatalog, module: &Module) {
     for (path, export) in exports {
         println!(
             "source={path:?} ordinal={} ordinal_source={:?} declared_name={:?} name={:?} aliases={:?} architecture={:?}",
-            export.ordinal, export.ordinal_source, export.declared_name, export.name,
-            export.aliases, export.architecture
+            export.ordinal,
+            export.ordinal_source,
+            export.declared_name,
+            export.name,
+            export.aliases,
+            export.architecture
         );
         println!("  entry={:?} binding={:?}", export.entry, export.binding);
         println!("  declaration_evidence={:?}", export.declaration);
@@ -246,8 +267,14 @@ fn inspect_module(catalog: &ValidatedCatalog, module: &Module) {
 }
 
 fn usage() -> String {
-    let command = std::env::current_exe().ok()
-        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+    let command = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "build-tools".to_owned());
-    format!("usage:\n  {command} inspect --catalog DIR [--module NAME]\n  {command} generate --catalog DIR --output OUT_DIR\n  {command} audit-win16 --catalog DIR --module NAME\n  {command} probe --output FILE [--format com|mz]\n  {command} vga-probe --output FILE\n\nDIR must contain catalog.toml (compact TOML v2); indexed groups and shared types are TOML files.")
+    format!(
+        "usage:\n  {command} inspect --catalog DIR [--module NAME]\n  {command} generate --catalog DIR --output OUT_DIR\n  {command} audit-win16 --catalog DIR --module NAME\n  {command} probe --output FILE [--format com|mz]\n  {command} vga-probe --output FILE\n\nDIR must contain catalog.toml (compact TOML v2); indexed groups and shared types are TOML files."
+    )
 }

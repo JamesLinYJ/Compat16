@@ -1,5 +1,4 @@
 impl super::Win16State {
-
     /// Finish a guest Release triggered by an exact queued TERMINATE. Host
     /// failures preserve the release journal and this event continuation, so
     /// retries run only the unfinished native cleanup phases.
@@ -195,7 +194,7 @@ impl super::Win16State {
             )?;
             return Ok(Ole1ServerGuestCallbackFinish::GuestCallback {
                 plan,
-                continuation: next_continuation,
+                continuation: Box::new(next_continuation),
             });
         }
         let Win16ClassicDdeDeliveryKind::Synchronous {
@@ -247,17 +246,16 @@ impl super::Win16State {
         target: Ole1ServerCallbackTarget,
         completion: Ole1ServerCallbackCompletion,
     ) -> Result<Ole1ServerDdeContinuation, RuntimeError> {
-        if let Some(step) = &callback_step {
-            if step.owner != event.owner
+        if let Some(step) = &callback_step
+            && (step.owner != event.owner
                 || step.endpoint != event.endpoint
                 || step.worker_generation != event.worker_generation
-                || step.event != *event
-            {
-                return Err(RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    "OLE1 continuation was not derived from its exact classic-DDE callback step",
-                ));
-            }
+                || step.event != *event)
+        {
+            return Err(RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "OLE1 continuation was not derived from its exact classic-DDE callback step",
+            ));
         }
         let (server, server_generation, document, document_generation) = match target {
             Ole1ServerCallbackTarget::Server { handle, generation } => {

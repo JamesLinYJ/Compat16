@@ -132,8 +132,7 @@ impl Win16MediaServicesHost {
                 timer: timer::set_event(
                     &mut self.timers,
                     callback_sender,
-                    delay,
-                    resolution,
+                    (delay, resolution),
                     user,
                     periodic,
                     callback,
@@ -313,10 +312,10 @@ impl Win16MediaServicesHost {
                 flags,
             } => {
                 let native_handle = self.native_handle(handle)?;
-                let mut native = native_chunk(chunk);
+                let native = native_chunk(chunk);
                 // The SDK declares MMCKINFO as mutable; pass the returned record through.
                 // SAFETY: the aligned local record lives through the synchronous call.
-                let result = unsafe { mmioAscend(native_handle, &mut native, u32::from(flags)) };
+                let result = unsafe { mmioAscend(native_handle, &native, u32::from(flags)) };
                 Ok(IoResult::Chunk {
                     result,
                     chunk: host_chunk(&native),
@@ -328,11 +327,10 @@ impl Win16MediaServicesHost {
                 flags,
             } => {
                 let native_handle = self.native_handle(handle)?;
-                let mut native = native_chunk(chunk);
+                let native = native_chunk(chunk);
                 // mmioCreateChunk fills ckid, dwDataOffset, and MMIO_DIRTY in MMCKINFO.
                 // SAFETY: the aligned local record lives through the synchronous call.
-                let result =
-                    unsafe { mmioCreateChunk(native_handle, &mut native, u32::from(flags)) };
+                let result = unsafe { mmioCreateChunk(native_handle, &native, u32::from(flags)) };
                 Ok(IoResult::Chunk {
                     result,
                     chunk: host_chunk(&native),
@@ -573,16 +571,15 @@ fn open_path_buffer(
             "mmioOpen path cannot fit the SDK 3.1 128-byte name buffer",
         ));
     }
-    if let Some(buffer) = guest_buffer {
-        if buffer.len() != MMIO_OPEN_PATH_BUFFER_SIZE
+    if let Some(buffer) = guest_buffer
+        && (buffer.len() != MMIO_OPEN_PATH_BUFFER_SIZE
             || buffer.get(..path.len()) != Some(path)
-            || buffer[path.len()] != 0
-        {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "captured mmioOpen path buffer did not preserve its input string",
-            ));
-        }
+            || buffer[path.len()] != 0)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "captured mmioOpen path buffer did not preserve its input string",
+        ));
     }
     let wide_path = wide_z(codec, path)?;
     if wide_path.len() > MMIO_OPEN_PATH_BUFFER_SIZE {
@@ -614,7 +611,7 @@ fn guest_open_path_buffer(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(wide_buffer.len());
-    let encoded = codec.from_wide_bounded(
+    let encoded = codec.encode_from_utf16_bounded(
         &wide_buffer[..text_length],
         MMIO_OPEN_PATH_BUFFER_SIZE.saturating_sub(1),
     )?;
@@ -698,6 +695,12 @@ fn fourcc_from_guest_bytes(text: &[u8], flags: u16) -> u32 {
     u32::from_le_bytes(code)
 }
 
+fn keep_first(slot: &mut Option<RuntimeError>, error: RuntimeError) {
+    if slot.is_none() {
+        *slot = Some(error);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,11 +719,5 @@ mod tests {
             fourcc_from_guest_bytes(&[0xff, 0, 0xaa], 0),
             u32::from_le_bytes([0xff, b' ', b' ', b' '])
         );
-    }
-}
-
-fn keep_first(slot: &mut Option<RuntimeError>, error: RuntimeError) {
-    if slot.is_none() {
-        *slot = Some(error);
     }
 }

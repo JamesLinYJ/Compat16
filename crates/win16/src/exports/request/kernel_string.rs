@@ -5,8 +5,16 @@ use guest_core::GuestMemory;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16KernelStringRequest {
-    Lstrcatn { destination: u32, source: u32, limit: u16 },
-    Lstrcpyn { destination: u32, source: Vec<u8>, limit: u16 },
+    Lstrcatn {
+        destination: u32,
+        source: u32,
+        limit: u16,
+    },
+    Lstrcpyn {
+        destination: u32,
+        source: Vec<u8>,
+        limit: u16,
+    },
 }
 
 pub fn decode_kernel_string(
@@ -15,17 +23,27 @@ pub fn decode_kernel_string(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16KernelStringRequest>, Win16Error> {
-    if !matches!(ordinal, 352 | 353) { return Ok(None); }
+    if !matches!(ordinal, 352 | 353) {
+        return Ok(None);
+    }
     let destination = dword(arguments, 0)?;
     let source_pointer = dword(arguments, 1)?;
     let limit = word(arguments, 2)?;
     let request = if ordinal == 352 {
         // The readable source prefix depends on the destination's current length.
-        Win16KernelStringRequest::Lstrcatn { destination, source: source_pointer, limit }
+        Win16KernelStringRequest::Lstrcatn {
+            destination,
+            source: source_pointer,
+            limit,
+        }
     } else {
         let count = (limit as i16).max(1) as u16 - 1;
         let source = crate::strings::read_ansi_prefix(selectors, memory, source_pointer, count)?;
-        Win16KernelStringRequest::Lstrcpyn { destination, source, limit }
+        Win16KernelStringRequest::Lstrcpyn {
+            destination,
+            source,
+            limit,
+        }
     };
     Ok(Some(request))
 }

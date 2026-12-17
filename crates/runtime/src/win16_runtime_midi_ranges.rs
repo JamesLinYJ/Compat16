@@ -41,15 +41,38 @@ impl MidiGuestRange {
     ) -> Result<Self, RuntimeError> {
         if length == 0 && far == 0 {
             return Ok(Self {
-                far, length, allocation_size: None, chunks: Vec::new(), readable, writable,
+                far,
+                length,
+                allocation_size: None,
+                chunks: Vec::new(),
+                readable,
+                writable,
             });
         }
-        let start = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-        let allocation_size = state.selectors.allocation_size(start.selector())
+        let start = state
+            .selectors
+            .pointer_from_far(far)
             .map_err(crate::runtime_error)?;
-        let chunks = resolve(state, memory, start, length, readable, writable, allocation_size)?;
+        let allocation_size = state
+            .selectors
+            .allocation_size(start.selector())
+            .map_err(crate::runtime_error)?;
+        let chunks = resolve(
+            state,
+            memory,
+            start,
+            length,
+            readable,
+            writable,
+            allocation_size,
+        )?;
         Ok(Self {
-            far, length, allocation_size: Some(allocation_size), chunks, readable, writable,
+            far,
+            length,
+            allocation_size: Some(allocation_size),
+            chunks,
+            readable,
+            writable,
         })
     }
 
@@ -64,8 +87,11 @@ impl MidiGuestRange {
         self.is_live(state, memory)?;
         let mut bytes = allocate(self.length, "Win16 MIDI guest input bytes")?;
         for chunk in &self.chunks {
-            memory.read(chunk.address,
-                &mut bytes[chunk.logical_offset..chunk.logical_offset + chunk.length])
+            memory
+                .read(
+                    chunk.address,
+                    &mut bytes[chunk.logical_offset..chunk.logical_offset + chunk.length],
+                )
                 .map_err(crate::runtime_error)?;
         }
         Ok(bytes)
@@ -81,19 +107,37 @@ impl MidiGuestRange {
     }
 
     pub(super) fn is_live(&self, state: &Win16State, memory: &Memory) -> Result<(), RuntimeError> {
-        if self.length == 0 && self.far == 0 { return Ok(()); }
-        let start = state.selectors.pointer_from_far(self.far).map_err(crate::runtime_error)?;
-        let allocation_size = state.selectors.allocation_size(start.selector())
+        if self.length == 0 && self.far == 0 {
+            return Ok(());
+        }
+        let start = state
+            .selectors
+            .pointer_from_far(self.far)
+            .map_err(crate::runtime_error)?;
+        let allocation_size = state
+            .selectors
+            .allocation_size(start.selector())
             .map_err(crate::runtime_error)?;
         if Some(allocation_size) != self.allocation_size {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 MIDI allocation changed while a header was prepared"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 MIDI allocation changed while a header was prepared",
+            ));
         }
-        let current = resolve(state, memory, start, self.length, self.readable, self.writable,
-            allocation_size)?;
+        let current = resolve(
+            state,
+            memory,
+            start,
+            self.length,
+            self.readable,
+            self.writable,
+            allocation_size,
+        )?;
         if current != self.chunks {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 MIDI selector identity changed while a header was prepared"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 MIDI selector identity changed while a header was prepared",
+            ));
         }
         Ok(())
     }
@@ -120,7 +164,10 @@ pub(super) struct MidiWriteFailure {
 
 impl From<RuntimeError> for MidiWriteFailure {
     fn from(error: RuntimeError) -> Self {
-        Self { error, rollback_incomplete: false }
+        Self {
+            error,
+            rollback_incomplete: false,
+        }
     }
 }
 
@@ -134,43 +181,70 @@ pub(super) fn try_commit_ranges(
             return Err(invariant("Win16 MIDI range was not captured for writing"));
         }
         if bytes.len() > range.length {
-            return Err(invariant("Win16 MIDI host output exceeds its captured destination"));
+            return Err(invariant(
+                "Win16 MIDI host output exceeds its captured destination",
+            ));
         }
         range.is_live(state, memory)?;
-        count.checked_add(range.chunks.len())
-            .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted,
-                "Win16 MIDI output transaction plan overflowed"))
+        count.checked_add(range.chunks.len()).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 MIDI output transaction plan overflowed",
+            )
+        })
     })?;
     let mut writes = Vec::new();
-    writes.try_reserve_exact(capacity).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 MIDI output transaction", error))?;
+    writes.try_reserve_exact(capacity).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 MIDI output transaction",
+            error,
+        )
+    })?;
     let mut total_output = 0usize;
     for (range, bytes) in ranges {
         for chunk in &range.chunks {
-            let count = chunk.length.min(bytes.len().saturating_sub(chunk.logical_offset));
-            if count == 0 { break; }
+            let count = chunk
+                .length
+                .min(bytes.len().saturating_sub(chunk.logical_offset));
+            if count == 0 {
+                break;
+            }
             let mut previous = allocate(count, "Win16 MIDI output rollback bytes")?;
-            memory.read(chunk.address, &mut previous).map_err(crate::runtime_error)?;
+            memory
+                .read(chunk.address, &mut previous)
+                .map_err(crate::runtime_error)?;
             let mut output = allocate(count, "Win16 MIDI output bytes")?;
             output.copy_from_slice(&bytes[chunk.logical_offset..chunk.logical_offset + count]);
             total_output = total_output.checked_add(count).ok_or_else(|| {
-                RuntimeError::new(Kind::ResourceExhausted,
-                    "Win16 MIDI output byte count overflowed")
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "Win16 MIDI output byte count overflowed",
+                )
             })?;
-            writes.push(MidiWriteChunk { address: chunk.address, output, previous });
+            writes.push(MidiWriteChunk {
+                address: chunk.address,
+                output,
+                previous,
+            });
         }
     }
     let mut rollback_errors = Vec::new();
-    rollback_errors.try_reserve_exact(writes.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 MIDI rollback errors", error))?;
+    rollback_errors
+        .try_reserve_exact(writes.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 MIDI rollback errors",
+                error,
+            )
+        })?;
     let mut written = 0usize;
     for index in 0..writes.len() {
         if let Err(error) = memory.write(writes[index].address, &writes[index].output) {
             for applied in (0..=index).rev() {
-                if let Err(cause) = memory.write(
-                    writes[applied].address,
-                    &writes[applied].previous,
-                ) {
+                if let Err(cause) = memory.write(writes[applied].address, &writes[applied].previous)
+                {
                     rollback_errors.push(crate::runtime_error(cause));
                 }
             }
@@ -179,10 +253,20 @@ pub(super) fn try_commit_ranges(
             return if rollback_errors.is_empty() {
                 Err(primary.into())
             } else {
-                let error = RuntimeError::with_source(Kind::InternalInvariant,
-                    format!("Win16 MIDI output failed after {written}/{total_output} bytes; rollback also failed"),
-                    MidiWriteFailures { primary, rollback: rollback_errors });
-                Err(MidiWriteFailure { error, rollback_incomplete: true })
+                let error = RuntimeError::with_source(
+                    Kind::InternalInvariant,
+                    format!(
+                        "Win16 MIDI output failed after {written}/{total_output} bytes; rollback also failed"
+                    ),
+                    MidiWriteFailures {
+                        primary,
+                        rollback: rollback_errors,
+                    },
+                );
+                Err(MidiWriteFailure {
+                    error,
+                    rollback_incomplete: true,
+                })
             };
         }
         written += writes[index].output.len();
@@ -204,8 +288,12 @@ struct MidiWriteFailures {
 
 impl std::fmt::Display for MidiWriteFailures {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}; {} MIDI guest rollback write(s) failed",
-            self.primary, self.rollback.len())
+        write!(
+            formatter,
+            "{}; {} MIDI guest rollback write(s) failed",
+            self.primary,
+            self.rollback.len()
+        )
     }
 }
 
@@ -224,72 +312,149 @@ fn resolve(
     writable: bool,
     allocation_size: u32,
 ) -> Result<Vec<MidiRangeChunk>, RuntimeError> {
-    let first = state.selectors.describe(start.selector()).map_err(crate::runtime_error)?;
-    let start_offset = u64::try_from(first.segment_index).ok()
+    let first = state
+        .selectors
+        .describe(start.selector())
+        .map_err(crate::runtime_error)?;
+    let start_offset = u64::try_from(first.segment_index)
+        .ok()
         .and_then(|index| index.checked_mul(0x1_0000))
         .and_then(|offset| offset.checked_add(u64::from(start.offset())))
         .ok_or_else(|| invariant("Win16 MIDI range start overflowed"))?;
-    let end = start_offset.checked_add(u64::try_from(length).map_err(|error|
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "Win16 MIDI range exceeds host address width", error))?)
+    let end = start_offset
+        .checked_add(u64::try_from(length).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "Win16 MIDI range exceeds host address width",
+                error,
+            )
+        })?)
         .ok_or_else(|| invariant("Win16 MIDI range end overflowed"))?;
     if end > u64::from(allocation_size) {
-        return Err(RuntimeError::new(Kind::GuestFault,
-            "Win16 MIDI buffer exceeds its owned selector allocation"));
+        return Err(RuntimeError::new(
+            Kind::GuestFault,
+            "Win16 MIDI buffer exceeds its owned selector allocation",
+        ));
     }
-    let capacity = length.checked_div(0x1_0000).and_then(|count| count.checked_add(2))
-        .ok_or_else(|| RuntimeError::new(Kind::ResourceExhausted,
-            "Win16 MIDI selector plan size overflowed"))?;
+    let capacity = length
+        .checked_div(0x1_0000)
+        .and_then(|count| count.checked_add(2))
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 MIDI selector plan size overflowed",
+            )
+        })?;
     let mut chunks = Vec::new();
-    chunks.try_reserve_exact(capacity).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 MIDI selector plan", error))?;
+    chunks.try_reserve_exact(capacity).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 MIDI selector plan",
+            error,
+        )
+    })?;
     let mut copied = 0usize;
     while copied < length {
-        let delta = u32::try_from(copied).map_err(|error| RuntimeError::with_source(
-            Kind::GuestFault, "Win16 MIDI selector offset exceeds DWORD", error))?;
-        let pointer = state.selectors.add_bytes(start, delta).map_err(crate::runtime_error)?;
-        let descriptor = state.selectors.describe(pointer.selector()).map_err(crate::runtime_error)?;
-        let logical_offset = start_offset.checked_add(copied as u64)
+        let delta = u32::try_from(copied).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::GuestFault,
+                "Win16 MIDI selector offset exceeds DWORD",
+                error,
+            )
+        })?;
+        let pointer = state
+            .selectors
+            .add_bytes(start, delta)
+            .map_err(crate::runtime_error)?;
+        let descriptor = state
+            .selectors
+            .describe(pointer.selector())
+            .map_err(crate::runtime_error)?;
+        let logical_offset = start_offset
+            .checked_add(copied as u64)
             .ok_or_else(|| invariant("Win16 MIDI selector offset overflowed"))?;
-        if !descriptor.present || descriptor.segment_count != first.segment_count
-            || descriptor.segment_index != usize::try_from(logical_offset / 0x1_0000)
-                .map_err(|error| RuntimeError::with_source(Kind::InternalInvariant,
-                    "Win16 MIDI selector index exceeds host width", error))?
+        if !descriptor.present
+            || descriptor.segment_count != first.segment_count
+            || descriptor.segment_index
+                != usize::try_from(logical_offset / 0x1_0000).map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::InternalInvariant,
+                        "Win16 MIDI selector index exceeds host width",
+                        error,
+                    )
+                })?
         {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 MIDI selector chain is not one contiguous owned allocation"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 MIDI selector chain is not one contiguous owned allocation",
+            ));
         }
-        let remaining = usize::try_from(descriptor.limit + 1).ok()
+        let remaining = usize::try_from(descriptor.limit + 1)
+            .ok()
             .and_then(|limit| limit.checked_sub(usize::from(pointer.offset())))
             .filter(|amount| *amount != 0)
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 MIDI range starts outside its selector"))?;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 MIDI range starts outside its selector",
+                )
+            })?;
         let count = remaining.min(length - copied);
         if readable {
-            memory.validate_read(state.selectors.translate(pointer, Access::Read, count, memory)
-                .map_err(crate::runtime_error)?, count).map_err(crate::runtime_error)?;
+            memory
+                .validate_read(
+                    state
+                        .selectors
+                        .translate(pointer, Access::Read, count, memory)
+                        .map_err(crate::runtime_error)?,
+                    count,
+                )
+                .map_err(crate::runtime_error)?;
         }
         if writable {
-            memory.validate_write(state.selectors.translate(pointer, Access::Write, count, memory)
-                .map_err(crate::runtime_error)?, count).map_err(crate::runtime_error)?;
+            memory
+                .validate_write(
+                    state
+                        .selectors
+                        .translate(pointer, Access::Write, count, memory)
+                        .map_err(crate::runtime_error)?,
+                    count,
+                )
+                .map_err(crate::runtime_error)?;
         }
-        let address = state.selectors.translate(pointer,
-            if writable { Access::Write } else { Access::Read }, count, memory)
+        let address = state
+            .selectors
+            .translate(
+                pointer,
+                if writable {
+                    Access::Write
+                } else {
+                    Access::Read
+                },
+                count,
+                memory,
+            )
             .map_err(crate::runtime_error)?;
         chunks.push(MidiRangeChunk {
-            selector: pointer.selector(), descriptor, offset: pointer.offset(), address,
-            logical_offset: copied, length: count,
+            selector: pointer.selector(),
+            descriptor,
+            offset: pointer.offset(),
+            address,
+            logical_offset: copied,
+            length: count,
         });
-        copied = copied.checked_add(count).ok_or_else(|| invariant(
-            "Win16 MIDI selector plan length overflowed"))?;
+        copied = copied
+            .checked_add(count)
+            .ok_or_else(|| invariant("Win16 MIDI selector plan length overflowed"))?;
     }
     Ok(chunks)
 }
 
 fn allocate(length: usize, context: &'static str) -> Result<Vec<u8>, RuntimeError> {
     let mut output = Vec::new();
-    output.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, context, error))?;
+    output
+        .try_reserve_exact(length)
+        .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted, context, error))?;
     output.resize(length, 0);
     Ok(output)
 }

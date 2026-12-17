@@ -53,16 +53,9 @@ pub enum Win16MenuItem {
         menu: Win16Menu,
     },
     /// A command item. Text is raw ANSI bytes without its terminating NUL.
-    Item {
-        flags: u16,
-        id: u16,
-        text: Vec<u8>,
-    },
+    Item { flags: u16, id: u16, text: Vec<u8> },
     /// A separator, retaining the serialized command ID.
-    Separator {
-        flags: u16,
-        id: u16,
-    },
+    Separator { flags: u16, id: u16 },
 }
 
 /// Owned numeric and named `RT_MENU` resources from an NE module.
@@ -94,7 +87,11 @@ pub enum Win16MenuLayout {
 
 impl Win16MenuLayout {
     pub fn for_version(version: u16) -> Self {
-        if version < 0x0300 { Self::ByteFlags } else { Self::WordFlags }
+        if version < 0x0300 {
+            Self::ByteFlags
+        } else {
+            Self::WordFlags
+        }
     }
 }
 
@@ -120,7 +117,9 @@ impl NeMenuResourceTable {
                     continue;
                 }
 
-                resources.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
+                resources
+                    .try_reserve(1)
+                    .map_err(|_| FormatError::AllocationFailed)?;
                 let id = try_clone_resource_id(&resource.id)?;
                 let bytes = if resource.byte_length > MAX_MENU_RESOURCE_BYTES {
                     Err(FormatError::InvalidNe(
@@ -177,9 +176,7 @@ fn try_clone_resource_id(id: &NeResourceId) -> Result<NeResourceId, FormatError>
 pub(super) fn resource_ids_match(left: &NeResourceId, right: &NeResourceId) -> bool {
     match (left, right) {
         (NeResourceId::Numeric(left), NeResourceId::Numeric(right)) => left == right,
-        (NeResourceId::Name(left), NeResourceId::Name(right)) => {
-            left.eq_ignore_ascii_case(right)
-        }
+        (NeResourceId::Name(left), NeResourceId::Name(right)) => left.eq_ignore_ascii_case(right),
         _ => false,
     }
 }
@@ -262,7 +259,8 @@ impl MenuParser<'_> {
             let serialized_flags = match self.layout {
                 Win16MenuLayout::WordFlags => self.read_u16("RT_MENU item flags")?,
                 Win16MenuLayout::ByteFlags => {
-                    let byte = crate::ne_checked::read_u8(self.bytes, self.offset, "RT_MENU item flags")?;
+                    let byte =
+                        crate::ne_checked::read_u8(self.bytes, self.offset, "RT_MENU item flags")?;
                     self.offset += 1;
                     u16::from(byte)
                 }
@@ -293,7 +291,8 @@ impl MenuParser<'_> {
                 // Windows 3.1 SDK, vol. 4, p. 89: RC emits zero flags, zero ID
                 // and an empty label for MENUITEM SEPARATOR. MF_END is structural.
                 if flags & MF_SEPARATOR != 0
-                    || (id == 0 && text.is_empty()
+                    || (id == 0
+                        && text.is_empty()
                         && (flags == 0 || self.layout == Win16MenuLayout::ByteFlags))
                 {
                     Win16MenuItem::Separator { flags, id }
@@ -302,7 +301,9 @@ impl MenuParser<'_> {
                 }
             };
 
-            items.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
+            items
+                .try_reserve(1)
+                .map_err(|_| FormatError::AllocationFailed)?;
             items.push(item);
             if ends_menu {
                 return Ok(Win16Menu { items });
@@ -315,11 +316,14 @@ impl MenuParser<'_> {
             .offset
             .checked_add(2)
             .ok_or(FormatError::ArithmeticOverflow)?;
-        let bytes = self.bytes.get(self.offset..end).ok_or(FormatError::Truncated {
-            context,
-            offset: self.offset,
-            needed: 2,
-        })?;
+        let bytes = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or(FormatError::Truncated {
+                context,
+                offset: self.offset,
+                needed: 2,
+            })?;
         let low = *bytes.first().ok_or(FormatError::Truncated {
             context,
             offset: self.offset,
@@ -335,28 +339,35 @@ impl MenuParser<'_> {
     }
 
     fn read_string(&mut self, context: &'static str) -> Result<Vec<u8>, FormatError> {
-        let remaining = self.bytes.get(self.offset..).ok_or(FormatError::Truncated {
-            context,
-            offset: self.offset,
-            needed: 1,
-        })?;
-        let length = remaining
-            .iter()
-            .position(|byte| *byte == 0)
+        let remaining = self
+            .bytes
+            .get(self.offset..)
             .ok_or(FormatError::Truncated {
                 context,
                 offset: self.offset,
                 needed: 1,
             })?;
+        let length =
+            remaining
+                .iter()
+                .position(|byte| *byte == 0)
+                .ok_or(FormatError::Truncated {
+                    context,
+                    offset: self.offset,
+                    needed: 1,
+                })?;
         let end = self
             .offset
             .checked_add(length)
             .ok_or(FormatError::ArithmeticOverflow)?;
-        let text = self.bytes.get(self.offset..end).ok_or(FormatError::Truncated {
-            context,
-            offset: self.offset,
-            needed: length,
-        })?;
+        let text = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or(FormatError::Truncated {
+                context,
+                offset: self.offset,
+                needed: length,
+            })?;
         let after_terminator = end.checked_add(1).ok_or(FormatError::ArithmeticOverflow)?;
 
         let mut owned = Vec::new();

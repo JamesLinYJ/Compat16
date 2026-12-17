@@ -10,11 +10,8 @@
 mod codec;
 
 pub use codec::{
-    query_win16_ansi,
-    transcode_win32_to_win16_ansi,
-    TranscodeError as VersionInfoTranscodeError,
-    VersionBlockError,
-    VersionQueryValue,
+    TranscodeError as VersionInfoTranscodeError, VersionBlockError, VersionQueryValue,
+    query_win16_ansi, transcode_win32_to_win16_ansi,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,8 +25,13 @@ impl std::fmt::Display for VersionInfoExtentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::HeaderTooShort => f.write_str("Win16 version-information header is truncated"),
-            Self::InvalidLength(length) => write!(f, "Win16 version-information length {length} is invalid"),
-            Self::ExceedsGuestRange { declared, available } => write!(
+            Self::InvalidLength(length) => {
+                write!(f, "Win16 version-information length {length} is invalid")
+            }
+            Self::ExceedsGuestRange {
+                declared,
+                available,
+            } => write!(
                 f,
                 "Win16 version-information block length {declared} exceeds the checked guest range {available}"
             ),
@@ -55,7 +57,10 @@ pub fn version_info_extent(
     }
     let length = usize::from(declared);
     if length > available {
-        return Err(VersionInfoExtentError::ExceedsGuestRange { declared, available });
+        return Err(VersionInfoExtentError::ExceedsGuestRange {
+            declared,
+            available,
+        });
     }
     Ok(length)
 }

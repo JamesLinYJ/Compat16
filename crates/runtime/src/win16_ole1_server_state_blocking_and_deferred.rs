@@ -1,5 +1,4 @@
 impl Ole1ServerState {
-
     pub(crate) fn set_blocked(
         &mut self,
         owner: OwnerId,

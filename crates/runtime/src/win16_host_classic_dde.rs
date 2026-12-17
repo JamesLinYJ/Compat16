@@ -4,8 +4,8 @@
 //! atoms, global-memory blocks, peers and protocol acknowledgements without
 //! exposing native HWND/HGLOBAL pointers or guest FAR values to the host.
 
-use guest_core::OwnerId;
 use crate::{Win16HostCallback, Win16HostWindow};
+use guest_core::OwnerId;
 
 pub const WM_DDE_INITIATE: u16 = 0x03e0;
 pub const WM_DDE_TERMINATE: u16 = 0x03e1;
@@ -59,7 +59,10 @@ pub struct Win16HostClassicDdeCallbackFrame(pub u64);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16ClassicDdeAtom {
     Integer(u16),
-    Name { guest_value: Option<u16>, name_bytes: Vec<u8> },
+    Name {
+        guest_value: Option<u16>,
+        name_bytes: Vec<u8>,
+    },
 }
 
 /// Exact live GlobalHeap generation retained while the guest-side DDE protocol
@@ -122,22 +125,29 @@ impl Win16ClassicDdeAdviseOptions {
     /// Decode the fixed header of the full DDEADVISE allocation.
     pub fn decode_block(bytes: &[u8]) -> Result<(Self, u16), crate::RuntimeError> {
         let header = win16_abi::dde_abi::DdeAdvise16::decode_prefix(bytes).ok_or_else(|| {
-            crate::RuntimeError::new(crate::DiagnosticKind::InvalidInput,
-                "DDEADVISE block is shorter than its four-byte header")
+            crate::RuntimeError::new(
+                crate::DiagnosticKind::InvalidInput,
+                "DDEADVISE block is shorter than its four-byte header",
+            )
         })?;
-        Ok((Self {
-            raw_flags: header.flags,
-            unused_bits: header.reserved_bits(),
-            defer_updates: header.defer_updates(),
-            acknowledge_each_update: header.acknowledge_each_update(),
-        }, header.format))
+        Ok((
+            Self {
+                raw_flags: header.flags,
+                unused_bits: header.reserved_bits(),
+                defer_updates: header.defer_updates(),
+                acknowledge_each_update: header.acknowledge_each_update(),
+            },
+            header.format,
+        ))
     }
 
     /// The copied header and typed view describe the same protocol transfer.
     pub fn validate_block(self, format: u16, bytes: &[u8]) -> Result<(), crate::RuntimeError> {
         if Self::decode_block(bytes)? != (self, format) {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InvalidInput,
-                "DDEADVISE options or format disagree with the global block"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InvalidInput,
+                "DDEADVISE options or format disagree with the global block",
+            ));
         }
         Ok(())
     }
@@ -356,13 +366,20 @@ pub enum Win16HostClassicDdeTerminal {
 impl Win16HostClassicDdeTerminal {
     pub fn from_step(step: Win16HostClassicDdeStep) -> Result<Self, crate::RuntimeError> {
         match step {
-            Win16HostClassicDdeStep::Complete { result, source_retired, .. } => {
-                Ok(Self::Complete { result, source_retired })
-            }
+            Win16HostClassicDdeStep::Complete {
+                result,
+                source_retired,
+                ..
+            } => Ok(Self::Complete {
+                result,
+                source_retired,
+            }),
             Win16HostClassicDdeStep::StartedFailure(failure) => Ok(Self::StartedFailure(failure)),
             Win16HostClassicDdeStep::Started(_) | Win16HostClassicDdeStep::Callback(_) => {
-                Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                    "classic DDE terminal hook received a nonterminal host step"))
+                Err(crate::RuntimeError::new(
+                    crate::DiagnosticKind::InternalInvariant,
+                    "classic DDE terminal hook received a nonterminal host step",
+                ))
             }
         }
     }
@@ -522,8 +539,14 @@ pub enum Win16HostClassicDdeCall {
     /// Multiple independent endpoints may belong to one task. `parent` is
     /// None for an OLE client/server root and Some(server) for a per-document
     /// child endpoint with an exact parent incarnation.
-    CreateEndpoint { owner: OwnerId, parent: Option<Win16HostClassicDdeEndpoint> },
-    RetireEndpoint { owner: OwnerId, endpoint: Win16HostClassicDdeEndpoint },
+    CreateEndpoint {
+        owner: OwnerId,
+        parent: Option<Win16HostClassicDdeEndpoint>,
+    },
+    RetireEndpoint {
+        owner: OwnerId,
+        endpoint: Win16HostClassicDdeEndpoint,
+    },
     Send {
         owner: OwnerId,
         endpoint: Win16HostClassicDdeEndpoint,
@@ -544,7 +567,10 @@ pub enum Win16HostClassicDdeCall {
         message: Win16ClassicDdeMessage,
     },
     /// Re-delivers the oldest exact queued event until AcknowledgeEvent.
-    Poll { owner: OwnerId, endpoint: Win16HostClassicDdeEndpoint },
+    Poll {
+        owner: OwnerId,
+        endpoint: Win16HostClassicDdeEndpoint,
+    },
     /// Poll the oldest queued event among one owner's live endpoints. This is
     /// the runtime safe-point entry and avoids a second endpoint inventory.
     PollOwner { owner: OwnerId },
@@ -622,7 +648,7 @@ pub enum Win16HostClassicDdeResult {
     Retired(Win16HostClassicDdeRetirementReceipt),
     Posted(Win16HostClassicDdePostReceipt),
     Sent(Win16HostClassicDdeSendReceipt),
-    Event(Option<Win16HostClassicDdeEvent>),
+    Event(Option<Box<Win16HostClassicDdeEvent>>),
     EventAcknowledged(Win16ClassicDdeEventId),
     InitiateReplied(Win16HostClassicDdeInitiateReplyReceipt),
     ConversationBound(Win16HostClassicDdeConversationReceipt),
@@ -676,8 +702,10 @@ pub struct Win16ClassicDdeEventTracker {
 impl Win16ClassicDdeEventTracker {
     pub fn admit(&mut self, event: &Win16HostClassicDdeEvent) -> Result<bool, crate::RuntimeError> {
         if event.delivery != Win16ClassicDdeDeliveryKind::Queued {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "synchronous classic DDE callbacks cannot enter the queued-event tracker"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "synchronous classic DDE callbacks cannot enter the queued-event tracker",
+            ));
         }
         if let Some(existing) = self.entries.iter().find(|existing| {
             existing.owner == event.owner
@@ -685,16 +713,20 @@ impl Win16ClassicDdeEventTracker {
                 && existing.event_id == event.event_id
         }) {
             if existing.worker_generation != event.worker_generation {
-                return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                    "classic DDE EventId was replayed by a different endpoint generation"));
+                return Err(crate::RuntimeError::new(
+                    crate::DiagnosticKind::InternalInvariant,
+                    "classic DDE EventId was replayed by a different endpoint generation",
+                ));
             }
             return Ok(false);
         }
-        self.entries.try_reserve(1).map_err(|error| crate::RuntimeError::with_source(
-            crate::DiagnosticKind::ResourceExhausted,
-            "reserve exact classic DDE event publication state",
-            error,
-        ))?;
+        self.entries.try_reserve(1).map_err(|error| {
+            crate::RuntimeError::with_source(
+                crate::DiagnosticKind::ResourceExhausted,
+                "reserve exact classic DDE event publication state",
+                error,
+            )
+        })?;
         self.entries.push(Win16ClassicDdeEventProgress {
             owner: event.owner,
             endpoint: event.endpoint,
@@ -716,7 +748,9 @@ impl Win16ClassicDdeEventTracker {
         event_id: Win16ClassicDdeEventId,
     ) -> Result<bool, crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
-        if entry.phase != Win16ClassicDdeEventPhase::Received { return Ok(false); }
+        if entry.phase != Win16ClassicDdeEventPhase::Received {
+            return Ok(false);
+        }
         entry.phase = Win16ClassicDdeEventPhase::Publishing;
         Ok(true)
     }
@@ -732,8 +766,10 @@ impl Win16ClassicDdeEventTracker {
     ) -> Result<(), crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
         if entry.phase != Win16ClassicDdeEventPhase::Publishing {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE publication failure has no active exact publication"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE publication failure has no active exact publication",
+            ));
         }
         entry.phase = Win16ClassicDdeEventPhase::Received;
         Ok(())
@@ -748,8 +784,10 @@ impl Win16ClassicDdeEventTracker {
     ) -> Result<(), crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
         if entry.phase != Win16ClassicDdeEventPhase::Publishing {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE event was published without its exact publication lease"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE event was published without its exact publication lease",
+            ));
         }
         entry.phase = Win16ClassicDdeEventPhase::Published;
         Ok(())
@@ -768,8 +806,10 @@ impl Win16ClassicDdeEventTracker {
     ) -> Result<(), crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
         if entry.phase != Win16ClassicDdeEventPhase::Published {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE delivery ACK started before exact business publication"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE delivery ACK started before exact business publication",
+            ));
         }
         entry.phase = Win16ClassicDdeEventPhase::AcknowledgementPending;
         Ok(())
@@ -788,8 +828,10 @@ impl Win16ClassicDdeEventTracker {
     ) -> Result<(), crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
         if entry.phase != Win16ClassicDdeEventPhase::AcknowledgementPending {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE delivery ACK failure has no exact pending ACK"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE delivery ACK failure has no exact pending ACK",
+            ));
         }
         entry.phase = Win16ClassicDdeEventPhase::Published;
         Ok(())
@@ -805,17 +847,26 @@ impl Win16ClassicDdeEventTracker {
         worker_generation: u64,
         event_id: Win16ClassicDdeEventId,
     ) -> Result<(), crate::RuntimeError> {
-        let index = self.entries.iter().position(|entry| entry.owner == owner
-            && entry.endpoint == endpoint && entry.event_id == event_id).ok_or_else(|| crate::RuntimeError::new(
-            crate::DiagnosticKind::InternalInvariant,
-            "classic DDE event acknowledgement has no exact published event",
-        ))?;
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| {
+                entry.owner == owner && entry.endpoint == endpoint && entry.event_id == event_id
+            })
+            .ok_or_else(|| {
+                crate::RuntimeError::new(
+                    crate::DiagnosticKind::InternalInvariant,
+                    "classic DDE event acknowledgement has no exact published event",
+                )
+            })?;
         let entry = &self.entries[index];
         if entry.worker_generation != worker_generation
             || entry.phase != Win16ClassicDdeEventPhase::HostAcknowledged
         {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE event acknowledgement does not match the exact published generation"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE event acknowledgement does not match the exact published generation",
+            ));
         }
         self.entries.remove(index);
         Ok(())
@@ -830,8 +881,10 @@ impl Win16ClassicDdeEventTracker {
     ) -> Result<(), crate::RuntimeError> {
         let entry = self.exact_mut(owner, endpoint, worker_generation, event_id)?;
         if entry.phase != Win16ClassicDdeEventPhase::AcknowledgementPending {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE host acknowledged an event outside its exact ACK operation"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE host acknowledged an event outside its exact ACK operation",
+            ));
         }
         entry.phase = Win16ClassicDdeEventPhase::HostAcknowledged;
         Ok(())
@@ -848,14 +901,23 @@ impl Win16ClassicDdeEventTracker {
         worker_generation: u64,
         event_id: Win16ClassicDdeEventId,
     ) -> Result<&mut Win16ClassicDdeEventProgress, crate::RuntimeError> {
-        let entry = self.entries.iter_mut().find(|entry| entry.owner == owner
-            && entry.endpoint == endpoint && entry.event_id == event_id).ok_or_else(|| {
-            crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE publication state has no exact owner/endpoint/EventId")
-        })?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| {
+                entry.owner == owner && entry.endpoint == endpoint && entry.event_id == event_id
+            })
+            .ok_or_else(|| {
+                crate::RuntimeError::new(
+                    crate::DiagnosticKind::InternalInvariant,
+                    "classic DDE publication state has no exact owner/endpoint/EventId",
+                )
+            })?;
         if entry.worker_generation != worker_generation {
-            return Err(crate::RuntimeError::new(crate::DiagnosticKind::InternalInvariant,
-                "classic DDE publication state belongs to a different worker generation"));
+            return Err(crate::RuntimeError::new(
+                crate::DiagnosticKind::InternalInvariant,
+                "classic DDE publication state belongs to a different worker generation",
+            ));
         }
         Ok(entry)
     }

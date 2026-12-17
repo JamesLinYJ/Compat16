@@ -61,16 +61,14 @@ pub(super) fn validate_near_code_target<M: GuestMemory, S: SegmentResolver>(
             }
         }
         CpuExecutionMode::Protected => {
-            let cpl = bus
-                .checked_cpl()
-                .ok_or_else(|| bus.unsupported_mode())?;
+            let cpl = bus.checked_cpl().ok_or_else(|| bus.unsupported_mode())?;
             cache
                 .descriptor
                 .check_access(
                     selector,
                     SegmentAccess::InstructionFetch,
                     cpl,
-                    (selector & 3) as u8,
+                    cache.access_rpl,
                     target,
                     1,
                 )

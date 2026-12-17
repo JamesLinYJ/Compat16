@@ -1,9 +1,6 @@
 //! MDI child callback provenance, checked guest updates, and typed result projection.
 
-use super::super::{
-    messages::MessageOutput,
-    windows::WindowReturn,
-};
+use super::super::{messages::MessageOutput, windows::WindowReturn};
 use super::*;
 use crate::Win16HostMdiChildCreation;
 use win16_abi::CreateStruct16;
@@ -205,11 +202,10 @@ impl Win16State {
         enclosing_retirements: Option<&crate::Win16HostWindowRetirementBatch>,
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
-        let enclosing_receipts = enclosing_retirements
-            .map_or(&[][..], |batch| batch.receipts.as_slice());
-        let enclosing_has_effects = enclosing_retirements.is_some_and(|batch| {
-            !batch.receipts.is_empty() || !batch.invalidated_menus.is_empty()
-        });
+        let enclosing_receipts =
+            enclosing_retirements.map_or(&[][..], |batch| batch.receipts.as_slice());
+        let enclosing_has_effects = enclosing_retirements
+            .is_some_and(|batch| !batch.receipts.is_empty() || !batch.invalidated_menus.is_empty());
         if result.is_none() && enclosing_has_effects {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -267,8 +263,7 @@ impl Win16State {
             return Ok(result.value);
         }
 
-        let retirement_claims =
-            self.prevalidate_window_retirement_batch(enclosing_receipts)?;
+        let retirement_claims = self.prevalidate_window_retirement_batch(enclosing_receipts)?;
         let active_guest_child = self.validate_mdi_result_before_retirement(
             output.as_ref(),
             &result.output,
@@ -326,9 +321,7 @@ impl Win16State {
             }
             (
                 Some(MdiOutputPlan::Create(_)),
-                crate::Win16HostMdiOutput::Created {
-                    child: Some(_), ..
-                },
+                crate::Win16HostMdiOutput::Created { child: Some(_), .. },
             ) => Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "successful MDI child completion bypassed its validated claim path",
@@ -381,9 +374,8 @@ impl Win16State {
         retirement_batch: Option<&crate::Win16HostWindowRetirementBatch>,
         retirement_claims: &[u16],
     ) -> Result<Option<u16>, RuntimeError> {
-        let has_retirement_effects = retirement_batch.is_some_and(|batch| {
-            !batch.receipts.is_empty() || !batch.invalidated_menus.is_empty()
-        });
+        let has_retirement_effects = retirement_batch
+            .is_some_and(|batch| !batch.receipts.is_empty() || !batch.invalidated_menus.is_empty());
         match (plan, result) {
             (
                 Some(MdiOutputPlan::Create(plan)),
@@ -433,9 +425,7 @@ impl Win16State {
             }
             (None, crate::Win16HostMdiOutput::ReplacedFrameMenu(menu)) => {
                 if let Some(menu) = menu
-                    && retirement_batch.is_some_and(|batch| {
-                        batch.invalidated_menus.contains(menu)
-                    })
+                    && retirement_batch.is_some_and(|batch| batch.invalidated_menus.contains(menu))
                 {
                     return Err(RuntimeError::new(
                         Kind::InternalInvariant,
@@ -478,9 +468,11 @@ impl Win16State {
             }
         }
 
-        if self.window_creations.iter().any(|(&guest, &creation)| {
-            creation == plan.creation && Some(guest) != matching_guest
-        }) {
+        if self
+            .window_creations
+            .iter()
+            .any(|(&guest, &creation)| creation == plan.creation && Some(guest) != matching_guest)
+        {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "MDI child creation identity is already attached to a different guest HWND",
@@ -504,10 +496,9 @@ impl Win16State {
         } else {
             // Class procedure replacement changes this child's live FAR,
             // not its immutable creation ownership or the saved plan FAR.
-            self.window_procedures.get(&guest).is_some_and(|procedure|
-                procedure.class == plan.mdi.class
-                    && procedure.instance == plan.child_instance)
-                && self.window_host_class(guest) == Some(plan.mdi.class)
+            self.window_procedures.get(&guest).is_some_and(|procedure| {
+                procedure.class == plan.mdi.class && procedure.instance == plan.child_instance
+            }) && self.window_host_class(guest) == Some(plan.mdi.class)
         };
         if !self.mdi_children.contains(&guest)
             || self.window_creations.get(&guest) != Some(&plan.creation)
@@ -532,7 +523,11 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         let guest = self.validate_mdi_created_child_claim(plan, native)?;
         if let Some(batch) = retirement_batch {
-            if batch.receipts.iter().any(|receipt| receipt.window == native) {
+            if batch
+                .receipts
+                .iter()
+                .any(|receipt| receipt.window == native)
+            {
                 return Err(RuntimeError::new(
                     Kind::InternalInvariant,
                     "newly created MDI child is also named by the retirement batch",
@@ -698,13 +693,15 @@ impl Win16State {
         }
 
         let mut claims = Vec::new();
-        claims.try_reserve_exact(self.window_handles.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact guest HWND aliases for native retirement tokens",
-                error,
-            )
-        })?;
+        claims
+            .try_reserve_exact(self.window_handles.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact guest HWND aliases for native retirement tokens",
+                    error,
+                )
+            })?;
         for receipt in receipts {
             for (&guest, &window) in &self.window_handles {
                 if window == receipt.window {
@@ -785,5 +782,4 @@ impl Win16State {
             ),
         }
     }
-
 }

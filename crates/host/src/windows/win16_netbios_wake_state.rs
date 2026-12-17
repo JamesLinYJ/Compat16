@@ -22,12 +22,10 @@ pub(super) fn teardown_receipt(
     } else if status.teardown_requested {
         runtime::Win16HostNetbiosTeardownPhase::TeardownRequested
     } else if status.terminal_pending
-        && status.completion_publication
-            == runtime::Win16HostNetbiosCompletionPublication::None
+        && status.completion_publication == runtime::Win16HostNetbiosCompletionPublication::None
     {
         runtime::Win16HostNetbiosTeardownPhase::TerminalUnpublished
-    } else if status.completion_publication
-        != runtime::Win16HostNetbiosCompletionPublication::None
+    } else if status.completion_publication != runtime::Win16HostNetbiosCompletionPublication::None
         && pending.completion_delivered
     {
         runtime::Win16HostNetbiosTeardownPhase::CompletionDeliveredAwaitingGuestAck
@@ -36,14 +34,23 @@ pub(super) fn teardown_receipt(
     } else {
         runtime::Win16HostNetbiosTeardownPhase::NativePending
     };
-    let cause = cached.and_then(|receipt| receipt.cause.as_ref().map(Arc::clone))
+    let cause = cached
+        .and_then(|receipt| receipt.cause.as_ref().map(Arc::clone))
         .or_else(|| status.native_wait_error.as_ref().map(Arc::clone))
         .or_else(|| pending.completion_error.as_ref().map(Arc::clone))
-        .or_else(|| status.failure_diagnostics.completion_projection.first.as_ref().map(Arc::clone))
+        .or_else(|| {
+            status
+                .failure_diagnostics
+                .completion_projection
+                .first
+                .as_ref()
+                .map(Arc::clone)
+        })
         .or_else(|| status.first_wake_error.as_ref().map(Arc::clone))
         .or_else(|| status.wake_retry_error.as_ref().map(Arc::clone))
         .or_else(|| status.no_consumer_error.as_ref().map(Arc::clone));
-    let cleanup_error = cached.and_then(|receipt| receipt.cleanup_error.as_ref().map(Arc::clone))
+    let cleanup_error = cached
+        .and_then(|receipt| receipt.cleanup_error.as_ref().map(Arc::clone))
         .or_else(|| status.teardown_error.as_ref().map(Arc::clone))
         .or_else(|| status.no_consumer_error.as_ref().map(Arc::clone))
         .or_else(|| status.additional_wake_error.as_ref().map(Arc::clone));
@@ -72,7 +79,10 @@ pub(super) fn remember_native_event_close_error(
     cause: Arc<RuntimeError>,
     context: &'static str,
 ) {
-    status.failure_diagnostics.native_event_close.record(Arc::clone(&cause));
+    status
+        .failure_diagnostics
+        .native_event_close
+        .record(Arc::clone(&cause));
     remember_teardown_error(status, retained_runtime_error(cause, context));
 }
 
@@ -81,23 +91,35 @@ pub(super) fn remember_worker_join_error(
     cause: Arc<RuntimeError>,
     context: &'static str,
 ) {
-    status.failure_diagnostics.worker_join.record(Arc::clone(&cause));
+    status
+        .failure_diagnostics
+        .worker_join
+        .record(Arc::clone(&cause));
     remember_teardown_error(status, retained_runtime_error(cause, context));
 }
 
 pub(super) fn remember_teardown_handoff_error(status: &mut WakeStatus, error: RuntimeError) {
     let cause = Arc::new(error);
-    status.failure_diagnostics.teardown_handoff.record(Arc::clone(&cause));
+    status
+        .failure_diagnostics
+        .teardown_handoff
+        .record(Arc::clone(&cause));
     remember_teardown_error(
         status,
-        retained_runtime_error(cause, "send the exact NetBIOS teardown request to its worker"),
+        retained_runtime_error(
+            cause,
+            "send the exact NetBIOS teardown request to its worker",
+        ),
     );
 }
 
 pub(super) fn mark_no_consumer(status: &mut WakeStatus, error: RuntimeError) {
     status.no_consumer = true;
     let error = Arc::new(error);
-    status.failure_diagnostics.no_consumer.record(Arc::clone(&error));
+    status
+        .failure_diagnostics
+        .no_consumer
+        .record(Arc::clone(&error));
     if status.no_consumer_error.is_none() {
         status.no_consumer_error = Some(error);
     }
@@ -105,7 +127,9 @@ pub(super) fn mark_no_consumer(status: &mut WakeStatus, error: RuntimeError) {
 
 pub(super) fn request_wake(status: &Arc<Mutex<WakeStatus>>, terminal: bool) {
     let mut status = status.lock().unwrap_or_else(PoisonError::into_inner);
-    if terminal && status.completion_publication != runtime::Win16HostNetbiosCompletionPublication::None {
+    if terminal
+        && status.completion_publication != runtime::Win16HostNetbiosCompletionPublication::None
+    {
         return;
     }
     status.pending = true;
@@ -116,7 +140,10 @@ pub(super) fn completion_publication_is(
     status: &Arc<Mutex<WakeStatus>>,
     expected: runtime::Win16HostNetbiosCompletionPublication,
 ) -> bool {
-    status.lock().unwrap_or_else(PoisonError::into_inner).completion_publication
+    status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .completion_publication
         == expected
 }
 
@@ -141,7 +168,10 @@ pub(super) fn publish_pending_wake(
         }
         Err(error) => {
             let failure = Arc::new(error);
-            status.failure_diagnostics.wake_publication.record(Arc::clone(&failure));
+            status
+                .failure_diagnostics
+                .wake_publication
+                .record(Arc::clone(&failure));
             if status.first_wake_error.is_none() {
                 status.first_wake_error = Some(Arc::clone(&failure));
             } else if status.additional_wake_error.is_none() {
@@ -164,7 +194,10 @@ pub(super) fn publish_pending_wake(
     }
 }
 
-pub(super) fn retained_runtime_error(error: Arc<RuntimeError>, message: &'static str) -> RuntimeError {
+pub(super) fn retained_runtime_error(
+    error: Arc<RuntimeError>,
+    message: &'static str,
+) -> RuntimeError {
     RuntimeError::with_source(error.kind(), message, SharedRuntimeError(error))
 }
 

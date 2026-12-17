@@ -6,12 +6,11 @@ use win16_abi::{GlobalHandle, SegmentedPointer, Win16ReturnKind, Win16ShellDropR
 
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDropFiles,
-    Win16HostQueuedDropFiles,
-    Win16HostKeyboardCall, Win16HostKeyboardResult, Win16HostShellExecutionOperation,
-    Win16WindowOperation,
+    Win16HostKeyboardCall, Win16HostKeyboardResult, Win16HostQueuedDropFiles,
+    Win16HostShellExecutionOperation, Win16WindowOperation,
 };
 
-use super::{Win16State, QueuedDropFileGlobal, windows::WindowReturn};
+use super::{QueuedDropFileGlobal, Win16State, windows::WindowReturn};
 
 const WM_DROPFILES: u16 = 0x0233;
 const DROP_FILE_STRUCT16_SIZE: usize = 8;
@@ -29,10 +28,14 @@ impl Win16State {
         receipt: crate::Win16HostDropRetirementReceipt,
     ) -> Result<(), RuntimeError> {
         if receipt.lease.0 == 0 || receipt.window.0 == 0 {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native WM_DROPFILES retirement receipt has a reserved identity"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "native WM_DROPFILES retirement receipt has a reserved identity",
+            ));
         }
-        let Some(index) = self.queued_drop_files.iter()
+        let Some(index) = self
+            .queued_drop_files
+            .iter()
             .position(|entry| entry.lease == receipt.lease)
         else {
             return Ok(());
@@ -41,18 +44,22 @@ impl Win16State {
             let entry = &mut self.queued_drop_files[index];
             if entry.window != receipt.window
                 || self.global_handles.get(&entry.guest_handle).copied() != Some(entry.allocation)
-                || self.global_selectors.get(&entry.guest_handle).is_none()
+                || !self.global_selectors.contains_key(&entry.guest_handle)
             {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "native WM_DROPFILES retirement changed its exact lease/window/HGLOBAL generation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native WM_DROPFILES retirement changed its exact lease/window/HGLOBAL generation",
+                ));
             }
             entry.native_pending = false;
             (entry.guest_handle, entry.allocation, entry.finish_requested)
         };
         if finish_requested {
             if self.global_handles.get(&guest_handle).copied() != Some(allocation) {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "deferred DragFinish lost its exact queued-drop HGLOBAL generation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "deferred DragFinish lost its exact queued-drop HGLOBAL generation",
+                ));
             }
             self.remember_finished_queued_drop_lease(receipt.lease, receipt.window)?;
             self.retry_finished_queued_drop_file(guest_handle)?;
@@ -66,18 +73,28 @@ impl Win16State {
         window: crate::Win16HostWindow,
     ) -> Result<(), RuntimeError> {
         let identity = (lease, window);
-        if let Some(index) = self.finished_queued_drop_leases
-            .iter().position(|(existing_lease, _)| *existing_lease == lease)
+        if let Some(index) = self
+            .finished_queued_drop_leases
+            .iter()
+            .position(|(existing_lease, _)| *existing_lease == lease)
         {
             if self.finished_queued_drop_leases[index].1 != window {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "finished queued WM_DROPFILES lease changed its exact window generation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "finished queued WM_DROPFILES lease changed its exact window generation",
+                ));
             }
             return Ok(());
         }
-        self.finished_queued_drop_leases.try_reserve(1).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve finished queued WM_DROPFILES suppression identity", error))?;
+        self.finished_queued_drop_leases
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve finished queued WM_DROPFILES suppression identity",
+                    error,
+                )
+            })?;
         self.finished_queued_drop_leases.push(identity);
         Ok(())
     }
@@ -91,12 +108,16 @@ impl Win16State {
         for (index, identity) in self.finished_queued_drop_leases.iter().enumerate() {
             if identity.0 == lease {
                 if identity.1 != window {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "finished queued WM_DROPFILES lease was presented for another window generation"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "finished queued WM_DROPFILES lease was presented for another window generation",
+                    ));
                 }
                 if matched.replace(index).is_some() {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "finished queued WM_DROPFILES lease has duplicate suppression records"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "finished queued WM_DROPFILES lease has duplicate suppression records",
+                    ));
                 }
             }
         }
@@ -142,36 +163,47 @@ impl Win16State {
             }
         }
         self.retry_finished_queued_drop_files()?;
-        self.finished_queued_drop_leases.retain(|(_, owner)| *owner != window);
+        self.finished_queued_drop_leases
+            .retain(|(_, owner)| *owner != window);
         Ok(())
     }
 
     /// Task shutdown retires native queue leases and frees only the runtime
     /// HGLOBAL generations created for those leases. No guest code can retain
     /// or query a synthetic queued handle after terminal teardown.
-    pub(super) fn retire_all_queued_drop_file_leases(
-        &mut self,
-    ) -> Result<(), RuntimeError> {
+    pub(super) fn retire_all_queued_drop_file_leases(&mut self) -> Result<(), RuntimeError> {
         for entry in &mut self.queued_drop_files {
             entry.native_pending = false;
         }
         let mut owners = Vec::new();
-        owners.try_reserve(self.queued_drop_files.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve task-owned queued WM_DROPFILES teardown identities", error))?;
-        owners.extend(self.queued_drop_files.iter()
-            .map(|entry| (entry.guest_handle, entry.allocation)));
+        owners
+            .try_reserve(self.queued_drop_files.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve task-owned queued WM_DROPFILES teardown identities",
+                    error,
+                )
+            })?;
+        owners.extend(
+            self.queued_drop_files
+                .iter()
+                .map(|entry| (entry.guest_handle, entry.allocation)),
+        );
         for (guest_handle, allocation) in owners {
             if self.global_handles.get(&guest_handle).copied() != Some(allocation) {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "queued WM_DROPFILES teardown lost its exact HGLOBAL generation"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "queued WM_DROPFILES teardown lost its exact HGLOBAL generation",
+                ));
             }
             let cleanup = self.free_runtime_global_on_teardown(allocation)?;
             if let Some(error) = cleanup.retained_error("queued WM_DROPFILES task") {
                 return Err(error);
             }
-            self.queued_drop_files.retain(|entry|
-                entry.guest_handle != guest_handle || entry.allocation != allocation);
+            self.queued_drop_files.retain(|entry| {
+                entry.guest_handle != guest_handle || entry.allocation != allocation
+            });
         }
         self.finished_queued_drop_leases.clear();
         Ok(())
@@ -181,10 +213,14 @@ impl Win16State {
         &mut self,
         guest_handle: u16,
     ) -> Result<(), RuntimeError> {
-        let finished_identity = self.queued_drop_files.iter().find(|entry|
-            entry.guest_handle == guest_handle
-                && entry.finish_requested
-                && !entry.native_pending)
+        let finished_identity = self
+            .queued_drop_files
+            .iter()
+            .find(|entry| {
+                entry.guest_handle == guest_handle
+                    && entry.finish_requested
+                    && !entry.native_pending
+            })
             .map(|entry| (entry.lease, entry.window));
         if let Some((lease, window)) = finished_identity {
             // Install the suppression identity before GlobalFree can remove
@@ -199,12 +235,21 @@ impl Win16State {
 
     fn retry_finished_queued_drop_files(&mut self) -> Result<(), RuntimeError> {
         let mut handles = Vec::new();
-        handles.try_reserve(self.queued_drop_files.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve deferred Win16 DragFinish retry identities", error))?;
-        handles.extend(self.queued_drop_files.iter()
-            .filter(|entry| entry.finish_requested && !entry.native_pending)
-            .map(|entry| entry.guest_handle));
+        handles
+            .try_reserve(self.queued_drop_files.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve deferred Win16 DragFinish retry identities",
+                    error,
+                )
+            })?;
+        handles.extend(
+            self.queued_drop_files
+                .iter()
+                .filter(|entry| entry.finish_requested && !entry.native_pending)
+                .map(|entry| entry.guest_handle),
+        );
         for handle in handles {
             self.retry_finished_queued_drop_file(handle)?;
         }
@@ -308,18 +353,23 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        if !self.window_callbacks.last().is_some_and(|frame|
+        if !self.window_callbacks.last().is_some_and(|frame| {
             frame.entry_phase == super::windows::WindowCallbackEntryPhase::Preparing
-                && frame.guest_drop_global.is_none())
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native WM_DROPFILES payload has no free preparing callback owner"));
+                && frame.guest_drop_global.is_none()
+        }) {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "native WM_DROPFILES payload has no free preparing callback owner",
+            ));
         }
         let bytes = encode_drop_files_block(&drop)?;
         let handle = self.global_alloc(
             GMEM_MOVEABLE | GMEM_ZEROINIT,
             u32::try_from(bytes.len()).map_err(|_| {
-                RuntimeError::new(Kind::ResourceExhausted, "Win16 HDROP size is not representable")
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "Win16 HDROP size is not representable",
+                )
             })?,
             memory,
             host,
@@ -331,49 +381,76 @@ impl Win16State {
             ));
         }
         let Some(allocation) = self.global_handles.get(&handle).copied() else {
-            let error = RuntimeError::new(Kind::InternalInvariant,
-                "new WM_DROPFILES HGLOBAL has no exact GlobalHeap owner");
-            return Err(self.cleanup_rejected_drop_hglobal(handle, None, error,
-                "free ownerless WM_DROPFILES HGLOBAL"));
+            let error = RuntimeError::new(
+                Kind::InternalInvariant,
+                "new WM_DROPFILES HGLOBAL has no exact GlobalHeap owner",
+            );
+            return Err(self.cleanup_rejected_drop_hglobal(
+                handle,
+                None,
+                error,
+                "free ownerless WM_DROPFILES HGLOBAL",
+            ));
         };
-        let owner_is_live = self.window_callbacks.last().is_some_and(|frame|
+        let owner_is_live = self.window_callbacks.last().is_some_and(|frame| {
             frame.entry_phase == super::windows::WindowCallbackEntryPhase::Preparing
-                && frame.guest_drop_global.is_none());
+                && frame.guest_drop_global.is_none()
+        });
         if !owner_is_live {
-            let primary = RuntimeError::new(Kind::InternalInvariant,
-                "WM_DROPFILES HGLOBAL lost its preparing callback owner");
+            let primary = RuntimeError::new(
+                Kind::InternalInvariant,
+                "WM_DROPFILES HGLOBAL lost its preparing callback owner",
+            );
             return Err(match self.global_free(handle) {
                 Ok(0) => primary,
                 Ok(_) => primary.with_cleanup(
                     "free ownerless WM_DROPFILES HGLOBAL",
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "GlobalFree retained the ownerless WM_DROPFILES HGLOBAL"),
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "GlobalFree retained the ownerless WM_DROPFILES HGLOBAL",
+                    ),
                 ),
-                Err(cleanup) => primary.with_cleanup(
-                    "free ownerless WM_DROPFILES HGLOBAL", cleanup,
-                ),
+                Err(cleanup) => {
+                    primary.with_cleanup("free ownerless WM_DROPFILES HGLOBAL", cleanup)
+                }
             });
         }
         // Retain the exact allocator generation before guest writes. If a
         // backing transfer fails, setup teardown can retry this owner.
         let Some(frame) = self.window_callbacks.last_mut() else {
-            let error = RuntimeError::new(Kind::InternalInvariant,
-                "pre-entry callback owner disappeared before WM_DROPFILES write");
-            return Err(self.cleanup_rejected_drop_hglobal(handle, Some(allocation), error,
-                "free callback-less WM_DROPFILES HGLOBAL"));
+            let error = RuntimeError::new(
+                Kind::InternalInvariant,
+                "pre-entry callback owner disappeared before WM_DROPFILES write",
+            );
+            return Err(self.cleanup_rejected_drop_hglobal(
+                handle,
+                Some(allocation),
+                error,
+                "free callback-less WM_DROPFILES HGLOBAL",
+            ));
         };
         frame.guest_drop_global = Some(allocation);
         frame.guest_drop_generation = Some(allocation);
         let Some(selector) = self.global_selectors.get(&handle).copied() else {
-            let error = RuntimeError::new(Kind::InternalInvariant,
-                "new WM_DROPFILES HGLOBAL has no primary selector");
-            return Err(self.cleanup_rejected_drop_hglobal(handle, Some(allocation), error,
-                "free selector-less WM_DROPFILES HGLOBAL"));
+            let error = RuntimeError::new(
+                Kind::InternalInvariant,
+                "new WM_DROPFILES HGLOBAL has no primary selector",
+            );
+            return Err(self.cleanup_rejected_drop_hglobal(
+                handle,
+                Some(allocation),
+                error,
+                "free selector-less WM_DROPFILES HGLOBAL",
+            ));
         };
         let pointer = SegmentedPointer::new(selector, 0);
         if let Err(primary) = self.write_text_bytes(memory, pointer, &bytes) {
-            return Err(self.cleanup_rejected_drop_hglobal(handle, Some(allocation), primary,
-                "failed to free a rejected WM_DROPFILES HGLOBAL"));
+            return Err(self.cleanup_rejected_drop_hglobal(
+                handle,
+                Some(allocation),
+                primary,
+                "failed to free a rejected WM_DROPFILES HGLOBAL",
+            ));
         }
         Ok(handle)
     }
@@ -386,21 +463,28 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<Option<u16>, RuntimeError> {
         if queued.lease.0 == 0 {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "native WM_DROPFILES delivery has a zero queue lease"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "native WM_DROPFILES delivery has a zero queue lease",
+            ));
         }
-        if let Some(index) = self.queued_drop_files.iter()
+        if let Some(index) = self
+            .queued_drop_files
+            .iter()
             .position(|entry| entry.lease == queued.lease)
         {
             let (guest_handle, finish_requested, allocation) = {
                 let entry = &mut self.queued_drop_files[index];
                 if entry.window != window
                     || entry.files != queued.files
-                    || self.global_handles.get(&entry.guest_handle).copied() != Some(entry.allocation)
-                    || self.global_selectors.get(&entry.guest_handle).is_none()
+                    || self.global_handles.get(&entry.guest_handle).copied()
+                        != Some(entry.allocation)
+                    || !self.global_selectors.contains_key(&entry.guest_handle)
                 {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "queued WM_DROPFILES lease changed its exact guest HGLOBAL generation"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "queued WM_DROPFILES lease changed its exact guest HGLOBAL generation",
+                    ));
                 }
                 // A native queue lease only advances from peeked to removed.
                 // A stale earlier peek cannot resurrect the native owner.
@@ -409,16 +493,21 @@ impl Win16State {
                 }
                 (entry.guest_handle, entry.finish_requested, entry.allocation)
             };
-            let already_finished = self.finished_queued_drop_leases
+            let already_finished = self
+                .finished_queued_drop_leases
                 .contains(&(queued.lease, window));
             if already_finished || (queued.native_removed && finish_requested) {
                 if !finish_requested {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "finished queued WM_DROPFILES suppression has no retained DragFinish request"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "finished queued WM_DROPFILES suppression has no retained DragFinish request",
+                    ));
                 }
                 if self.global_handles.get(&guest_handle).copied() != Some(allocation) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "finished queued WM_DROPFILES lost its exact HGLOBAL generation"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "finished queued WM_DROPFILES lost its exact HGLOBAL generation",
+                    ));
                 }
                 // PM_REMOVE has retired the native queue owner, but the guest
                 // already requested DragFinish on its peeked MSG. Retire or
@@ -436,27 +525,39 @@ impl Win16State {
             // HGLOBAL before its normal removed delivery is projected.
             return Ok(None);
         }
-        self.queued_drop_files.try_reserve(1).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve guest WM_DROPFILES queue owner", error))?;
+        self.queued_drop_files.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve guest WM_DROPFILES queue owner",
+                error,
+            )
+        })?;
         let bytes = encode_drop_files_block(&queued.files)?;
         let handle = self.global_alloc(
             GMEM_MOVEABLE | GMEM_ZEROINIT,
-            u32::try_from(bytes.len()).map_err(|_| RuntimeError::new(
-                Kind::ResourceExhausted, "queued Win16 HDROP size is not representable"))?,
+            u32::try_from(bytes.len()).map_err(|_| {
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "queued Win16 HDROP size is not representable",
+                )
+            })?,
             memory,
             host,
         )?;
         if handle == 0 {
-            return Err(RuntimeError::new(Kind::ResourceExhausted,
-                "Win16 GlobalAlloc could not create the queued WM_DROPFILES HGLOBAL"));
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 GlobalAlloc could not create the queued WM_DROPFILES HGLOBAL",
+            ));
         }
         let Some(allocation) = self.global_handles.get(&handle).copied() else {
             return Err(self.cleanup_rejected_drop_hglobal(
                 handle,
                 None,
-                RuntimeError::new(Kind::InternalInvariant,
-                    "queued WM_DROPFILES HGLOBAL has no exact GlobalHeap owner"),
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "queued WM_DROPFILES HGLOBAL has no exact GlobalHeap owner",
+                ),
                 "free ownerless queued WM_DROPFILES HGLOBAL",
             ));
         };
@@ -464,16 +565,16 @@ impl Win16State {
             return Err(self.cleanup_rejected_drop_hglobal(
                 handle,
                 Some(allocation),
-                RuntimeError::new(Kind::InternalInvariant,
-                    "queued WM_DROPFILES HGLOBAL has no primary selector"),
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "queued WM_DROPFILES HGLOBAL has no primary selector",
+                ),
                 "free selector-less queued WM_DROPFILES HGLOBAL",
             ));
         };
-        if let Err(primary) = self.write_text_bytes(
-            memory,
-            SegmentedPointer::new(selector, 0),
-            &bytes,
-        ) {
+        if let Err(primary) =
+            self.write_text_bytes(memory, SegmentedPointer::new(selector, 0), &bytes)
+        {
             return Err(self.cleanup_rejected_drop_hglobal(
                 handle,
                 Some(allocation),
@@ -501,38 +602,43 @@ impl Win16State {
         l_param: u32,
         memory: &Memory,
     ) -> Result<Option<Win16HostDropFiles>, RuntimeError> {
-        if message != WM_DROPFILES || w_param == 0 || l_param != 0
-        {
+        if message != WM_DROPFILES || w_param == 0 || l_param != 0 {
             return Ok(None);
         }
-        if self.active_window_callback(window, message, w_param, l_param).is_none() {
+        if self
+            .active_window_callback(window, message, w_param, l_param)
+            .is_none()
+        {
             return Ok(None);
         }
         let handle = w_param;
         let Some(allocation) = self.global_handles.get(&handle).copied() else {
             return Ok(None);
         };
-        let Some(frame) = self.window_callbacks.last().filter(|frame|
+        let Some(frame) = self.window_callbacks.last().filter(|frame| {
             frame.entry_phase == super::windows::WindowCallbackEntryPhase::GuestCallback
                 && frame.payload.message == message
                 && frame.payload.w_param == w_param
-                && frame.payload.l_param == l_param)
-        else {
+                && frame.payload.l_param == l_param
+        }) else {
             return Ok(None);
         };
         let queued_owner = self.window_handles.get(&window).is_some_and(|mapped| {
-            self.queued_drop_files.iter().any(|entry|
+            self.queued_drop_files.iter().any(|entry| {
                 entry.guest_handle == handle
                     && entry.allocation == allocation
-                    && entry.window == *mapped)
+                    && entry.window == *mapped
+            })
         });
         let direct_owner = frame.guest_drop_generation == Some(allocation);
         if !direct_owner && !queued_owner {
             return Ok(None);
         }
         let Some(block) = self.read_drop_hglobal(handle, memory)? else {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "active WM_DROPFILES callback has no readable HGLOBAL block"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "active WM_DROPFILES callback has no readable HGLOBAL block",
+            ));
         };
         let paths = parse_drop_files(&block)?
             .into_iter()
@@ -543,7 +649,10 @@ impl Win16State {
         let non_client = u16::from_le_bytes([block[6], block[7]]) != 0;
         Ok(Some(Win16HostDropFiles {
             paths,
-            point: crate::Win16HostPoint { x: i32::from(x), y: i32::from(y) },
+            point: crate::Win16HostPoint {
+                x: i32::from(x),
+                y: i32::from(y),
+            },
             in_client_area: !non_client,
         }))
     }
@@ -552,10 +661,7 @@ impl Win16State {
         &self,
         message: win16_abi::Msg16,
     ) -> Result<Option<GlobalHandle>, RuntimeError> {
-        if message.message != WM_DROPFILES
-            || message.w_param == 0
-            || message.l_param != 0
-        {
+        if message.message != WM_DROPFILES || message.w_param == 0 || message.l_param != 0 {
             return Ok(None);
         }
         let guest_handle = message.w_param;
@@ -565,11 +671,15 @@ impl Win16State {
         let Some(allocation) = self.global_handles.get(&guest_handle).copied() else {
             return Ok(None);
         };
-        Ok(self.queued_drop_files.iter().any(|entry|
-            entry.window == window
-                && entry.guest_handle == guest_handle
-                && entry.allocation == allocation
-        ).then_some(allocation))
+        Ok(self
+            .queued_drop_files
+            .iter()
+            .any(|entry| {
+                entry.window == window
+                    && entry.guest_handle == guest_handle
+                    && entry.allocation == allocation
+            })
+            .then_some(allocation))
     }
 
     fn drag_query_file(
@@ -586,18 +696,32 @@ impl Win16State {
         };
         let files = parse_drop_files(&block)?;
         if index == u16::MAX {
-            return u32::try_from(files.len()).map_err(|_| RuntimeError::new(
-                Kind::GuestFault, "HDROP contains more files than DragQueryFile can report"));
+            return u32::try_from(files.len()).map_err(|_| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "HDROP contains more files than DragQueryFile can report",
+                )
+            });
         }
-        let Some(path) = files.get(usize::from(index)) else { return Ok(0); };
+        let Some(path) = files.get(usize::from(index)) else {
+            return Ok(0);
+        };
         if file_name_far == 0 {
-            return u32::try_from(path.len()).map_err(|_| RuntimeError::new(
-                Kind::GuestFault, "HDROP path is longer than DragQueryFile can report"));
+            return u32::try_from(path.len()).map_err(|_| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "HDROP path is longer than DragQueryFile can report",
+                )
+            });
         }
-        if capacity == 0 { return Ok(0); }
+        if capacity == 0 {
+            return Ok(0);
+        }
 
         let max_path_bytes = usize::from(capacity - 1);
-        let pointer = self.selectors.pointer_from_far(file_name_far)
+        let pointer = self
+            .selectors
+            .pointer_from_far(file_name_far)
             .map_err(crate::runtime_error)?;
         // A full byte-for-byte fit never needs character-boundary discovery,
         // so it remains usable even for guest code pages whose variable-width
@@ -623,8 +747,13 @@ impl Win16State {
             }
         };
         let mut output = Vec::new();
-        output.try_reserve_exact(prefix + 1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve DragQueryFile guest output", error))?;
+        output.try_reserve_exact(prefix + 1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve DragQueryFile guest output",
+                error,
+            )
+        })?;
         output.extend_from_slice(&path[..prefix]);
         output.push(0);
         self.write_text_bytes(memory, pointer, &output)?;
@@ -640,18 +769,24 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<u32, RuntimeError> {
         if point_far == 0 {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "DragQueryPoint received a null POINT output pointer"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "DragQueryPoint received a null POINT output pointer",
+            ));
         }
-        let pointer = self.selectors.pointer_from_far(point_far)
+        let pointer = self
+            .selectors
+            .pointer_from_far(point_far)
             .map_err(crate::runtime_error)?;
         self.preflight_text_write(memory, pointer, 4)?;
         let Some(block) = self.read_drop_hglobal(drop, memory)? else {
             return Ok(0);
         };
         if block.len() < DROP_FILE_STRUCT16_SIZE {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "HDROP is shorter than DROPFILESTRUCT16"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "HDROP is shorter than DROPFILESTRUCT16",
+            ));
         }
         let mut point = [0_u8; 4];
         point[0..2].copy_from_slice(&block[2..4]);
@@ -671,9 +806,14 @@ impl Win16State {
             return Ok(None);
         }
         let far = self.global_lock(handle, memory)?;
-        if far == 0 { return Ok(None); }
+        if far == 0 {
+            return Ok(None);
+        }
         let read = (|| {
-            let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
+            let pointer = self
+                .selectors
+                .pointer_from_far(far)
+                .map_err(crate::runtime_error)?;
             self.read_text_bytes(memory, pointer, size as usize)
         })();
         let unlock = self.global_unlock(handle);
@@ -681,9 +821,9 @@ impl Win16State {
             (Ok(bytes), Ok(_)) => Ok(Some(bytes)),
             (Err(primary), Ok(_)) => Err(primary),
             (Ok(_), Err(cleanup)) => Err(cleanup),
-            (Err(primary), Err(cleanup)) => Err(primary.with_cleanup(
-                "failed to unlock the DragQuery HGLOBAL", cleanup,
-            )),
+            (Err(primary), Err(cleanup)) => {
+                Err(primary.with_cleanup("failed to unlock the DragQuery HGLOBAL", cleanup))
+            }
         }
     }
 
@@ -696,19 +836,23 @@ impl Win16State {
     ) -> RuntimeError {
         match self.global_free(guest_handle) {
             Ok(0) => {
-                if let Some(allocation) = allocation {
-                    if let Some(frame) = self.window_callbacks.last_mut()
+                if let Some(allocation) = allocation
+                    && let Some(frame) = self
+                        .window_callbacks
+                        .last_mut()
                         .filter(|frame| frame.guest_drop_global == Some(allocation))
-                    {
-                        frame.guest_drop_global = None;
-                    }
+                {
+                    frame.guest_drop_global = None;
                 }
                 primary
             }
-            Ok(_) => primary.with_cleanup(context, RuntimeError::new(
-                Kind::ResourceExhausted,
-                "GlobalFree retained a rejected WM_DROPFILES HGLOBAL",
-            )),
+            Ok(_) => primary.with_cleanup(
+                context,
+                RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "GlobalFree retained a rejected WM_DROPFILES HGLOBAL",
+                ),
+            ),
             Err(cleanup) => primary.with_cleanup(context, cleanup),
         }
     }
@@ -718,24 +862,46 @@ fn encode_drop_files_block(drop: &Win16HostDropFiles) -> Result<Vec<u8>, Runtime
     let mut size = DROP_FILE_STRUCT16_SIZE;
     for path in &drop.paths {
         if path.is_empty() || path.contains(&0) {
-            return Err(RuntimeError::new(Kind::CompatibilityGap,
-                "native WM_DROPFILES contains an empty or embedded-NUL path"));
+            return Err(RuntimeError::new(
+                Kind::CompatibilityGap,
+                "native WM_DROPFILES contains an empty or embedded-NUL path",
+            ));
         }
-        let terminated = path.len().checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "WM_DROPFILES guest path size overflow"))?;
-        size = size.checked_add(terminated).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "WM_DROPFILES guest block size overflow"))?;
+        let terminated = path.len().checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "WM_DROPFILES guest path size overflow",
+            )
+        })?;
+        size = size.checked_add(terminated).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "WM_DROPFILES guest block size overflow",
+            )
+        })?;
     }
-    size = size.checked_add(if drop.paths.is_empty() { 2 } else { 1 })
-        .ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "WM_DROPFILES guest terminator size overflow"))?;
+    size = size
+        .checked_add(if drop.paths.is_empty() { 2 } else { 1 })
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "WM_DROPFILES guest terminator size overflow",
+            )
+        })?;
     if size > MAX_DROP_BLOCK_BYTES {
-        return Err(RuntimeError::new(Kind::CompatibilityGap,
-            "WM_DROPFILES guest path list exceeds one Win16 far-addressable block"));
+        return Err(RuntimeError::new(
+            Kind::CompatibilityGap,
+            "WM_DROPFILES guest path list exceeds one Win16 far-addressable block",
+        ));
     }
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 WM_DROPFILES block", error))?;
+    bytes.try_reserve_exact(size).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 WM_DROPFILES block",
+            error,
+        )
+    })?;
     bytes.extend_from_slice(&DROP_FILE_LIST_OFFSET.to_le_bytes());
     let x = drop.point.x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
     let y = drop.point.y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
@@ -748,47 +914,64 @@ fn encode_drop_files_block(drop: &Win16HostDropFiles) -> Result<Vec<u8>, Runtime
         bytes.push(0);
     }
     bytes.push(0);
-    if drop.paths.is_empty() { bytes.push(0); }
+    if drop.paths.is_empty() {
+        bytes.push(0);
+    }
     debug_assert_eq!(bytes.len(), size);
     Ok(bytes)
 }
 
 fn parse_drop_files(block: &[u8]) -> Result<Vec<&[u8]>, RuntimeError> {
     if block.len() < DROP_FILE_STRUCT16_SIZE {
-        return Err(RuntimeError::new(Kind::GuestFault,
-            "HDROP is shorter than DROPFILESTRUCT16"));
+        return Err(RuntimeError::new(
+            Kind::GuestFault,
+            "HDROP is shorter than DROPFILESTRUCT16",
+        ));
     }
     let start = usize::from(u16::from_le_bytes([block[0], block[1]]));
     if start < DROP_FILE_STRUCT16_SIZE || start >= block.len() {
-        return Err(RuntimeError::new(Kind::GuestFault,
-            "HDROP file-list offset is outside its guest block"));
+        return Err(RuntimeError::new(
+            Kind::GuestFault,
+            "HDROP file-list offset is outside its guest block",
+        ));
     }
     let mut files = Vec::new();
     let mut cursor = start;
     loop {
         let tail = &block[cursor..];
         let Some(relative_end) = tail.iter().position(|byte| *byte == 0) else {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "HDROP file list is missing its final NUL"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "HDROP file list is missing its final NUL",
+            ));
         };
         if relative_end == 0 {
             // An empty first string means the entire list is empty and must
             // still carry both terminators. After a nonempty name, the byte
             // after its consumed NUL is the final empty-string terminator.
             if files.is_empty() && tail.get(1) != Some(&0) {
-                return Err(RuntimeError::new(Kind::GuestFault,
-                    "HDROP file list is not double-NUL terminated"));
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    "HDROP file list is not double-NUL terminated",
+                ));
             }
             return Ok(files);
         }
         let end = cursor + relative_end;
-        files.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve DragQueryFile path index", error))?;
+        files.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve DragQueryFile path index",
+                error,
+            )
+        })?;
         files.push(&block[cursor..end]);
         cursor = end + 1;
         if cursor >= block.len() {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "HDROP file list is missing its empty-name terminator"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "HDROP file list is missing its empty-name terminator",
+            ));
         }
     }
 }
@@ -800,12 +983,14 @@ fn dbcs_safe_prefix(
 ) -> Result<usize, RuntimeError> {
     let code_page = host.win16_ansi_code_page();
     if code_page == 65_001 {
-        let text = std::str::from_utf8(path).map_err(|_| RuntimeError::new(
-            Kind::GuestFault, "HDROP path is not valid UTF-8"))?;
+        let text = std::str::from_utf8(path)
+            .map_err(|_| RuntimeError::new(Kind::GuestFault, "HDROP path is not valid UTF-8"))?;
         let mut end = 0;
         for (offset, character) in text.char_indices() {
             let next = offset + character.len_utf8();
-            if next > capacity { break; }
+            if next > capacity {
+                break;
+            }
             end = next;
         }
         return Ok(end);
@@ -813,8 +998,10 @@ fn dbcs_safe_prefix(
     if matches!(code_page, 52_936 | 50_220..=50_229 | 50_930 | 50_939
         | 57_002..=57_011 | 54_936 | 65_000)
     {
-        return Err(RuntimeError::new(Kind::CompatibilityGap,
-            format!("DragQueryFile cannot safely clip variable-width guest code page {code_page}")));
+        return Err(RuntimeError::new(
+            Kind::CompatibilityGap,
+            format!("DragQueryFile cannot safely clip variable-width guest code page {code_page}"),
+        ));
     }
     let mut cursor = 0;
     while cursor < path.len() && cursor < capacity {
@@ -823,15 +1010,23 @@ fn dbcs_safe_prefix(
             value: path[cursor],
         })? {
             Win16HostKeyboardResult::IsDbcsLeadByte(value) => value,
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 ANSI DBCS query returned another operation's result")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 ANSI DBCS query returned another operation's result",
+                ));
+            }
         };
         if lead && cursor + 1 >= path.len() {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "HDROP path ends with an unpaired DBCS lead byte"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "HDROP path ends with an unpaired DBCS lead byte",
+            ));
         }
         let width = if lead { 2 } else { 1 };
-        if cursor + width > capacity { break; }
+        if cursor + width > capacity {
+            break;
+        }
         cursor += width;
     }
     Ok(cursor)

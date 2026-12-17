@@ -190,8 +190,6 @@ fn move_descriptor_is_decoded_from_guest_memory_and_address_overflow_is_reported
 
     assert_eq!(
         service.move_from_descriptor(PhysAddr(u32::MAX - 7), &mut memory),
-        Err(XmsError::Memory(
-            guest_core::MemoryError::AddressOverflow
-        ))
+        Err(XmsError::Memory(guest_core::MemoryError::AddressOverflow))
     );
 }

@@ -27,31 +27,6 @@ pub(super) fn query_name_plan(
     Ok((required, capacity >= required))
 }
 
-#[cfg(test)]
-mod plan_tests {
-    use super::{query_name_plan, release_method_code};
-
-    #[test]
-    fn embedded_query_name_reports_the_required_size() {
-        assert_eq!(query_name_plan(3, 4), Ok((4, true)));
-        assert_eq!(query_name_plan(3, 3), Ok((4, false)));
-        assert_eq!(release_method_code(None), 0);
-        assert_eq!(release_method_code(Some(20)), 8);
-        assert_eq!(release_method_code(Some(11)), 15);
-    }
-
-    #[test]
-    fn ole_update_slot_fails_until_a_checked_update_exists() {
-        assert_eq!(
-            super::synchronous_embedded_status(21),
-            Some(super::super::super::OLE1_ERROR_UPDATE),
-        );
-        assert_ne!(super::synchronous_embedded_status(21), Some(super::OLE1_OK));
-        assert_eq!(super::synchronous_embedded_status(8), Some(super::OLE1_OK));
-        assert_eq!(super::synchronous_embedded_status(32), Some(super::OLE1_OK));
-    }
-}
-
 /// Slots answered without a DDE transaction. Slot 21 is `OleUpdate`: no
 /// checked update exists, so the guest receives `OLE_ERROR_UPDATE` rather
 /// than success for unchanged embedded data.
@@ -60,7 +35,7 @@ pub(super) fn synchronous_embedded_status(slot: u8) -> Option<Win16Ole1Status> {
         8 => Some(OLE1_OK),
         14 | 22 | 24 | 25 => Some(super::super::OLE1_ERROR_NOT_LINK),
         21 => Some(super::super::OLE1_ERROR_UPDATE),
-        32 | 33 | 34 => Some(OLE1_OK),
+        32..=34 => Some(OLE1_OK),
         _ => None,
     }
 }
@@ -92,8 +67,7 @@ impl Win16State {
         cpu: &mut Cpu,
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
-        slot: u8,
-        record: &Win16Ole1DdeObjectProxyRecord,
+        (slot, record): (u8, &Win16Ole1DdeObjectProxyRecord),
         arguments: &[Win16Argument],
         memory: &mut Memory,
     ) -> Result<Option<u8>, RuntimeError> {
@@ -132,7 +106,7 @@ impl Win16State {
         if slot == 37 {
             return self.object_long(cpu, return_to, record, arguments, memory);
         }
-        if matches!(slot, 33 | 34 | 35) {
+        if matches!(slot, 33..=35) {
             return self.complete_dde_method_return(cpu, return_to, OLE1_OK);
         }
         let status =
@@ -512,5 +486,30 @@ impl Win16State {
             return Ok(Vec::new());
         }
         self.ole1_read_string(far, memory)
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::{query_name_plan, release_method_code};
+
+    #[test]
+    fn embedded_query_name_reports_the_required_size() {
+        assert_eq!(query_name_plan(3, 4), Ok((4, true)));
+        assert_eq!(query_name_plan(3, 3), Ok((4, false)));
+        assert_eq!(release_method_code(None), 0);
+        assert_eq!(release_method_code(Some(20)), 8);
+        assert_eq!(release_method_code(Some(11)), 15);
+    }
+
+    #[test]
+    fn ole_update_slot_fails_until_a_checked_update_exists() {
+        assert_eq!(
+            super::synchronous_embedded_status(21),
+            Some(super::super::super::OLE1_ERROR_UPDATE),
+        );
+        assert_ne!(super::synchronous_embedded_status(21), Some(super::OLE1_OK));
+        assert_eq!(super::synchronous_embedded_status(8), Some(super::OLE1_OK));
+        assert_eq!(super::synchronous_embedded_status(32), Some(super::OLE1_OK));
     }
 }

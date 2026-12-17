@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+#[cfg(test)]
+#[path = "win16_dde_shutdown_completion_tests.rs"]
+mod completion_tests;
 #[path = "win16_dde_shutdown_events.rs"]
 mod events;
 #[path = "win16_dde_shutdown_receipts.rs"]
 mod receipts;
-#[cfg(test)]
-#[path = "win16_dde_shutdown_completion_tests.rs"]
-mod completion_tests;
 use receipts::{
     completed_transfer_receipt, push_failure_once, reserve_receipt_for_pending_owner,
     seed_completed_transfer_receipt,
@@ -28,8 +28,10 @@ impl Win16DdeHost {
         {
             return receipt.clone();
         }
-        let mut receipt = self.abort_receipt.take().unwrap_or_else(|| {
-            Win16DdeAbortReceipt {
+        let mut receipt = self
+            .abort_receipt
+            .take()
+            .unwrap_or_else(|| Win16DdeAbortReceipt {
                 owner: Some(self.owner),
                 worker_generation: Some(self.worker_generation),
                 request_id: self.abort_request_id,
@@ -42,8 +44,7 @@ impl Win16DdeHost {
                 native_replies: Vec::new(),
                 native_transfer_guards: Vec::new(),
                 cleanup_failures: Vec::new(),
-            }
-        });
+            });
         receipt.owner = Some(self.owner);
         receipt.owner_status = Win16DdeAbortOwnerStatus::Active;
         if let Err(error) = reserve_receipt_for_pending_owner(self, &mut receipt) {
@@ -90,7 +91,10 @@ impl Win16DdeHost {
         self.cancel_pending_callbacks(&mut receipt);
         if !self.shutdown_requested {
             self.shutdown_requested = true;
-            if let Err(error) = self.command_sender.send(WorkerCommand::Shutdown { request_id }) {
+            if let Err(error) = self
+                .command_sender
+                .send(WorkerCommand::Shutdown { request_id })
+            {
                 record_failure(
                     &mut receipt,
                     Win16DdeAbortPhase::ReceiveReceipt,
@@ -156,7 +160,10 @@ impl Win16DdeHost {
         }
     }
 
-    pub fn verify_runtime_retirement(&self, receipt: &Win16DdeAbortReceipt) -> Result<(), RuntimeError> {
+    pub fn verify_runtime_retirement(
+        &self,
+        receipt: &Win16DdeAbortReceipt,
+    ) -> Result<(), RuntimeError> {
         self.verify_abort_receipt(receipt)?;
         if self.worker.is_some() {
             return Err(RuntimeError::new(
@@ -179,9 +186,7 @@ impl Win16DdeHost {
 
     pub fn verify_abort_receipt(&self, receipt: &Win16DdeAbortReceipt) -> Result<(), RuntimeError> {
         let exact = self.abort_receipt.as_ref().is_some_and(|cached| {
-            cached.is_quiesced()
-                && receipt.is_quiesced()
-                && same_abort_receipt(cached, receipt)
+            cached.is_quiesced() && receipt.is_quiesced() && same_abort_receipt(cached, receipt)
         });
         if !exact || self.worker.is_some() {
             return Err(RuntimeError::new(
@@ -245,19 +250,23 @@ impl Win16DdeHost {
                 ));
             }
         }
-        let operation_record = self.pending_operation_instances.get(&operation).ok_or_else(|| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                "DDE operation retirement does not name a retained host operation record",
-            )
-        })?;
+        let operation_record = self
+            .pending_operation_instances
+            .get(&operation)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DDE operation retirement does not name a retained host operation record",
+                )
+            })?;
         if operation_record.instance != proof.cancellation.instance {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "DDE operation retirement changed its exact host instance identity",
             ));
         }
-        if proof.cancellation.status == Win16DdeOperationCancellationStatus::NativeCompleteReturned {
+        if proof.cancellation.status == Win16DdeOperationCancellationStatus::NativeCompleteReturned
+        {
             let completed_guard = completed_transfer_receipt(operation, operation_record)?;
             let exact_guard = match (completed_guard.as_ref(), proof.transfer_guard.as_ref()) {
                 (None, None) => true,
@@ -373,14 +382,20 @@ impl Win16DdeHost {
 
     fn seed_pending_receipt(&self, receipt: &mut Win16DdeAbortReceipt) {
         for operation in &self.pending_operations {
-            if !receipt.cancelled_operations.iter().any(|entry| entry.operation == *operation) {
+            if !receipt
+                .cancelled_operations
+                .iter()
+                .any(|entry| entry.operation == *operation)
+            {
                 let record = self.pending_operation_instances.get(operation);
-                receipt.cancelled_operations.push(Win16DdeOperationCancellation {
-                    operation: *operation,
-                    instance: record.and_then(|record| record.instance),
-                    status: Win16DdeOperationCancellationStatus::Requested,
-                    failure: record.and_then(|record| record.failure.clone()),
-                });
+                receipt
+                    .cancelled_operations
+                    .push(Win16DdeOperationCancellation {
+                        operation: *operation,
+                        instance: record.and_then(|record| record.instance),
+                        status: Win16DdeOperationCancellationStatus::Requested,
+                        failure: record.and_then(|record| record.failure.clone()),
+                    });
             }
         }
         for (frame, pending) in &self.pending_callbacks {
@@ -442,13 +457,14 @@ impl Win16DdeHost {
                     // Abort event processing may already have recorded a
                     // different truthful terminal disposition (including
                     // NotEntered). Keep that evidence stable across polls.
-                    let already_terminal = receipt.cancelled_operations.iter().any(|entry| {
-                        entry.operation == *operation
-                            && !matches!(entry.status,
+                    let already_terminal =
+                        receipt.cancelled_operations.iter().any(|entry| {
+                            entry.operation == *operation
+                                && !matches!(entry.status,
                                 Win16DdeOperationCancellationStatus::Requested
                                     | Win16DdeOperationCancellationStatus::Retained
                                     | Win16DdeOperationCancellationStatus::NativeCompleteReturned)
-                    });
+                        });
                     if !already_terminal {
                         upsert_operation(
                             receipt,
@@ -457,9 +473,9 @@ impl Win16DdeHost {
                             Win16DdeOperationCancellationStatus::NativeCompleteReturned,
                             None,
                         );
-                        if let Err(error) = seed_completed_transfer_receipt(
-                            *operation, record, receipt,
-                        ) {
+                        if let Err(error) =
+                            seed_completed_transfer_receipt(*operation, record, receipt)
+                        {
                             record_failure(
                                 receipt,
                                 Win16DdeAbortPhase::ReconcileRuntimeLedger,
@@ -512,23 +528,27 @@ impl Win16DdeHost {
     }
 
     fn join_completed_worker(&mut self, receipt: &mut Win16DdeAbortReceipt) {
-        let worker_finished = self.worker.as_ref().is_some_and(|worker| worker.is_finished());
-        if worker_finished {
-            if let Some(worker) = self.worker.take() {
-                match worker.join() {
-                    Ok(()) => receipt.worker_status = Win16DdeAbortWorkerStatus::Joined,
-                    Err(_) => {
-                        receipt.worker_status = Win16DdeAbortWorkerStatus::Panicked;
-                        record_failure(
-                            receipt,
-                            Win16DdeAbortPhase::JoinWorker,
-                            None,
-                            None,
-                            None,
-                            Win16DdeCleanupStatus::Unresolved,
-                            RuntimeError::new(Kind::HostFailure, "DDE owner thread panicked before joining"),
-                        );
-                    }
+        let worker_finished = self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished());
+        if worker_finished && let Some(worker) = self.worker.take() {
+            match worker.join() {
+                Ok(()) => receipt.worker_status = Win16DdeAbortWorkerStatus::Joined,
+                Err(_) => {
+                    receipt.worker_status = Win16DdeAbortWorkerStatus::Panicked;
+                    record_failure(
+                        receipt,
+                        Win16DdeAbortPhase::JoinWorker,
+                        None,
+                        None,
+                        None,
+                        Win16DdeCleanupStatus::Unresolved,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "DDE owner thread panicked before joining",
+                        ),
+                    );
                 }
             }
         }
@@ -540,10 +560,9 @@ impl Win16DdeHost {
             receipt.native_owner_receipt = Some(report.native_owner_receipt);
             receipt.native_instances = report.native_instances;
             receipt.native_replies = report.native_replies;
-            if let Err(error) = self.reconcile_native_transfer_guard_report(
-                receipt,
-                &report.native_transfer_guards,
-            ) {
+            if let Err(error) =
+                self.reconcile_native_transfer_guard_report(receipt, &report.native_transfer_guards)
+            {
                 record_failure(
                     receipt,
                     Win16DdeAbortPhase::ReconcileRuntimeLedger,
@@ -590,9 +609,15 @@ impl Win16DdeHost {
             if let Some(error) = report.terminal_error {
                 let native_done = report.native_owner_receipt.all_native_callbacks_returned
                     && report.native_owner_receipt.all_active_operations_returned
-                    && report.native_owner_receipt.all_native_replies_released_or_transferred
-                    && report.native_owner_receipt.all_native_transfer_guards_retired
-                    && report.native_owner_receipt.all_native_instances_uninitialized
+                    && report
+                        .native_owner_receipt
+                        .all_native_replies_released_or_transferred
+                    && report
+                        .native_owner_receipt
+                        .all_native_transfer_guards_retired
+                    && report
+                        .native_owner_receipt
+                        .all_native_instances_uninitialized
                     && report.native_owner_receipt.control_window_destroyed;
                 record_failure(
                     receipt,
@@ -618,7 +643,7 @@ impl Win16DdeHost {
 }
 
 fn same_abort_receipt(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
-        left.owner == right.owner
+    left.owner == right.owner
         && left.worker_generation == right.worker_generation
         && left.request_id == right.request_id
         && left.owner_status == right.owner_status
@@ -633,23 +658,31 @@ fn same_abort_receipt(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt)
 }
 
 fn same_callbacks(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
-    same_records(&left.cancelled_callbacks, &right.cancelled_callbacks, |a, b| {
+    same_records(
+        &left.cancelled_callbacks,
+        &right.cancelled_callbacks,
+        |a, b| {
             a.frame == b.frame
                 && a.parent_operation == b.parent_operation
                 && a.instance == b.instance
                 && a.source == b.source
                 && a.status == b.status
                 && same_optional_error(&a.failure, &b.failure)
-        })
+        },
+    )
 }
 
 fn same_operations(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
-    same_records(&left.cancelled_operations, &right.cancelled_operations, |a, b| {
+    same_records(
+        &left.cancelled_operations,
+        &right.cancelled_operations,
+        |a, b| {
             a.operation == b.operation
                 && a.instance == b.instance
                 && a.status == b.status
                 && same_optional_error(&a.failure, &b.failure)
-        })
+        },
+    )
 }
 
 fn same_operation_cancellation(
@@ -664,34 +697,35 @@ fn same_operation_cancellation(
 
 fn same_native_instances(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
     same_records(&left.native_instances, &right.native_instances, |a, b| {
-            a.instance == b.instance
-                && a.status == b.status
-                && same_optional_error(&a.failure, &b.failure)
-        })
+        a.instance == b.instance
+            && a.status == b.status
+            && same_optional_error(&a.failure, &b.failure)
+    })
 }
 
 fn same_native_replies(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
     same_records(&left.native_replies, &right.native_replies, |a, b| {
-            a.frame == b.frame
-                && a.operation == b.operation
-                && a.instance == b.instance
-                && a.role == b.role
-                && a.status == b.status
-                && same_optional_error(&a.failure, &b.failure)
-        })
-}
-
-fn same_native_transfer_guards(
-    left: &Win16DdeAbortReceipt,
-    right: &Win16DdeAbortReceipt,
-) -> bool {
-    same_records(&left.native_transfer_guards, &right.native_transfer_guards, |a, b| {
-        a.operation == b.operation
-            && a.data == b.data
+        a.frame == b.frame
+            && a.operation == b.operation
             && a.instance == b.instance
-            && a.source == b.source
+            && a.role == b.role
+            && a.status == b.status
             && same_optional_error(&a.failure, &b.failure)
     })
+}
+
+fn same_native_transfer_guards(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
+    same_records(
+        &left.native_transfer_guards,
+        &right.native_transfer_guards,
+        |a, b| {
+            a.operation == b.operation
+                && a.data == b.data
+                && a.instance == b.instance
+                && a.source == b.source
+                && same_optional_error(&a.failure, &b.failure)
+        },
+    )
 }
 
 pub(super) fn upsert_native_transfer_guard(
@@ -710,13 +744,15 @@ pub(super) fn upsert_native_transfer_guard(
             current.failure = failure;
         }
     } else {
-        receipt.native_transfer_guards.push(Win16DdeNativeTransferGuardReceipt {
-            operation,
-            data,
-            instance,
-            source,
-            failure,
-        });
+        receipt
+            .native_transfer_guards
+            .push(Win16DdeNativeTransferGuardReceipt {
+                operation,
+                data,
+                instance,
+                source,
+                failure,
+            });
     }
 }
 
@@ -733,22 +769,29 @@ fn same_transfer_guard(
 
 fn same_cleanup_failures(left: &Win16DdeAbortReceipt, right: &Win16DdeAbortReceipt) -> bool {
     same_records(&left.cleanup_failures, &right.cleanup_failures, |a, b| {
-            a.phase == b.phase
-                && a.frame == b.frame
-                && a.operation == b.operation
-                && a.instance == b.instance
-                && a.status == b.status
-                && Arc::ptr_eq(&a.cause, &b.cause)
-        })
+        a.phase == b.phase
+            && a.frame == b.frame
+            && a.operation == b.operation
+            && a.instance == b.instance
+            && a.status == b.status
+            && Arc::ptr_eq(&a.cause, &b.cause)
+    })
 }
 
 fn same_records<T>(left: &[T], right: &[T], matches: impl Fn(&T, &T) -> bool) -> bool {
     left.len() == right.len()
-        && left.iter().all(|a| right.iter().filter(|b| matches(a, *b)).count() == 1)
-        && right.iter().all(|b| left.iter().filter(|a| matches(*a, b)).count() == 1)
+        && left
+            .iter()
+            .all(|a| right.iter().filter(|b| matches(a, *b)).count() == 1)
+        && right
+            .iter()
+            .all(|b| left.iter().filter(|a| matches(*a, b)).count() == 1)
 }
 
-fn same_optional_error(left: &Option<Arc<RuntimeError>>, right: &Option<Arc<RuntimeError>>) -> bool {
+fn same_optional_error(
+    left: &Option<Arc<RuntimeError>>,
+    right: &Option<Arc<RuntimeError>>,
+) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => Arc::ptr_eq(left, right),
         (None, None) => true,
@@ -771,21 +814,29 @@ pub(super) fn upsert_callback(
     source: Win16DdeCancellationSource,
     failure: Option<Arc<RuntimeError>>,
 ) {
-    if let Some(callback) = receipt.cancelled_callbacks.iter_mut().find(|entry| entry.frame == frame) {
+    if let Some(callback) = receipt
+        .cancelled_callbacks
+        .iter_mut()
+        .find(|entry| entry.frame == frame)
+    {
         callback.parent_operation = parent_operation;
         callback.instance = instance;
         callback.source = source;
         callback.status = status;
-        if failure.is_some() { callback.failure = failure; }
+        if failure.is_some() {
+            callback.failure = failure;
+        }
     } else {
-        receipt.cancelled_callbacks.push(Win16DdeCallbackCancellation {
-            frame,
-            parent_operation,
-            instance,
-            source,
-            status,
-            failure,
-        });
+        receipt
+            .cancelled_callbacks
+            .push(Win16DdeCallbackCancellation {
+                frame,
+                parent_operation,
+                instance,
+                source,
+                status,
+                failure,
+            });
     }
 }
 
@@ -796,17 +847,25 @@ pub(super) fn upsert_operation(
     status: Win16DdeOperationCancellationStatus,
     failure: Option<Arc<RuntimeError>>,
 ) {
-    if let Some(current) = receipt.cancelled_operations.iter_mut().find(|entry| entry.operation == operation) {
+    if let Some(current) = receipt
+        .cancelled_operations
+        .iter_mut()
+        .find(|entry| entry.operation == operation)
+    {
         current.instance = instance.or(current.instance);
         current.status = status;
-        if failure.is_some() { current.failure = failure; }
+        if failure.is_some() {
+            current.failure = failure;
+        }
     } else {
-        receipt.cancelled_operations.push(Win16DdeOperationCancellation {
-            operation,
-            instance,
-            status,
-            failure,
-        });
+        receipt
+            .cancelled_operations
+            .push(Win16DdeOperationCancellation {
+                operation,
+                instance,
+                status,
+                failure,
+            });
     }
 }
 
@@ -819,12 +878,15 @@ pub(super) fn record_failure(
     status: Win16DdeCleanupStatus,
     error: RuntimeError,
 ) {
-    push_failure_once(receipt, Win16DdeCleanupFailure {
-        phase,
-        frame,
-        operation,
-        instance,
-        status,
-        cause: Arc::new(error),
-    });
+    push_failure_once(
+        receipt,
+        Win16DdeCleanupFailure {
+            phase,
+            frame,
+            operation,
+            instance,
+            status,
+            cause: Arc::new(error),
+        },
+    );
 }

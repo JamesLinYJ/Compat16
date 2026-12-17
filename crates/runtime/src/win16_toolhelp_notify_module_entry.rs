@@ -46,11 +46,13 @@ impl Win16ToolhelpNotifyRegistry {
         event: Win16ToolhelpNotifyEvent,
     ) -> Result<bool, RuntimeError> {
         let mut events = Vec::new();
-        events.try_reserve_exact(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve one scoped Win16 ToolHelp module-entry event",
-            error,
-        ))?;
+        events.try_reserve_exact(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve one scoped Win16 ToolHelp module-entry event",
+                error,
+            )
+        })?;
         events.push(event);
         Ok(self.enqueue_module_entry_batch(scope, events)? != 0)
     }
@@ -76,11 +78,12 @@ impl Win16ToolhelpNotifyRegistry {
         }
     }
 
-    pub(super) fn remove_empty_module_entry_queue(
-        &mut self,
-        scope: Win16ToolhelpModuleEntryScope,
-    ) {
-        if self.module_entry_pending.get(&scope).is_some_and(VecDeque::is_empty) {
+    pub(super) fn remove_empty_module_entry_queue(&mut self, scope: Win16ToolhelpModuleEntryScope) {
+        if self
+            .module_entry_pending
+            .get(&scope)
+            .is_some_and(VecDeque::is_empty)
+        {
             self.module_entry_pending.remove(&scope);
         }
     }
@@ -95,16 +98,21 @@ impl Win16ToolhelpNotifyRegistry {
                 && pending.module_handle == scope.module_handle
                 && pending.module_generation == scope.module_generation
         }) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp module-entry callback parent changed before its exact LibMain boundary"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp module-entry callback parent changed before its exact LibMain boundary",
+            ));
         }
-        Ok(self.module_entry_pending.get(&scope).is_some_and(|queue| !queue.is_empty()))
+        Ok(self
+            .module_entry_pending
+            .get(&scope)
+            .is_some_and(|queue| !queue.is_empty()))
     }
 
-    pub(super) fn pop_any_module_entry_event(
-        &mut self,
-    ) -> Option<Win16ToolhelpNotifyEvent> {
-        let scope = self.module_entry_pending.iter()
+    pub(super) fn pop_any_module_entry_event(&mut self) -> Option<Win16ToolhelpNotifyEvent> {
+        let scope = self
+            .module_entry_pending
+            .iter()
             .find_map(|(scope, queue)| (!queue.is_empty()).then_some(*scope))?;
         self.pop_module_entry_event(scope)
     }
@@ -117,7 +125,9 @@ impl Win16ToolhelpNotifyRegistry {
         for queue in self.module_entry_pending.values_mut() {
             let queued = queue.len();
             for _ in 0..queued {
-                let Some(event) = queue.pop_front() else { break; };
+                let Some(event) = queue.pop_front() else {
+                    break;
+                };
                 if event.task == task {
                     retired.push(event);
                 } else {
@@ -128,7 +138,8 @@ impl Win16ToolhelpNotifyRegistry {
                 }
             }
         }
-        self.module_entry_pending.retain(|_, queue| !queue.is_empty());
+        self.module_entry_pending
+            .retain(|_, queue| !queue.is_empty());
     }
 
     pub(super) fn cancel_module_entry_events(

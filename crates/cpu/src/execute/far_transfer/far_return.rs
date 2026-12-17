@@ -103,10 +103,8 @@ fn execute_protected(
             instruction,
             next_ip,
             width,
-            current_cpl,
-            return_cpl,
-            values[0],
-            record,
+            (current_cpl, return_cpl),
+            (values[0], record),
         );
     }
 
@@ -119,17 +117,14 @@ fn execute_protected(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn execute_outer_return(
     registers: &mut Registers,
     bus: &mut impl CpuBus,
     instruction: &NormalizedInstruction,
     next_ip: &mut u32,
     width: u8,
-    current_cpl: u8,
-    return_cpl: u8,
-    return_ip: u32,
-    code_record: crate::system::DescriptorRecord,
+    (current_cpl, return_cpl): (u8, u8),
+    (return_ip, code_record): (u32, crate::system::DescriptorRecord),
 ) -> Result<(), CpuError> {
     let cleanup = if instruction.operand_count == 0 {
         0

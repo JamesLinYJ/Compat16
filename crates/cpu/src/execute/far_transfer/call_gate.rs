@@ -82,7 +82,11 @@ pub(super) fn execute_call_gate_stack_switch(
             LogicalSpan {
                 register: SegmentRegister::Ss,
                 selector: stack.selector,
-                offset: if address32 { pointer } else { u32::from(pointer as u16) },
+                offset: if address32 {
+                    pointer
+                } else {
+                    u32::from(pointer as u16)
+                },
                 len: usize::from(gate.width),
                 address32,
             },

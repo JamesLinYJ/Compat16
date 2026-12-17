@@ -7,18 +7,52 @@ use dos_kernel::{DosErrorCode, DosFileAccess, DosFileSharing, DosIoctlObjectInfo
 use super::Filesystem;
 use super::files::dos_dword;
 
-mod commit;
-mod extended_open;
-mod directory_errors;
-mod oem_short_names;
 mod canonical_name;
+mod commit;
+mod directory_errors;
+mod extended_open;
 mod fcb_delete;
-mod rename;
 mod input_status;
+mod oem_short_names;
+mod rename;
 mod seek;
 mod write_time;
 
 struct TestDirectory(PathBuf);
+
+#[test]
+fn local_drive_maps_the_program_directory_and_clamps_dot_dot() {
+    let directory = TestDirectory::new();
+    let work = directory.0.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let program = work.join("TEST.COM");
+    let sibling = directory.0.join("OTHER.DAT");
+    std::fs::write(&program, b"sample").unwrap();
+    std::fs::write(&sibling, b"outside").unwrap();
+    for page in [437, 936] {
+        let mut fs = Filesystem::new_local_drive(&work, page).unwrap();
+        assert!(fs.current_directory.as_os_str().is_empty());
+        assert_eq!(fs.canonical_root, std::fs::canonicalize(&work).unwrap());
+        let absolute = fs.guest_path_for_host_path(&program).unwrap().unwrap();
+        assert_eq!(absolute[0], b'A' + fs.drive());
+        assert_eq!(&absolute[1..], br":\TEST.COM");
+        assert_eq!(fs.guest_path_for_host_path(&sibling).unwrap(), None);
+        for input in [absolute.as_slice(), br"..\TEST.COM", br"\TEST.COM"] {
+            assert_eq!(
+                fs.resolve_path(input, false).unwrap(),
+                PathBuf::from("TEST.COM")
+            );
+        }
+        assert!(
+            fs.file_open(
+                br"..\OTHER.DAT",
+                DosFileAccess::ReadOnly,
+                DosFileSharing::DenyNone
+            )
+            .is_err()
+        );
+    }
+}
 
 #[test]
 fn volume_root_current_directory_has_no_dot_component() {
@@ -217,10 +251,16 @@ fn create_new_native_preserves_existing_contents_and_attributes() {
     fs.file_write(original, b"preserved contents").unwrap();
     let attributes = fs.file_get_attributes(b"KEEP.DAT").unwrap();
     for spelling in [b"KEEP.DAT".as_slice(), b"keep.dat".as_slice()] {
-        assert_eq!(fs.file_create_new(spelling, 0).unwrap_err().code, DosErrorCode::FileExists);
+        assert_eq!(
+            fs.file_create_new(spelling, 0).unwrap_err().code,
+            DosErrorCode::FileExists
+        );
         assert_eq!(fs.file_get_attributes(spelling).unwrap(), attributes);
     }
-    assert_eq!(fs.file_seek(original, 0, DosSeekOrigin::Current).unwrap(), 18);
+    assert_eq!(
+        fs.file_seek(original, 0, DosSeekOrigin::Current).unwrap(),
+        18
+    );
     fs.file_seek(original, 0, DosSeekOrigin::Start).unwrap();
     let mut bytes = [0; 18];
     assert_eq!(fs.file_read(original, &mut bytes).unwrap(), bytes.len());
@@ -244,17 +284,30 @@ fn create_new_native_uses_existing_short_alias_identity() {
         }
     }
     fs.directory_search_close(search).unwrap();
-    assert_eq!(files.len(), 1, "fixture must expose exactly one regular file");
+    assert_eq!(
+        files.len(),
+        1,
+        "fixture must expose exactly one regular file"
+    );
     let entry = files.pop().unwrap();
     assert_eq!(entry.size, 4);
     // Prove this enumerated alias names the long file before testing the
     // collision. Close the read handle to exclude sharing as a failure cause.
-    let opened = fs.file_open(&entry.short_name, DosFileAccess::ReadOnly, DosFileSharing::DenyNone).unwrap();
+    let opened = fs
+        .file_open(
+            &entry.short_name,
+            DosFileAccess::ReadOnly,
+            DosFileSharing::DenyNone,
+        )
+        .unwrap();
     let mut contents = [0; 4];
     assert_eq!(fs.file_read(opened, &mut contents).unwrap(), 4);
     assert_eq!(&contents, b"keep");
     fs.file_close(opened).unwrap();
-    assert_eq!(fs.file_create_new(&entry.short_name, 0).unwrap_err().code, DosErrorCode::FileExists);
+    assert_eq!(
+        fs.file_create_new(&entry.short_name, 0).unwrap_err().code,
+        DosErrorCode::FileExists
+    );
     assert_eq!(std::fs::read(&native).unwrap(), b"keep");
     assert!(fs.files.is_empty());
 }
@@ -267,52 +320,83 @@ fn create_new_native_has_shared_cursor_and_compatibility_sharing() {
     let copy = fs.file_duplicate(file).unwrap();
     fs.file_write(copy, b"abc").unwrap();
     assert_eq!(fs.file_seek(file, 0, DosSeekOrigin::Current).unwrap(), 3);
-    let independent = fs.file_open(
-        b"SHARED.DAT", DosFileAccess::ReadWrite, DosFileSharing::Compatibility,
-    ).unwrap();
-    assert_eq!(fs.file_seek(independent, 0, DosSeekOrigin::Current).unwrap(), 0);
+    let independent = fs
+        .file_open(
+            b"SHARED.DAT",
+            DosFileAccess::ReadWrite,
+            DosFileSharing::Compatibility,
+        )
+        .unwrap();
+    assert_eq!(
+        fs.file_seek(independent, 0, DosSeekOrigin::Current)
+            .unwrap(),
+        0
+    );
     fs.file_close(independent).unwrap();
     fs.file_close(file).unwrap();
     fs.file_write(copy, b"def").unwrap();
     assert_eq!(fs.file_status(copy).unwrap().size, 6);
     fs.file_close(copy).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("SHARED.DAT")).unwrap(), b"abcdef");
+    assert_eq!(
+        std::fs::read(directory.0.join("SHARED.DAT")).unwrap(),
+        b"abcdef"
+    );
 }
 
 #[test]
 fn create_new_native_concurrent_creators_have_exactly_one_winner() {
     let directory = TestDirectory::new();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let workers: Vec<_> = (0..2).map(|_| {
-        let path = directory.0.clone();
-        let barrier = std::sync::Arc::clone(&barrier);
-        std::thread::spawn(move || {
-            let mut fs = Filesystem::new_native_directory(&path, 437).unwrap();
-            barrier.wait();
-            match fs.file_create_new(b"ATOMIC.DAT", 0) {
-                Ok(file) => {
-                    fs.file_write(file, b"winner").unwrap();
-                    fs.file_close(file).unwrap();
-                    Ok(())
+    let workers: Vec<_> = (0..2)
+        .map(|_| {
+            let path = directory.0.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let mut fs = Filesystem::new_native_directory(&path, 437).unwrap();
+                barrier.wait();
+                match fs.file_create_new(b"ATOMIC.DAT", 0) {
+                    Ok(file) => {
+                        fs.file_write(file, b"winner").unwrap();
+                        fs.file_close(file).unwrap();
+                        Ok(())
+                    }
+                    Err(error) => Err(error.code),
                 }
-                Err(error) => Err(error.code),
-            }
+            })
         })
-    }).collect();
-    let outcomes: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        .collect();
+    let outcomes: Vec<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().unwrap())
+        .collect();
     assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
-    assert_eq!(outcomes.iter().filter(|result| **result == Err(DosErrorCode::FileExists)).count(), 1);
-    assert_eq!(std::fs::read(directory.0.join("ATOMIC.DAT")).unwrap(), b"winner");
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|result| **result == Err(DosErrorCode::FileExists))
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read(directory.0.join("ATOMIC.DAT")).unwrap(),
+        b"winner"
+    );
 }
 
 #[test]
 fn create_new_native_exhausted_tokens_and_invalid_attributes_do_not_create() {
     let directory = TestDirectory::new();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
-    assert_eq!(fs.file_create_new(b"INVALID.DAT", 0x10).unwrap_err().code, DosErrorCode::InvalidAccess);
+    assert_eq!(
+        fs.file_create_new(b"INVALID.DAT", 0x10).unwrap_err().code,
+        DosErrorCode::InvalidAccess
+    );
     assert!(!directory.0.join("INVALID.DAT").exists());
     fs.next_file = u64::MAX;
-    assert_eq!(fs.file_create_new(b"EXHAUST.DAT", 0).unwrap_err().code, DosErrorCode::TooManyOpenFiles);
+    assert_eq!(
+        fs.file_create_new(b"EXHAUST.DAT", 0).unwrap_err().code,
+        DosErrorCode::TooManyOpenFiles
+    );
     assert!(!directory.0.join("EXHAUST.DAT").exists());
 }
 
@@ -324,9 +408,15 @@ fn create_new_native_existing_directory_is_preserved() {
     std::fs::write(existing.join("KEEP.DAT"), b"directory contents").unwrap();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
     let error = fs.file_create_new(b"EXISTING", 0).unwrap_err();
-    assert!(matches!(error.code, DosErrorCode::AccessDenied | DosErrorCode::FileExists));
+    assert!(matches!(
+        error.code,
+        DosErrorCode::AccessDenied | DosErrorCode::FileExists
+    ));
     assert!(existing.is_dir());
-    assert_eq!(std::fs::read(existing.join("KEEP.DAT")).unwrap(), b"directory contents");
+    assert_eq!(
+        std::fs::read(existing.join("KEEP.DAT")).unwrap(),
+        b"directory contents"
+    );
     assert!(fs.files.is_empty());
 }
 
@@ -338,10 +428,23 @@ fn temporary_create_new_native_keeps_readonly_attribute_and_initial_write_handle
     assert_eq!(fs.file_write(file, b"initial write").unwrap(), 13);
     fs.file_close(file).unwrap();
     assert_ne!(fs.file_get_attributes(b".\\0C22384E").unwrap() & 1, 0);
-    assert_eq!(fs.file_open(b".\\0C22384E", DosFileAccess::ReadWrite,
-        DosFileSharing::Compatibility).unwrap_err().code, DosErrorCode::AccessDenied);
-    let read = fs.file_open(b".\\0C22384E", DosFileAccess::ReadOnly,
-        DosFileSharing::Compatibility).unwrap();
+    assert_eq!(
+        fs.file_open(
+            b".\\0C22384E",
+            DosFileAccess::ReadWrite,
+            DosFileSharing::Compatibility
+        )
+        .unwrap_err()
+        .code,
+        DosErrorCode::AccessDenied
+    );
+    let read = fs
+        .file_open(
+            b".\\0C22384E",
+            DosFileAccess::ReadOnly,
+            DosFileSharing::Compatibility,
+        )
+        .unwrap();
     let mut contents = [0; 13];
     assert_eq!(fs.file_read(read, &mut contents).unwrap(), contents.len());
     assert_eq!(&contents, b"initial write");
@@ -364,11 +467,25 @@ fn temporary_create_new_native_uses_supplied_subdirectory_and_rejects_unmounted_
     assert!(!directory.0.join("0C22384E").exists());
     let mut wrong_drive = b"C:\\0C22384E".to_vec();
     wrong_drive[0] = b'A' + ((fs.drive() + 1) % 26);
-    assert_eq!(fs.file_create_new(&wrong_drive, 0).unwrap_err().code, DosErrorCode::UnknownUnit);
-    assert_eq!(fs.file_create_new(b"MISSING\\0C22384E", 0).unwrap_err().code, DosErrorCode::PathNotFound);
-    for namespace in [br"\\server\share\0C22384E".as_slice(),
-        br"\\?\C:\0C22384E".as_slice(), br"\\.\NUL\0C22384E".as_slice()] {
-        assert_eq!(fs.file_create_new(namespace, 0).unwrap_err().code, DosErrorCode::InvalidData);
+    assert_eq!(
+        fs.file_create_new(&wrong_drive, 0).unwrap_err().code,
+        DosErrorCode::UnknownUnit
+    );
+    assert_eq!(
+        fs.file_create_new(b"MISSING\\0C22384E", 0)
+            .unwrap_err()
+            .code,
+        DosErrorCode::PathNotFound
+    );
+    for namespace in [
+        br"\\server\share\0C22384E".as_slice(),
+        br"\\?\C:\0C22384E".as_slice(),
+        br"\\.\NUL\0C22384E".as_slice(),
+    ] {
+        assert_eq!(
+            fs.file_create_new(namespace, 0).unwrap_err().code,
+            DosErrorCode::InvalidData
+        );
     }
 }
 
@@ -377,17 +494,31 @@ fn create_new_native_distinguishes_missing_parents_from_missing_final_leaf() {
     let directory = TestDirectory::new();
     std::fs::create_dir(directory.0.join("EXISTS")).unwrap();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
-    for path in [b"MISSING\\NEW.DAT".as_slice(),
-        b"EXISTS\\MISSING\\NEW.DAT".as_slice(), b"MISSING\\NESTED\\NEW.DAT".as_slice()] {
-        assert_eq!(fs.file_create_new(path, 0).unwrap_err().code, DosErrorCode::PathNotFound);
+    for path in [
+        b"MISSING\\NEW.DAT".as_slice(),
+        b"EXISTS\\MISSING\\NEW.DAT".as_slice(),
+        b"MISSING\\NESTED\\NEW.DAT".as_slice(),
+    ] {
+        assert_eq!(
+            fs.file_create_new(path, 0).unwrap_err().code,
+            DosErrorCode::PathNotFound
+        );
         assert!(fs.files.is_empty());
     }
     assert!(!directory.0.join("MISSING").exists());
     assert!(!directory.0.join("EXISTS/MISSING").exists());
     // Missing final leaves remain ordinary lookup failures for existing-only
     // operations. Only exclusive creation gets the path-error classification.
-    assert_eq!(fs.file_open(b"EXISTS\\NEW.DAT", DosFileAccess::ReadOnly,
-        DosFileSharing::Compatibility).unwrap_err().code, DosErrorCode::FileNotFound);
+    assert_eq!(
+        fs.file_open(
+            b"EXISTS\\NEW.DAT",
+            DosFileAccess::ReadOnly,
+            DosFileSharing::Compatibility
+        )
+        .unwrap_err()
+        .code,
+        DosErrorCode::FileNotFound
+    );
     let file = fs.file_create_new(b"EXISTS\\NEW.DAT", 0).unwrap();
     fs.file_close(file).unwrap();
     assert!(directory.0.join("EXISTS/NEW.DAT").is_file());

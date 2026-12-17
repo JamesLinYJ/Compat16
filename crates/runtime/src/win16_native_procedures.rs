@@ -5,6 +5,8 @@
 //! fixed code allocation; the interpreter traps that exact address before
 //! fetching its `INT 3` guard byte and routes the call back to the host.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use guest_core::{OwnerId, PhysAddr, Selector, memory::Memory};
 use win16_abi::{
     AllocationFlags, ArgumentKind, GlobalHandle, ReturnAddressWidth, SelectorRef, Win16Argument,
@@ -277,7 +279,7 @@ impl NativeProcedureGates {
         if self
             .blocks
             .last()
-            .map_or(true, |block| block.next_offset >= GATE_BLOCK_BYTES)
+            .is_none_or(|block| block.next_offset >= GATE_BLOCK_BYTES)
         {
             self.allocate_block(heap, selectors, memory)?;
         }
@@ -561,14 +563,18 @@ impl Win16State {
             }
         };
         self.begin_native_window_proc(
-            &mut cpu.regs,
-            memory,
-            host,
+            Win16Call {
+                registers: &mut cpu.regs,
+                memory,
+                host,
+            },
             procedure,
             window,
-            message,
-            w_param,
-            l_param,
+            GuestMessage {
+                message,
+                w_param,
+                l_param,
+            },
             return_to,
         )
     }

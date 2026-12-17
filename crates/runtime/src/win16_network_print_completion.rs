@@ -5,10 +5,9 @@ use crate::win16_host_spool::{
 };
 use crate::{DiagnosticKind as Kind, RuntimeError};
 use win16_abi::network_print_abi::{
-    WN_ACCESS_DENIED, WN_ALREADY_CONNECTED, WN_BAD_LOCALNAME, WN_BAD_NETNAME,
-    WN_BAD_PASSWORD, WN_BAD_VALUE, WN_CANCEL, WN_CANT_SET_COPIES, WN_DEVICE_ERROR,
-    WN_FUNCTION_BUSY, WN_MORE_DATA, WN_NET_ERROR, WN_NOT_CONNECTED, WN_NOT_SUPPORTED,
-    WN_OUT_OF_MEMORY, WN_SUCCESS,
+    WN_ACCESS_DENIED, WN_ALREADY_CONNECTED, WN_BAD_LOCALNAME, WN_BAD_NETNAME, WN_BAD_PASSWORD,
+    WN_BAD_VALUE, WN_CANCEL, WN_CANT_SET_COPIES, WN_DEVICE_ERROR, WN_FUNCTION_BUSY, WN_MORE_DATA,
+    WN_NET_ERROR, WN_NOT_CONNECTED, WN_NOT_SUPPORTED, WN_OUT_OF_MEMORY, WN_SUCCESS,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,15 +75,21 @@ pub(crate) fn open_job(
 /// be enforced on its RAW byte stream, which is passed through unchanged once.
 pub(crate) fn set_job_copies_status(result: Win16HostSpoolResult) -> Result<u16, RuntimeError> {
     match result {
-        Win16HostSpoolResult::Status { succeeded: true, .. } => Ok(WN_SUCCESS),
-        Win16HostSpoolResult::Status { succeeded: false, native_error: Some(50) } => {
-            Ok(WN_NOT_SUPPORTED)
-        }
-        Win16HostSpoolResult::Status { succeeded: false, native_error } => {
-            Ok(native_error.map_or(WN_NET_ERROR, map_native_error))
-        }
-        _ => Err(RuntimeError::new(Kind::InternalInvariant,
-            "WNetSetJobCopies received a different host spool result")),
+        Win16HostSpoolResult::Status {
+            succeeded: true, ..
+        } => Ok(WN_SUCCESS),
+        Win16HostSpoolResult::Status {
+            succeeded: false,
+            native_error: Some(50),
+        } => Ok(WN_NOT_SUPPORTED),
+        Win16HostSpoolResult::Status {
+            succeeded: false,
+            native_error,
+        } => Ok(native_error.map_or(WN_NET_ERROR, map_native_error)),
+        _ => Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "WNetSetJobCopies received a different host spool result",
+        )),
     }
 }
 

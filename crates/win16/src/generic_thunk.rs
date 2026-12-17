@@ -15,8 +15,8 @@
 //! (<https://learn.microsoft.com/en-us/previous-versions/aa383672(v=vs.85)>).
 
 use crate::{
-    ArgumentKind, StackCleanup, Win16Argument, Win16CallFrame, Win16CallingConvention,
-    Win16Error, SelectorTable,
+    ArgumentKind, SelectorTable, StackCleanup, Win16Argument, Win16CallFrame,
+    Win16CallingConvention, Win16Error,
 };
 use guest_core::GuestMemory;
 
@@ -150,12 +150,8 @@ pub fn decode_generic_thunk_frame(
     memory: &impl GuestMemory,
 ) -> Result<Win16GenericThunkFrame, Win16Error> {
     let source_convention = api.source_calling_convention();
-    let fixed = frame.decode_arguments(
-        selectors,
-        memory,
-        source_convention,
-        FIXED_DWORD_ARGUMENTS,
-    )?;
+    let fixed =
+        frame.decode_arguments(selectors, memory, source_convention, FIXED_DWORD_ARGUMENTS)?;
 
     let (target_procedure, pointer_mask, encoded_parameter_count) = match api {
         // Pascal pushes left-to-right, so the three trailing formal arguments
@@ -223,8 +219,8 @@ pub fn decode_generic_thunk_frame(
         });
     }
 
-    let parameter_count_usize = usize::try_from(parameter_count)
-        .map_err(|_| Win16Error::InvalidRange)?;
+    let parameter_count_usize =
+        usize::try_from(parameter_count).map_err(|_| Win16Error::InvalidRange)?;
     let signature_len = parameter_count_usize
         .checked_add(FIXED_DWORD_ARGUMENTS.len())
         .ok_or(Win16Error::InvalidRange)?;
@@ -343,9 +339,9 @@ pub mod requests;
 mod addresses;
 
 pub use addresses::{
-    resolve_get_vdm_pointer32w, GetVDMPointer32WAddressError, ResolvedGuestAddress,
+    GetVDMPointer32WAddressError, ResolvedGuestAddress, resolve_get_vdm_pointer32w,
 };
 
 pub use requests::{
-    decode_generic_thunk_export, Win16GenericThunkExport, Win16GenericThunkRequest,
+    Win16GenericThunkExport, Win16GenericThunkRequest, decode_generic_thunk_export,
 };

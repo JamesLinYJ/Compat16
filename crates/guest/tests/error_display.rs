@@ -1,14 +1,20 @@
 use std::fmt::Display;
 
 use guest_core::arena::{ArenaError, PhysicalArenaMap, RegionKind};
-use guest_core::io::{PortError, PortWidth};
 use guest_core::host_refs::HostRefError;
+use guest_core::io::{PortError, PortWidth};
 use guest_core::{MemoryError, PhysAddr};
 
 fn readable(error: impl Display) -> String {
     let message = error.to_string();
-    assert!(!message.contains('{'), "debug struct leaked into: {message}");
-    assert!(!message.contains('}'), "debug struct leaked into: {message}");
+    assert!(
+        !message.contains('{'),
+        "debug struct leaked into: {message}"
+    );
+    assert!(
+        !message.contains('}'),
+        "debug struct leaked into: {message}"
+    );
     message
 }
 

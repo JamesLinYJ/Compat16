@@ -80,12 +80,14 @@ pub(super) fn for_call(
     Ok(Pe32GuestExecutionEnvironment::new(
         segments,
         executable,
-        CODE_SELECTOR,
-        STACK_SELECTOR,
-        DATA_SELECTOR,
-        Some(DATA_SELECTOR),
-        None,
-        None,
+        crate::pe32_call::Pe32InitialSelectors {
+            code_selector: CODE_SELECTOR,
+            stack_selector: STACK_SELECTOR,
+            data_selector: DATA_SELECTOR,
+            es_selector: Some(DATA_SELECTOR),
+            fs_selector: None,
+            gs_selector: None,
+        },
         Pe32GuestStackRange::new(support_base, stack_end, stack_top),
         gate,
     ))

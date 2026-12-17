@@ -66,7 +66,10 @@ const _: () = {
     assert!(core::mem::offset_of!(BitmapCoreHeader12Wire, width) == core_offsets::WIDTH);
     assert!(core::mem::offset_of!(BitmapCoreHeader12Wire, height) == core_offsets::HEIGHT);
     assert!(core::mem::offset_of!(BitmapCoreHeader12Wire, planes) == core_offsets::PLANES);
-    assert!(core::mem::offset_of!(BitmapCoreHeader12Wire, bits_per_pixel) == core_offsets::BITS_PER_PIXEL);
+    assert!(
+        core::mem::offset_of!(BitmapCoreHeader12Wire, bits_per_pixel)
+            == core_offsets::BITS_PER_PIXEL
+    );
 
     assert!(core::mem::size_of::<BitmapInfoHeader40Wire>() == BITMAPINFOHEADER16_MIN_SIZE);
     assert!(core::mem::align_of::<BitmapInfoHeader40Wire>() == 1);
@@ -74,11 +77,27 @@ const _: () = {
     assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, width) == info_offsets::WIDTH);
     assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, height) == info_offsets::HEIGHT);
     assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, planes) == info_offsets::PLANES);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, bits_per_pixel) == info_offsets::BITS_PER_PIXEL);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, compression) == info_offsets::COMPRESSION);
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, bits_per_pixel)
+            == info_offsets::BITS_PER_PIXEL
+    );
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, compression) == info_offsets::COMPRESSION
+    );
     assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, image_size) == info_offsets::IMAGE_SIZE);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, _x_pels_per_meter) == info_offsets::X_PELS_PER_METER);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, _y_pels_per_meter) == info_offsets::Y_PELS_PER_METER);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, colors_used) == info_offsets::COLORS_USED);
-    assert!(core::mem::offset_of!(BitmapInfoHeader40Wire, _colors_important) == info_offsets::COLORS_IMPORTANT);
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, _x_pels_per_meter)
+            == info_offsets::X_PELS_PER_METER
+    );
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, _y_pels_per_meter)
+            == info_offsets::Y_PELS_PER_METER
+    );
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, colors_used) == info_offsets::COLORS_USED
+    );
+    assert!(
+        core::mem::offset_of!(BitmapInfoHeader40Wire, _colors_important)
+            == info_offsets::COLORS_IMPORTANT
+    );
 };

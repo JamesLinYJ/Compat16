@@ -2,6 +2,41 @@ use super::*;
 use crate::test_support::Fixture;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
+#[test]
+fn panels_share_space_without_moving_run_or_losing_output() {
+    let fixture = Fixture::new();
+    let (window, mut state) = state(&fixture);
+    state.layout(true);
+    let (log, advanced) = (state.controls.log_view, state.controls.engine);
+    // SAFETY: All controls belong to the live hidden test window.
+    let visible = |hwnd| unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VISIBLE != 0 };
+    let run_top = || unsafe {
+        let mut rect = RECT::default();
+        let run = GetDlgItem(window.0, i32::from(controls::RUN));
+        assert_ne!(GetWindowRect(run, &mut rect), 0);
+        let mut p = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        ScreenToClient(window.0, &mut p);
+        p.y
+    };
+    let top = run_top();
+    assert!(!visible(log) && !visible(advanced));
+    state.append_log("sample");
+    state.command(controls::TOGGLE_LOG, 0);
+    assert!(visible(log) && !visible(advanced));
+    assert_eq!(text(log), "sample");
+    assert_eq!(run_top(), top);
+    state.command(controls::ADVANCED, 0);
+    assert!(!visible(log) && visible(advanced));
+    state.command(controls::TOGGLE_LOG, 0);
+    assert!(visible(log) && !visible(advanced));
+    assert_eq!(text(log), "sample");
+    state.command(controls::TOGGLE_LOG, 0);
+    assert!(!visible(log) && !visible(advanced));
+    drop(window);
+}
 struct HiddenWindow(HWND);
 impl Drop for HiddenWindow {
     fn drop(&mut self) {
@@ -47,6 +82,7 @@ fn state(fixture: &Fixture) -> (HiddenWindow, State) {
         events,
         sender,
         advanced: false,
+        show_log: false,
         error: false,
         running: 0,
         log: None,

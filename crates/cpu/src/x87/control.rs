@@ -1,10 +1,10 @@
-use x86_decoder::Mnemonic as M;
 use guest_core::Registers;
+use x86_decoder::Mnemonic as M;
 
 use crate::memory_access::{CpuBus, DataAlignment};
 use crate::x86_decode::{NormalizedInstruction, Operand};
 use crate::x87_state::{Ext80, X87State, X87Tag};
-use crate::{registers::write_register, CpuError};
+use crate::{CpuError, registers::write_register};
 
 use super::{memory_location, read_bytes, write_bytes};
 
@@ -21,17 +21,34 @@ pub(super) fn execute(
     use M as Mnemonic;
     let memory_operand = instruction.operands[..usize::from(instruction.operand_count)]
         .iter()
-        .find_map(|operand| if let Operand::Memory(mem) = operand { Some(*mem) } else { None });
+        .find_map(|operand| {
+            if let Operand::Memory(mem) = operand {
+                Some(*mem)
+            } else {
+                None
+            }
+        });
     let mnemonic = instruction.mnemonic;
     match mnemonic {
         // Intel documents FENI/FDISI as 8087-only and FSETPM as 80287-only;
         // the Intel486's 32-bit x87 treats all of them as NOPs with no x87
         // state changes (SDM Vol. 1, §8.3.13).
-        Mnemonic::Fnop | Mnemonic::Wait |
-        Mnemonic::Fndisi | Mnemonic::Fneni | Mnemonic::Fnsetpm |
-        Mnemonic::Fdisi | Mnemonic::Feni | Mnemonic::Fsetpm => Ok(true),
-        Mnemonic::Finit | Mnemonic::Fninit => { state.reset(); Ok(true) }
-        Mnemonic::Fclex | Mnemonic::Fnclex => { state.clear_exceptions(); Ok(true) }
+        Mnemonic::Fnop
+        | Mnemonic::Wait
+        | Mnemonic::Fndisi
+        | Mnemonic::Fneni
+        | Mnemonic::Fnsetpm
+        | Mnemonic::Fdisi
+        | Mnemonic::Feni
+        | Mnemonic::Fsetpm => Ok(true),
+        Mnemonic::Finit | Mnemonic::Fninit => {
+            state.reset();
+            Ok(true)
+        }
+        Mnemonic::Fclex | Mnemonic::Fnclex => {
+            state.clear_exceptions();
+            Ok(true)
+        }
         Mnemonic::Fldcw => {
             let mem = memory_operand.ok_or_else(|| unsupported(instruction))?;
             let location = memory_location(regs, mem, 2)?;
@@ -42,7 +59,12 @@ pub(super) fn execute(
         Mnemonic::Fnstcw | Mnemonic::Fstcw => {
             let mem = memory_operand.ok_or_else(|| unsupported(instruction))?;
             let location = memory_location(regs, mem, 2)?;
-            write_bytes(bus, location, DataAlignment::Natural(2), &state.control_word.to_le_bytes())?;
+            write_bytes(
+                bus,
+                location,
+                DataAlignment::Natural(2),
+                &state.control_word.to_le_bytes(),
+            )?;
             Ok(true)
         }
         Mnemonic::Fnstsw | Mnemonic::Fstsw => {
@@ -52,7 +74,12 @@ pub(super) fn execute(
                     memory_operand.ok_or_else(|| unsupported(instruction))?,
                     2,
                 )?;
-                write_bytes(bus, location, DataAlignment::Natural(2), &state.status_word.to_le_bytes())?;
+                write_bytes(
+                    bus,
+                    location,
+                    DataAlignment::Natural(2),
+                    &state.status_word.to_le_bytes(),
+                )?;
             } else {
                 write_register(regs, 0, 2, u32::from(state.status_word));
             }
@@ -97,11 +124,8 @@ pub(super) fn execute(
             let env_width = environment_width(instruction);
             let total_width = env_width + 80;
             let location = memory_location(regs, mem, total_width)?;
-            let mut bytes = save_environment(
-                state,
-                env_width == 28,
-                bus.protected_mode_format_hint(),
-            );
+            let mut bytes =
+                save_environment(state, env_width == 28, bus.protected_mode_format_hint());
             bytes.extend(save_registers(state));
             write_bytes(bus, location, environment_alignment(env_width), &bytes)?;
             state.reset();
@@ -145,7 +169,11 @@ fn save_environment(state: &X87State, wide: bool, protected: bool) -> Vec<u8> {
         let fip = real_linear_pointer(state.instruction_segment, state.instruction_pointer);
         let fdp = real_linear_pointer(state.data_segment, state.data_pointer);
         put_u16(&mut bytes, 12, fip as u16);
-        put_u32(&mut bytes, 16, (((fip >> 16) & 0xffff) << 12) | u32::from(state.opcode & 0x07ff));
+        put_u32(
+            &mut bytes,
+            16,
+            (((fip >> 16) & 0xffff) << 12) | u32::from(state.opcode & 0x07ff),
+        );
         put_u16(&mut bytes, 20, fdp as u16);
         put_u32(&mut bytes, 24, ((fdp >> 16) & 0xffff) << 12);
     } else if protected {
@@ -154,10 +182,15 @@ fn save_environment(state: &X87State, wide: bool, protected: bool) -> Vec<u8> {
         put_u16(&mut bytes, 10, state.data_pointer as u16);
         put_u16(&mut bytes, 12, state.data_segment);
     } else {
-        let fip = real_linear_pointer(state.instruction_segment, state.instruction_pointer) & 0x000f_ffff;
+        let fip =
+            real_linear_pointer(state.instruction_segment, state.instruction_pointer) & 0x000f_ffff;
         let fdp = real_linear_pointer(state.data_segment, state.data_pointer) & 0x000f_ffff;
         put_u16(&mut bytes, 6, fip as u16);
-        put_u16(&mut bytes, 8, (((fip >> 16) as u16 & 0x000f) << 12) | (state.opcode & 0x07ff));
+        put_u16(
+            &mut bytes,
+            8,
+            (((fip >> 16) as u16 & 0x000f) << 12) | (state.opcode & 0x07ff),
+        );
         put_u16(&mut bytes, 10, fdp as u16);
         put_u16(&mut bytes, 12, ((fdp >> 16) as u16 & 0x000f) << 12);
     }
@@ -183,8 +216,8 @@ fn restore_environment(state: &mut X87State, bytes: &[u8], wide: bool, protected
     } else if wide {
         let ip_opcode = get_u32(bytes, 16);
         let dp_high = get_u32(bytes, 24);
-        state.instruction_pointer = u32::from(get_u16(bytes, 12))
-            | (((ip_opcode >> 12) & 0xffff) << 16);
+        state.instruction_pointer =
+            u32::from(get_u16(bytes, 12)) | (((ip_opcode >> 12) & 0xffff) << 16);
         state.instruction_segment = 0;
         state.opcode = (ip_opcode & 0x07ff) as u16;
         state.data_pointer = u32::from(get_u16(bytes, 20)) | (((dp_high >> 12) & 0xffff) << 16);
@@ -197,12 +230,12 @@ fn restore_environment(state: &mut X87State, bytes: &[u8], wide: bool, protected
     } else {
         let ip_hi_opcode = get_u16(bytes, 8);
         let dp_hi = get_u16(bytes, 12);
-        state.instruction_pointer = u32::from(get_u16(bytes, 6))
-            | (u32::from((ip_hi_opcode >> 12) & 0x000f) << 16);
+        state.instruction_pointer =
+            u32::from(get_u16(bytes, 6)) | (u32::from((ip_hi_opcode >> 12) & 0x000f) << 16);
         state.instruction_segment = 0;
         state.opcode = ip_hi_opcode & 0x07ff;
-        state.data_pointer = u32::from(get_u16(bytes, 10))
-            | (u32::from((dp_hi >> 12) & 0x000f) << 16);
+        state.data_pointer =
+            u32::from(get_u16(bytes, 10)) | (u32::from((dp_hi >> 12) & 0x000f) << 16);
         state.data_segment = 0;
     }
 }
@@ -255,9 +288,17 @@ fn get_u16(bytes: &[u8], offset: usize) -> u16 {
 }
 
 fn get_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }
 
 fn unsupported(instruction: &NormalizedInstruction) -> CpuError {
-    CpuError::UnsupportedOpcode { opcode: instruction.decoded.opcode, ip: instruction.decoded.start_ip }
+    CpuError::UnsupportedOpcode {
+        opcode: instruction.decoded.opcode,
+        ip: instruction.decoded.start_ip,
+    }
 }

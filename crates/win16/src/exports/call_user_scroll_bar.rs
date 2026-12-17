@@ -1,8 +1,8 @@
 //! USER scrollbar export argument decoding.
 
+use super::Win16ExportId;
 use super::call::call_helpers::{dword_argument, word_argument};
 use super::request::{Win16ApiRequest, Win16UserScrollBarRequest};
-use super::Win16ExportId;
 use crate::{Win16Argument, Win16Error};
 
 pub(super) fn decode(

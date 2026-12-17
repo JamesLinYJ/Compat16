@@ -39,7 +39,10 @@ pub enum Win16PrinterCapabilityData {
     ResolutionPairs(Vec<[i32; 2]>),
     /// ANSI names occupy fixed records, including fully filled records
     /// without a NUL terminator. Do not reinterpret them as C strings.
-    Names { record_bytes: u16, bytes: Vec<u8> },
+    Names {
+        record_bytes: u16,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

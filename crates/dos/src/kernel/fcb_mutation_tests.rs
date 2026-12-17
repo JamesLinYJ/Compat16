@@ -1,8 +1,10 @@
 use super::*;
 
 fn fixture() -> (DosKernel, TestHost, TestMemory) {
-    let mut host = TestHost::default();
-    host.drive = 2;
+    let host = TestHost {
+        drive: 2,
+        ..Default::default()
+    };
     (DosKernel::new(0x1000), host, TestMemory::new())
 }
 fn file(host: &mut TestHost, name: &[u8], attrs: u8) {

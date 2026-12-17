@@ -4,8 +4,8 @@
 //! Returned COM interfaces use opaque host object identities; native pointers
 //! stay in the Windows adapter.
 
-use compat_services::com::{ComObjectId, Guid, ReferenceDisposition};
 use crate::DiagnosticKind;
+use compat_services::com::{ComObjectId, Guid, ReferenceDisposition};
 
 /// One native COM/OLE operation submitted to its owning USER STA. `generation`
 /// distinguishes a later operation if an owner recycles a numeric operation
@@ -87,7 +87,9 @@ impl Win16ComHostCallbackStep {
         self.frame.0 != 0
             && self.owner.is_valid()
             && self.route.0 != 0
-            && self.parent.is_none_or(Win16ComHostOperationIdentity::is_valid)
+            && self
+                .parent
+                .is_none_or(Win16ComHostOperationIdentity::is_valid)
     }
 }
 
@@ -124,10 +126,15 @@ pub enum Win16ComHostAdviseSinkCall {
         payload: Option<Win16ComHostStorageMedium>,
         tymed: u32,
     },
-    OnViewChange { aspect: u32, index: i32 },
+    OnViewChange {
+        aspect: u32,
+        index: i32,
+    },
     /// The host resolves the COM moniker while still on the owning STA and
     /// sends copied UTF-16. It never forwards an IMoniker pointer.
-    OnRename { display_name: Vec<u16> },
+    OnRename {
+        display_name: Vec<u16>,
+    },
     OnSave,
     OnClose,
 }
@@ -297,34 +304,83 @@ pub struct Win16ComHostContinue {
 /// no guest vtable slot, pointer, or arbitrary IID crosses the boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16ComHostInterfaceCall {
-    OleSetClientSite { site: Option<ComObjectId> },
-    OleSetHostNames { application: Vec<u16>, document: Vec<u16> },
-    OleSetMoniker { assign: u32, moniker: ComObjectId },
-    OleAdvise { sink: ComObjectId },
-    OleUnadvise { cookie: u32 },
-    OleGetExtent { aspect: u32 },
-    OleSetExtent { aspect: u32, width: i32, height: i32 },
+    OleSetClientSite {
+        site: Option<ComObjectId>,
+    },
+    OleSetHostNames {
+        application: Vec<u16>,
+        document: Vec<u16>,
+    },
+    OleSetMoniker {
+        assign: u32,
+        moniker: ComObjectId,
+    },
+    OleAdvise {
+        sink: ComObjectId,
+    },
+    OleUnadvise {
+        cookie: u32,
+    },
+    OleGetExtent {
+        aspect: u32,
+    },
+    OleSetExtent {
+        aspect: u32,
+        width: i32,
+        height: i32,
+    },
     OleDoVerb {
         verb: i32,
         site: Option<ComObjectId>,
         window: Option<crate::Win16HostWindow>,
         position: Option<crate::Win16HostRect>,
     },
-    OleClose { save_option: u32 },
+    OleClose {
+        save_option: u32,
+    },
     OleUpdate,
-    PersistStorageInitNew { storage: ComObjectId },
-    PersistStorageLoad { storage: ComObjectId },
-    PersistStorageSave { storage: ComObjectId, same_as_load: bool },
-    PersistStorageSaveCompleted { storage: Option<ComObjectId> },
+    PersistStorageInitNew {
+        storage: ComObjectId,
+    },
+    PersistStorageLoad {
+        storage: ComObjectId,
+    },
+    PersistStorageSave {
+        storage: ComObjectId,
+        same_as_load: bool,
+    },
+    PersistStorageSaveCompleted {
+        storage: Option<ComObjectId>,
+    },
     PersistStorageHandsOff,
-    PersistFileLoad { path: Vec<u16>, mode: u32 },
-    PersistFileSave { path: Vec<u16>, remember: bool },
-    DataObjectQueryGetData { format: Win16ComHostFormatEtc },
-    DataObjectGetData { format: Win16ComHostFormatEtc },
-    DataObjectEnumFormatEtc { direction: u32 },
-    EnumFormatEtcNext { enumerator: ComObjectId, count: u32 },
-    EnumFormatEtcReset { enumerator: ComObjectId },
-    EnumFormatEtcSkip { enumerator: ComObjectId, count: u32 },
+    PersistFileLoad {
+        path: Vec<u16>,
+        mode: u32,
+    },
+    PersistFileSave {
+        path: Vec<u16>,
+        remember: bool,
+    },
+    DataObjectQueryGetData {
+        format: Win16ComHostFormatEtc,
+    },
+    DataObjectGetData {
+        format: Win16ComHostFormatEtc,
+    },
+    DataObjectEnumFormatEtc {
+        direction: u32,
+    },
+    EnumFormatEtcNext {
+        enumerator: ComObjectId,
+        count: u32,
+    },
+    EnumFormatEtcReset {
+        enumerator: ComObjectId,
+    },
+    EnumFormatEtcSkip {
+        enumerator: ComObjectId,
+        count: u32,
+    },
 }
 
 /// Pointer-free native storage-medium copy returned by IDataObject::GetData.
@@ -339,7 +395,10 @@ pub enum Win16ComHostStorageMedium {
     FileContents(Vec<u8>),
     Stream(Win16ComHostInterface),
     Storage(Win16ComHostInterface),
-    NativeResource { tymed: u32, token: Win16ComHostOwnedMediumId },
+    NativeResource {
+        tymed: u32,
+        token: Win16ComHostOwnedMediumId,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -348,13 +407,20 @@ pub enum Win16ComHostRequest {
     Storage(Win16StorageHostOperation),
     /// Create host-owned IOleClientSite and IAdviseSink proxy interfaces which
     /// report checked callback frames through the USER STA continuation port.
-    CreateCallbackProxy { route: Win16ComHostCallbackRoute },
+    CreateCallbackProxy {
+        route: Win16ComHostCallbackRoute,
+    },
     /// Invoke a typed interface method while retaining its native HRESULT and
     /// the returned interface's opaque identity.
-    InterfaceCall { object: ComObjectId, call: Win16ComHostInterfaceCall },
+    InterfaceCall {
+        object: ComObjectId,
+        call: Win16ComHostInterfaceCall,
+    },
     /// Release a retained IDataObject STGMEDIUM on the same owner STA that
     /// acquired it. Callback-scoped medium IDs are not accepted here.
-    ReleaseStorageMedium { medium: Win16ComHostOwnedMediumId },
+    ReleaseStorageMedium {
+        medium: Win16ComHostOwnedMediumId,
+    },
     /// Release exactly one interface reference previously returned with
     /// `ReferenceDisposition::Owned`. `remaining_owned_references` is a bridge
     /// table count, not COM's process-wide AddRef count.
@@ -368,7 +434,9 @@ pub enum Win16ComHostRequest {
 pub enum Win16ComHostResult {
     Ole(Win16OleHostReply),
     Storage(Win16StorageHostReply),
-    MediumReleased { medium: Win16ComHostOwnedMediumId },
+    MediumReleased {
+        medium: Win16ComHostOwnedMediumId,
+    },
     ObjectReferenceReleased {
         object: ComObjectId,
         owner: Win16ComHostOwnerIdentity,
@@ -603,7 +671,10 @@ pub enum Win16OleHostValue {
         client_site: Win16ComHostInterface,
         advise_sink: Win16ComHostInterface,
     },
-    Extent { width: i32, height: i32 },
+    Extent {
+        width: i32,
+        height: i32,
+    },
     Formats(Vec<Win16ComHostFormatEtc>),
     StorageMedium(Win16ComHostStorageMedium),
     ParsedDisplayName {

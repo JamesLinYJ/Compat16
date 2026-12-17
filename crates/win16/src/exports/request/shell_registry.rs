@@ -141,7 +141,9 @@ impl Win16ShellRegistryRequest {
                 } else {
                     optional_string(dword(arguments, 1)?, selectors, memory)?
                 };
-                let byte_count = if byte_count_output == 0 { 0 } else {
+                let byte_count = if byte_count_output == 0 {
+                    0
+                } else {
                     read_u32_far(byte_count_output, selectors, memory)?
                 };
                 Win16ShellRegistryRequest::QueryValue {
@@ -171,8 +173,12 @@ impl Win16ShellRegistryRequest {
             Self::OpenKey { root, subkey, .. }
             | Self::CreateKey { root, subkey, .. }
             | Self::DeleteKey { root, subkey }
-            | Self::SetValue { key: root, subkey, .. }
-            | Self::QueryValue { key: root, subkey, .. } => (*root, subkey),
+            | Self::SetValue {
+                key: root, subkey, ..
+            }
+            | Self::QueryValue {
+                key: root, subkey, ..
+            } => (*root, subkey),
             _ => return,
         };
         // The logical Win3.1 default-root node denotes ClassesRoot itself.

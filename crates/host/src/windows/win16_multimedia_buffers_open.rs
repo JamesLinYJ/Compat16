@@ -38,14 +38,12 @@ impl Win16WaveHost {
         // Callback delivery needs the USER worker's real wake channel. Keep
         // query/null-callback operations usable when that worker is absent,
         // but preserve its startup cause before allocating a callback owner.
-        if callback_function {
-            if let Some(error) = &self.wake_start_error {
-                return Err(RuntimeError::with_source(
-                    Kind::HostFailure,
-                    "native WAVE callback delivery has no USER wake channel",
-                    Arc::clone(error),
-                ));
-            }
+        if callback_function && let Some(error) = &self.wake_start_error {
+            return Err(RuntimeError::with_source(
+                Kind::HostFailure,
+                "native WAVE callback delivery has no USER wake channel",
+                Arc::clone(error),
+            ));
         }
         if output_handle_present {
             self.devices.try_reserve(1).map_err(|error| {

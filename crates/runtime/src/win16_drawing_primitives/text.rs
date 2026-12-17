@@ -11,8 +11,13 @@ pub(super) fn execute(
 
     match request {
         Request::GdiText(win16_abi::Win16GdiTextRequest::GetNearestColor { dc, color }) => {
-            let Some(dc) = state.guest_gdi.dc(dc) else { return Ok(u32::MAX); };
-            color_value(host.win16_gdi(Operation::GetNearestColor { dc, color })?, "GetNearestColor")
+            let Some(dc) = state.guest_gdi.dc(dc) else {
+                return Ok(u32::MAX);
+            };
+            color_value(
+                host.win16_gdi(Operation::GetNearestColor { dc, color })?,
+                "GetNearestColor",
+            )
         }
         Request::GdiText(win16_abi::Win16GdiTextRequest::GetBkColor { dc }) => {
             let Some(dc) = state.guest_gdi.dc(dc) else {

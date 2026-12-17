@@ -1,14 +1,13 @@
 //! Disjoint owner borrows for DDE completion while its window frame stays in place.
 
 use super::super::super::{
-    CallbackKind,
-    CallbackFrameId,
-    Win16State,
-    callback_scheduler::Win16CallbackScheduler,
-    dde_callback::Win16DdeCallbackFrame,
-    global_teardown::GlobalMemoryTeardownAccess,
+    CallbackFrameId, CallbackKind, Win16State, callback_scheduler::Win16CallbackScheduler,
+    dde_callback::Win16DdeCallbackFrame, global_teardown::GlobalMemoryTeardownAccess,
 };
-use crate::{Win16GuestCallbackToken, win16_dde::{Win16DdeRetiredGuestBlock, Win16DdeState}};
+use crate::{
+    Win16GuestCallbackToken,
+    win16_dde::{Win16DdeRetiredGuestBlock, Win16DdeState},
+};
 
 pub(in crate::win16_runtime) struct DdeCompletionAccess<'a> {
     pub(in crate::win16_runtime) memory: GlobalMemoryTeardownAccess<'a>,
@@ -22,33 +21,9 @@ pub(in crate::win16_runtime) struct DdeCompletionAccess<'a> {
 }
 
 impl<'a> DdeCompletionAccess<'a> {
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::win16_runtime) fn from_parts(
-        memory: GlobalMemoryTeardownAccess<'a>,
-        dde: &'a mut Win16DdeState,
-        dde_callbacks: &'a mut Vec<Win16DdeCallbackFrame>,
-        dde_retired_callback_tokens: &'a mut Vec<Win16GuestCallbackToken>,
-        dde_retired_guest_blocks: &'a mut Vec<Win16DdeRetiredGuestBlock>,
-        callback_kinds: &'a mut Vec<CallbackKind>,
-        callback_frame_ids: &'a mut Vec<CallbackFrameId>,
-        callback_scheduler: &'a mut Win16CallbackScheduler,
-    ) -> Self {
-        Self {
-            memory,
-            dde,
-            dde_callbacks,
-            dde_retired_callback_tokens,
-            dde_retired_guest_blocks,
-            callback_kinds,
-            callback_frame_ids,
-            callback_scheduler,
-        }
-    }
-
     pub(in crate::win16_runtime) fn selectors(&self) -> &win16_abi::SelectorTable {
         self.memory.selectors()
     }
-
 }
 
 impl Win16State {
@@ -80,11 +55,11 @@ impl Win16State {
             modules,
             ..
         } = self;
-        let memory = GlobalMemoryTeardownAccess::from_parts(
+        let memory = GlobalMemoryTeardownAccess {
             heap,
             selectors,
             selector_backing_leases,
-            &mut modules.records,
+            modules: &mut modules.records,
             global_handles,
             global_selectors,
             discarded_handles,
@@ -93,8 +68,8 @@ impl Win16State {
             mapls_selectors,
             mapls_bases,
             module_reap_pending,
-        );
-        let mut access = DdeCompletionAccess::from_parts(
+        };
+        let mut access = DdeCompletionAccess {
             memory,
             dde,
             dde_callbacks,
@@ -103,7 +78,7 @@ impl Win16State {
             callback_kinds,
             callback_frame_ids,
             callback_scheduler,
-        );
+        };
         use_access(&mut access)
     }
 }

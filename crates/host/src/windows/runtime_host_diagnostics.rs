@@ -30,9 +30,20 @@ pub(super) fn read_win16_task_module(
     path: &runtime::Win16GuestPath,
 ) -> Result<Result<runtime::Win16ModuleImage, u16>, RuntimeError> {
     let result = win16_module_files::read_task_module(
-        host.win16_dcs.text_codec(), &mut host.filesystem, name, application_path, path);
+        host.win16_dcs.text_codec(),
+        &mut host.filesystem,
+        name,
+        application_path,
+        path,
+    );
     if host.win16_io_trace.is_some() {
-        observe_win16_io(host, &runtime::Win16IoEvent::ModuleSearch { name, result: &result });
+        observe_win16_io(
+            host,
+            &runtime::Win16IoEvent::ModuleSearch {
+                name,
+                result: &result,
+            },
+        );
     }
     result
 }
@@ -64,13 +75,8 @@ pub(super) fn observe_dos_service(
         Some(trace) => trace.record(instruction_count, before, after),
         None => return,
     };
-    let reached_limit = host
-        .dos_service_trace
-        .as_ref()
-        .is_some_and(service_trace::DosServiceTrace::is_full);
-    if reached_limit {
-        host.dos_service_trace = None;
-    }
+    // The trace caps services and display events independently. An INT 21h
+    // polling loop must not suppress later window paint evidence.
     if let Err(error) = write_result {
         host.dos_service_trace = None;
         host.report_diagnostic(

@@ -1,6 +1,6 @@
 use formats::{
-    parse_ne, FormatError, NeEntryKind, NeFixupAddressType, NeFixupTarget, NeRelocationKind,
-    NeResourceId,
+    FormatError, NeEntryKind, NeFixupAddressType, NeFixupTarget, NeRelocationKind, NeResourceId,
+    parse_ne,
 };
 
 #[test]
@@ -11,7 +11,13 @@ fn parses_ne_header_segments_entries_imports_and_names() {
     assert_eq!(parsed.segments.len(), 1);
     assert_eq!(parsed.segments[0].file_size, 4);
     assert_eq!(parsed.segments[0].memory_size, 16);
-    assert_eq!(parsed.entries[0].kind, NeEntryKind::Fixed { segment: 1, offset: 0 });
+    assert_eq!(
+        parsed.entries[0].kind,
+        NeEntryKind::Fixed {
+            segment: 1,
+            offset: 0
+        }
+    );
     assert_eq!(parsed.resident_names[0].name, b"APP");
     assert_eq!(parsed.nonresident_names[0].name, b"EXTRA");
     assert_eq!(parsed.imported_modules[0].name, b"KERNEL");
@@ -68,10 +74,20 @@ fn zero_sector_remains_unallocated_with_default_alignment() {
 fn parses_real_ne_relocation_record_and_target() {
     let bytes = minimal_ne_with_fixup();
     let parsed = parse_ne(&bytes).expect("valid NE with relocation");
-    let fixup = parsed.segments.first().and_then(|segment| segment.fixups.first()).expect("fixup record");
+    let fixup = parsed
+        .segments
+        .first()
+        .and_then(|segment| segment.fixups.first())
+        .expect("fixup record");
     assert_eq!(fixup.address_type, NeFixupAddressType::Offset16);
     assert_eq!(fixup.relocation_kind, NeRelocationKind::Internal);
-    assert_eq!(fixup.target, NeFixupTarget::InternalSegment { segment: 1, offset: 0 });
+    assert_eq!(
+        fixup.target,
+        NeFixupTarget::InternalSegment {
+            segment: 1,
+            offset: 0
+        }
+    );
     assert_eq!(fixup.source_offset, 0);
 }
 
@@ -79,18 +95,34 @@ fn parses_real_ne_relocation_record_and_target() {
 fn truncated_ne_table_and_bad_entry_offset_are_rejected() {
     let mut bytes = minimal_ne();
     bytes.truncate(100);
-    assert!(matches!(parse_ne(&bytes), Err(FormatError::Truncated { .. })));
+    assert!(matches!(
+        parse_ne(&bytes),
+        Err(FormatError::Truncated { .. })
+    ));
     let mut bytes = minimal_ne();
     bytes[0x84..0x86].copy_from_slice(&0xffff_u16.to_le_bytes());
-    assert!(matches!(parse_ne(&bytes), Err(FormatError::Truncated { .. })));
+    assert!(matches!(
+        parse_ne(&bytes),
+        Err(FormatError::Truncated { .. })
+    ));
 }
 
 #[test]
 fn import_by_name_fixups_are_decoded_from_the_import_name_table() {
     let bytes = minimal_ne_with_import_name_fixup();
     let parsed = parse_ne(&bytes).expect("valid import-name fixup");
-    let fixup = parsed.segments.first().and_then(|segment| segment.fixups.first()).expect("fixup record");
-    assert_eq!(fixup.target, NeFixupTarget::ImportName { module_index: 1, name: b"GetVersion".to_vec() });
+    let fixup = parsed
+        .segments
+        .first()
+        .and_then(|segment| segment.fixups.first())
+        .expect("fixup record");
+    assert_eq!(
+        fixup.target,
+        NeFixupTarget::ImportName {
+            module_index: 1,
+            name: b"GetVersion".to_vec()
+        }
+    );
 }
 
 fn with_resource() -> Vec<u8> {
@@ -155,7 +187,10 @@ fn final_resource_can_end_inside_its_last_alignment_unit() {
     let module = parse_ne(&bytes).unwrap();
     let row = &module.resource_types[0].resources[0];
     assert_eq!((row.file_offset, row.byte_length), (0x200, 82));
-    assert_eq!(formats::extract_ne_resource(&bytes, row).unwrap(), [0xa5; 82]);
+    assert_eq!(
+        formats::extract_ne_resource(&bytes, row).unwrap(),
+        [0xa5; 82]
+    );
     assert!(formats::extract_ne_resource(&bytes[..0x251], row).is_err());
 }
 
@@ -169,10 +204,24 @@ fn resource_truncation_cannot_hide_a_missing_unit_or_invalid_offset() {
         bytes[0xea..0xec].copy_from_slice(&((start >> shift) as u16).to_le_bytes());
         bytes[0xec..0xee].copy_from_slice(&2_u16.to_le_bytes());
         bytes.resize(start + 2 * unit + 1, 0x5a);
-        for available in [0, unit - 1, unit, unit + 1, 2 * unit - 1, 2 * unit, 2 * unit + 1] {
+        for available in [
+            0,
+            unit - 1,
+            unit,
+            unit + 1,
+            2 * unit - 1,
+            2 * unit,
+            2 * unit + 1,
+        ] {
             let parsed = parse_ne(&bytes[..start + available]);
             if available <= unit {
-                assert!(matches!(parsed, Err(FormatError::Truncated { context: "NE resource data", .. })));
+                assert!(matches!(
+                    parsed,
+                    Err(FormatError::Truncated {
+                        context: "NE resource data",
+                        ..
+                    })
+                ));
             } else {
                 let parsed = parsed.unwrap();
                 let row = &parsed.resource_types[0].resources[0];
@@ -181,8 +230,13 @@ fn resource_truncation_cannot_hide_a_missing_unit_or_invalid_offset() {
         }
         bytes[0xec..0xee].copy_from_slice(&0_u16.to_le_bytes());
         assert!(parse_ne(&bytes[..start]).is_ok());
-        assert!(matches!(parse_ne(&bytes[..start - 1]),
-            Err(FormatError::Truncated { context: "NE resource data", .. })));
+        assert!(matches!(
+            parse_ne(&bytes[..start - 1]),
+            Err(FormatError::Truncated {
+                context: "NE resource data",
+                ..
+            })
+        ));
     }
 }
 

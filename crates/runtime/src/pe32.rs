@@ -16,8 +16,8 @@ pub(crate) use identity::{
 };
 pub(crate) use image_arena::{Pe32ImageArena, Pe32ImageLease};
 pub(crate) use loader::{
-    Pe32LoadRecovery, Pe32LoadTransaction, apply_group_iat_writes,
-    preflight_unlinked_group_image, prepare_unlinked_group_module,
+    Pe32LoadRecovery, Pe32LoadTransaction, apply_group_iat_writes, preflight_unlinked_group_image,
+    prepare_unlinked_group_module,
 };
 pub(crate) use registry::{Pe32CallCompletion, Pe32ModuleRegistry};
 pub(crate) use types::{

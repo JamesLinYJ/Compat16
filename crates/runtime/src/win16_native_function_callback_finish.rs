@@ -1,5 +1,7 @@
 //! Native function callback return, source acknowledgement and terminal retirement.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -58,8 +60,12 @@ impl Win16State {
                         .expect("native function callback frame checked");
                     frame.guest_return = Some(value);
                     frame.active_call = Some(active_call);
-                    let transfer = cpu.control_transfer().ok_or_else(|| RuntimeError::new(
-                        Kind::InternalInvariant, "native callback restore lost its checked ABI return"))?;
+                    let transfer = cpu.control_transfer().ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "native callback restore lost its checked ABI return",
+                        )
+                    })?;
                     self.record_window_callback_return(CallbackKind::NativeFunction, transfer)?;
                     value
                 }
@@ -209,9 +215,7 @@ impl Win16State {
                 ended,
                 CallbackKind::NativeFunction,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.native_function_callbacks

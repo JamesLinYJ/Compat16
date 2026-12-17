@@ -3,6 +3,17 @@
 //! The document table owns guest OLE object and client FAR tokens. It never
 //! interprets them as native interface pointers.
 
+pub(super) struct PendingCreation {
+    pub operation_id: super::Win16Ole1OperationId,
+    pub initiating_callback_id: Option<u64>,
+    pub source_object: Option<u32>,
+    pub source_probe_policy: Win16Ole1SourceProbePolicy,
+    pub proxy_id: Option<super::Win16Ole1ClientProxyId>,
+    pub async_busy_command_on_return: Option<Win16Ole1AsyncCommand>,
+    pub client_far: u32,
+    pub expected_release_method: Win16Ole1ReleaseMethodExpectation,
+}
+
 use guest_core::memory::Memory;
 use win16_abi::Access;
 
@@ -72,7 +83,10 @@ impl Win16Ole1ClientDocuments {
             let existing_proxy = self.proxy_for_object(object_far);
             return match (self.client_for_object(object_far), existing_proxy, proxy_id) {
                 (Some(existing), Some(existing_proxy), Some(proxy_id))
-                    if existing == client_far && existing_proxy == proxy_id => Ok(()),
+                    if existing == client_far && existing_proxy == proxy_id =>
+                {
+                    Ok(())
+                }
                 (Some(existing), None, None) if existing == client_far => Ok(()),
                 _ => Err(OLE1_ERROR_OBJECT),
             };
@@ -154,15 +168,19 @@ impl Win16Ole1ClientDocuments {
     pub(super) fn begin_pending_creation(
         &mut self,
         handle: Win16Ole1ClientDocHandle,
-        operation_id: super::Win16Ole1OperationId,
-        initiating_callback_id: Option<u64>,
-        source_object: Option<u32>,
-        source_probe_policy: Win16Ole1SourceProbePolicy,
-        proxy_id: Option<super::Win16Ole1ClientProxyId>,
-        async_busy_command_on_return: Option<Win16Ole1AsyncCommand>,
-        client_far: u32,
-        expected_release_method: Win16Ole1ReleaseMethodExpectation,
+        pending: PendingCreation,
     ) -> Result<(), Win16Ole1Status> {
+        let PendingCreation {
+            operation_id,
+            initiating_callback_id,
+            source_object,
+            source_probe_policy,
+            proxy_id,
+            async_busy_command_on_return,
+            client_far,
+            expected_release_method,
+        } = pending;
+
         self.push_pending(
             handle,
             Win16Ole1PendingOperation::Creation {
@@ -271,9 +289,9 @@ impl Win16Ole1ClientDocuments {
 
     pub(super) fn finish_operation(&mut self, operation_id: super::Win16Ole1OperationId) {
         for document in self.documents.values_mut() {
-            document.pending_operations.retain(|operation| {
-                pending_operation_id(*operation) != operation_id
-            });
+            document
+                .pending_operations
+                .retain(|operation| pending_operation_id(*operation) != operation_id);
         }
     }
 
@@ -291,10 +309,12 @@ impl Win16Ole1ClientDocuments {
                         } => {
                             *awaiting_release = true;
                             *async_busy = match (*async_busy_command_on_return, *release_object) {
-                                (Some(command), Some(object_far)) => Some(Win16Ole1AsyncBusyOwner {
-                                    object_far,
-                                    command,
-                                }),
+                                (Some(command), Some(object_far)) => {
+                                    Some(Win16Ole1AsyncBusyOwner {
+                                        object_far,
+                                        command,
+                                    })
+                                }
                                 _ => None,
                             };
                         }
@@ -325,15 +345,16 @@ impl Win16Ole1ClientDocuments {
         let aliases = &self.protocol_aliases;
         let canonical = object_far.map(|object| canonical_in(aliases, object));
         let exists = self.documents.values().any(|document| {
-            document.pending_operations.iter().any(|operation| {
-                pending_operation_id(*operation) == operation_id
-            })
+            document
+                .pending_operations
+                .iter()
+                .any(|operation| pending_operation_id(*operation) == operation_id)
         });
         if !exists {
             return Err(OLE1_ERROR_OBJECT);
         }
-        if let Some(canonical) = canonical {
-            if self.documents.values().any(|document| {
+        if let Some(canonical) = canonical
+            && self.documents.values().any(|document| {
                 document.pending_operations.iter().any(|pending| {
                     pending_operation_id(*pending) != operation_id
                         && (pending_conflict_object(*pending)
@@ -343,18 +364,16 @@ impl Win16Ole1ClientDocuments {
             }) {
                 return Err(OLE1_BUSY);
             }
-        }
         for document in self.documents.values_mut() {
             if let Some(target_index) = document.pending_operations.iter().position(|operation| {
                 matches!(operation, Win16Ole1PendingOperation::Creation { operation_id: id, .. } if *id == operation_id)
-            }) {
-                if let Win16Ole1PendingOperation::Creation { release_object, .. } =
+            })
+                && let Win16Ole1PendingOperation::Creation { release_object, .. } =
                     &mut document.pending_operations[target_index]
                 {
                     *release_object = object_far;
                     return Ok(());
                 }
-            }
         }
         Err(OLE1_ERROR_OBJECT)
     }
@@ -504,47 +523,43 @@ impl Win16Ole1ClientDocuments {
     ) -> Option<super::Win16Ole1ClientProxyId> {
         let canonical_object = self.canonical_object(object_far);
         let mut removed_proxy = None;
-        if let Some((owner, _)) = self.owner_of(object_far) {
-            if let Some(document) = self.documents.get_mut(&owner) {
-                let aliases = &self.protocol_aliases;
-                document
-                    .pending_operations
-                    .retain(|operation| match *operation {
-                        Win16Ole1PendingOperation::Release {
-                            object_far: pending_far,
-                            awaiting_release,
-                            ..
-                        } => {
-                            !awaiting_release
-                                || canonical_in(aliases, pending_far) != canonical_object
-                        }
-                        Win16Ole1PendingOperation::Creation { .. } => true,
-                    });
-                document
-                    .objects
-                    .retain(|candidate| *candidate != canonical_object);
-                document
-                    .object_clients
-                    .retain(|(candidate, _)| *candidate != canonical_object);
-                removed_proxy = document
-                    .object_proxy_bindings
-                    .iter()
-                    .find_map(|(candidate, proxy)| {
-                        (*candidate == canonical_object).then_some(*proxy)
-                    });
-                document
-                    .object_proxy_bindings
-                    .retain(|(candidate, _)| *candidate != canonical_object);
-            }
+        if let Some((owner, _)) = self.owner_of(object_far)
+            && let Some(document) = self.documents.get_mut(&owner)
+        {
+            let aliases = &self.protocol_aliases;
+            document
+                .pending_operations
+                .retain(|operation| match *operation {
+                    Win16Ole1PendingOperation::Release {
+                        object_far: pending_far,
+                        awaiting_release,
+                        ..
+                    } => {
+                        !awaiting_release || canonical_in(aliases, pending_far) != canonical_object
+                    }
+                    Win16Ole1PendingOperation::Creation { .. } => true,
+                });
+            document
+                .objects
+                .retain(|candidate| *candidate != canonical_object);
+            document
+                .object_clients
+                .retain(|(candidate, _)| *candidate != canonical_object);
+            removed_proxy = document
+                .object_proxy_bindings
+                .iter()
+                .find_map(|(candidate, proxy)| (*candidate == canonical_object).then_some(*proxy));
+            document
+                .object_proxy_bindings
+                .retain(|(candidate, _)| *candidate != canonical_object);
         }
-        if let Some(proxy_id) = removed_proxy {
-            if let Some(binding) = self
+        if let Some(proxy_id) = removed_proxy
+            && let Some(binding) = self
                 .client_proxies
                 .iter_mut()
                 .find(|binding| binding.id == proxy_id)
-            {
-                binding.object = None;
-            }
+        {
+            binding.object = None;
         }
         self.protocol_aliases
             .retain(|alias| alias.canonical_object != canonical_object);
@@ -625,15 +640,10 @@ fn pending_source_probe(
     }
 }
 
-fn source_probe_matches(
-    probe: Win16Ole1SourceProbePolicy,
-    command: Win16Ole1AsyncCommand,
-) -> bool {
+fn source_probe_matches(probe: Win16Ole1SourceProbePolicy, command: Win16Ole1AsyncCommand) -> bool {
     match probe {
         Win16Ole1SourceProbePolicy::ProbeAsync => true,
-        Win16Ole1SourceProbePolicy::ProbeCreateAsync => {
-            (16..=21).contains(&command.wire_value())
-        }
+        Win16Ole1SourceProbePolicy::ProbeCreateAsync => (16..=21).contains(&command.wire_value()),
     }
 }
 

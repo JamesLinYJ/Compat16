@@ -418,7 +418,7 @@ impl NativeGlobalAtomLease {
             ));
         }
         wide.truncate(length);
-        let guest_name = codec.from_wide(&wide)?.bytes;
+        let guest_name = codec.encode_from_utf16(&wide)?.bytes;
         Ok(guest_name)
     }
 }
@@ -441,11 +441,14 @@ pub(super) fn snapshot_global_block(handle: HGLOBAL) -> Result<Vec<u8>, RuntimeE
 }
 
 /// Inspect only the fixed header before choosing a data-format-specific decoder.
-pub(super) fn snapshot_global_prefix(handle: HGLOBAL, length:usize) -> Result<Vec<u8>, RuntimeError> {
+pub(super) fn snapshot_global_prefix(
+    handle: HGLOBAL,
+    length: usize,
+) -> Result<Vec<u8>, RuntimeError> {
     snapshot_global_bytes(handle, Some(length))
 }
 
-fn snapshot_global_bytes(handle:HGLOBAL, prefix:Option<usize>) -> Result<Vec<u8>, RuntimeError> {
+fn snapshot_global_bytes(handle: HGLOBAL, prefix: Option<usize>) -> Result<Vec<u8>, RuntimeError> {
     if handle.is_null() {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -462,7 +465,10 @@ fn snapshot_global_bytes(handle:HGLOBAL, prefix:Option<usize>) -> Result<Vec<u8>
         ));
     }
     if prefix.is_some_and(|length| length > size) {
-        return Err(RuntimeError::new(Kind::InvalidInput,"classic DDE block is shorter than its header"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "classic DDE block is shorter than its header",
+        ));
     }
     let size = prefix.unwrap_or(size);
     let mut bytes = Vec::new();
@@ -556,13 +562,18 @@ fn word_at(bytes: &[u8], offset: usize, kind: &'static str) -> Result<u16, Runti
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeGlobalBlockLease, PackedDdeLParam, snapshot_global_block, unpack_without_free};
+    use super::{
+        NativeGlobalBlockLease, PackedDdeLParam, snapshot_global_block, unpack_without_free,
+    };
 
     #[test]
     fn all_links_unadvise_and_zero_status_ack_round_trip_with_their_own_message_types() {
         for message in [runtime::WM_DDE_UNADVISE, runtime::WM_DDE_ACK] {
             let parameter = PackedDdeLParam::new(message, 0, 0).unwrap();
-            assert_eq!(unpack_without_free(message, parameter.value()).unwrap(), (0, 0));
+            assert_eq!(
+                unpack_without_free(message, parameter.value()).unwrap(),
+                (0, 0)
+            );
             if message == runtime::WM_DDE_ACK {
                 assert_ne!(parameter.value(), 0);
             }

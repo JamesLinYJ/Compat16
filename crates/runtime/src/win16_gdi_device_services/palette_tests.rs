@@ -995,15 +995,23 @@ fn gdi_handle_select_palette_checks_the_displaced_object_on_rollback() {
             .into(),
         color: 0,
     };
-    assert_eq!(state.select_palette(dc, palette, true, &mut host).unwrap(), 0);
-    assert_eq!(host.device, [PALETTE, PREVIOUS].map(|palette| {
-        Win16GdiDeviceOperation::SelectPalette {
-            dc: NATIVE_DC,
-            palette,
-            force_background: true,
-        }
-    }));
-    let error = state.select_palette(dc, palette, false, &mut host).unwrap_err();
+    assert_eq!(
+        state.select_palette(dc, palette, true, &mut host).unwrap(),
+        0
+    );
+    assert_eq!(
+        host.device,
+        [PALETTE, PREVIOUS].map(|palette| {
+            Win16GdiDeviceOperation::SelectPalette {
+                dc: NATIVE_DC,
+                palette,
+                force_background: true,
+            }
+        })
+    );
+    let error = state
+        .select_palette(dc, palette, false, &mut host)
+        .unwrap_err();
     assert_eq!(error.kind(), Kind::HostFailure);
     assert_eq!(state.guest_gdi.existing_object(PREVIOUS), None);
 }

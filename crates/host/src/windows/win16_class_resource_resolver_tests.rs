@@ -13,8 +13,14 @@ fn class_resource_resolvers_reject_wrong_types_and_retired_tokens() {
     assert_ne!(resolve_cursor(Some(cursor), &images).unwrap().unwrap(), 0);
     assert_eq!(resolve_icon(None, &images).unwrap(), Some(0));
     assert_eq!(resolve_cursor(None, &images).unwrap(), Some(0));
-    assert_eq!(resolve_icon(Some(Win16HostIcon(cursor.0)), &images).unwrap(), None);
-    assert_eq!(resolve_cursor(Some(Win16HostCursor(icon.0)), &images).unwrap(), None);
+    assert_eq!(
+        resolve_icon(Some(Win16HostIcon(cursor.0)), &images).unwrap(),
+        None
+    );
+    assert_eq!(
+        resolve_cursor(Some(Win16HostCursor(icon.0)), &images).unwrap(),
+        None
+    );
     images.release_icon(icon).unwrap();
     images.release_cursor(cursor).unwrap();
     assert_eq!(resolve_icon(Some(icon), &images).unwrap(), None);
@@ -24,10 +30,30 @@ fn class_resource_resolvers_reject_wrong_types_and_retired_tokens() {
     let brush = objects.create_solid_brush(0x00_332211).unwrap().unwrap();
     let region = objects.create_region().unwrap().unwrap();
     let background = Some(Win16ClassBackground::Brush(brush));
-    assert_ne!(resolve_background(background, &objects).map(|value| value.handle).unwrap(), 0);
-    assert_eq!(resolve_background(Some(Win16ClassBackground::Brush(region)), &objects).map(|value| value.handle), None);
-    assert_eq!(resolve_background(None, &objects).map(|value| value.handle), Some(0));
-    assert_ne!(resolve_background(Some(Win16ClassBackground::SystemColor(5)), &objects).map(|value| value.handle).unwrap(), 0);
+    assert_ne!(
+        resolve_background(background, &objects)
+            .map(|value| value.handle)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        resolve_background(Some(Win16ClassBackground::Brush(region)), &objects)
+            .map(|value| value.handle),
+        None
+    );
+    assert_eq!(
+        resolve_background(None, &objects).map(|value| value.handle),
+        Some(0)
+    );
+    assert_ne!(
+        resolve_background(Some(Win16ClassBackground::SystemColor(5)), &objects)
+            .map(|value| value.handle)
+            .unwrap(),
+        0
+    );
     assert!(objects.delete(brush));
-    assert_eq!(resolve_background(background, &objects).map(|value| value.handle), None);
+    assert_eq!(
+        resolve_background(background, &objects).map(|value| value.handle),
+        None
+    );
 }

@@ -183,7 +183,11 @@ fn release_racing_recovery_cannot_resurrect_or_double_destroy_owner() {
         });
         barrier.wait();
         let mut recovered = None;
-        let result = table.lock().unwrap().adopt(110 as HICON, ImageKind::Icon, &mut recovered).unwrap();
+        let result = table
+            .lock()
+            .unwrap()
+            .adopt(110 as HICON, ImageKind::Icon, &mut recovered)
+            .unwrap();
         drop(recovered);
         thread.join().unwrap();
         let owned = table.lock().unwrap().images[&result].image.owned;
@@ -215,7 +219,8 @@ impl Drop for TestSlots {
         // Exercise the production cleanup traversal with a counted destructor,
         // then disarm all fake slots before NativeIconSlots reaches USER32.
         super::super::visit_unique_icon_slots(
-            &mut self.slots.large, &mut self.slots.small,
+            &mut self.slots.large,
+            &mut self.slots.small,
             |raw| self.destroyed.lock().unwrap().push(raw as usize),
         );
         self.slots.large.fill(std::ptr::null_mut());
@@ -233,8 +238,11 @@ fn extracted_aliases_transfer_once_and_preserve_output_slots() {
     let count = Arc::new(AtomicUsize::new(0));
     let mut slots = TestSlots::new(&[301, 0, 302, 301], &[302, 301]);
     let leftovers = Arc::clone(&slots.destroyed);
-    let result = images.retain_extracted_slots_with(&mut slots.slots, 4, true, 2, true,
-        |raw| images.insert_owned(guard(raw as usize, ImageKind::Icon, &count))).unwrap();
+    let result = images
+        .retain_extracted_slots_with(&mut slots.slots, 4, true, 2, true, |raw| {
+            images.insert_owned(guard(raw as usize, ImageKind::Icon, &count))
+        })
+        .unwrap();
     assert_eq!(result.0[0], result.0[3]);
     assert_eq!(result.0[0], result.1[1]);
     assert_eq!(result.0[2], result.1[0]);
@@ -252,11 +260,12 @@ fn extraction_failure_consumes_failed_slot_rolls_back_and_cleans_remaining_alias
     let count = Arc::new(AtomicUsize::new(0));
     let mut slots = TestSlots::new(&[303, 304, 305], &[304, 305]);
     let leftovers = Arc::clone(&slots.destroyed);
-    let result = images.retain_extracted_slots_with(&mut slots.slots, 3, true, 2, true,
-        |raw| {
-            if raw as usize == 304 { images.lock().unwrap().next_id = u64::MAX; }
-            images.insert_owned(guard(raw as usize, ImageKind::Icon, &count))
-        });
+    let result = images.retain_extracted_slots_with(&mut slots.slots, 3, true, 2, true, |raw| {
+        if raw as usize == 304 {
+            images.lock().unwrap().next_id = u64::MAX;
+        }
+        images.insert_owned(guard(raw as usize, ImageKind::Icon, &count))
+    });
     assert!(result.is_err());
     assert_eq!(count.load(Ordering::SeqCst), 2);
     assert!(images.lock().unwrap().images.is_empty());
@@ -271,11 +280,14 @@ fn extraction_owner_collision_disarms_all_aliases_and_preserves_existing_token()
     let images = images();
     let established = Arc::new(AtomicUsize::new(0));
     let incoming = Arc::new(AtomicUsize::new(0));
-    let existing = images.insert_owned(guard(307, ImageKind::Icon, &established)).unwrap();
+    let existing = images
+        .insert_owned(guard(307, ImageKind::Icon, &established))
+        .unwrap();
     let mut slots = TestSlots::new(&[306, 307], &[307]);
     let leftovers = Arc::clone(&slots.destroyed);
-    let result = images.retain_extracted_slots_with(&mut slots.slots, 2, true, 1, true,
-        |raw| images.insert_owned(guard(raw as usize, ImageKind::Icon, &incoming)));
+    let result = images.retain_extracted_slots_with(&mut slots.slots, 2, true, 1, true, |raw| {
+        images.insert_owned(guard(raw as usize, ImageKind::Icon, &incoming))
+    });
     assert!(result.is_err());
     assert_eq!(incoming.load(Ordering::SeqCst), 1);
     assert_eq!(established.load(Ordering::SeqCst), 0);
@@ -298,8 +310,14 @@ fn untransferred_native_slot_cleanup_deduplicates_both_arrays() {
 #[test]
 fn null_results_allocate_nothing() {
     let images = images();
-    assert_eq!(images.adopt_borrowed_icon(std::ptr::null_mut()).unwrap(), None);
-    assert_eq!(images.adopt_borrowed_cursor(std::ptr::null_mut()).unwrap(), None);
+    assert_eq!(
+        images.adopt_borrowed_icon(std::ptr::null_mut()).unwrap(),
+        None
+    );
+    assert_eq!(
+        images.adopt_borrowed_cursor(std::ptr::null_mut()).unwrap(),
+        None
+    );
     assert!(images.lock().unwrap().images.is_empty());
 }
 
@@ -343,7 +361,9 @@ fn maintenance_sweeps_are_amortized_and_expired_metadata_eventually_clears() {
     assert!(table.sweep_visits <= tokens.len() * 4);
     let remaining_operations = table.maintenance_left;
     assert!(remaining_operations <= tokens.len().max(64));
-    for _ in 0..remaining_operations { table.maintain(); }
+    for _ in 0..remaining_operations {
+        table.maintain();
+    }
     assert!(table.owners.is_empty());
 }
 
@@ -357,12 +377,18 @@ fn unlocked_guard(raw: usize, images: &Win16Images, count: &Arc<AtomicUsize>) ->
 fn consumed_registration_and_release_destroy_only_outside_mutex() {
     let images = images();
     let released = Arc::new(AtomicUsize::new(0));
-    let token = images.insert_owned(unlocked_guard(6001, &images, &released)).unwrap();
+    let token = images
+        .insert_owned(unlocked_guard(6001, &images, &released))
+        .unwrap();
     images.release_icon(Win16HostIcon(token)).unwrap();
     assert_eq!(released.load(Ordering::SeqCst), 1);
     let exhausted = Arc::new(AtomicUsize::new(0));
     images.lock().unwrap().next_id = u64::MAX;
-    assert!(images.insert_owned(unlocked_guard(6002, &images, &exhausted)).is_err());
+    assert!(
+        images
+            .insert_owned(unlocked_guard(6002, &images, &exhausted))
+            .is_err()
+    );
     assert_eq!(exhausted.load(Ordering::SeqCst), 1);
 }
 
@@ -371,13 +397,21 @@ fn recovery_error_transfers_last_owner_past_mutex_scope() {
     for exhaust in [false, true] {
         let images = images();
         let count = Arc::new(AtomicUsize::new(0));
-        let token = images.insert_owned(unlocked_guard(6003, &images, &count)).unwrap();
+        let token = images
+            .insert_owned(unlocked_guard(6003, &images, &count))
+            .unwrap();
         let lease = images.lock().unwrap().images.remove(&token).unwrap();
         let mut recovered = None;
         {
             let mut table = images.lock().unwrap();
-            if exhaust { table.next_id = u64::MAX; }
-            let kind = if exhaust { ImageKind::Icon } else { ImageKind::Cursor };
+            if exhaust {
+                table.next_id = u64::MAX;
+            }
+            let kind = if exhaust {
+                ImageKind::Icon
+            } else {
+                ImageKind::Cursor
+            };
             assert!(table.adopt(6003 as HICON, kind, &mut recovered).is_err());
             // Simulate the other call releasing its lease while adoption still
             // holds the table lock. The recovered error owner must escape it.
@@ -394,7 +428,9 @@ fn collision_error_transfers_last_established_owner_past_mutex_scope() {
     let images = images();
     let established = Arc::new(AtomicUsize::new(0));
     let rejected = Arc::new(AtomicUsize::new(0));
-    let token = images.insert_owned(unlocked_guard(6004, &images, &established)).unwrap();
+    let token = images
+        .insert_owned(unlocked_guard(6004, &images, &established))
+        .unwrap();
     let lease = images.lock().unwrap().images.remove(&token).unwrap();
     let mut incoming = unlocked_guard(6004, &images, &rejected);
     let mut collision = None;
@@ -418,15 +454,19 @@ fn get_cursor_borrowed_result_release_never_destroys_native_cursor() {
     let images = images();
     let count = Arc::new(AtomicUsize::new(0));
     let raw = 601usize as HICON;
-    let ResultValue::GetCursor(Some(cursor)) = get_cursor_with(&images, || raw).unwrap()
-        else { panic!("non-null external cursor must be borrowed"); };
+    let ResultValue::GetCursor(Some(cursor)) = get_cursor_with(&images, || raw).unwrap() else {
+        panic!("non-null external cursor must be borrowed");
+    };
     {
         let mut table = images.lock().unwrap();
         let retained = Arc::get_mut(table.images.get_mut(&cursor.0).unwrap()).unwrap();
         assert!(!retained.image.owned);
         retained.test_destruction = Some(Arc::clone(&count));
     }
-    assert_eq!(get_cursor_with(&images, || raw).unwrap(), ResultValue::GetCursor(Some(cursor)));
+    assert_eq!(
+        get_cursor_with(&images, || raw).unwrap(),
+        ResultValue::GetCursor(Some(cursor))
+    );
     assert_eq!(images.native_cursor(cursor).unwrap(), Some(raw));
     images.release_cursor(cursor).unwrap();
     assert_eq!(images.native_cursor(cursor).unwrap(), None);
@@ -442,20 +482,30 @@ fn get_cursor_preserves_owned_cursor_identity_and_single_destruction_authority()
 
     let images = images();
     let count = Arc::new(AtomicUsize::new(0));
-    let token = images.insert_owned(guard(602, ImageKind::Cursor, &count)).unwrap();
+    let token = images
+        .insert_owned(guard(602, ImageKind::Cursor, &count))
+        .unwrap();
     let cursor = Win16HostCursor(token);
     let lease = Arc::clone(&images.lock().unwrap().images[&token]);
-    assert_eq!(get_cursor_with(&images, || 602 as HICON).unwrap(),
-        ResultValue::GetCursor(Some(cursor)));
+    assert_eq!(
+        get_cursor_with(&images, || 602 as HICON).unwrap(),
+        ResultValue::GetCursor(Some(cursor))
+    );
     assert!(Arc::ptr_eq(&images.lock().unwrap().images[&token], &lease));
     images.release_cursor(cursor).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 0);
 
     // A suspended native call can retain the owner after token retirement.
-    let ResultValue::GetCursor(Some(recovered)) = get_cursor_with(&images, || 602 as HICON)
-        .unwrap() else { panic!("live cursor owner must be recoverable"); };
+    let ResultValue::GetCursor(Some(recovered)) =
+        get_cursor_with(&images, || 602 as HICON).unwrap()
+    else {
+        panic!("live cursor owner must be recoverable");
+    };
     assert_ne!(recovered, cursor);
-    assert!(Arc::ptr_eq(&images.lock().unwrap().images[&recovered.0], &lease));
+    assert!(Arc::ptr_eq(
+        &images.lock().unwrap().images[&recovered.0],
+        &lease
+    ));
     assert!(images.lock().unwrap().images[&recovered.0].image.owned);
     images.release_cursor(recovered).unwrap();
     drop(images);

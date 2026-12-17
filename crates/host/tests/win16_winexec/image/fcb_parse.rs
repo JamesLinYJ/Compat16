@@ -17,7 +17,9 @@ fn compare(code: &mut Code, mod_rm: u8, expected: u16) {
 }
 
 pub fn fcb_parse_program(protected: bool, dbcs: bool) -> Vec<u8> {
-    let mut cases: Vec<(&[u8], u8, u8, u16, [u8; 16])> = vec![
+    type FcbParseCase<'a> = (&'a [u8], u8, u8, u16, [u8; 16]);
+
+    let mut cases: Vec<FcbParseCase<'_>> = vec![
         (b"c:readme.txt rest\0", 0, 0, 12, fcb(3, b"README  TXT")),
         (b" \t,foo?.* tail\0", 1, 1, 9, fcb(0, b"FOO?    ???")),
         (b"\r", 14, 0, 0, fcb(2, b"OLDNAME XYZ")),

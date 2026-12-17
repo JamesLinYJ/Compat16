@@ -447,7 +447,10 @@ pub(super) fn playback_position(
 }
 
 fn validate_samples(samples: &[u8], block_align: u16, boundaries: &[u64]) -> Option<u64> {
-    if block_align == 0 || samples.is_empty() || samples.len() % usize::from(block_align) != 0 {
+    if block_align == 0
+        || samples.is_empty()
+        || !samples.len().is_multiple_of(usize::from(block_align))
+    {
         return None;
     }
     let frames = u64::try_from(samples.len() / usize::from(block_align)).ok()?;

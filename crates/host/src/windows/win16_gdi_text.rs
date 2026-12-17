@@ -5,8 +5,8 @@ use runtime::{
 };
 use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    DT_MODIFYSTRING, DrawTextW, ETO_GLYPH_INDEX, ETO_PDY, ExtTextOutW, GetTextExtentPoint32W,
-    GetTabbedTextExtentW, TabbedTextOutW, TextOutW,
+    DT_MODIFYSTRING, DrawTextW, ETO_GLYPH_INDEX, ETO_PDY, ExtTextOutW, GetTabbedTextExtentW,
+    GetTextExtentPoint32W, TabbedTextOutW, TextOutW,
 };
 
 use super::super::guest_text::{GuestTextBuffer, GuestTextSpan};
@@ -15,7 +15,10 @@ use super::super::win16_gdi::Win16Dcs;
 /// Convert a counted guest byte string using the encoding captured by its DC
 /// table. Conversion uses the selected Windows code page instead of the
 /// process ACP, retaining Windows' legacy replacement behavior.
-fn text_codec(dcs: &Win16Dcs, code_page: Option<u16>) -> Result<super::super::guest_text::GuestTextCodec, RuntimeError> {
+fn text_codec(
+    dcs: &Win16Dcs,
+    code_page: Option<u16>,
+) -> Result<super::super::guest_text::GuestTextCodec, RuntimeError> {
     match code_page {
         Some(page) => super::super::guest_text::GuestTextCodec::new(u32::from(page))
             .map_err(|error| error.with_context("select Win16 GDI text code page")),
@@ -107,18 +110,30 @@ pub(super) fn tabbed_text(
     // Win16 counts guest bytes; the W APIs count UTF-16 units. Tabs remain
     // logical positions and must not be scaled by the text's byte length.
     let wide = guest_text(dcs, bytes, None)?;
-    let (Ok(count), Ok(tab_count)) = (i32::try_from(wide.len()), i32::try_from(tab_stops.len())) else {
+    let (Ok(count), Ok(tab_count)) = (i32::try_from(wide.len()), i32::try_from(tab_stops.len()))
+    else {
         return Ok(Win16DrawingResult::PackedTextExtent(0));
     };
     let empty = [0_u16; 1];
     let pointer = text_pointer(&wide, &empty);
-    let stops = if tab_stops.is_empty() { std::ptr::null() } else { tab_stops.as_ptr() };
+    let stops = if tab_stops.is_empty() {
+        std::ptr::null()
+    } else {
+        tab_stops.as_ptr()
+    };
     // SAFETY: The HDC lease, owned converted text and widened tab array stay
     // live for this synchronous call. No guest address reaches native USER.
     let extent = unsafe {
         match output {
             Some((x, y, origin)) => TabbedTextOutW(
-                dc_use.native(), x, y, pointer, count, tab_count, stops, origin,
+                dc_use.native(),
+                x,
+                y,
+                pointer,
+                count,
+                tab_count,
+                stops,
+                origin,
             ) as u32,
             None => GetTabbedTextExtentW(dc_use.native(), pointer, count, tab_count, stops),
         }
@@ -130,12 +145,10 @@ pub(super) fn tabbed_text(
 pub(super) fn ext_text_out(
     dcs: &Win16Dcs,
     dc: Win16HostDc,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
     options: u32,
     rect: Option<Win16DrawingRect>,
-    bytes: &[u8],
-    spacing: Option<&[i32]>,
+    (bytes, spacing): (&[u8], Option<&[i32]>),
     code_page: Option<u16>,
 ) -> Result<bool, RuntimeError> {
     let Some(dc_use) = dcs.lease_dc(dc)? else {
@@ -159,15 +172,14 @@ pub(super) fn ext_text_out(
                 // failure; propagate the typed cause without converting twice.
                 Err(error) => return Err(error.with_context("map Win16 ExtTextOut spacing text")),
             };
-            let Some(converted) =
-                convert_spacing(&spans, bytes, &wide, values, options & ETO_PDY != 0)?
-            else {
+            let Some(converted) = convert_spacing(&spans, bytes, &wide, values)? else {
                 return Ok(false);
             };
             Some(converted)
         }
         None => {
-            text_codec(dcs, code_page)?.to_wide_into(bytes, &mut wide)
+            text_codec(dcs, code_page)?
+                .to_wide_into(bytes, &mut wide)
                 .map_err(|error| error.with_context("decode Win16 GDI guest text"))?;
             None
         }
@@ -190,6 +202,10 @@ pub(super) fn ext_text_out(
         .as_ref()
         .filter(|values| !values.is_empty())
         .map_or(std::ptr::null(), |values| values.as_ptr());
+    // The guest spacing option is one INT per byte. Native `ETO_PDY` would
+    // read a second INT per glyph and walk off that array, so the draw keeps
+    // the single advances and clears only that pair-layout bit.
+    let native_options = options & !ETO_PDY;
     // SAFETY: The HDC lease, UTF-16 string, optional copied RECT, and remapped
     // spacing array are owned and remain live for the synchronous GDI call.
     Ok(unsafe {
@@ -197,7 +213,7 @@ pub(super) fn ext_text_out(
             dc_use.native(),
             x,
             y,
-            options,
+            native_options,
             rect_pointer,
             pointer,
             count,
@@ -210,24 +226,19 @@ pub(super) fn ext_text_out(
 /// `GuestTextCodec` supplies exact guest-byte/UTF-16 ranges, which Windows' W
 /// APIs no longer retain. This combines source-byte advances for a DBCS
 /// character and keeps one total advance across any surrogate pair.
+///
+/// Learn documents one ANSI `lpDx` INT per string byte. `ETO_PDY` does not
+/// add a second guest INT on this export.
 fn convert_spacing(
     spans: &[GuestTextSpan],
     bytes: &[u8],
     wide: &[u16],
     guest_spacing: &[i32],
-    pdy: bool,
 ) -> Result<Option<Vec<i32>>, RuntimeError> {
-    let values_per_byte = if pdy { 2 } else { 1 };
-    let Some(expected) = bytes.len().checked_mul(values_per_byte) else {
-        return Ok(None);
-    };
-    if guest_spacing.len() != expected {
+    if guest_spacing.len() != bytes.len() {
         return Ok(None);
     }
-    let values_per_wide_unit = if pdy { 2 } else { 1 };
-    let Some(output_len) = wide.len().checked_mul(values_per_wide_unit) else {
-        return Ok(None);
-    };
+    let output_len = wide.len();
     let mut output = Vec::new();
     output.try_reserve_exact(output_len).map_err(|error| {
         RuntimeError::with_source(
@@ -256,36 +267,19 @@ fn convert_spacing(
         }
 
         let mut x_advance = 0_i32;
-        let mut y_advance = 0_i32;
         for byte_index in byte_range.clone() {
-            let Some(base) = byte_index.checked_mul(values_per_byte) else {
-                return Ok(None);
-            };
-            x_advance = x_advance.checked_add(guest_spacing[base]).ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InvalidInput,
-                    "Win16 ExtTextOut x displacement overflow",
-                )
-            })?;
-            if pdy {
-                y_advance = y_advance
-                    .checked_add(guest_spacing[base + 1])
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InvalidInput,
-                            "Win16 ExtTextOut y displacement overflow",
-                        )
-                    })?;
-            }
+            x_advance = x_advance
+                .checked_add(guest_spacing[byte_index])
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InvalidInput,
+                        "Win16 ExtTextOut x displacement overflow",
+                    )
+                })?;
         }
 
         for unit_index in 0..unit_range.len() {
-            if pdy {
-                output.push(if unit_index == 0 { x_advance } else { 0 });
-                output.push(if unit_index == 0 { y_advance } else { 0 });
-            } else {
-                output.push(if unit_index == 0 { x_advance } else { 0 });
-            }
+            output.push(if unit_index == 0 { x_advance } else { 0 });
         }
         byte_offset = byte_range.end;
         wide_offset = unit_range.end;
@@ -329,11 +323,13 @@ pub(super) fn draw_text(
 
     let mut wide = GuestTextBuffer::acquire();
     let native_count = if count == -1 {
-        dcs.text_codec().to_wide_z_into(&bytes, &mut wide)
+        dcs.text_codec()
+            .to_wide_z_into(&bytes, &mut wide)
             .map_err(|error| error.with_context("decode Win16 GDI guest text"))?;
         -1
     } else {
-        dcs.text_codec().to_wide_into(&bytes, &mut wide)
+        dcs.text_codec()
+            .to_wide_into(&bytes, &mut wide)
             .map_err(|error| error.with_context("decode Win16 GDI guest text"))?;
         let Ok(count) = i32::try_from(wide.len()) else {
             return Ok(Win16DrawingResult::DrawText { height: 0, rect });

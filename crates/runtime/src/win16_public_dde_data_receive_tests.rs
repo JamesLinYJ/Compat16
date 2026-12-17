@@ -277,8 +277,7 @@ fn public_dde_data_native_dispatch_requires_exact_removed_response_and_retires_s
         .record(
             crate::win16_host_message_calls::DdeScalarPost::Request,
             state.tasks.current().unwrap(),
-            CLIENT,
-            SERVER,
+            (CLIENT, SERVER),
             42,
             1,
             request.transfer,

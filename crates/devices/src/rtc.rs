@@ -1,5 +1,5 @@
-use crate::bios::{set_high_byte, set_low_byte, BDA_BASE};
 use crate::DeviceError;
+use crate::bios::{BDA_BASE, set_high_byte, set_low_byte};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -27,9 +27,15 @@ pub struct RtcState {
 }
 
 impl RtcState {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
-    pub fn update_bda(&mut self, memory: &mut impl GuestMemory, unix_seconds: i64) -> Result<ClockReading, MemoryError> {
+    pub fn update_bda(
+        &mut self,
+        memory: &mut impl GuestMemory,
+        unix_seconds: i64,
+    ) -> Result<ClockReading, MemoryError> {
         let reading = self.observe(unix_seconds);
         memory.write_u32(PhysAddr(BDA_BASE + 0x6c), reading.ticks)?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x70), reading.midnight_rollovers)?;
@@ -83,7 +89,12 @@ impl RtcState {
                 set_low_byte(&mut regs.edx, to_bcd(datetime.day));
                 regs.set_carry(false);
             }
-            _ => return Err(DeviceError::UnsupportedInterrupt { interrupt: 0x1a, function }),
+            _ => {
+                return Err(DeviceError::UnsupportedInterrupt {
+                    interrupt: 0x1a,
+                    function,
+                });
+            }
         }
         Ok(())
     }
@@ -92,22 +103,29 @@ impl RtcState {
     /// rollover state for INT 1Ah function 00h.
     pub fn observe(&mut self, unix_seconds: i64) -> ClockReading {
         let day = unix_seconds.div_euclid(86_400);
-        if let Some(previous) = self.last_day {
-            if day > previous {
-                let crossed = day.saturating_sub(previous).min(i64::from(u8::MAX)) as u8;
-                self.unacknowledged_midnights = self.unacknowledged_midnights.wrapping_add(crossed);
-            }
+        if let Some(previous) = self.last_day
+            && day > previous
+        {
+            let crossed = day.saturating_sub(previous).min(i64::from(u8::MAX)) as u8;
+            self.unacknowledged_midnights = self.unacknowledged_midnights.wrapping_add(crossed);
         }
         self.last_day = Some(day);
         let second_of_day = unix_seconds.rem_euclid(86_400) as u64;
         let ticks = (second_of_day * BIOS_TICKS_PER_DAY / 86_400) as u32;
-        ClockReading { ticks, midnight_rollovers: self.unacknowledged_midnights }
+        ClockReading {
+            ticks,
+            midnight_rollovers: self.unacknowledged_midnights,
+        }
     }
 
-    pub fn acknowledge_midnight(&mut self) { self.unacknowledged_midnights = 0; }
+    pub fn acknowledge_midnight(&mut self) {
+        self.unacknowledged_midnights = 0;
+    }
 }
 
-pub fn to_bcd(value: u8) -> u8 { ((value / 10) << 4) | (value % 10) }
+pub fn to_bcd(value: u8) -> u8 {
+    ((value / 10) << 4) | (value % 10)
+}
 
 /// Gregorian calendar conversion using integer arithmetic only. The same
 /// timestamp always produces the same guest date/time on every host.
@@ -117,7 +135,8 @@ pub fn unix_seconds_to_datetime(unix_seconds: i64) -> DateTime {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 }.div_euclid(146_097);
     let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;

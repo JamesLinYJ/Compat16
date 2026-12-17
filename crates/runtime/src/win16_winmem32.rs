@@ -13,8 +13,8 @@
 
 use std::collections::BTreeMap;
 
-use guest_core::memory::Memory;
 use guest_core::OwnerId;
+use guest_core::memory::Memory;
 use win16_abi::{
     Access, AccessRights, AllocationFlags, GlobalHandle, GuestMemoryOwner, SegmentedPointer,
     SelectorRef, WINMEM32_INSUFFICIENT_MEMORY, WINMEM32_INSUFFICIENT_SELECTORS,
@@ -431,9 +431,14 @@ impl Win16State {
         self.selectors
             .free_block(object.aliases[index].selector)
             .map_err(|error| crate::runtime_error(error).with_context("WINMEM32 alias free"))?;
-        self.winmem32.objects.get_mut(&selector).ok_or_else(|| {
-            RuntimeError::new(Kind::InternalInvariant, "WINMEM32 object disappeared")
-        })?.aliases.remove(index);
+        self.winmem32
+            .objects
+            .get_mut(&selector)
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::InternalInvariant, "WINMEM32 object disappeared")
+            })?
+            .aliases
+            .remove(index);
         Ok(0)
     }
 
@@ -441,17 +446,31 @@ impl Win16State {
     // WINMEM32 owns its selector runs separately. Check both before retiring
     // even the first descriptor. A ToolHelp registration can name any tile.
     fn winmem32_in_use(&self, object: &Object) -> Result<bool, RuntimeError> {
-        if self.heap.retention_pin_count(object.handle).map_err(crate::runtime_error)? != 0
-            || self.heap.info(object.handle).map_err(crate::runtime_error)?.lock_count != 0
+        if self
+            .heap
+            .retention_pin_count(object.handle)
+            .map_err(crate::runtime_error)?
+            != 0
+            || self
+                .heap
+                .info(object.handle)
+                .map_err(crate::runtime_error)?
+                .lock_count
+                != 0
         {
             return Ok(true);
         }
         for head in std::iter::once(object.selector)
             .chain(object.aliases.iter().map(|alias| alias.selector))
         {
-            let size = self.selectors.allocation_size(head).map_err(crate::runtime_error)?;
+            let size = self
+                .selectors
+                .allocation_size(head)
+                .map_err(crate::runtime_error)?;
             for offset in (0..size).step_by(0x1_0000) {
-                let tile = self.selectors.add_bytes(SegmentedPointer::new(head, 0), offset)
+                let tile = self
+                    .selectors
+                    .add_bytes(SegmentedPointer::new(head, 0), offset)
                     .map_err(crate::runtime_error)?;
                 if self.legacy_cpu_frame_owns_selector(tile.selector()) {
                     return Ok(true);
@@ -570,9 +589,7 @@ impl Win16State {
         // later failure cannot leave a runnable code selector.
         if let Err(error) = self.release_tracked_aliases(&mut object.aliases, true) {
             self.winmem32.objects.insert(raw, object);
-            return Err(
-                crate::runtime_error(error).with_context("WINMEM32 code alias release")
-            );
+            return Err(crate::runtime_error(error).with_context("WINMEM32 code alias release"));
         }
         if let Err(error) = self.release_tracked_aliases(&mut object.aliases, false) {
             self.winmem32.objects.insert(raw, object);

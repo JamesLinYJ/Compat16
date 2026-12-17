@@ -1,7 +1,10 @@
 //! KERNEL.310 through checked DS selectors and the real service gate.
 
+use super::super::{
+    ImportBinding,
+    test_support::{NoHost, tiny_ne_executable},
+};
 use super::LocalOperation;
-use super::super::{ImportBinding, test_support::{NoHost, tiny_ne_executable}};
 use crate::{DiagnosticKind as Kind, Runtime, RuntimeError};
 use guest_core::{PhysAddr, Selector};
 use win16_abi::{AccessRights, ExportLookupTarget, SelectorRef, lookup_export};
@@ -11,14 +14,28 @@ fn fixture() -> Runtime {
 }
 
 fn segment(runtime: &mut Runtime, base: u32, size: u32, rights: AccessRights) -> SelectorRef {
-    runtime.win16.as_mut().unwrap().selectors
-        .alloc_block(PhysAddr(base), size, rights, &runtime.memory).unwrap()
+    runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .selectors
+        .alloc_block(PhysAddr(base), size, rights, &runtime.memory)
+        .unwrap()
 }
 
 fn heap_segment(runtime: &mut Runtime, base: u32, size: u16) -> u16 {
-    let ds = segment(runtime, base, u32::from(size), AccessRights::read_write()).raw().0;
-    assert_eq!(runtime.win16.as_mut().unwrap()
-        .local_init(ds, ds, 0x10, size - 1, &mut runtime.memory).unwrap(), 1);
+    let ds = segment(runtime, base, u32::from(size), AccessRights::read_write())
+        .raw()
+        .0;
+    assert_eq!(
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .local_init(ds, ds, 0x10, size - 1, &mut runtime.memory)
+            .unwrap(),
+        1
+    );
     ds
 }
 
@@ -27,13 +44,19 @@ fn snapshot(runtime: &Runtime, ds: u16) -> (PhysAddr, Vec<u8>) {
     let reference = state.selectors.reference(Selector(ds)).unwrap();
     let descriptor = state.selectors.describe(reference).unwrap();
     let mut bytes = vec![0; descriptor.limit as usize + 1];
-    runtime.memory.read_physical(descriptor.base, &mut bytes).unwrap();
+    runtime
+        .memory
+        .read_physical(descriptor.base, &mut bytes)
+        .unwrap();
     (descriptor.base, bytes)
 }
 
 fn delta(runtime: &mut Runtime, ds: u16, delta: u16) -> Result<u32, RuntimeError> {
-    runtime.win16.as_mut().unwrap().local_operation(ds,
-        LocalOperation::HandleDelta { delta }, &mut runtime.memory)
+    runtime.win16.as_mut().unwrap().local_operation(
+        ds,
+        LocalOperation::HandleDelta { delta },
+        &mut runtime.memory,
+    )
 }
 
 fn gate(runtime: &mut Runtime, delta: u16) -> u16 {
@@ -45,18 +68,40 @@ fn gate(runtime: &mut Runtime, delta: u16) -> u16 {
     bytes.extend_from_slice(&return_cs.to_le_bytes());
     bytes.extend_from_slice(&delta.to_le_bytes());
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(0xa55a);
     runtime.cpu.regs.set_dx(0x5aa5);
-    assert_eq!(state.dispatch(&mut runtime.cpu, &mut runtime.memory,
-        &mut runtime.dos, &mut NoHost, 0).unwrap(), None);
-    assert_eq!((runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()),
-        (return_cs, return_ip, stack + 6));
+    assert_eq!(
+        state
+            .dispatch(
+                &mut runtime.cpu,
+                &mut runtime.memory,
+                &mut runtime.dos,
+                &mut NoHost,
+                0
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        (
+            runtime.cpu.regs.cs,
+            runtime.cpu.regs.ip(),
+            runtime.cpu.regs.sp()
+        ),
+        (return_cs, return_ip, stack + 6)
+    );
     assert_eq!(runtime.cpu.regs.dx(), 0x5aa5);
     runtime.cpu.regs.ax()
 }
@@ -78,7 +123,9 @@ fn local_handle_delta_uses_calling_dgroup_and_shared_alias_backing() {
     let mut runtime = fixture();
     let first = heap_segment(&mut runtime, 0x80000, 4096);
     let second = heap_segment(&mut runtime, 0x82000, 4096);
-    let alias = segment(&mut runtime, 0x80000, 4096, AccessRights::read_write()).raw().0;
+    let alias = segment(&mut runtime, 0x80000, 4096, AccessRights::read_write())
+        .raw()
+        .0;
     runtime.cpu.regs.ds = first;
     assert_eq!(gate(&mut runtime, 1), 1);
     runtime.cpu.regs.ds = second;
@@ -95,12 +142,17 @@ fn local_handle_delta_uses_calling_dgroup_and_shared_alias_backing() {
 fn local_handle_delta_readonly_query_is_byte_pure_and_set_is_rejected() {
     let mut runtime = fixture();
     let ds = heap_segment(&mut runtime, 0x80000, 4096);
-    let alias = segment(&mut runtime, 0x80000, 4096, AccessRights::read_only()).raw().0;
+    let alias = segment(&mut runtime, 0x80000, 4096, AccessRights::read_only())
+        .raw()
+        .0;
     let before = snapshot(&runtime, ds);
     assert_eq!(delta(&mut runtime, alias, 0).unwrap(), 32);
     assert_eq!(snapshot(&runtime, ds), before);
     for value in [1, 32, 0xffff] {
-        assert_eq!(delta(&mut runtime, alias, value).unwrap_err().kind(), Kind::GuestFault);
+        assert_eq!(
+            delta(&mut runtime, alias, value).unwrap_err().kind(),
+            Kind::GuestFault
+        );
         assert_eq!(snapshot(&runtime, ds), before);
     }
 }
@@ -129,12 +181,20 @@ fn local_handle_delta_invalid_and_malformed_heaps_do_not_change_memory() {
     bytes[info + 0x28] ^= 1;
     runtime.memory.write_physical(address, &bytes).unwrap();
     for value in [0, 1, 0xffff] {
-        assert_eq!(delta(&mut runtime, ds, value).unwrap_err().kind(), Kind::GuestFault);
+        assert_eq!(
+            delta(&mut runtime, ds, value).unwrap_err().kind(),
+            Kind::GuestFault
+        );
         assert_eq!(snapshot(&runtime, ds).1, bytes);
-        assert_eq!(delta(&mut runtime, 0, value).unwrap_err().kind(), Kind::GuestFault);
+        assert_eq!(
+            delta(&mut runtime, 0, value).unwrap_err().kind(),
+            Kind::GuestFault
+        );
         assert_eq!(snapshot(&runtime, ds).1, bytes);
     }
-    let empty = segment(&mut runtime, 0x82000, 4096, AccessRights::read_write()).raw().0;
+    let empty = segment(&mut runtime, 0x82000, 4096, AccessRights::read_write())
+        .raw()
+        .0;
     let before = snapshot(&runtime, empty);
     assert_eq!(delta(&mut runtime, empty, 0).unwrap(), 0);
     assert_eq!(delta(&mut runtime, empty, 2).unwrap(), 0);
@@ -145,8 +205,18 @@ fn local_handle_delta_invalid_and_malformed_heaps_do_not_change_memory() {
 fn local_handle_delta_small_custom_heap_supports_payload_and_later_table_expansion() {
     let mut runtime = fixture();
     let ds = heap_segment(&mut runtime, 0x80000, 256);
-    let allocate = |runtime: &mut Runtime, size| runtime.win16.as_mut().unwrap()
-        .local_operation(ds, LocalOperation::Alloc { flags: 0x12, size }, &mut runtime.memory).unwrap();
+    let allocate = |runtime: &mut Runtime, size| {
+        runtime
+            .win16
+            .as_mut()
+            .unwrap()
+            .local_operation(
+                ds,
+                LocalOperation::Alloc { flags: 0x12, size },
+                &mut runtime.memory,
+            )
+            .unwrap()
+    };
     assert_eq!(allocate(&mut runtime, 96), 0);
     assert_eq!(delta(&mut runtime, ds, 1).unwrap(), 1);
     let first = allocate(&mut runtime, 96);
@@ -157,8 +227,18 @@ fn local_handle_delta_small_custom_heap_supports_payload_and_later_table_expansi
     assert_ne!(second, 0);
     assert_ne!(third, 0);
     assert_ne!(second, third);
-    let size = runtime.win16.as_mut().unwrap().local_operation(ds,
-        LocalOperation::Size { handle: first as u16 }, &mut runtime.memory).unwrap();
+    let size = runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .local_operation(
+            ds,
+            LocalOperation::Size {
+                handle: first as u16,
+            },
+            &mut runtime.memory,
+        )
+        .unwrap();
     assert!(size >= 96);
     // Custom backing remains bounded; changing policy does not resize DGROUP.
     assert_eq!(snapshot(&runtime, ds).1.len(), 256);

@@ -42,8 +42,10 @@ pub trait RuntimeDdeHost {
         _owner: crate::Win16HostDdeOwner,
         _worker_generation: u64,
     ) -> Result<bool, RuntimeError> {
-        Err(RuntimeError::new(DiagnosticKind::CompatibilityGap,
-            "host Win16 DDE callback retirement readback is unavailable"))
+        Err(RuntimeError::new(
+            DiagnosticKind::CompatibilityGap,
+            "host Win16 DDE callback retirement readback is unavailable",
+        ))
     }
 
     /// Retire one native callback source after its runtime-owned resources and

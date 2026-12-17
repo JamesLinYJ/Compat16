@@ -5,7 +5,9 @@ use guest_core::{GuestMemory, MemoryError, PhysAddr};
 struct Memory(Vec<u8>);
 
 impl Memory {
-    fn new(size: usize) -> Self { Self(vec![0; size]) }
+    fn new(size: usize) -> Self {
+        Self(vec![0; size])
+    }
 
     fn put(&mut self, address: u32, bytes: &[u8]) {
         let start = address as usize;
@@ -14,11 +16,15 @@ impl Memory {
 }
 
 impl GuestMemory for Memory {
-    fn len(&self) -> u32 { self.0.len() as u32 }
+    fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
 
     fn read(&self, address: PhysAddr, bytes: &mut [u8]) -> Result<(), MemoryError> {
         let start = usize::try_from(address.0).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = start.checked_add(bytes.len()).ok_or(MemoryError::AddressOverflow)?;
+        let end = start
+            .checked_add(bytes.len())
+            .ok_or(MemoryError::AddressOverflow)?;
         let source = self.0.get(start..end).ok_or(MemoryError::OutOfBounds {
             address: address.0,
             length: bytes.len(),
@@ -29,7 +35,9 @@ impl GuestMemory for Memory {
 
     fn write(&mut self, address: PhysAddr, bytes: &[u8]) -> Result<(), MemoryError> {
         let start = usize::try_from(address.0).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = start.checked_add(bytes.len()).ok_or(MemoryError::AddressOverflow)?;
+        let end = start
+            .checked_add(bytes.len())
+            .ok_or(MemoryError::AddressOverflow)?;
         let target = self.0.get_mut(start..end).ok_or(MemoryError::OutOfBounds {
             address: address.0,
             length: bytes.len(),
@@ -101,13 +109,20 @@ fn dac_blocks_wrap_index_and_keep_six_bit_components() {
     regs.set_al(0x17);
     regs.set_dx(0x400);
     invoke(&vga, &mut regs, &mut memory).unwrap();
-    assert_eq!(&memory.0[0x400..0x406], &[0x3f, 0x02, 0x01, 0x01, 0x00, 0x3f]);
+    assert_eq!(
+        &memory.0[0x400..0x406],
+        &[0x3f, 0x02, 0x01, 0x01, 0x00, 0x3f]
+    );
 
     let before = vga.borrow().palette;
     regs.set_bx(0x0101);
     regs.set_dx(0x300);
     invoke(&vga, &mut regs, &mut memory).unwrap();
-    assert_eq!(vga.borrow().palette, before, "out-of-range DAC index is ignored");
+    assert_eq!(
+        vga.borrow().palette,
+        before,
+        "out-of-range DAC index is ignored"
+    );
 }
 
 #[test]
@@ -177,12 +192,12 @@ fn vga_presence_memory_and_functionality_queries_report_modeled_state() {
     assert_eq!(regs.bl(), 3);
     assert_eq!(regs.cx(), 0);
 
-    memory.put((BDA_BASE + 0x49) as u32, &[3]);
+    memory.put(BDA_BASE + 0x49, &[3]);
     write_word(&mut memory, 0x4c, 0x1000);
     write_word(&mut memory, 0x4e, 0x2000);
-    memory.put((BDA_BASE + 0x50) as u32, &[1, 2, 3, 4]);
+    memory.put(BDA_BASE + 0x50, &[1, 2, 3, 4]);
     write_word(&mut memory, 0x60, 0x0607);
-    memory.put((BDA_BASE + 0x62) as u32, &[0]);
+    memory.put(BDA_BASE + 0x62, &[0]);
     write_word(&mut memory, 0x63, 0x03d4);
     {
         let mut state = vga.borrow_mut();
@@ -198,7 +213,9 @@ fn vga_presence_memory_and_functionality_queries_report_modeled_state() {
     invoke(&vga, &mut regs, &mut memory).unwrap();
     assert_eq!(regs.al(), 0x1b);
     let mut state = [0; STATE_BYTES];
-    memory.read(real_address(0x2000, 0x0100), &mut state).unwrap();
+    memory
+        .read(real_address(0x2000, 0x0100), &mut state)
+        .unwrap();
     assert_eq!(&state[0..4], &[0x00, 0x30, 0x00, 0xf0]);
     assert_eq!(state[4], 3);
     assert_eq!(u16::from_le_bytes([state[5], state[6]]), 80);
@@ -227,9 +244,17 @@ fn static_functionality_table_and_mode_metadata_are_truthful() {
     let table = functionality_table();
     assert_eq!(table[0] & (1 << 3), 1 << 3, "mode 03h is implemented");
     assert_eq!(table[1] & (1 << 0), 0, "mode 08h is not advertised");
-    assert_eq!(table[7], 1 << 2, "implemented VGA text modes use 400-line cells");
+    assert_eq!(
+        table[7],
+        1 << 2,
+        "implemented VGA text modes use 400-line cells"
+    );
     assert_eq!(table[0x0a] & 0x80, 0, "color paging is not implemented");
-    assert_eq!(table[0x0a] & (1 << 1), 0, "persistent summing is not implemented");
+    assert_eq!(
+        table[0x0a] & (1 << 1),
+        0,
+        "persistent summing is not implemented"
+    );
 
     assert_eq!(mode_color_count(modes::mode_info(0x0f).unwrap()), 2);
     assert_eq!(mode_color_count(modes::mode_info(0x11).unwrap()), 2);
@@ -243,9 +268,11 @@ fn static_functionality_table_and_mode_metadata_are_truthful() {
 fn unsupported_ah10_subfunctions_leave_registers_and_state_unchanged() {
     let vga = VgaDevice::new();
     let mut memory = Memory::new(0x10_0000);
-    let mut regs = Registers::default();
-    regs.eax = 0x1234_10fe;
-    regs.ebx = 0x5678_9abc;
+    let mut regs = Registers {
+        eax: 0x1234_10fe,
+        ebx: 0x5678_9abc,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_generation = vga.generation();
     let before_state = vga.borrow().clone();
@@ -264,20 +291,23 @@ fn runtime_unknown_vbe_function_returns_failure_without_reading_or_writing_the_b
 
     // Deliberately invalid VBE output address proves this absent extension
     // returns its failure status without attempting an information-block write.
-    let mut regs = Registers::default();
-    regs.eax = 0x4321_4ffe;
-    regs.ebx = 0x8765_4321;
-    regs.ecx = 0x1357_2468;
-    regs.edx = 0x2468_1357;
-    regs.esi = 0xdead_beef;
-    regs.edi = 0xbeef_dead;
-    regs.es = 0xffff;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0x4321_4ffe,
+        ebx: 0x8765_4321,
+        ecx: 0x1357_2468,
+        edx: 0x2468_1357,
+        esi: 0xdead_beef,
+        edi: 0xbeef_dead,
+        es: 0xffff,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let mut expected_regs = regs.clone();
     expected_regs.set_ax(0x014f);
     let before_memory = memory.0.clone();
 
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
 
     assert_eq!(regs, expected_regs);
     assert_eq!(memory.0, before_memory);
@@ -289,18 +319,21 @@ fn runtime_unimplemented_int10_probe_preserves_registers_and_guest_memory() {
     let mut bios = BiosDevices::new();
     bios.initialize(&mut memory).unwrap();
 
-    let mut regs = Registers::default();
-    regs.eax = 0xcafe_6b77;
-    regs.ebx = 0x1234_5678;
-    regs.ecx = 0x8765_4321;
-    regs.edx = 0x1357_2468;
-    regs.esi = 0xabcd_ef01;
-    regs.edi = 0x1020_3040;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0xcafe_6b77,
+        ebx: 0x1234_5678,
+        ecx: 0x8765_4321,
+        edx: 0x1357_2468,
+        esi: 0xabcd_ef01,
+        edi: 0x1020_3040,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_memory = memory.0.clone();
 
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
 
     assert_eq!(regs, before_regs);
     assert_eq!(memory.0, before_memory);
@@ -313,14 +346,17 @@ fn runtime_invalid_video_mode_is_ignored_without_changing_vga_or_memory() {
     bios.initialize(&mut memory).unwrap();
     let before_vga = bios.video.vga().borrow().clone();
 
-    let mut regs = Registers::default();
-    regs.eax = 0x9876_007f;
-    regs.ebx = 0x1234_5678;
-    regs.eflags = 0x0000_0ad7;
+    let mut regs = Registers {
+        eax: 0x9876_007f,
+        ebx: 0x1234_5678,
+        eflags: 0x0000_0ad7,
+        ..Default::default()
+    };
     let before_regs = regs.clone();
     let before_memory = memory.0.clone();
 
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
 
     assert_eq!(regs, before_regs);
     assert_eq!(memory.0, before_memory);
@@ -332,7 +368,8 @@ fn runtime_invalid_video_mode_is_ignored_without_changing_vga_or_memory() {
 
     // The normal current-mode query still exposes the unchanged real mode.
     regs.set_ah(0x0f);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(regs.al(), 3);
 }
 
@@ -346,12 +383,14 @@ fn runtime_existing_palette_service_still_executes_through_bios_dispatch() {
     regs.set_al(0x18);
     regs.set_bl(0x5a);
 
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(bios.video.vga().borrow().pel_mask, 0x5a);
 
     regs.set_al(0x19);
     regs.set_bl(0);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(regs.bl(), 0x5a);
 }
 
@@ -387,15 +426,29 @@ fn video_queries_and_rejected_probes_do_not_publish_cached_bda_fields() {
     let before = memory.0.clone();
 
     for (ax, bx) in [
-        (0x0300, 0), (0x0800, 0), (0x0f00, 0), (0x1019, 0), (0x1a00, 0),
-        (0x4f03, 0), (0x4f04, 0), (0x4f02, 0x4003), (0x4ffe, 0),
-        (0x007f, 0), (0x0200, 0xff00), (0x05ff, 0), (0x6b77, 0),
+        (0x0300, 0),
+        (0x0800, 0),
+        (0x0f00, 0),
+        (0x1019, 0),
+        (0x1a00, 0),
+        (0x4f03, 0),
+        (0x4f04, 0),
+        (0x4f02, 0x4003),
+        (0x4ffe, 0),
+        (0x007f, 0),
+        (0x0200, 0xff00),
+        (0x05ff, 0),
+        (0x6b77, 0),
     ] {
         let mut regs = Registers::default();
         regs.set_ax(ax);
         regs.set_bx(bx);
-        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
-        assert!(memory.0 == before, "AX={ax:04x} BX={bx:04x} changed guest memory");
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+            .unwrap();
+        assert!(
+            memory.0 == before,
+            "AX={ax:04x} BX={bx:04x} changed guest memory"
+        );
     }
 }
 
@@ -411,24 +464,28 @@ fn text_services_publish_only_their_own_bda_words() {
     regs.set_bh(1);
     regs.set_dx(0x0304);
     regs.set_ah(0x02);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     expected[0x52..0x54].copy_from_slice(&[4, 3]);
     assert_eq!(&memory.0[0x400..0x500], expected);
 
     regs.set_ax(0x0501);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     expected[0x4e..0x50].copy_from_slice(&0x1000u16.to_le_bytes());
     expected[0x62] = 1;
     assert_eq!(&memory.0[0x400..0x500], expected);
 
     regs.set_ax(0x0100);
     regs.set_cx(0x060c);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     expected[0x60..0x62].copy_from_slice(&0x060cu16.to_le_bytes());
     assert_eq!(&memory.0[0x400..0x500], expected);
 
     regs.set_ax(0x0e41);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     expected[0x52] = 5;
     assert_eq!(&memory.0[0x400..0x500], expected);
 }
@@ -442,13 +499,15 @@ fn palette_read_into_a_bda_buffer_keeps_the_returned_bytes() {
     regs.set_ax(0x1010);
     regs.set_dh(0x11);
     regs.set_cx(0x2233);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
 
     regs.set_ax(0x1017);
     regs.es = 0x0040;
     regs.set_dx(0x0052);
     regs.set_cx(1);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(&memory.0[0x452..0x455], &[0x11, 0x22, 0x33]);
 }
 
@@ -464,7 +523,8 @@ fn successful_legacy_and_vbe_mode_sets_republish_the_full_text_layout() {
         let mut regs = Registers::default();
         regs.set_ax(ax);
         regs.set_bx(3);
-        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+            .unwrap();
         assert_eq!(&memory.0[0x400..0x500], startup);
     }
 }
@@ -479,26 +539,31 @@ fn bios_text_uses_the_live_cursor_without_moving_scanout_until_page_selection() 
     let mut regs = Registers::default();
     regs.set_bx(0x012e);
     regs.set_ah(3);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!((regs.dx(), regs.cx()), (0x0304, 0x260e));
     regs.set_cx(1);
     for ax in [0x0951, 0x0a57, 0x0800] {
         regs.set_ax(ax);
-        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+            .unwrap();
     }
     assert_eq!(regs.ax(), 0x2e57);
     assert_eq!(bios.video.cursor(), (0, 0));
     regs.set_ax(0x0501);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(bios.video.cursor(), (4, 3));
     regs.set_ax(0x0e58);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(&memory.0[0x452..0x454], &[5, 3]);
     assert_eq!(&memory.0[0xb91e8..0xb91ea], b"X\x2e");
     write_word(&mut memory, 0x52, 0x0050); // Column 80 must not alias the next row.
     let before = memory.0.clone();
     regs.set_ax(0x0951);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert!(memory.0 == before);
 }
 
@@ -513,7 +578,8 @@ fn bios_mode_reads_live_fields_and_restores_only_the_no_clear_bit() {
     memory.put(0x462, &[2]);
     memory.put(0x487, &[0x83]);
     regs.set_ax(0x0f00);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!((regs.ax(), regs.bx()), (0x8481, 0x02aa));
     regs.set_bx(0);
     regs.es = 0x2000;
@@ -521,17 +587,22 @@ fn bios_mode_reads_live_fields_and_restores_only_the_no_clear_bit() {
     for (ax, dl, control) in [(0x0083, 0, 0x83), (0x4f04, 1, 0x83), (0x0003, 0, 3)] {
         regs.set_ax(ax);
         regs.set_dl(dl);
-        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
-        if ax == 0x4f04 { assert_eq!(regs.ax(), 0x004f); }
+        bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+            .unwrap();
+        if ax == 0x4f04 {
+            assert_eq!(regs.ax(), 0x004f);
+        }
         assert_eq!(memory.0[0x487], control);
     }
     memory.put(0x487, &[5]);
     regs.set_ax(0x4f04);
     regs.set_dl(2);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(regs.ax(), 0x004f);
     assert_eq!(memory.0[0x487], 0x85);
     regs.set_ax(0x0f00);
-    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0).unwrap();
+    bios.dispatch_interrupt(0x10, &mut regs, &mut memory, 0)
+        .unwrap();
     assert_eq!(regs.ax(), 0x5083);
 }

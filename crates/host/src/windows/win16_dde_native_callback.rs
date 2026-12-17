@@ -1,5 +1,16 @@
 //! Native DDEML callback trampolines and typed callback replies.
 
+pub(super) struct DdeCallbackArgs {
+    pub transaction_type: u32,
+    pub format: u32,
+    pub conversation: HCONV,
+    pub string_1: HSZ,
+    pub string_2: HSZ,
+    pub data: HDDEDATA,
+    pub data_1: usize,
+    pub data_2: usize,
+}
+
 use super::*;
 use std::error::Error;
 use std::fmt;
@@ -30,6 +41,21 @@ pub(super) unsafe extern "system" fn callback_trampoline<const SLOT: u16>(
 ) -> HDDEDATA {
     dde_callback(
         SLOT,
+        DdeCallbackArgs {
+            transaction_type,
+            format,
+            conversation,
+            string_1,
+            string_2,
+            data,
+            data_1,
+            data_2,
+        },
+    )
+}
+
+fn dde_callback(callback_slot: u16, args: DdeCallbackArgs) -> HDDEDATA {
+    let DdeCallbackArgs {
         transaction_type,
         format,
         conversation,
@@ -38,33 +64,23 @@ pub(super) unsafe extern "system" fn callback_trampoline<const SLOT: u16>(
         data,
         data_1,
         data_2,
-    )
-}
+    } = args;
 
-fn dde_callback(
-    callback_slot: u16,
-    transaction_type: u32,
-    format: u32,
-    conversation: HCONV,
-    string_1: HSZ,
-    string_2: HSZ,
-    data: HDDEDATA,
-    data_1: usize,
-    data_2: usize,
-) -> HDDEDATA {
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         worker::with_current_worker(|context| {
             run_callback(
                 context,
                 callback_slot,
-                transaction_type,
-                format,
-                conversation,
-                string_1,
-                string_2,
-                data,
-                data_1,
-                data_2,
+                DdeCallbackArgs {
+                    transaction_type,
+                    format,
+                    conversation,
+                    string_1,
+                    string_2,
+                    data,
+                    data_1,
+                    data_2,
+                },
             )
         })
     }));
@@ -99,18 +115,9 @@ fn dde_callback(
 fn run_callback(
     context: &WorkerContext,
     callback_slot: u16,
-    transaction_type: u32,
-    format: u32,
-    conversation: HCONV,
-    string_1: HSZ,
-    string_2: HSZ,
-    data: HDDEDATA,
-    data_1: usize,
-    data_2: usize,
+    args: DdeCallbackArgs,
 ) -> Result<HDDEDATA, RuntimeError> {
-    let call = match callback_call(
-        context,
-        callback_slot,
+    let DdeCallbackArgs {
         transaction_type,
         format,
         conversation,
@@ -119,6 +126,21 @@ fn run_callback(
         data,
         data_1,
         data_2,
+    } = args;
+
+    let call = match callback_call(
+        context,
+        callback_slot,
+        DdeCallbackArgs {
+            transaction_type,
+            format,
+            conversation,
+            string_1,
+            string_2,
+            data,
+            data_1,
+            data_2,
+        },
     )? {
         CallbackProjection::Guest(call) => call,
         CallbackProjection::Reject(value) => return Ok(value),

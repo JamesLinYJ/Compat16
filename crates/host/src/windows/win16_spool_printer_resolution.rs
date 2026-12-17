@@ -162,11 +162,11 @@ fn record_unique_name(slot: &mut Option<Vec<u16>>, name: &[u16]) -> bool {
     }
 }
 
-fn wide_string_in_buffer<'a>(
+fn wide_string_in_buffer(
     pointer: *const u16,
-    storage: &'a [usize],
+    storage: &[usize],
     used_bytes: usize,
-) -> Result<Option<&'a [u16]>, RuntimeError> {
+) -> Result<Option<&[u16]>, RuntimeError> {
     if pointer.is_null() {
         return Ok(None);
     }
@@ -178,7 +178,7 @@ fn wide_string_in_buffer<'a>(
             "EnumPrintersW output range overflow",
         )
     })?;
-    if start < base || start >= end || start % size_of::<u16>() != 0 {
+    if start < base || start >= end || !start.is_multiple_of(size_of::<u16>()) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "EnumPrintersW returned a string outside its output buffer",

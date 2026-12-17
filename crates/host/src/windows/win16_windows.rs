@@ -96,24 +96,24 @@ mod win16_menu_attachment;
 mod win16_menu_worker;
 #[path = "win16_message_calls.rs"]
 mod win16_message_calls;
-#[path = "win16_public_dde_advise_ack.rs"]
-mod win16_public_dde_advise_ack;
+#[path = "win16_message_loop.rs"]
+mod win16_message_loop;
 #[path = "win16_public_dde.rs"]
 mod win16_public_dde;
 #[path = "win16_public_dde_advise.rs"]
 mod win16_public_dde_advise;
-#[path = "win16_public_dde_request.rs"]
-mod win16_public_dde_request;
+#[path = "win16_public_dde_advise_ack.rs"]
+mod win16_public_dde_advise_ack;
+#[path = "win16_public_dde_advise_retirement.rs"]
+mod win16_public_dde_advise_retirement;
 #[path = "win16_public_dde_data.rs"]
 mod win16_public_dde_data;
 #[path = "win16_public_dde_links.rs"]
 mod win16_public_dde_links;
-#[path = "win16_public_dde_advise_retirement.rs"]
-mod win16_public_dde_advise_retirement;
+#[path = "win16_public_dde_request.rs"]
+mod win16_public_dde_request;
 #[path = "win16_setting_messages.rs"]
 mod win16_setting_messages;
-#[path = "win16_message_loop.rs"]
-mod win16_message_loop;
 #[path = "win16_user_cursor_accelerator.rs"]
 pub(super) mod win16_user_cursor_accelerator;
 #[path = "win16_user_services_clipboard.rs"]
@@ -633,26 +633,26 @@ impl Win16Windows {
             _ => None,
         };
         super::win16_gdi::flush_thread_batch();
-        let command = WorkerCommand::Begin {
-            id,
-            operation,
-            win_exec,
-            control_color_return: control_color_return.clone(),
-            native_bitmaps,
-            native_font,
-            toolbar_bitmap_leases,
-            native_regions,
-            gray_string_brush,
-            metafile: metafile.clone(),
-            response: reply,
-        };
-        if let Err(command) = worker.send_begin(command) {
+        let command = WorkerCommand::Begin(Box::new(
+            crate::windows::win16_windows::win16_window_worker::BeginWindowCommand {
+                id,
+                operation,
+                win_exec,
+                control_color_return: control_color_return.clone(),
+                native_bitmaps,
+                native_font,
+                toolbar_bitmap_leases,
+                native_regions,
+                gray_string_brush,
+                metafile: metafile.clone(),
+                response: reply,
+            },
+        ));
+        if let Err(error) = worker.send(command) {
             let primary = worker_stopped("send Begin to Win16 native window worker");
-            return match command {
-                WorkerCommand::Begin {
-                    toolbar_bitmap_leases,
-                    ..
-                } => {
+            return match error.0 {
+                WorkerCommand::Begin(command) => {
+                    let toolbar_bitmap_leases = command.toolbar_bitmap_leases;
                     let cleanup =
                         worker.release_unconsumed_toolbar_bitmap_leases(id, toolbar_bitmap_leases);
                     Err(combine_begin_cleanup(primary, cleanup))

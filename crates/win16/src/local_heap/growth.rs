@@ -2,8 +2,8 @@ use std::fmt;
 
 use super::arena::ArenaInfo;
 use super::{
-    HEAP_LAST_OFFSET, HEAP_RESERVED_END_OFFSET, INSTANCE_DATA_BYTES, LOCAL_ARENA_BYTES,
-    MAX_SEGMENT_BYTES, MIN_ARENA_EXTENT, LocalHeap, LocalHeapError, read_word, write_word,
+    HEAP_LAST_OFFSET, HEAP_RESERVED_END_OFFSET, INSTANCE_DATA_BYTES, LOCAL_ARENA_BYTES, LocalHeap,
+    LocalHeapError, MAX_SEGMENT_BYTES, MIN_ARENA_EXTENT, read_word, write_word,
 };
 
 /// Failure while extending a validated local heap into an already-grown DGROUP.
@@ -35,12 +35,20 @@ pub enum LocalHeapGrowthError {
 impl fmt::Display for LocalHeapGrowthError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TailNotOwned => f.write_str("Win16 local heap does not own the enclosing segment tail"),
-            Self::InvalidRange { old_dgroup_bytes, new_dgroup_bytes } => write!(
+            Self::TailNotOwned => {
+                f.write_str("Win16 local heap does not own the enclosing segment tail")
+            }
+            Self::InvalidRange {
+                old_dgroup_bytes,
+                new_dgroup_bytes,
+            } => write!(
                 f,
                 "Win16 local-heap growth range {old_dgroup_bytes}..{new_dgroup_bytes} bytes is invalid",
             ),
-            Self::NotAtTail { actual_last, expected_last } => write!(
+            Self::NotAtTail {
+                actual_last,
+                expected_last,
+            } => write!(
                 f,
                 "Win16 local heap ends at 0x{actual_last:04X}, not the old DGROUP tail 0x{expected_last:04X}; refusing to consume adjacent data",
             ),
@@ -72,21 +80,31 @@ impl LocalHeap<'_> {
     /// DGROUP limit. Explicit LocalInit ranges never consume adjacent data.
     pub fn reclaim_reserved_tail(&mut self) -> Result<bool, LocalHeapError> {
         let offset = usize::from(self.info) + HEAP_RESERVED_END_OFFSET;
-        let reserved = read_word(self.dgroup, offset)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset })?;
-        if reserved == 0 { return Ok(false); }
+        let reserved =
+            read_word(self.dgroup, offset).ok_or(LocalHeapError::CorruptHeapInfo { offset })?;
+        if reserved == 0 {
+            return Ok(false);
+        }
         if reserved & 3 != 0 || reserved < self.last || reserved > 0xfff4 {
             return Err(LocalHeapError::CorruptHeapInfo { offset });
         }
         let terminal = reserved.min(terminal_for_segment_bytes(self.dgroup.len()));
-        if terminal <= self.last { return Ok(false); }
+        if terminal <= self.last {
+            return Ok(false);
+        }
         let old = self.last;
         let arenas = self.arenas()?;
         if terminal - old < MIN_ARENA_EXTENT as u16
-            && !arenas.get(arenas.len().saturating_sub(2)).is_some_and(|arena| arena.free) {
+            && !arenas
+                .get(arenas.len().saturating_sub(2))
+                .is_some_and(|arena| arena.free)
+        {
             return Ok(false);
         }
-        self.transaction(|heap| { heap.grow_inner(old, terminal)?; Ok(0) })?;
+        self.transaction(|heap| {
+            heap.grow_inner(old, terminal)?;
+            Ok(0)
+        })?;
         self.last = terminal;
         Ok(true)
     }
@@ -113,7 +131,9 @@ impl LocalHeap<'_> {
         }
 
         self.validate().map_err(LocalHeapGrowthError::Heap)?;
-        if !self.owns_segment_tail() { return Err(LocalHeapGrowthError::TailNotOwned); }
+        if !self.owns_segment_tail() {
+            return Err(LocalHeapGrowthError::TailNotOwned);
+        }
         let old_last = terminal_for_segment_bytes(old_dgroup_bytes);
         if self.last != old_last {
             return Err(LocalHeapGrowthError::NotAtTail {
@@ -125,10 +145,11 @@ impl LocalHeap<'_> {
         let new_last = terminal_for_segment_bytes(new_dgroup_bytes);
         let available_extent = new_last.saturating_sub(old_last);
         let arenas = self.arenas().map_err(LocalHeapGrowthError::Heap)?;
-        let previous = arenas.get(arenas.len().saturating_sub(2))
-            .ok_or_else(|| LocalHeapGrowthError::Heap(LocalHeapError::CorruptArenaChain {
+        let previous = arenas.get(arenas.len().saturating_sub(2)).ok_or_else(|| {
+            LocalHeapGrowthError::Heap(LocalHeapError::CorruptArenaChain {
                 offset: usize::from(old_last),
-            }))?;
+            })
+        })?;
         let minimum_extent = if previous.free {
             1
         } else {
@@ -146,7 +167,8 @@ impl LocalHeap<'_> {
         self.transaction(|heap| {
             heap.grow_inner(old_last, new_last)?;
             Ok(0)
-        }).map_err(LocalHeapGrowthError::Heap)?;
+        })
+        .map_err(LocalHeapGrowthError::Heap)?;
         // The transaction validated and committed both the header and arena
         // writes before refreshing this view's cached terminal offset.
         self.last = new_last;
@@ -163,31 +185,58 @@ impl LocalHeap<'_> {
         let terminal = arenas.pop().ok_or(LocalHeapError::CorruptArenaChain {
             offset: usize::from(old_last),
         })?;
-        if terminal != (ArenaInfo { start: old_last, end: old_last, free: true })
+        if terminal
+            != (ArenaInfo {
+                start: old_last,
+                end: old_last,
+                free: true,
+            })
             || arenas.last().map(|arena| arena.end) != Some(old_last)
         {
-            return Err(LocalHeapError::CorruptArenaChain { offset: usize::from(old_last) });
+            return Err(LocalHeapError::CorruptArenaChain {
+                offset: usize::from(old_last),
+            });
         }
-        arenas.try_reserve(2).map_err(|_| LocalHeapError::OutOfMemory)?;
+        arenas
+            .try_reserve(2)
+            .map_err(|_| LocalHeapError::OutOfMemory)?;
 
         if let Some(previous) = arenas.last_mut().filter(|arena| arena.free) {
             previous.end = new_last;
         } else {
-            arenas.push(ArenaInfo { start: old_last, end: new_last, free: true });
+            arenas.push(ArenaInfo {
+                start: old_last,
+                end: new_last,
+                free: true,
+            });
         }
-        arenas.push(ArenaInfo { start: new_last, end: new_last, free: true });
+        arenas.push(ArenaInfo {
+            start: new_last,
+            end: new_last,
+            free: true,
+        });
 
         self.last = new_last;
         let last_offset = usize::from(self.info) + HEAP_LAST_OFFSET;
-        write_word(self.dgroup, &mut self.write_spans, last_offset, new_last)
-            .map_err(|error| LocalHeapError::preserve_write_error(
+        write_word(self.dgroup, &mut self.write_spans, last_offset, new_last).map_err(|error| {
+            LocalHeapError::preserve_write_error(
                 error,
-                LocalHeapError::CorruptHeapInfo { offset: last_offset },
-            ))?;
+                LocalHeapError::CorruptHeapInfo {
+                    offset: last_offset,
+                },
+            )
+        })?;
         let reserved_offset = usize::from(self.info) + HEAP_RESERVED_END_OFFSET;
-        let reserved = read_word(self.dgroup, reserved_offset)
-            .ok_or(LocalHeapError::CorruptHeapInfo { offset: reserved_offset })?;
-        write_word(self.dgroup, &mut self.write_spans, reserved_offset, reserved.max(new_last))?;
+        let reserved =
+            read_word(self.dgroup, reserved_offset).ok_or(LocalHeapError::CorruptHeapInfo {
+                offset: reserved_offset,
+            })?;
+        write_word(
+            self.dgroup,
+            &mut self.write_spans,
+            reserved_offset,
+            reserved.max(new_last),
+        )?;
         self.store_arenas(&arenas)
     }
 }

@@ -19,6 +19,31 @@ fn exhaust(handles: &mut GuestGdiHandles) {
 }
 
 #[test]
+fn late_gdi_retirement_preserves_reused_words_and_removes_only_old_aliases() {
+    let mut handles = GuestGdiHandles::new();
+    let recycled = handles.allocate_object(BITMAP).unwrap();
+    let alias = handles.allocate_object(BITMAP).unwrap();
+    let dc = handles.allocate_dc(DC).unwrap();
+    exhaust(&mut handles);
+
+    assert!(handles.forget_object(recycled, BITMAP));
+    assert_eq!(handles.reserve_object(), Some(recycled));
+    assert_eq!(handles.object(recycled), None);
+    assert!(!handles.forget_object(recycled, BITMAP));
+    assert!(handles.bind_object(recycled, DEFAULT));
+    assert!(!handles.cancel_object(recycled));
+    assert!(!handles.forget_object(recycled, BITMAP));
+
+    handles.retire_object_aliases(BITMAP);
+    assert_eq!(handles.object(recycled), Some(DEFAULT));
+    assert_eq!(handles.dc(dc), Some(DC));
+    assert!(!handles.contains_handle(alias));
+    assert_eq!(handles.allocate_object(DEFAULT), Some(alias));
+    handles.retire_object_aliases(BITMAP);
+    assert_eq!(handles.object(alias), Some(DEFAULT));
+}
+
+#[test]
 fn gdi_handle_full_table_never_acquires_a_native_dc() {
     let mut runtime = Runtime::load(&tiny_ne_executable(), &[], br"C:\HANDLES.NE").unwrap();
     let state = runtime.win16.as_mut().unwrap();

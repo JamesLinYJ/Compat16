@@ -97,7 +97,10 @@ impl BiosKeyboard {
         }
         self.queue[self.tail] = Some(key);
         self.tail = next;
-        self.pending.get_mut().queue.push_back(QueueEdit::Append(key));
+        self.pending
+            .get_mut()
+            .queue
+            .push_back(QueueEdit::Append(key));
         true
     }
 

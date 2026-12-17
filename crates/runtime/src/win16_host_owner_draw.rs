@@ -18,29 +18,52 @@ pub enum Win16OwnerDrawTarget {
 #[derive(Clone, Debug)]
 pub enum Win16OwnerDrawMessage {
     Draw {
-        control_id: u16, ctl_type: u16, ctl_id: u16, item_id: u16,
-        item_action: u16, item_state: u16,
-        target: Win16OwnerDrawTarget, dc: Option<Win16HostDc>,
-        rect: Win16HostRect, item_data: u32,
+        control_id: u16,
+        ctl_type: u16,
+        ctl_id: u16,
+        item_id: u16,
+        item_action: u16,
+        item_state: u16,
+        target: Win16OwnerDrawTarget,
+        dc: Option<Win16HostDc>,
+        rect: Win16HostRect,
+        item_data: u32,
     },
     Measure {
-        control_id: u16, ctl_type: u16, ctl_id: u16, item_id: u16,
-        width: u16, height: u16, item_data: u32,
+        control_id: u16,
+        ctl_type: u16,
+        ctl_id: u16,
+        item_id: u16,
+        width: u16,
+        height: u16,
+        item_data: u32,
     },
     Delete {
-        control_id: u16, ctl_type: u16, ctl_id: u16, item_id: u16,
-        window: Option<Win16HostWindow>, item_data: u32,
+        control_id: u16,
+        ctl_type: u16,
+        ctl_id: u16,
+        item_id: u16,
+        window: Option<Win16HostWindow>,
+        item_data: u32,
     },
     Compare {
-        control_id: u16, ctl_type: u16, ctl_id: u16,
+        control_id: u16,
+        ctl_type: u16,
+        ctl_id: u16,
         window: Option<Win16HostWindow>,
-        item_id1: u16, item_data1: u32, item_id2: u16, item_data2: u32,
+        item_id1: u16,
+        item_data1: u32,
+        item_id2: u16,
+        item_data2: u32,
     },
 }
 
 impl Win16OwnerDrawMessage {
     pub const fn accepts(message: u16) -> bool {
-        matches!(message, WM_DRAWITEM | WM_MEASUREITEM | WM_DELETEITEM | WM_COMPAREITEM)
+        matches!(
+            message,
+            WM_DRAWITEM | WM_MEASUREITEM | WM_DELETEITEM | WM_COMPAREITEM
+        )
     }
 
     pub const fn message_id(&self) -> u16 {
@@ -54,12 +77,17 @@ impl Win16OwnerDrawMessage {
 
     pub const fn control_id(&self) -> u16 {
         match self {
-            Self::Draw { control_id, .. } | Self::Measure { control_id, .. }
-                | Self::Delete { control_id, .. } | Self::Compare { control_id, .. } => *control_id,
+            Self::Draw { control_id, .. }
+            | Self::Measure { control_id, .. }
+            | Self::Delete { control_id, .. }
+            | Self::Compare { control_id, .. } => *control_id,
         }
     }
 
     pub const fn callback_dc(&self) -> Option<Win16HostDc> {
-        match self { Self::Draw { dc, .. } => *dc, _ => None }
+        match self {
+            Self::Draw { dc, .. } => *dc,
+            _ => None,
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Stack argument decoding for KERNEL instance and code-segment queries.
 
-use super::{Win16ExportId, Win16ApiRequest};
 use super::call::call_helpers::{dword_argument, word_argument};
+use super::{Win16ApiRequest, Win16ExportId};
 use crate::Win16Error;
 
 pub(super) fn decode(

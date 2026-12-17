@@ -1,5 +1,7 @@
 //! Checked native function callbacks with explicit FAR PASCAL arguments.
 
+use crate::invocation::{GuestExecution, Win16Call};
+
 #[path = "win16_native_function_callback_finish.rs"]
 mod finish;
 #[path = "win16_metafile_callback.rs"]
@@ -50,7 +52,9 @@ pub(super) struct NativeFunctionCallbackFrame {
 
 impl Win16State {
     pub(super) fn native_function_has_returned_value(&self) -> bool {
-        self.native_function_callbacks.last().is_some_and(|frame| frame.guest_return.is_some())
+        self.native_function_callbacks
+            .last()
+            .is_some_and(|frame| frame.guest_return.is_some())
     }
 
     pub(super) fn terminal_native_function_callback_identity(
@@ -116,8 +120,11 @@ impl Win16State {
                 callback_id,
                 callback,
                 procedure,
-                arguments: vec![Win16FarCallbackArgument::Word(0), Win16FarCallbackArgument::Dword(data),
-                    Win16FarCallbackArgument::Word(count as u16)],
+                arguments: vec![
+                    Win16FarCallbackArgument::Word(0),
+                    Win16FarCallbackArgument::Dword(data),
+                    Win16FarCallbackArgument::Word(count as u16),
+                ],
                 metafile: None,
                 entry_pending: true,
                 borrowed_dc: None,
@@ -152,16 +159,22 @@ impl Win16State {
 
     pub(super) fn retain_window_property_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         callback: Win16HostCallback,
         native_window: Win16HostWindow,
         name: Win16HostPropertyCallbackName,
         data: u16,
-        host_operation: crate::Win16HostWindowOperationId,
-        native_source: crate::Win16NativeCallbackSource,
+        (host_operation, native_source): (
+            crate::Win16HostWindowOperationId,
+            crate::Win16NativeCallbackSource,
+        ),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let (procedure, guest_window) = self.pending_window_property_enum().ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -192,8 +205,11 @@ impl Win16State {
                 callback_id,
                 callback,
                 procedure,
-                arguments: vec![Win16FarCallbackArgument::Word(guest_window), Win16FarCallbackArgument::Dword(0),
-                    Win16FarCallbackArgument::Word(data)],
+                arguments: vec![
+                    Win16FarCallbackArgument::Word(guest_window),
+                    Win16FarCallbackArgument::Dword(0),
+                    Win16FarCallbackArgument::Word(data),
+                ],
                 metafile: None,
                 borrowed_dc: None,
                 borrowed_bitmaps: Vec::new(),
@@ -252,25 +268,18 @@ impl Win16State {
         dos: &mut DosKernel,
         memory: &mut Memory,
     ) -> Result<bool, RuntimeError> {
-        let Some((
-            callback_id,
-            procedure,
-            arguments,
-            entry_pending,
-            active,
-            failure,
-            guest_return,
-        )) = self.native_function_callbacks.last().map(|frame| {
-            (
-                frame.callback_id,
-                frame.procedure,
-                frame.arguments.clone(),
-                frame.entry_pending,
-                frame.active_call.is_some(),
-                frame.entry_error.as_ref().map(Arc::clone),
-                frame.guest_return,
-            )
-        })
+        let Some((callback_id, procedure, arguments, entry_pending, active, failure, guest_return)) =
+            self.native_function_callbacks.last().map(|frame| {
+                (
+                    frame.callback_id,
+                    frame.procedure,
+                    frame.arguments.clone(),
+                    frame.entry_pending,
+                    frame.active_call.is_some(),
+                    frame.entry_error.as_ref().map(Arc::clone),
+                    frame.guest_return,
+                )
+            })
         else {
             return Ok(false);
         };
@@ -292,9 +301,7 @@ impl Win16State {
         }
 
         let entered = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &arguments,
             // Each API declares its complete prototype-order argument vector;

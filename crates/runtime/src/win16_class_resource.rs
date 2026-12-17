@@ -17,7 +17,11 @@ use crate::{Diagnostic, Win16HostClassResource};
 
 /// The class resource fields `WINDOWS.H` exposes through Get/SetClassWord.
 #[derive(Clone, Copy)]
-enum Slot { Icon, Cursor, Background }
+enum Slot {
+    Icon,
+    Cursor,
+    Background,
+}
 
 impl Slot {
     fn name(self) -> &'static str {
@@ -33,13 +37,11 @@ impl GuestWindowClasses {
     /// Replace one guest class resource field and return its previous WORD.
     /// The entry is located by the exact host class token, so a reused guest
     /// handle or a class-name collision cannot redirect the write.
-    fn replace_resource(
-        &mut self,
-        class: Win16HostClass,
-        slot: Slot,
-        handle: u16,
-    ) -> Option<u16> {
-        let entry = self.entries.iter_mut().find(|entry| entry.host_class == class)?;
+    fn replace_resource(&mut self, class: Win16HostClass, slot: Slot, handle: u16) -> Option<u16> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.host_class == class)?;
         let field = match slot {
             Slot::Icon => &mut entry.info.h_icon,
             Slot::Cursor => &mut entry.info.h_cursor,
@@ -91,8 +93,11 @@ impl Win16State {
         // The selected HWND names the class the replacement reaches, exactly
         // as the Win16 entry point does. Predefined aliases and windows whose
         // class is not this exact registration never grant private metadata.
-        let Some(&native) = self.window_handles.get(&window) else { return Ok(0); };
-        if window == 0 || self.window_host_class(window) != Some(class)
+        let Some(&native) = self.window_handles.get(&window) else {
+            return Ok(0);
+        };
+        if window == 0
+            || self.window_host_class(window) != Some(class)
             || self.window_system_classes.contains_key(&window)
         {
             return Ok(0);
@@ -134,9 +139,15 @@ impl Win16State {
         if !host.win16_replace_class_resource(class, native, resource)? {
             return Ok(refused_resource(host, window, slot));
         }
-        let previous = self.window_classes.replace_resource(class, slot, handle)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "native class resource replacement lost its guest registration"))?;
+        let previous = self
+            .window_classes
+            .replace_resource(class, slot, handle)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native class resource replacement lost its guest registration",
+                )
+            })?;
         Ok(u32::from(previous))
     }
 
@@ -151,8 +162,12 @@ impl Win16State {
         // pp. 825-826: GCW_STYLE replaces the 16-bit class style and returns
         // the previous word. A value that does not fit that width fails with
         // zero and is not truncated into the field.
-        let Ok(style) = u16::try_from(value) else { return Ok(0); };
-        let Some(&native) = self.window_handles.get(&window) else { return Ok(0); };
+        let Ok(style) = u16::try_from(value) else {
+            return Ok(0);
+        };
+        let Some(&native) = self.window_handles.get(&window) else {
+            return Ok(0);
+        };
         if window == 0
             || self.window_host_class(window) != Some(class)
             || self.window_system_classes.contains_key(&window)
@@ -161,40 +176,55 @@ impl Win16State {
         }
         // The host confirms the native class style before guest publication.
         // Ok(false) leaves the previous word; a transport error stops dispatch.
-        if !host.win16_replace_class_resource(class, native, Win16HostClassResource::Style(style))?
-        {
+        if !host.win16_replace_class_resource(
+            class,
+            native,
+            Win16HostClassResource::Style(style),
+        )? {
             return Ok(refused_style(host, window));
         }
-        let previous = self.window_classes.replace_style(class, style).ok_or_else(|| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                "native class style replacement lost its guest registration",
-            )
-        })?;
+        let previous = self
+            .window_classes
+            .replace_style(class, style)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native class style replacement lost its guest registration",
+                )
+            })?;
         Ok(u32::from(previous))
     }
 }
 
 impl GuestWindowClasses {
     fn replace_style(&mut self, class: Win16HostClass, style: u16) -> Option<u16> {
-        let entry = self.entries.iter_mut().find(|entry| entry.host_class == class)?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.host_class == class)?;
         Some(std::mem::replace(&mut entry.info.style, style))
     }
 }
 
 fn refused_style(host: &mut impl RuntimeHost, window: u16) -> u32 {
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap, format!(
-        "Win16 SetClassWord GCW_STYLE for guest HWND 0x{window:04X} could not replace \
+    host.report_diagnostic(&Diagnostic::warning(
+        Kind::CompatibilityGap,
+        format!(
+            "Win16 SetClassWord GCW_STYLE for guest HWND 0x{window:04X} could not replace \
          the class style; the previous value stands",
-    )));
+        ),
+    ));
     0
 }
 
 fn refused_resource(host: &mut impl RuntimeHost, window: u16, slot: Slot) -> u32 {
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap, format!(
-        "Win16 SetClassWord {} for guest HWND 0x{window:04X} could not replace \
+    host.report_diagnostic(&Diagnostic::warning(
+        Kind::CompatibilityGap,
+        format!(
+            "Win16 SetClassWord {} for guest HWND 0x{window:04X} could not replace \
          the class resource; the previous value stands",
-        slot.name(),
-    )));
+            slot.name(),
+        ),
+    ));
     0
 }

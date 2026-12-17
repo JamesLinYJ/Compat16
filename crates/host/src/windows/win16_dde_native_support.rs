@@ -286,14 +286,15 @@ pub(super) fn to_native_context(
     value: Win16HostDdeContext,
 ) -> windows_sys::Win32::System::DataExchange::CONVCONTEXT {
     use windows_sys::Win32::System::DataExchange::CONVCONTEXT;
-    let mut native = CONVCONTEXT::default();
-    native.cb = u32::try_from(size_of::<CONVCONTEXT>()).expect("CONVCONTEXT size fits DWORD");
-    native.wFlags = u32::from(value.flags);
-    native.wCountryID = u32::from(value.country_id);
-    native.iCodePage = i32::from(value.code_page);
-    native.dwLangID = value.language_id;
-    native.dwSecurity = value.security;
-    native
+    CONVCONTEXT {
+        cb: u32::try_from(size_of::<CONVCONTEXT>()).expect("CONVCONTEXT size fits DWORD"),
+        wFlags: u32::from(value.flags),
+        wCountryID: u32::from(value.country_id),
+        iCodePage: i32::from(value.code_page),
+        dwLangID: value.language_id,
+        dwSecurity: value.security,
+        ..Default::default()
+    }
 }
 
 pub(super) fn from_native_context(

@@ -168,11 +168,22 @@ pub enum Win16UserRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16KernelRequest {
-    SwitchStackTo { stack_selector: u16, stack_pointer: u16, stack_top: u16 },
-    SwitchStackBack { context: crate::Win16RegisterContext },
+    SwitchStackTo {
+        stack_selector: u16,
+        stack_pointer: u16,
+        stack_top: u16,
+    },
+    SwitchStackBack {
+        context: crate::Win16RegisterContext,
+    },
     /// Far Pascal arguments; completion requires a checked CPU transfer.
-    Catch { buffer: u32 },
-    Throw { buffer: u32, value: u16 },
+    Catch {
+        buffer: u32,
+    },
+    Throw {
+        buffer: u32,
+        value: u16,
+    },
     Instance(Win16KernelInstanceRequest),
     Runtime(Win16KernelRuntimeRequest),
     Strings(Win16KernelStringsRequest),
@@ -192,7 +203,10 @@ pub enum Win16KernelRequest {
 pub enum Win16LibraryRequest {
     /// COMPOBJ.18 compares two copied GUID records; no COM object or host
     /// pointer crosses the ABI boundary and neither input is retained.
-    IsEqualGuid { left: [u8; 16], right: [u8; 16] },
+    IsEqualGuid {
+        left: [u8; 16],
+        right: [u8; 16],
+    },
     /// Declaration-only OLE stack export. Binding ids are `4000000`–`4999999`.
     OleRemainder {
         module: Win16OleRemainderModule,
@@ -201,7 +215,9 @@ pub enum Win16LibraryRequest {
     /// Library and leftover OLE exports. Binding ids are `6000000`–`6999999`
     /// and `9200000`–`9299999`. The ordinal selects the catalog row. Guest
     /// far pointers stay on the stack.
-    LibraryRemainder { ordinal: u16 },
+    LibraryRemainder {
+        ordinal: u16,
+    },
     Strings(Win16LibraryStringsRequest),
     Interrupts(Win16LibraryInterruptsRequest),
     Toolhelp(Win16LibraryToolhelpRequest),

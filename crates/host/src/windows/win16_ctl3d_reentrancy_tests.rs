@@ -95,7 +95,7 @@ fn exercise(windows: &Win16Windows) -> Option<&'static str> {
 
     // Publish the client only for the callback. The client thread then blocks
     // in `recv_timeout` and does not mutate `Win16Windows`.
-    CLIENT.store(&*windows as *const Win16Windows as usize, Ordering::Release);
+    CLIENT.store(windows as *const Win16Windows as usize, Ordering::Release);
     let blocked = on_worker(
         windows,
         "nested WM_NCPAINT dialog-frame query",

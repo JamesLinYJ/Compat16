@@ -107,7 +107,9 @@ pub enum Win16UserMessagesRequest {
 
     /// Release a synchronous sender while this window procedure continues.
     /// Windows 3.1 declares a signed LONG input and no return value.
-    ReplyMessage { result: i32 },
+    ReplyMessage {
+        result: i32,
+    },
 
     CallWindowProc {
         procedure: u32,
@@ -122,7 +124,7 @@ pub enum Win16UserMessagesRequest {
     },
 
     SetKeyboardState {
-        state: [u8; 256],
+        state: Box<[u8; 256]>,
     },
 
     GetQueueStatus {

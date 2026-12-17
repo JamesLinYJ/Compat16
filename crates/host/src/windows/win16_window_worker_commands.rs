@@ -1,7 +1,24 @@
 //! Owned commands crossing the native USER worker boundary.
 
-use super::*;
 use super::super::HostNativeBrushResult;
+use super::*;
+
+pub(in crate::windows::win16_windows) struct BeginWindowCommand {
+    pub id: u64,
+    pub operation: Win16WindowOperation,
+    pub win_exec: Option<Result<crate::windows::win16_program_launch::PreparedLaunch, u16>>,
+    pub control_color_return: Option<ControlColorReturnSlot>,
+    pub native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
+    pub native_font: Option<(Win16HostGdiObject, usize)>,
+    pub toolbar_bitmap_leases: BTreeMap<
+        Win16HostGdiObject,
+        Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
+    >,
+    pub native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
+    pub gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
+    pub metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
+    pub response: Sender<Result<Win16WindowStep, RuntimeError>>,
+}
 
 pub(in crate::windows::win16_windows) enum WorkerCommand {
     ImeProfile {
@@ -18,7 +35,9 @@ pub(in crate::windows::win16_windows) enum WorkerCommand {
     },
     QuerySystemClass {
         kind: runtime::Win16HostSystemClass,
-        response: Sender<Result<Option<super::super::win16_system_classes::NativeSystemClassInfo>, RuntimeError>>,
+        response: Sender<
+            Result<Option<super::super::win16_system_classes::NativeSystemClassInfo>, RuntimeError>,
+        >,
     },
     RegisterClass {
         class: Win16HostClass,
@@ -38,22 +57,7 @@ pub(in crate::windows::win16_windows) enum WorkerCommand {
         resource: NativeClassResource,
         response: Sender<Result<bool, RuntimeError>>,
     },
-    Begin {
-        id: u64,
-        operation: Win16WindowOperation,
-        win_exec: Option<Result<crate::windows::win16_program_launch::PreparedLaunch, u16>>,
-        control_color_return: Option<ControlColorReturnSlot>,
-        native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
-        native_font: Option<(Win16HostGdiObject, usize)>,
-        toolbar_bitmap_leases: BTreeMap<
-            Win16HostGdiObject,
-            Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
-        >,
-        native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
-        gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
-        metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
-        response: Sender<Result<Win16WindowStep, RuntimeError>>,
-    },
+    Begin(Box<BeginWindowCommand>),
     Resume {
         id: u64,
         reply: Win16WindowReply,

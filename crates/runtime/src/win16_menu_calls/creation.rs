@@ -1,5 +1,7 @@
 //! Menu creation requests and resource-template projection.
 
+use crate::invocation::Win16Call;
+
 use super::*;
 
 impl Win16State {
@@ -21,9 +23,11 @@ impl Win16State {
                 }
                 let popup = matches!(request, Request::CreatePopupMenu);
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::Create { popup },
                     MenuCallKind::Handle,
                     return_kind,
@@ -39,9 +43,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::CreateFromTemplate { template },
                     MenuCallKind::Handle,
                     return_kind,
@@ -81,13 +87,15 @@ impl Win16State {
                         return self.menu_immediate(registers, return_to, 0, return_kind);
                     }
                 };
-                let Some(template) = Self::host_menu_template(&parsed, host)? else {
+                let Some(template) = Self::host_menu_template(&parsed, layout, host)? else {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::CreateFromTemplate { template },
                     MenuCallKind::Handle,
                     return_kind,

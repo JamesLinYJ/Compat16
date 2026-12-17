@@ -20,20 +20,27 @@ pub fn decode_kernel_memory(
 ) -> Result<Option<Win16KernelMemoryRequest>, Win16Error> {
     let request = match ordinal {
         334 => Win16KernelMemoryRequest::IsBadReadPointer {
-            pointer: dword(arguments, 0)?, length: u32::from(word(arguments, 1)?),
+            pointer: dword(arguments, 0)?,
+            length: u32::from(word(arguments, 1)?),
         },
         335 => Win16KernelMemoryRequest::IsBadWritePointer {
-            pointer: dword(arguments, 0)?, length: u32::from(word(arguments, 1)?),
+            pointer: dword(arguments, 0)?,
+            length: u32::from(word(arguments, 1)?),
         },
-        336 => Win16KernelMemoryRequest::IsBadCodePointer { pointer: dword(arguments, 0)? },
+        336 => Win16KernelMemoryRequest::IsBadCodePointer {
+            pointer: dword(arguments, 0)?,
+        },
         337 => Win16KernelMemoryRequest::IsBadStringPointer {
-            pointer: dword(arguments, 0)?, maximum: word(arguments, 1)?,
+            pointer: dword(arguments, 0)?,
+            maximum: word(arguments, 1)?,
         },
         346 => Win16KernelMemoryRequest::IsBadHugeReadPointer {
-            pointer: dword(arguments, 0)?, length: dword(arguments, 1)?,
+            pointer: dword(arguments, 0)?,
+            length: dword(arguments, 1)?,
         },
         347 => Win16KernelMemoryRequest::IsBadHugeWritePointer {
-            pointer: dword(arguments, 0)?, length: dword(arguments, 1)?,
+            pointer: dword(arguments, 0)?,
+            length: dword(arguments, 1)?,
         },
         _ => return Ok(None),
     };

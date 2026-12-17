@@ -1,10 +1,7 @@
-//! Side-effect-free segment certification. Paging keeps the checked walker.
-use crate::{
-    Cpu, CpuExecutionMode, SegmentAccess, SegmentResolver,
-    registers::{SegmentRegister, read_segment},
-    system,
-};
+//! Bounded code and data windows for the JIT.
+use crate::{Cpu, SegmentAccess, SegmentResolver, registers::SegmentRegister};
 use guest_core::PhysAddr;
+
 pub(super) fn range(
     cpu: &Cpu,
     resolver: &impl SegmentResolver,
@@ -13,56 +10,17 @@ pub(super) fn range(
     length: usize,
     access: SegmentAccess,
 ) -> Option<PhysAddr> {
-    if cpu.system.cr0 & system::CR0_PG != 0 || length == 0 {
-        return None;
-    }
-    let selector = read_segment(&cpu.regs, segment);
-    if !cpu.system.architectural_context_initialized {
-        if cpu.system.cr0 & system::CR0_PE != 0 {
-            return None;
-        }
-        return resolver.jit_range(selector, offset, length, access);
-    }
-    let cache = cpu.system.segment_cache(segment);
-    if cache.selector != selector || cache.unusable {
-        return None;
-    }
-    match cpu.architectural_execution_mode()? {
-        CpuExecutionMode::Protected => {
-            let access = match access {
-                SegmentAccess::Execute => system::SegmentAccess::InstructionFetch,
-                SegmentAccess::Read if segment == SegmentRegister::Ss => {
-                    system::SegmentAccess::StackRead
-                }
-                SegmentAccess::Write if segment == SegmentRegister::Ss => {
-                    system::SegmentAccess::StackWrite
-                }
-                SegmentAccess::Read => system::SegmentAccess::Read,
-                SegmentAccess::Write => system::SegmentAccess::Write,
-            };
-            cache
-                .descriptor
-                .check_access(
-                    selector,
-                    access,
-                    cpu.system.cpl,
-                    (selector & 3) as u8,
-                    offset,
-                    length,
-                )
-                .ok()?;
-        }
-        CpuExecutionMode::RealAddress => {
-            if u64::from(offset) + length as u64 > u64::from(cache.descriptor.limit) + 1 {
-                return None;
-            }
-        }
-        CpuExecutionMode::Virtual8086 => return None,
-    }
-    let start = cache.descriptor.base.checked_add(offset)?;
-    start.checked_add(u32::try_from(length - 1).ok()?)?;
-    Some(PhysAddr(start))
+    crate::memory_access::plain::range(
+        &cpu.system,
+        &cpu.regs,
+        resolver,
+        segment,
+        offset,
+        length,
+        access,
+    )
 }
+
 pub(super) fn code(
     cpu: &Cpu,
     resolver: &impl SegmentResolver,

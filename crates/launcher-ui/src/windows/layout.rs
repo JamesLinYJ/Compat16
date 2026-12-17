@@ -2,6 +2,8 @@ use super::controls::{WINDOW_STYLE, scale};
 use super::*;
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 
+pub(super) const HEADER: u32 = 0x00ff_f6ee;
+
 impl State {
     pub fn draw_run(&self, item: &windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT) {
         use windows_sys::Win32::UI::Controls::{ODS_DISABLED, ODS_FOCUS, ODS_SELECTED};
@@ -11,9 +13,9 @@ impl State {
             let brush = CreateSolidBrush(if item.itemState & ODS_DISABLED != 0 {
                 0x00a0_a0a0
             } else if item.itemState & ODS_SELECTED != 0 {
-                0x009e_5700
+                0x008c_4400
             } else {
-                0x00d7_7800
+                0x00b8_5c00
             });
             SelectObject(item.hDC, brush);
             SelectObject(item.hDC, GetStockObject(NULL_PEN));
@@ -31,6 +33,20 @@ impl State {
             SetBkMode(item.hDC, TRANSPARENT as i32);
             SetTextColor(item.hDC, 0x00ff_ffff);
             let mut label_rect = rect;
+            let x = (rect.left + rect.right) / 2 - scale(24, self.dpi);
+            let y = (rect.top + rect.bottom) / 2;
+            let h = scale(6, self.dpi);
+            SelectObject(item.hDC, GetStockObject(WHITE_BRUSH));
+            let arrow = [
+                POINT { x, y: y - h },
+                POINT {
+                    x: x + scale(9, self.dpi),
+                    y,
+                },
+                POINT { x, y: y + h },
+            ];
+            Polygon(item.hDC, arrow.as_ptr(), 3);
+            label_rect.left += scale(18, self.dpi);
             DrawTextW(
                 item.hDC,
                 wide("运行").as_ptr(),
@@ -56,7 +72,16 @@ impl State {
     }
 
     pub fn layout(&mut self, resize: bool) {
-        let content_height = scale(if self.advanced { 826 } else { 648 }, self.dpi);
+        let content_height = scale(
+            if self.advanced {
+                600
+            } else if self.show_log {
+                616
+            } else {
+                418
+            },
+            self.dpi,
+        );
         if resize {
             let mut rect = RECT {
                 left: 0,
@@ -150,17 +175,22 @@ impl State {
         }
         for item in &self.controls.items {
             let [x, y, width, height] = item.rect;
-            let y = y + if item.footer && self.advanced { 178 } else { 0 };
+
             // SAFETY: `ShowWindow` uses caller-owned host memory that stays live for this synchronous call. An invalid handle returns the API failure code, and no guest address is passed.
             unsafe {
                 ShowWindow(
                     item.window,
-                    if !item.advanced || self.advanced {
+                    if (!item.advanced || self.advanced) && (!item.log_panel || self.show_log) {
                         SW_SHOW
                     } else {
                         SW_HIDE
                     },
                 );
+                if item.window == self.controls.arguments || item.window == self.controls.directory
+                {
+                    let margin = scale(8, self.dpi) as isize;
+                    SendMessageW(item.window, 0x00d3, 3, margin | (margin << 16)); // EM_SETMARGINS
+                }
                 MoveWindow(
                     item.window,
                     scale(x, self.dpi),

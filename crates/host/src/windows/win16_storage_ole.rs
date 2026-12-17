@@ -33,22 +33,45 @@ const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
 /// guest DOS namespace or a copied `Filesystem`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PreparedStorageOperation {
-    CreateMemoryDocFile { mode: u32, reserved: u32 },
-    CreateDocFile { path: Vec<u16>, mode: u32, reserved: u32 },
-    CreateDocFileOnLockBytes { lock_bytes: ComObjectId, mode: u32, reserved: u32 },
+    CreateMemoryDocFile {
+        mode: u32,
+        reserved: u32,
+    },
+    CreateDocFile {
+        path: Vec<u16>,
+        mode: u32,
+        reserved: u32,
+    },
+    CreateDocFileOnLockBytes {
+        lock_bytes: ComObjectId,
+        mode: u32,
+        reserved: u32,
+    },
     OpenStorage {
-        path: Vec<u16>, priority_storage: Option<ComObjectId>, mode: u32,
-        excluded_names: Vec<Vec<u16>>, reserved: u32,
+        path: Vec<u16>,
+        priority_storage: Option<ComObjectId>,
+        mode: u32,
+        excluded_names: Vec<Vec<u16>>,
+        reserved: u32,
     },
     OpenStorageOnLockBytes {
-        lock_bytes: ComObjectId, priority_storage: Option<ComObjectId>, mode: u32,
-        excluded_names: Vec<Vec<u16>>, reserved: u32,
+        lock_bytes: ComObjectId,
+        priority_storage: Option<ComObjectId>,
+        mode: u32,
+        excluded_names: Vec<Vec<u16>>,
+        reserved: u32,
     },
-    IsStorageFile { path: Vec<u16> },
-    IsStorageLockBytes { lock_bytes: ComObjectId },
+    IsStorageFile {
+        path: Vec<u16>,
+    },
+    IsStorageLockBytes {
+        lock_bytes: ComObjectId,
+    },
     SetTimes {
-        path: Vec<u16>, creation_time: Option<[u8; 8]>,
-        access_time: Option<[u8; 8]>, modification_time: Option<[u8; 8]>,
+        path: Vec<u16>,
+        creation_time: Option<[u8; 8]>,
+        access_time: Option<[u8; 8]>,
+        modification_time: Option<[u8; 8]>,
     },
 }
 
@@ -57,36 +80,71 @@ pub(super) fn prepare(
     operation: Win16StorageNativeOperation,
 ) -> Result<PreparedStorageOperation, RuntimeError> {
     Ok(match operation {
-        Win16StorageNativeOperation::CreateMemoryDocFile { mode, reserved } =>
-            PreparedStorageOperation::CreateMemoryDocFile { mode, reserved },
-        Win16StorageNativeOperation::CreateDocFile { path, mode, reserved } =>
-            PreparedStorageOperation::CreateDocFile {
-                path: storage_path(filesystem, &path, false)?, mode, reserved,
-            },
-        Win16StorageNativeOperation::CreateDocFileOnLockBytes { lock_bytes, mode, reserved } =>
-            PreparedStorageOperation::CreateDocFileOnLockBytes { lock_bytes, mode, reserved },
+        Win16StorageNativeOperation::CreateMemoryDocFile { mode, reserved } => {
+            PreparedStorageOperation::CreateMemoryDocFile { mode, reserved }
+        }
+        Win16StorageNativeOperation::CreateDocFile {
+            path,
+            mode,
+            reserved,
+        } => PreparedStorageOperation::CreateDocFile {
+            path: storage_path(filesystem, &path, false)?,
+            mode,
+            reserved,
+        },
+        Win16StorageNativeOperation::CreateDocFileOnLockBytes {
+            lock_bytes,
+            mode,
+            reserved,
+        } => PreparedStorageOperation::CreateDocFileOnLockBytes {
+            lock_bytes,
+            mode,
+            reserved,
+        },
         Win16StorageNativeOperation::OpenStorage {
-            path, priority_storage, mode, excluded_names, reserved,
+            path,
+            priority_storage,
+            mode,
+            excluded_names,
+            reserved,
         } => PreparedStorageOperation::OpenStorage {
-            path: storage_path(filesystem, &path, true)?, priority_storage, mode,
-            excluded_names, reserved,
+            path: storage_path(filesystem, &path, true)?,
+            priority_storage,
+            mode,
+            excluded_names,
+            reserved,
         },
         Win16StorageNativeOperation::OpenStorageOnLockBytes {
-            lock_bytes, priority_storage, mode, excluded_names, reserved,
+            lock_bytes,
+            priority_storage,
+            mode,
+            excluded_names,
+            reserved,
         } => PreparedStorageOperation::OpenStorageOnLockBytes {
-            lock_bytes, priority_storage, mode, excluded_names, reserved,
+            lock_bytes,
+            priority_storage,
+            mode,
+            excluded_names,
+            reserved,
         },
-        Win16StorageNativeOperation::IsStorageFile { path } =>
+        Win16StorageNativeOperation::IsStorageFile { path } => {
             PreparedStorageOperation::IsStorageFile {
                 path: storage_path(filesystem, &path, true)?,
-            },
-        Win16StorageNativeOperation::IsStorageLockBytes { lock_bytes } =>
-            PreparedStorageOperation::IsStorageLockBytes { lock_bytes },
+            }
+        }
+        Win16StorageNativeOperation::IsStorageLockBytes { lock_bytes } => {
+            PreparedStorageOperation::IsStorageLockBytes { lock_bytes }
+        }
         Win16StorageNativeOperation::SetTimes {
-            path, creation_time, access_time, modification_time,
+            path,
+            creation_time,
+            access_time,
+            modification_time,
         } => PreparedStorageOperation::SetTimes {
             path: storage_path(filesystem, &path, true)?,
-            creation_time, access_time, modification_time,
+            creation_time,
+            access_time,
+            modification_time,
         },
     })
 }

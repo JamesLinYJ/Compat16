@@ -9,10 +9,21 @@ fn run_attempts(
     let mut results = results.into_iter();
     let result = nontruncating_open(disposition, access, |operation| {
         calls.push(operation);
-        results.next().expect("unexpected native operation").map_err(invalid)
+        results
+            .next()
+            .expect("unexpected native operation")
+            .map_err(invalid)
     });
-    assert!(results.next().is_none(), "expected native operation was skipped");
-    (result.map(|(_, outcome)| outcome).map_err(|error| error.code), calls)
+    assert!(
+        results.next().is_none(),
+        "expected native operation was skipped"
+    );
+    (
+        result
+            .map(|(_, outcome)| outcome)
+            .map_err(|error| error.code),
+        calls,
+    )
 }
 
 #[test]
@@ -24,10 +35,19 @@ fn actual_successful_operation_determines_extended_open_outcome() {
         (OpenExisting, vec![Ok(())], Opened, vec![Existing]),
         (CreateNew, vec![Ok(())], Created, vec![Create]),
         (OpenOrCreate, vec![Ok(())], Opened, vec![Existing]),
-        (OpenOrCreate, vec![Err(DosErrorCode::FileNotFound), Ok(())], Created, vec![Existing, Create]),
         (
             OpenOrCreate,
-            vec![Err(DosErrorCode::FileNotFound), Err(DosErrorCode::FileExists), Ok(())],
+            vec![Err(DosErrorCode::FileNotFound), Ok(())],
+            Created,
+            vec![Existing, Create],
+        ),
+        (
+            OpenOrCreate,
+            vec![
+                Err(DosErrorCode::FileNotFound),
+                Err(DosErrorCode::FileExists),
+                Ok(()),
+            ],
             Opened,
             vec![Existing, Create, Existing],
         ),
@@ -51,7 +71,11 @@ fn nontruncating_open_retries_only_missing_then_existing_races() {
         DosErrorCode::GeneralFailure,
     ] {
         assert_eq!(
-            run_attempts(DosFileDisposition::OpenOrCreate, DosFileAccess::ReadWrite, vec![Err(error)]),
+            run_attempts(
+                DosFileDisposition::OpenOrCreate,
+                DosFileAccess::ReadWrite,
+                vec![Err(error)]
+            ),
             (Err(error), vec![OpenAttempt::Existing]),
         );
         assert_eq!(
@@ -60,17 +84,35 @@ fn nontruncating_open_retries_only_missing_then_existing_races() {
                 DosFileAccess::ReadWrite,
                 vec![Err(DosErrorCode::FileNotFound), Err(error)],
             ),
-            (Err(error), vec![OpenAttempt::Existing, OpenAttempt::CreateNew]),
+            (
+                Err(error),
+                vec![OpenAttempt::Existing, OpenAttempt::CreateNew]
+            ),
         );
     }
-    for error in [DosErrorCode::FileNotFound, DosErrorCode::SharingViolation, DosErrorCode::AccessDenied] {
+    for error in [
+        DosErrorCode::FileNotFound,
+        DosErrorCode::SharingViolation,
+        DosErrorCode::AccessDenied,
+    ] {
         assert_eq!(
             run_attempts(
                 DosFileDisposition::OpenOrCreate,
                 DosFileAccess::ReadWrite,
-                vec![Err(DosErrorCode::FileNotFound), Err(DosErrorCode::FileExists), Err(error)],
+                vec![
+                    Err(DosErrorCode::FileNotFound),
+                    Err(DosErrorCode::FileExists),
+                    Err(error)
+                ],
             ),
-            (Err(error), vec![OpenAttempt::Existing, OpenAttempt::CreateNew, OpenAttempt::Existing]),
+            (
+                Err(error),
+                vec![
+                    OpenAttempt::Existing,
+                    OpenAttempt::CreateNew,
+                    OpenAttempt::Existing
+                ]
+            ),
         );
     }
 }
@@ -98,8 +140,15 @@ fn strict_dispositions_do_not_fall_back() {
 #[test]
 fn read_only_creation_reports_the_actual_create_outcome() {
     assert_eq!(
-        run_attempts(DosFileDisposition::CreateNew, DosFileAccess::ReadOnly, vec![Ok(())]),
-        (Ok(DosFileOpenOutcome::Created), vec![OpenAttempt::CreateNew]),
+        run_attempts(
+            DosFileDisposition::CreateNew,
+            DosFileAccess::ReadOnly,
+            vec![Ok(())]
+        ),
+        (
+            Ok(DosFileOpenOutcome::Created),
+            vec![OpenAttempt::CreateNew]
+        ),
     );
     assert_eq!(
         run_attempts(
@@ -107,9 +156,15 @@ fn read_only_creation_reports_the_actual_create_outcome() {
             DosFileAccess::ReadOnly,
             vec![Err(DosErrorCode::FileNotFound), Ok(())],
         ),
-        (Ok(DosFileOpenOutcome::Created), vec![OpenAttempt::Existing, OpenAttempt::CreateNew]),
+        (
+            Ok(DosFileOpenOutcome::Created),
+            vec![OpenAttempt::Existing, OpenAttempt::CreateNew]
+        ),
     );
-    for disposition in [DosFileDisposition::OpenExisting, DosFileDisposition::OpenOrCreate] {
+    for disposition in [
+        DosFileDisposition::OpenExisting,
+        DosFileDisposition::OpenOrCreate,
+    ] {
         assert_eq!(
             run_attempts(disposition, DosFileAccess::ReadOnly, vec![Ok(())]),
             (Ok(DosFileOpenOutcome::Opened), vec![OpenAttempt::Existing]),

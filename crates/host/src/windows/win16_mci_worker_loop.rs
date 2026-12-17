@@ -1,5 +1,16 @@
 //! Owner-thread event pump, notification window, and nested yield continuations.
 
+pub(super) struct MciWorkerConfig {
+    pub receiver: Receiver<WorkerCommand>,
+    pub wake_event: Arc<OwnedHandle>,
+    pub notifications: Arc<Mutex<MciNotificationLedger>>,
+    pub multimedia_wake: MultimediaWakeSender,
+    pub identity_source: Arc<AtomicU64>,
+    pub ready: mpsc::SyncSender<Result<u32, RuntimeError>>,
+    pub shutdown_progress: Arc<Mutex<Option<MciWorkerShutdownReceipt>>>,
+    pub text_codec: GuestTextCodec,
+}
+
 use super::super::combine_failure_kind;
 use super::cleanup::{MciCloseFailure, close_failure_result};
 use super::*;
@@ -22,16 +33,18 @@ use notification_window::{
 };
 pub(super) use yield_callback::mci_yield_proc;
 
-pub(super) fn worker_main(
-    receiver: Receiver<WorkerCommand>,
-    wake_event: Arc<OwnedHandle>,
-    notifications: Arc<Mutex<MciNotificationLedger>>,
-    multimedia_wake: MultimediaWakeSender,
-    identity_source: Arc<AtomicU64>,
-    ready: mpsc::SyncSender<Result<u32, RuntimeError>>,
-    shutdown_progress: Arc<Mutex<Option<MciWorkerShutdownReceipt>>>,
-    text_codec: GuestTextCodec,
-) {
+pub(super) fn worker_main(config: MciWorkerConfig) {
+    let MciWorkerConfig {
+        receiver,
+        wake_event,
+        notifications,
+        multimedia_wake,
+        identity_source,
+        ready,
+        shutdown_progress,
+        text_codec,
+    } = config;
+
     let thread_id = crate::windows::win32_safe::current_thread_id();
     let mut resolved_causes = Vec::new();
     if let Err(error) = resolved_causes.try_reserve_exact(4) {
@@ -74,7 +87,7 @@ pub(super) fn worker_main(
             return;
         }
     };
-    let state = Arc::new(WorkerThreadState {
+    let state = std::rc::Rc::new(WorkerThreadState {
         receiver: RefCell::new(receiver),
         wake_event,
         multimedia_wake,
@@ -103,7 +116,7 @@ pub(super) fn worker_main(
         );
         return;
     }
-    worker_loop(Arc::clone(&state));
+    worker_loop(std::rc::Rc::clone(&state));
     let (notification_window_destroyed, notification_class_unregistered) =
         retire_notification_window(
             sink,
@@ -185,7 +198,7 @@ pub(super) fn worker_main(
     drop(notify_context);
 }
 
-fn worker_loop(state: Arc<WorkerThreadState>) {
+fn worker_loop(state: std::rc::Rc<WorkerThreadState>) {
     loop {
         drain_commands(&state);
         if state.shutdown_requested.get() {
@@ -230,7 +243,7 @@ fn worker_loop(state: Arc<WorkerThreadState>) {
     }
 }
 
-fn drain_commands(state: &Arc<WorkerThreadState>) {
+fn drain_commands(state: &std::rc::Rc<WorkerThreadState>) {
     loop {
         let command = match state.receiver.borrow_mut().try_recv() {
             Ok(command) => command,
@@ -267,10 +280,10 @@ fn drain_commands(state: &Arc<WorkerThreadState>) {
                     continue;
                 }
                 let failure_slot = Arc::new(MciEnteredYieldFailureSlot(Mutex::new(None)));
-                let context = MciNativeContext::new(Arc::clone(state));
+                let context = MciNativeContext::new(std::rc::Rc::clone(state));
                 ACTIVE_YIELDS.with(|active| {
                     active.borrow_mut().push(YieldInvocation {
-                        state: Arc::clone(state),
+                        state: std::rc::Rc::clone(state),
                         operation,
                         response: response.clone(),
                         failure_slot,

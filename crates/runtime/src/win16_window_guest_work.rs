@@ -452,22 +452,34 @@ impl Win16State {
         memory: &mut Memory,
         modal: bool,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last()
+        let frame = self
+            .window_operations
+            .last()
             .ok_or_else(|| invalid_wait("parked USER work lost its operation frame"))?;
         let frame_id = frame.id;
         let caller = frame.cpu_call_owner;
         let owner = if modal {
-            frame.pending_modal_work.as_ref().and_then(|work| work.cpu_owner)
+            frame
+                .pending_modal_work
+                .as_ref()
+                .and_then(|work| work.cpu_owner)
         } else {
             frame.pending_work.as_ref().and_then(|work| work.cpu_owner)
-        }.ok_or_else(|| invalid_wait("parked USER work has no retained CPU owner"))?;
+        }
+        .ok_or_else(|| invalid_wait("parked USER work has no retained CPU owner"))?;
         if let Some(caller) = caller {
             if self.restore_legacy_cpu_parked_frame_for_call(
-                owner, caller, cpu, x86_cpu::CallEffectPolicy::RestoreSavedX87, memory,
+                owner,
+                caller,
+                cpu,
+                x86_cpu::CallEffectPolicy::RestoreSavedX87,
+                memory,
             )? {
                 // Earlier synchronous WndProc returns precede this new caller
                 // boundary. A later callback will publish its own fresh event.
-                self.window_operations.last_mut().filter(|frame| frame.id == frame_id)
+                self.window_operations
+                    .last_mut()
+                    .filter(|frame| frame.id == frame_id)
                     .expect("checked wait resume retains its exact USER frame")
                     .guest_return_transfer = None;
             }

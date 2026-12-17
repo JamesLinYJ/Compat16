@@ -1,4 +1,4 @@
-use super::{rect_extent, WindowingError};
+use super::{WindowingError, rect_extent};
 use graphics::{Rect, WindowHandle};
 
 mod events;

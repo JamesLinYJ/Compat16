@@ -8,10 +8,7 @@ impl MciNotificationLedger {
         &mut self,
         source: Win16GuestNotificationSource,
     ) -> Result<(), RuntimeError> {
-        if source.id == 0
-            || source.id == u64::MAX
-            || source.generation == 0
-            || source.sequence == 0
+        if source.id == 0 || source.id == u64::MAX || source.generation == 0 || source.sequence == 0
         {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -26,9 +23,7 @@ impl MciNotificationLedger {
             {
                 self.events.pop_front();
                 self.failed_callbacks
-                    .retain(|failure| {
-                        failure.id.map(|id| id.0) != Some(source.sequence)
-                    });
+                    .retain(|failure| failure.id.map(|id| id.0) != Some(source.sequence));
                 Ok(())
             }
             Some(_) => Err(RuntimeError::new(

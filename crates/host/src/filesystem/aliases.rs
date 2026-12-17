@@ -408,7 +408,7 @@ impl Filesystem {
                 let next = entry.NextEntryOffset as usize;
                 if next != 0
                     && (next < name_offset
-                        || next % size_of::<u64>() != 0
+                        || !next.is_multiple_of(size_of::<u64>())
                         || next > buffer_len - offset)
                 {
                     return result;
@@ -420,7 +420,7 @@ impl Filesystem {
                 };
                 if short_len > std::mem::size_of_val(&entry.ShortName)
                     || short_len % size_of::<u16>() != 0
-                    || file_len % size_of::<u16>() != 0
+                    || !file_len.is_multiple_of(size_of::<u16>())
                     || file_len > record_name_capacity
                 {
                     return result;
@@ -437,7 +437,7 @@ impl Filesystem {
                             )
                         };
                         let file_name = OsString::from_wide(file_units);
-                        if file_name != OsString::from(".") && file_name != OsString::from("..") {
+                        if file_name != "." && file_name != ".." {
                             result.insert(file_name, alias);
                         }
                     }
@@ -487,11 +487,11 @@ fn make_alias_table(
     // Keep every still-active mapping first. A newly-created short filename
     // can't steal an alias previously emitted for a long filename.
     for name in &names {
-        if let Some(alias) = previous.by_real_name.get(name) {
-            if !table.by_alias.contains_key(alias) {
-                table.by_alias.insert(alias.clone(), name.clone());
-                table.by_real_name.insert(name.clone(), alias.clone());
-            }
+        if let Some(alias) = previous.by_real_name.get(name)
+            && !table.by_alias.contains_key(alias)
+        {
+            table.by_alias.insert(alias.clone(), name.clone());
+            table.by_real_name.insert(name.clone(), alias.clone());
         }
     }
 
@@ -502,11 +502,11 @@ fn make_alias_table(
         if table.by_real_name.contains_key(name) {
             continue;
         }
-        if let Some(alias) = canonical_83(name, page) {
-            if !table.by_alias.contains_key(&alias) {
-                table.by_alias.insert(alias.clone(), name.clone());
-                table.by_real_name.insert(name.clone(), alias);
-            }
+        if let Some(alias) = canonical_83(name, page)
+            && !table.by_alias.contains_key(&alias)
+        {
+            table.by_alias.insert(alias.clone(), name.clone());
+            table.by_real_name.insert(name.clone(), alias);
         }
     }
 
@@ -516,11 +516,11 @@ fn make_alias_table(
         if table.by_real_name.contains_key(name) {
             continue;
         }
-        if let Some(alias) = native_short_names.get(name) {
-            if !table.by_alias.contains_key(alias) {
-                table.by_alias.insert(alias.clone(), name.clone());
-                table.by_real_name.insert(name.clone(), alias.clone());
-            }
+        if let Some(alias) = native_short_names.get(name)
+            && !table.by_alias.contains_key(alias)
+        {
+            table.by_alias.insert(alias.clone(), name.clone());
+            table.by_real_name.insert(name.clone(), alias.clone());
         }
     }
 

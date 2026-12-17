@@ -11,9 +11,13 @@ impl Win16State {
         &mut self,
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
-        if self.program_load_reported { return Ok(()); }
+        if self.program_load_reported {
+            return Ok(());
+        }
         let result = match self.module_startup {
-            ModuleStartupState::Ready if self.module_callbacks.iter().any(|frame| frame.startup) => {
+            ModuleStartupState::Ready
+                if self.module_callbacks.iter().any(|frame| frame.startup) =>
+            {
                 return Ok(());
             }
             ModuleStartupState::Ready => Ok(()),

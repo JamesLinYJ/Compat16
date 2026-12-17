@@ -1,5 +1,7 @@
 //! Win16 USER MDI frame and message translation calls.
 
+use crate::invocation::GuestMessage;
+
 use super::*;
 
 impl Win16State {
@@ -61,9 +63,11 @@ impl Win16State {
                         self.translate_mdi_message(
                             crate::Win16MdiEndpoint::Client,
                             Some((mdi_client, native)),
-                            message,
-                            w_param,
-                            l_param,
+                            GuestMessage {
+                                message,
+                                w_param,
+                                l_param,
+                            },
                             memory,
                             host,
                         )?
@@ -72,7 +76,15 @@ impl Win16State {
                     }
                 } else {
                     self.translate_window_message(
-                        frame, message, w_param, l_param, memory, host, false,
+                        frame,
+                        GuestMessage {
+                            message,
+                            w_param,
+                            l_param,
+                        },
+                        memory,
+                        host,
+                        false,
                     )?
                 };
                 let Some((translated, output)) = translated else {
@@ -123,15 +135,25 @@ impl Win16State {
                     self.translate_mdi_message(
                         crate::Win16MdiEndpoint::Child(child_native),
                         None,
-                        message,
-                        w_param,
-                        l_param,
+                        GuestMessage {
+                            message,
+                            w_param,
+                            l_param,
+                        },
                         memory,
                         host,
                     )?
                 } else {
                     self.translate_window_message(
-                        window, message, w_param, l_param, memory, host, false,
+                        window,
+                        GuestMessage {
+                            message,
+                            w_param,
+                            l_param,
+                        },
+                        memory,
+                        host,
+                        false,
                     )?
                 };
                 let Some((translated, output)) = translated else {

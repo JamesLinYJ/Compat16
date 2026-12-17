@@ -1,29 +1,30 @@
 //! Direct Win16 MSACM export dispatch and runtime-owned object identities.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use guest_core::{GuestMemory, Registers, memory::Memory};
-use win16_abi::{SegmentedPointer, Win16MultimediaArgument, Win16MultimediaCall,
-    Win16ReturnKind};
-use super::{CallbackKind, Win16State};
 use super::global_memory::GlobalTeardownResult;
-use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostAcmNativeFailure,
-    Win16HostAcmNativeOperation, Win16HostAcmOperation, Win16HostAcmResult,
-    Win16HostAcmEnumerationRecord, Win16HostIcon,
-};
 use super::guest_ranges::{GuestOutputRange, commit_guest_writes};
+use super::{CallbackKind, Win16State};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostAcmEnumerationRecord,
+    Win16HostAcmNativeFailure, Win16HostAcmNativeOperation, Win16HostAcmOperation,
+    Win16HostAcmResult, Win16HostIcon,
+};
+use guest_core::{GuestMemory, Registers, memory::Memory};
+use win16_abi::{SegmentedPointer, Win16MultimediaArgument, Win16MultimediaCall, Win16ReturnKind};
 
 #[path = "win16_acm_driver.rs"]
 mod driver;
-#[path = "win16_acm_format.rs"]
-mod format;
-#[path = "win16_acm_stream.rs"]
-mod stream;
 #[path = "win16_acm_enumeration.rs"]
 mod enumeration;
+#[path = "win16_acm_format.rs"]
+mod format;
 #[path = "win16_acm_owner.rs"]
 mod owner;
+#[path = "win16_acm_stream.rs"]
+mod stream;
 
 use crate::{Win16HostAcmHandle, Win16HostAcmObjectKind};
 use owner::OrphanAcmAllocation;
@@ -35,8 +36,13 @@ struct RuntimeAcmHandle {
 }
 
 enum AcmHeaderCleanup {
-    NativePrepared { token: u64 },
-    CancelPendingGuestPublication { unprepare_flags: u32, native_result: u32 },
+    NativePrepared {
+        token: u64,
+    },
+    CancelPendingGuestPublication {
+        unprepare_flags: u32,
+        native_result: u32,
+    },
 }
 
 #[derive(Default)]
@@ -59,38 +65,57 @@ impl Win16AcmState {
     }
 
     pub(super) fn new() -> Self {
-        Self { next_handle: 1, next_header_token: 1,
-            handles: HashMap::new(), added_driver_ids: HashSet::new(),
+        Self {
+            next_handle: 1,
+            next_header_token: 1,
+            handles: HashMap::new(),
+            added_driver_ids: HashSet::new(),
             prepared_headers: HashMap::new(),
-            enumerations: Vec::new(), orphaned_enumeration: None,
-            orphan_callback_allocations: Vec::new(), orphaned_icons: Vec::new(),
-            warned_unsupported: BTreeSet::new() }
+            enumerations: Vec::new(),
+            orphaned_enumeration: None,
+            orphan_callback_allocations: Vec::new(),
+            orphaned_icons: Vec::new(),
+            warned_unsupported: BTreeSet::new(),
+        }
     }
 
     pub(super) fn native_sources_quiescent(&self) -> bool {
-        self.handles.is_empty() && self.prepared_headers.is_empty()
-            && self.enumerations.is_empty() && self.orphaned_enumeration.is_none()
+        self.handles.is_empty()
+            && self.prepared_headers.is_empty()
+            && self.enumerations.is_empty()
+            && self.orphaned_enumeration.is_none()
             && self.orphaned_icons.is_empty()
     }
 
     pub(super) fn reserve_orphan_icon_slot(&mut self) -> Result<(), RuntimeError> {
-        self.orphaned_icons.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve retry owner for copied ACM driver icon", error))
+        self.orphaned_icons.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve retry owner for copied ACM driver icon",
+                error,
+            )
+        })
     }
 
     fn reserve_owner_slots(&mut self, count: usize) -> Result<(), RuntimeError> {
-        self.handles.try_reserve(count).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 ACM handle entries", error))?;
-        self.added_driver_ids.try_reserve(count).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 ACM driver ownership entries", error))?;
+        self.handles.try_reserve(count).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 ACM handle entries",
+                error,
+            )
+        })?;
+        self.added_driver_ids.try_reserve(count).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 ACM driver ownership entries",
+                error,
+            )
+        })?;
         Ok(())
     }
 
-    fn handle(
-        &self,
-        guest: u16,
-        expected: Win16HostAcmObjectKind,
-    ) -> Option<Win16HostAcmHandle> {
+    fn handle(&self, guest: u16, expected: Win16HostAcmObjectKind) -> Option<Win16HostAcmHandle> {
         let record = self.handles.get(&guest)?;
         (record.kind == expected).then_some(record.host)
     }
@@ -105,33 +130,40 @@ impl Win16AcmState {
         references
     }
 
-    fn object(
-        &self,
-        guest: u16,
-    ) -> Option<(Win16HostAcmObjectKind, Win16HostAcmHandle)> {
+    fn object(&self, guest: u16) -> Option<(Win16HostAcmObjectKind, Win16HostAcmHandle)> {
         let record = self.handles.get(&guest)?;
         Some((record.kind, record.host))
     }
 
     fn next_header_token(&mut self) -> Result<u64, RuntimeError> {
         let token = self.next_header_token;
-        self.next_header_token = token.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 ACM stream-header identities exhausted"))?;
+        self.next_header_token = token.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 ACM stream-header identities exhausted",
+            )
+        })?;
         Ok(token)
     }
 
-    fn store_handle(&mut self, kind: Win16HostAcmObjectKind,
-        host: Win16HostAcmHandle) -> Result<u16, RuntimeError> {
-        if kind == Win16HostAcmObjectKind::DriverId {
-            if let Some((guest, _)) = self.handles.iter()
+    fn store_handle(
+        &mut self,
+        kind: Win16HostAcmObjectKind,
+        host: Win16HostAcmHandle,
+    ) -> Result<u16, RuntimeError> {
+        if kind == Win16HostAcmObjectKind::DriverId
+            && let Some((guest, _)) = self
+                .handles
+                .iter()
                 .find(|(_, record)| record.kind == kind && record.host == host)
-            {
-                return Ok(*guest);
-            }
+        {
+            return Ok(*guest);
         }
         let Some(alias) = self.reserve_handle_alias()? else {
-            return Err(RuntimeError::new(Kind::ResourceExhausted,
-                "all nonzero Win16 ACM WORD handles are currently owned"));
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "all nonzero Win16 ACM WORD handles are currently owned",
+            ));
         };
         self.store_reserved_handle(kind, host, alias)
     }
@@ -141,9 +173,17 @@ impl Win16AcmState {
         let mut candidate = self.next_handle.clamp(1, u16::MAX as u32) as u16;
         let start = candidate;
         loop {
-            if !self.handles.contains_key(&candidate) { break; }
-            candidate = if candidate == u16::MAX { 1 } else { candidate + 1 };
-            if candidate == start { return Ok(None); }
+            if !self.handles.contains_key(&candidate) {
+                break;
+            }
+            candidate = if candidate == u16::MAX {
+                1
+            } else {
+                candidate + 1
+            };
+            if candidate == start {
+                return Ok(None);
+            }
         }
         Ok(Some(candidate))
     }
@@ -154,94 +194,153 @@ impl Win16AcmState {
         host: Win16HostAcmHandle,
         candidate: u16,
     ) -> Result<u16, RuntimeError> {
-        if kind == Win16HostAcmObjectKind::DriverId {
-            if let Some((guest, _)) = self.handles.iter()
+        if kind == Win16HostAcmObjectKind::DriverId
+            && let Some((guest, _)) = self
+                .handles
+                .iter()
                 .find(|(_, record)| record.kind == kind && record.host == host)
-            {
-                return Ok(*guest);
-            }
+        {
+            return Ok(*guest);
         }
         if candidate == 0 || self.handles.contains_key(&candidate) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "reserved Win16 ACM WORD alias is no longer available"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "reserved Win16 ACM WORD alias is no longer available",
+            ));
         }
-        self.next_handle = if candidate == u16::MAX { 1 } else { u32::from(candidate + 1) };
-        self.handles.insert(candidate, RuntimeAcmHandle { kind, host });
+        self.next_handle = if candidate == u16::MAX {
+            1
+        } else {
+            u32::from(candidate + 1)
+        };
+        self.handles
+            .insert(candidate, RuntimeAcmHandle { kind, host });
         Ok(candidate)
     }
 
-    pub(super) fn retire_all(
-        &mut self,
-        host: &mut impl RuntimeHost,
-    ) -> Result<(), RuntimeError> {
+    pub(super) fn retire_all(&mut self, host: &mut impl RuntimeHost) -> Result<(), RuntimeError> {
         let mut failure = None;
         // Reserve every snapshot before the first host-side close/remove.
         // Allocation failure therefore cannot leave a partially retired set.
         let mut prepared = Vec::new();
-        prepared.try_reserve_exact(self.prepared_headers.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve ACM prepared-header cleanup snapshot", error))?;
+        prepared
+            .try_reserve_exact(self.prepared_headers.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve ACM prepared-header cleanup snapshot",
+                    error,
+                )
+            })?;
         for (key, value) in &self.prepared_headers {
             let cleanup = match &value.phase {
-                stream::PreparedAcmHeaderPhase::NativePrepared { token } =>
-                    AcmHeaderCleanup::NativePrepared { token: *token },
-                stream::PreparedAcmHeaderPhase::NativeRetiredPendingGuestPublication(receipt) =>
+                stream::PreparedAcmHeaderPhase::NativePrepared { token } => {
+                    AcmHeaderCleanup::NativePrepared { token: *token }
+                }
+                stream::PreparedAcmHeaderPhase::NativeRetiredPendingGuestPublication(receipt) => {
                     AcmHeaderCleanup::CancelPendingGuestPublication {
                         unprepare_flags: receipt.unprepare_flags,
                         native_result: receipt.native_result,
-                    },
+                    }
+                }
             };
             prepared.push((*key, cleanup));
         }
         let mut streams = Vec::new();
-        streams.try_reserve_exact(self.handles.values().filter(|record|
-            record.kind == Win16HostAcmObjectKind::Stream).count()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve ACM stream cleanup snapshot", error))?;
-        streams.extend(self.handles.iter().filter_map(|(guest, record)|
-            (record.kind == Win16HostAcmObjectKind::Stream).then_some((*guest, record.host))));
+        streams
+            .try_reserve_exact(
+                self.handles
+                    .values()
+                    .filter(|record| record.kind == Win16HostAcmObjectKind::Stream)
+                    .count(),
+            )
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve ACM stream cleanup snapshot",
+                    error,
+                )
+            })?;
+        streams.extend(self.handles.iter().filter_map(|(guest, record)| {
+            (record.kind == Win16HostAcmObjectKind::Stream).then_some((*guest, record.host))
+        }));
         let mut drivers = Vec::new();
-        drivers.try_reserve_exact(self.handles.values().filter(|record|
-            record.kind == Win16HostAcmObjectKind::Driver).count()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve ACM driver cleanup snapshot", error))?;
-        drivers.extend(self.handles.iter().filter_map(|(guest, record)|
-            (record.kind == Win16HostAcmObjectKind::Driver).then_some((*guest, record.host))));
+        drivers
+            .try_reserve_exact(
+                self.handles
+                    .values()
+                    .filter(|record| record.kind == Win16HostAcmObjectKind::Driver)
+                    .count(),
+            )
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve ACM driver cleanup snapshot",
+                    error,
+                )
+            })?;
+        drivers.extend(self.handles.iter().filter_map(|(guest, record)| {
+            (record.kind == Win16HostAcmObjectKind::Driver).then_some((*guest, record.host))
+        }));
         let mut added_ids = Vec::new();
-        added_ids.try_reserve_exact(self.added_driver_ids.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve ACM added-driver cleanup snapshot", error))?;
+        added_ids
+            .try_reserve_exact(self.added_driver_ids.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve ACM added-driver cleanup snapshot",
+                    error,
+                )
+            })?;
         added_ids.extend(self.added_driver_ids.iter().copied());
         let mut borrowed_ids = Vec::new();
-        borrowed_ids.try_reserve_exact(self.handles.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve ACM borrowed-driver cleanup snapshot", error))?;
-        borrowed_ids.extend(self.handles.iter().filter_map(|(guest, record)|
+        borrowed_ids
+            .try_reserve_exact(self.handles.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve ACM borrowed-driver cleanup snapshot",
+                    error,
+                )
+            })?;
+        borrowed_ids.extend(self.handles.iter().filter_map(|(guest, record)| {
             (record.kind == Win16HostAcmObjectKind::DriverId
-                && !self.added_driver_ids.contains(guest)).then_some((*guest, record.host))));
+                && !self.added_driver_ids.contains(guest))
+            .then_some((*guest, record.host))
+        }));
         for ((guest_stream, header_far), cleanup) in prepared {
             match cleanup {
                 AcmHeaderCleanup::CancelPendingGuestPublication {
-                    unprepare_flags, native_result,
+                    unprepare_flags,
+                    native_result,
                 } => {
                     // Task retirement is terminal: discard the unpublished guest
                     // record explicitly and never claim it was written or acknowledged.
                     self.prepared_headers.remove(&(guest_stream, header_far));
-                    remember_acm_cleanup_failure(&mut failure,
-                        acm_publication_cancelled(unprepare_flags, native_result));
+                    remember_acm_cleanup_failure(
+                        &mut failure,
+                        acm_publication_cancelled(unprepare_flags, native_result),
+                    );
                 }
                 AcmHeaderCleanup::NativePrepared { token } => {
-                    let Some(stream) = self.handle(guest_stream,
-                        Win16HostAcmObjectKind::Stream) else {
-                        remember_acm_cleanup_failure(&mut failure, acm_invariant(
-                            "prepared ACM header lost its runtime stream handle"));
+                    let Some(stream) = self.handle(guest_stream, Win16HostAcmObjectKind::Stream)
+                    else {
+                        remember_acm_cleanup_failure(
+                            &mut failure,
+                            acm_invariant("prepared ACM header lost its runtime stream handle"),
+                        );
                         continue;
                     };
                     match host.win16_acm(Win16HostAcmOperation::StreamUnprepareHeader {
-                        stream, header_token: token, flags: 0,
+                        stream,
+                        header_token: token,
+                        flags: 0,
                     }) {
                         Ok(Win16HostAcmResult::StreamHeader {
-                            result, status, header_retired, ..
+                            result,
+                            status,
+                            header_retired,
+                            ..
                         }) => {
                             let prepared = status & ACMSTREAMHEADER_STATUSF_PREPARED != 0;
                             if header_retired {
@@ -250,25 +349,43 @@ impl Win16AcmState {
                                 // consumes the token, including a contradictory status.
                                 self.prepared_headers.remove(&(guest_stream, header_far));
                                 if prepared {
-                                    remember_acm_cleanup_failure(&mut failure, acm_invariant(
-                                        "native ACM unprepare retirement receipt retained PREPARED status"));
+                                    remember_acm_cleanup_failure(
+                                        &mut failure,
+                                        acm_invariant(
+                                            "native ACM unprepare retirement receipt retained PREPARED status",
+                                        ),
+                                    );
                                 }
                                 if result != 0 {
-                                    remember_acm_cleanup_failure(&mut failure,
+                                    remember_acm_cleanup_failure(
+                                        &mut failure,
                                         acm_native_result_error(
                                             Win16HostAcmNativeOperation::StreamUnprepareHeader,
-                                            result));
+                                            result,
+                                        ),
+                                    );
                                 }
                             } else if result == 0 {
-                                remember_acm_cleanup_failure(&mut failure, acm_invariant(
-                                    "native ACM unprepare succeeded without a retirement receipt"));
+                                remember_acm_cleanup_failure(
+                                    &mut failure,
+                                    acm_invariant(
+                                        "native ACM unprepare succeeded without a retirement receipt",
+                                    ),
+                                );
                             } else {
-                                remember_acm_cleanup_failure(&mut failure, acm_native_result_error(
-                                    Win16HostAcmNativeOperation::StreamUnprepareHeader, result));
+                                remember_acm_cleanup_failure(
+                                    &mut failure,
+                                    acm_native_result_error(
+                                        Win16HostAcmNativeOperation::StreamUnprepareHeader,
+                                        result,
+                                    ),
+                                );
                             }
                         }
-                        Ok(_) => remember_acm_cleanup_failure(&mut failure,
-                            acm_invariant("ACM header cleanup returned the wrong host result")),
+                        Ok(_) => remember_acm_cleanup_failure(
+                            &mut failure,
+                            acm_invariant("ACM header cleanup returned the wrong host result"),
+                        ),
                         Err(error) => remember_acm_cleanup_failure(&mut failure, error),
                     }
                 }
@@ -276,7 +393,11 @@ impl Win16AcmState {
         }
 
         for (guest, stream) in streams {
-            if self.prepared_headers.keys().any(|(owner, _)| *owner == guest) {
+            if self
+                .prepared_headers
+                .keys()
+                .any(|(owner, _)| *owner == guest)
+            {
                 // Failed unprepare retains both the guest retry record and the
                 // native stream/header owners. Closing cannot retire them.
                 continue;
@@ -286,22 +407,30 @@ impl Win16AcmState {
                     self.handles.remove(&guest);
                 }
                 Ok(Win16HostAcmResult::Scalar(result)) => remember_acm_cleanup_failure(
-                    &mut failure, acm_native_result_error(
-                        Win16HostAcmNativeOperation::StreamClose, result)),
-                Ok(_) => remember_acm_cleanup_failure(&mut failure,
-                    acm_invariant("ACM stream cleanup returned the wrong host result")),
+                    &mut failure,
+                    acm_native_result_error(Win16HostAcmNativeOperation::StreamClose, result),
+                ),
+                Ok(_) => remember_acm_cleanup_failure(
+                    &mut failure,
+                    acm_invariant("ACM stream cleanup returned the wrong host result"),
+                ),
                 Err(error) => remember_acm_cleanup_failure(&mut failure, error),
             }
         }
 
         for (guest, driver) in drivers {
             match host.win16_acm(Win16HostAcmOperation::DriverClose { driver, flags: 0 }) {
-                Ok(Win16HostAcmResult::Scalar(0)) => { self.handles.remove(&guest); }
+                Ok(Win16HostAcmResult::Scalar(0)) => {
+                    self.handles.remove(&guest);
+                }
                 Ok(Win16HostAcmResult::Scalar(result)) => remember_acm_cleanup_failure(
-                    &mut failure, acm_native_result_error(
-                        Win16HostAcmNativeOperation::DriverClose, result)),
-                Ok(_) => remember_acm_cleanup_failure(&mut failure,
-                    acm_invariant("ACM driver cleanup returned the wrong host result")),
+                    &mut failure,
+                    acm_native_result_error(Win16HostAcmNativeOperation::DriverClose, result),
+                ),
+                Ok(_) => remember_acm_cleanup_failure(
+                    &mut failure,
+                    acm_invariant("ACM driver cleanup returned the wrong host result"),
+                ),
                 Err(error) => remember_acm_cleanup_failure(&mut failure, error),
             }
         }
@@ -311,27 +440,38 @@ impl Win16AcmState {
                 self.added_driver_ids.remove(&guest);
                 continue;
             };
-            match host.win16_acm(Win16HostAcmOperation::DriverRemove { driver_id, flags: 0 }) {
+            match host.win16_acm(Win16HostAcmOperation::DriverRemove {
+                driver_id,
+                flags: 0,
+            }) {
                 Ok(Win16HostAcmResult::Scalar(0)) => {
                     self.handles.remove(&guest);
                     self.added_driver_ids.remove(&guest);
                 }
                 Ok(Win16HostAcmResult::Scalar(result)) => remember_acm_cleanup_failure(
-                    &mut failure, acm_native_result_error(
-                        Win16HostAcmNativeOperation::DriverRemove, result)),
-                Ok(_) => remember_acm_cleanup_failure(&mut failure,
-                    acm_invariant("ACM driver-remove cleanup returned the wrong host result")),
+                    &mut failure,
+                    acm_native_result_error(Win16HostAcmNativeOperation::DriverRemove, result),
+                ),
+                Ok(_) => remember_acm_cleanup_failure(
+                    &mut failure,
+                    acm_invariant("ACM driver-remove cleanup returned the wrong host result"),
+                ),
                 Err(error) => remember_acm_cleanup_failure(&mut failure, error),
             }
         }
         for (guest, driver_id) in borrowed_ids {
             match host.win16_acm(Win16HostAcmOperation::DriverIdRelease { driver_id }) {
-                Ok(Win16HostAcmResult::Scalar(0)) => { self.handles.remove(&guest); }
+                Ok(Win16HostAcmResult::Scalar(0)) => {
+                    self.handles.remove(&guest);
+                }
                 Ok(Win16HostAcmResult::Scalar(result)) => remember_acm_cleanup_failure(
-                    &mut failure, acm_native_result_error(
-                        Win16HostAcmNativeOperation::DriverIdRelease, result)),
-                Ok(_) => remember_acm_cleanup_failure(&mut failure,
-                    acm_invariant("ACM borrowed-driver cleanup returned the wrong host result")),
+                    &mut failure,
+                    acm_native_result_error(Win16HostAcmNativeOperation::DriverIdRelease, result),
+                ),
+                Ok(_) => remember_acm_cleanup_failure(
+                    &mut failure,
+                    acm_invariant("ACM borrowed-driver cleanup returned the wrong host result"),
+                ),
                 Err(error) => remember_acm_cleanup_failure(&mut failure, error),
             }
         }
@@ -339,31 +479,41 @@ impl Win16AcmState {
     }
 }
 
-fn remember_acm_cleanup_failure(
-    first: &mut Option<RuntimeError>,
-    error: RuntimeError,
-) {
+fn remember_acm_cleanup_failure(first: &mut Option<RuntimeError>, error: RuntimeError) {
     *first = Some(match first.take() {
         None => error,
-        Some(primary) => combine_acm_failures(primary, error,
-            "multiple Win16 ACM cleanup operations failed"),
+        Some(primary) => combine_acm_failures(
+            primary,
+            error,
+            "multiple Win16 ACM cleanup operations failed",
+        ),
     });
 }
 
 fn acm_publication_cancelled(unprepare_flags: u32, native_result: u32) -> RuntimeError {
-    RuntimeError::with_source(Kind::HostFailure,
+    RuntimeError::with_source(
+        Kind::HostFailure,
         "terminal ACM cleanup cancelled an unpublished guest header record",
-        AcmGuestPublicationCancelled { unprepare_flags, native_result })
+        AcmGuestPublicationCancelled {
+            unprepare_flags,
+            native_result,
+        },
+    )
 }
 
 #[derive(Debug)]
-struct AcmGuestPublicationCancelled { unprepare_flags: u32, native_result: u32 }
+struct AcmGuestPublicationCancelled {
+    unprepare_flags: u32,
+    native_result: u32,
+}
 
 impl std::fmt::Display for AcmGuestPublicationCancelled {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter,
+        write!(
+            formatter,
             "guest writeback was cancelled after unprepare flags {:#010X} and native MMRESULT {:#010X}; no guest publication, source acknowledgement, or producer-quiescence proof was recorded",
-            self.unprepare_flags, self.native_result)
+            self.unprepare_flags, self.native_result
+        )
     }
 }
 
@@ -381,25 +531,32 @@ pub(super) fn acm_native_result_error(
     operation: Win16HostAcmNativeOperation,
     result: u32,
 ) -> RuntimeError {
-    RuntimeError::with_source(Kind::HostFailure,
+    RuntimeError::with_source(
+        Kind::HostFailure,
         "native ACM cleanup operation returned an error result",
-        Win16HostAcmNativeFailure::new(operation, result))
+        Win16HostAcmNativeFailure::new(operation, result),
+    )
 }
 
 impl super::Win16State {
     pub(super) fn acm_compat_api(
         &mut self,
         call: Win16MultimediaCall,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if !call.module.eq_ignore_ascii_case("MSACM") {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "non-MSACM multimedia request reached direct ACM dispatch"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "non-MSACM multimedia request reached direct ACM dispatch",
+            ));
         }
         self.retry_orphaned_acm_icons(host)?;
         self.retry_orphaned_acm_enumeration(host)?;
@@ -419,47 +576,111 @@ impl super::Win16State {
                 self.finish_acm(&mut cpu.regs, return_to, value, return_kind)
             }
             8 | 10..=18 => self.acm_driver_api(
-                call, cpu, dos, memory, host, return_to, return_kind),
+                call,
+                GuestExecution { cpu, dos, memory },
+                host,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+            ),
             30 | 31 | 40..=45 | 50 | 51 | 60..=62 => self.acm_format_api(
-                call, cpu, dos, memory, host, return_to, return_kind),
-            70..=78 => self.acm_stream_api(
-                call, &mut cpu.regs, memory, host, return_to, return_kind),
-            _ => Err(RuntimeError::new(Kind::CompatibilityGap, format!(
-                "Win16 MSACM ordinal {} has no known-signature runtime operation", call.ordinal))),
+                call,
+                GuestExecution { cpu, dos, memory },
+                host,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+            ),
+            70..=78 => {
+                self.acm_stream_api(call, &mut cpu.regs, memory, host, return_to, return_kind)
+            }
+            _ => Err(RuntimeError::new(
+                Kind::CompatibilityGap,
+                format!(
+                    "Win16 MSACM ordinal {} has no known-signature runtime operation",
+                    call.ordinal
+                ),
+            )),
         }
     }
 
     fn acm_driver_api(
-        &mut self, call: Win16MultimediaCall, cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel, memory: &mut Memory,
-        host: &mut impl RuntimeHost, return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        &mut self,
+        call: Win16MultimediaCall,
+        execution: GuestExecution<'_>,
+        host: &mut impl RuntimeHost,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.acm_driver_export(call, cpu, dos, memory, host, return_to, return_kind)
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
+        self.acm_driver_export(
+            call,
+            GuestExecution { cpu, dos, memory },
+            host,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
+        )
     }
 
     fn acm_format_api(
-        &mut self, call: Win16MultimediaCall, cpu: &mut x86_cpu::Cpu,
-        dos: &mut dos_kernel::DosKernel, memory: &mut Memory,
-        host: &mut impl RuntimeHost, return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        &mut self,
+        call: Win16MultimediaCall,
+        execution: GuestExecution<'_>,
+        host: &mut impl RuntimeHost,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.acm_format_export(call, cpu, dos, memory, host, return_to, return_kind)
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
+        self.acm_format_export(
+            call,
+            GuestExecution { cpu, dos, memory },
+            host,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
+        )
     }
 
     fn acm_stream_api(
-        &mut self, call: Win16MultimediaCall, registers: &mut Registers,
-        memory: &mut Memory, host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32), return_kind: Win16ReturnKind,
+        &mut self,
+        call: Win16MultimediaCall,
+        registers: &mut Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
+        return_to: (u16, u16, u32),
+        return_kind: Win16ReturnKind,
     ) -> Result<Option<u8>, RuntimeError> {
         self.acm_stream_export(call, registers, memory, host, return_to, return_kind)
     }
 
     fn finish_acm(
-        &mut self, registers: &mut Registers, return_to: (u16, u16, u32),
-        value: u32, kind: Win16ReturnKind,
+        &mut self,
+        registers: &mut Registers,
+        return_to: (u16, u16, u32),
+        value: u32,
+        kind: Win16ReturnKind,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.complete_return(registers, return_to.0, return_to.1, return_to.2, value, kind)
+        self.complete_return(
+            registers,
+            return_to.0,
+            return_to.1,
+            return_to.2,
+            value,
+            kind,
+        )
     }
 
     pub(super) fn finish_acm_input_error(
@@ -496,8 +717,10 @@ impl super::Win16State {
     ) -> Result<(), RuntimeError> {
         let mut failure = None;
         if !self.acm.enumerations.is_empty() {
-            return Err(RuntimeError::new(Kind::InvalidInput,
-                "MSACM enumeration frames must be canceled in callback-stack order before task cleanup"));
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "MSACM enumeration frames must be canceled in callback-stack order before task cleanup",
+            ));
         }
         if let Err(error) = self.retry_orphaned_acm_enumeration(host) {
             remember_acm_cleanup_failure(&mut failure, error);
@@ -523,10 +746,14 @@ impl super::Win16State {
         while index < self.acm.orphaned_icons.len() {
             let icon = self.acm.orphaned_icons[index];
             match host.win16_release_icon(icon) {
-                Ok(()) => { self.acm.orphaned_icons.remove(index); }
+                Ok(()) => {
+                    self.acm.orphaned_icons.remove(index);
+                }
                 Err(error) => {
-                    remember_acm_cleanup_failure(&mut failure,
-                        error.with_context("retrying unpublished ACM driver icon release"));
+                    remember_acm_cleanup_failure(
+                        &mut failure,
+                        error.with_context("retrying unpublished ACM driver icon release"),
+                    );
                     index += 1;
                 }
             }
@@ -544,17 +771,20 @@ impl super::Win16State {
                     self.acm.orphan_callback_allocations.remove(index);
                 }
                 Ok(retained @ GlobalTeardownResult::Retained { .. }) => {
-                    let error = retained.retained_error("MSACM callback buffer")
-                        .unwrap_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                            "MSACM orphan cleanup lost its retained cause"));
-                    let error = self.acm.orphan_callback_allocations[index]
-                        .remember_failure(error);
+                    let error = retained
+                        .retained_error("MSACM callback buffer")
+                        .unwrap_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "MSACM orphan cleanup lost its retained cause",
+                            )
+                        });
+                    let error = self.acm.orphan_callback_allocations[index].remember_failure(error);
                     remember_acm_cleanup_failure(&mut failure, error);
                     index += 1;
                 }
                 Err(error) => {
-                    let error = self.acm.orphan_callback_allocations[index]
-                        .remember_failure(error);
+                    let error = self.acm.orphan_callback_allocations[index].remember_failure(error);
                     remember_acm_cleanup_failure(&mut failure, error);
                     index += 1;
                 }
@@ -574,9 +804,16 @@ pub(super) fn acm_output_range(
     length: usize,
     memory: &Memory,
 ) -> Result<GuestOutputRange, RuntimeError> {
-    if far == 0 { return Err(RuntimeError::new(Kind::InvalidInput,
-        "Win16 MSACM required output far pointer is null")); }
-    let pointer = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
+    if far == 0 {
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 MSACM required output far pointer is null",
+        ));
+    }
+    let pointer = state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)?;
     GuestOutputRange::capture(state, memory, pointer, length)
 }
 
@@ -587,8 +824,13 @@ pub(super) fn acm_commit_output(
     bytes: Vec<u8>,
 ) -> Result<(), RuntimeError> {
     let mut writes = Vec::new();
-    writes.try_reserve(1).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 ACM output transaction", error))?;
+    writes.try_reserve(1).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 ACM output transaction",
+            error,
+        )
+    })?;
     writes.push((range, bytes));
     commit_guest_writes(state, memory, writes)
 }
@@ -602,12 +844,26 @@ pub(super) struct AcmU16Write {
 impl AcmU16Write {
     pub(super) fn reserve(range: GuestOutputRange) -> Result<Self, RuntimeError> {
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(2).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 ACM WORD output bytes", error))?;
+        bytes.try_reserve_exact(2).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 ACM WORD output bytes",
+                error,
+            )
+        })?;
         let mut writes = Vec::new();
-        writes.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 ACM WORD output transaction", error))?;
-        Ok(Self { range, bytes, writes })
+        writes.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 ACM WORD output transaction",
+                error,
+            )
+        })?;
+        Ok(Self {
+            range,
+            bytes,
+            writes,
+        })
     }
 
     pub(super) fn commit(
@@ -631,11 +887,18 @@ pub(super) fn acm_wire_size(
     let pointer = acm_pointer(state, far, 4, memory)?;
     let header = acm_read(state, pointer, 4, memory)?;
     let size = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
-    let size = usize::try_from(size).map_err(|error| RuntimeError::with_source(
-        Kind::InvalidInput, "Win16 ACM structure size exceeds host address width", error))?;
+    let size = usize::try_from(size).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::InvalidInput,
+            "Win16 ACM structure size exceeds host address width",
+            error,
+        )
+    })?;
     if size < minimum {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "Win16 ACM structure is smaller than its required fixed prefix"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 ACM structure is smaller than its required fixed prefix",
+        ));
     }
     acm_pointer(state, far, size, memory)?;
     Ok((pointer, size))
@@ -647,11 +910,18 @@ pub(super) fn acm_read_ansi_z(
     memory: &Memory,
 ) -> Result<Vec<u8>, RuntimeError> {
     if far == 0 {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "Win16 MSACM required string far pointer is null"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 MSACM required string far pointer is null",
+        ));
     }
-    win16_abi::strings::read_ansi_z(&state.selectors, memory, far,
-        win16_abi::MAX_WIN16_STRING_BYTES).map_err(crate::runtime_error)
+    win16_abi::strings::read_ansi_z(
+        &state.selectors,
+        memory,
+        far,
+        win16_abi::MAX_WIN16_STRING_BYTES,
+    )
+    .map_err(crate::runtime_error)
 }
 
 pub(super) fn acm_validate_callback(
@@ -660,11 +930,18 @@ pub(super) fn acm_validate_callback(
     memory: &Memory,
 ) -> Result<(), RuntimeError> {
     if callback == 0 {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "Win16 MSACM callback pointer is null"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 MSACM callback pointer is null",
+        ));
     }
-    let pointer = state.selectors.pointer_from_far(callback).map_err(crate::runtime_error)?;
-    state.selectors.translate(pointer, win16_abi::Access::Execute, 1, memory)
+    let pointer = state
+        .selectors
+        .pointer_from_far(callback)
+        .map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .translate(pointer, win16_abi::Access::Execute, 1, memory)
         .map_err(crate::runtime_error)?;
     Ok(())
 }
@@ -676,8 +953,10 @@ pub(super) fn acm_warn_unsupported(
     message: &'static str,
 ) {
     if state.acm.warned_unsupported.insert(ordinal) {
-        host.report_diagnostic(&crate::Diagnostic::warning(Kind::CompatibilityGap,
-            format!("MSACM ordinal {ordinal}: {message}")));
+        host.report_diagnostic(&crate::Diagnostic::warning(
+            Kind::CompatibilityGap,
+            format!("MSACM ordinal {ordinal}: {message}"),
+        ));
     }
 }
 
@@ -703,69 +982,122 @@ pub(super) fn acm_far(call: &Win16MultimediaCall, index: usize) -> Result<u32, R
 }
 
 pub(super) fn acm_pointer(
-    state: &super::Win16State, far: u32, bytes: usize, memory: &Memory,
+    state: &super::Win16State,
+    far: u32,
+    bytes: usize,
+    memory: &Memory,
 ) -> Result<SegmentedPointer, RuntimeError> {
-    if far == 0 { return Err(RuntimeError::new(Kind::InvalidInput,
-        "Win16 MSACM required far pointer is null")); }
-    let pointer = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
+    if far == 0 {
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 MSACM required far pointer is null",
+        ));
+    }
+    let pointer = state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)?;
     let mut consumed = 0usize;
     while consumed < bytes {
-        let displacement = u32::try_from(consumed).map_err(|error|
-            RuntimeError::with_source(Kind::GuestFault,
-                "Win16 ACM read range exceeds DWORD address extent", error))?;
-        let chunk = state.selectors.add_bytes(pointer, displacement)
+        let displacement = u32::try_from(consumed).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::GuestFault,
+                "Win16 ACM read range exceeds DWORD address extent",
+                error,
+            )
+        })?;
+        let chunk = state
+            .selectors
+            .add_bytes(pointer, displacement)
             .map_err(crate::runtime_error)?;
-        let descriptor = state.selectors.describe(chunk.selector())
+        let descriptor = state
+            .selectors
+            .describe(chunk.selector())
             .map_err(crate::runtime_error)?;
-        let available = descriptor.limit.checked_sub(u32::from(chunk.offset()))
+        let available = descriptor
+            .limit
+            .checked_sub(u32::from(chunk.offset()))
             .and_then(|remaining| remaining.checked_add(1))
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 ACM range starts beyond selector limit"))? as usize;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 ACM range starts beyond selector limit",
+                )
+            })? as usize;
         let length = available.min(bytes - consumed);
-        state.selectors.translate(chunk, win16_abi::Access::Read, length, memory)
+        state
+            .selectors
+            .translate(chunk, win16_abi::Access::Read, length, memory)
             .map_err(crate::runtime_error)?;
-        consumed = consumed.checked_add(length).ok_or_else(|| RuntimeError::new(
-            Kind::GuestFault, "Win16 ACM read range length overflow"))?;
+        consumed = consumed.checked_add(length).ok_or_else(|| {
+            RuntimeError::new(Kind::GuestFault, "Win16 ACM read range length overflow")
+        })?;
     }
     Ok(pointer)
 }
 
 pub(super) fn acm_read(
-    state: &super::Win16State, pointer: SegmentedPointer, bytes: usize,
+    state: &super::Win16State,
+    pointer: SegmentedPointer,
+    bytes: usize,
     memory: &Memory,
 ) -> Result<Vec<u8>, RuntimeError> {
     let mut output = Vec::new();
-    output.try_reserve_exact(bytes).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve full Win16 ACM guest range", error))?;
+    output.try_reserve_exact(bytes).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve full Win16 ACM guest range",
+            error,
+        )
+    })?;
     output.resize(bytes, 0);
     let mut consumed = 0usize;
     while consumed < bytes {
-        let displacement = u32::try_from(consumed).map_err(|error|
-            RuntimeError::with_source(Kind::GuestFault,
-                "Win16 ACM read range exceeds DWORD address extent", error))?;
-        let chunk = state.selectors.add_bytes(pointer, displacement)
+        let displacement = u32::try_from(consumed).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::GuestFault,
+                "Win16 ACM read range exceeds DWORD address extent",
+                error,
+            )
+        })?;
+        let chunk = state
+            .selectors
+            .add_bytes(pointer, displacement)
             .map_err(crate::runtime_error)?;
-        let descriptor = state.selectors.describe(chunk.selector())
+        let descriptor = state
+            .selectors
+            .describe(chunk.selector())
             .map_err(crate::runtime_error)?;
-        let available = descriptor.limit.checked_sub(u32::from(chunk.offset()))
+        let available = descriptor
+            .limit
+            .checked_sub(u32::from(chunk.offset()))
             .and_then(|remaining| remaining.checked_add(1))
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 ACM range starts beyond selector limit"))? as usize;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 ACM range starts beyond selector limit",
+                )
+            })? as usize;
         let length = available.min(bytes - consumed);
-        let address = state.selectors.translate(chunk, win16_abi::Access::Read,
-            length, memory).map_err(crate::runtime_error)?;
-        memory.read(address, &mut output[consumed..consumed + length])
+        let address = state
+            .selectors
+            .translate(chunk, win16_abi::Access::Read, length, memory)
             .map_err(crate::runtime_error)?;
-        consumed = consumed.checked_add(length).ok_or_else(|| RuntimeError::new(
-            Kind::GuestFault, "Win16 ACM read range length overflow"))?;
+        memory
+            .read(address, &mut output[consumed..consumed + length])
+            .map_err(crate::runtime_error)?;
+        consumed = consumed.checked_add(length).ok_or_else(|| {
+            RuntimeError::new(Kind::GuestFault, "Win16 ACM read range length overflow")
+        })?;
     }
     Ok(output)
 }
 
 pub(super) fn acm_copy(source: &[u8]) -> Result<Vec<u8>, RuntimeError> {
     let mut output = Vec::new();
-    output.try_reserve_exact(source.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "copy Win16 ACM input bytes", error))?;
+    output.try_reserve_exact(source.len()).map_err(|error| {
+        RuntimeError::with_source(Kind::ResourceExhausted, "copy Win16 ACM input bytes", error)
+    })?;
     output.extend_from_slice(source);
     Ok(output)
 }
@@ -775,7 +1107,11 @@ pub(super) fn acm_invariant(message: &'static str) -> RuntimeError {
 }
 
 fn bad_acm_argument(call: &Win16MultimediaCall, index: usize) -> RuntimeError {
-    RuntimeError::new(Kind::InternalInvariant, format!(
-        "Win16 MSACM decoder returned the wrong argument kind for ordinal {} argument {}",
-        call.ordinal, index))
+    RuntimeError::new(
+        Kind::InternalInvariant,
+        format!(
+            "Win16 MSACM decoder returned the wrong argument kind for ordinal {} argument {}",
+            call.ordinal, index
+        ),
+    )
 }

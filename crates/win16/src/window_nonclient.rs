@@ -14,9 +14,9 @@
 //! separate `WindowPos16` are caller responsibilities after guest-memory
 //! validation.
 
-use crate::user_abi::wire::Rect16Wire;
-use crate::window_geometry::{windowpos16_offsets, Rect16, WindowPos16};
 use crate::Win16Error;
+use crate::user_abi::wire::Rect16Wire;
+use crate::window_geometry::{Rect16, WindowPos16, windowpos16_offsets};
 use zerocopy::byteorder::little_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 

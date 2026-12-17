@@ -40,7 +40,9 @@ pub fn decode_ext_device_mode(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Win16PrinterRequest, Win16Error> {
-    if arguments.len() != 8 { return Err(Win16Error::InvalidRange); }
+    if arguments.len() != 8 {
+        return Err(Win16Error::InvalidRange);
+    }
     let mode = word_argument(arguments, 7)?;
     let input_far = dword_argument(arguments, 5)?;
     Ok(Win16PrinterRequest::ExtDeviceMode {

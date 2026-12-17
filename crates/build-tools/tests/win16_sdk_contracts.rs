@@ -1,11 +1,11 @@
 //! Independent Windows 3.1 SDK contracts. Sources are listed in LICENSES/NOTICE.txt.
 use std::collections::HashSet;
 
-use win16_abi::{ArgumentKind, StackCleanup};
 use win16_abi::exports::{
     ExportCallingConvention, ExportLookupTarget, Win16ExportAbiKind, Win16ExportDescriptor,
     Win16ExportStackCleanup, Win16ReturnKind, export_descriptors, lookup_export,
 };
+use win16_abi::{ArgumentKind, StackCleanup};
 
 const FACTS: &str = include_str!("fixtures/win31-sdk-abi.tsv");
 const HEADER: &str = "module\tname\tordinal\theader_line\timport_record_offset\tcalling_convention\tabi_kind\tsource_order_slot_bytes\treturn_kind\tcallee_pop_bytes\tcaller_pop_bytes";
@@ -78,7 +78,10 @@ fn contracts() -> Vec<SdkContract<'static>> {
                 },
             };
             assert!(row.ordinal > 0 && row.header_line > 0 && row.import_record_offset > 0);
-            assert_eq!(row.cleanup.callee_pop_bytes, row.slot_bytes.iter().sum::<u16>());
+            assert_eq!(
+                row.cleanup.callee_pop_bytes,
+                row.slot_bytes.iter().sum::<u16>()
+            );
             assert_eq!(row.cleanup.caller_pop_bytes, 0);
             row
         })
@@ -136,18 +139,32 @@ fn differences(expected: &SdkContract<'_>, actual: &Win16ExportDescriptor) -> Ve
 }
 
 fn descriptor(row: &SdkContract<'_>) -> &'static Win16ExportDescriptor {
-    let by_name = lookup_export(row.module.as_bytes(), ExportLookupTarget::Name(row.name.as_bytes()))
-        .unwrap_or_else(|| panic!("missing SDK export {}!{}", row.module, row.name));
-    let by_ordinal = lookup_export(row.module.as_bytes(), ExportLookupTarget::Ordinal(row.ordinal))
-        .unwrap_or_else(|| panic!("missing SDK ordinal {}!{}", row.module, row.ordinal));
-    assert!(std::ptr::eq(by_name, by_ordinal), "SDK name and ordinal resolved differently: {row:?}");
+    let by_name = lookup_export(
+        row.module.as_bytes(),
+        ExportLookupTarget::Name(row.name.as_bytes()),
+    )
+    .unwrap_or_else(|| panic!("missing SDK export {}!{}", row.module, row.name));
+    let by_ordinal = lookup_export(
+        row.module.as_bytes(),
+        ExportLookupTarget::Ordinal(row.ordinal),
+    )
+    .unwrap_or_else(|| panic!("missing SDK ordinal {}!{}", row.module, row.ordinal));
+    assert!(
+        std::ptr::eq(by_name, by_ordinal),
+        "SDK name and ordinal resolved differently: {row:?}"
+    );
     for count in [
-        export_descriptors().iter().filter(|d| {
-            d.module().eq_ignore_ascii_case(row.module) && d.name().eq_ignore_ascii_case(row.name)
-        }).count(),
-        export_descriptors().iter().filter(|d| {
-            d.module().eq_ignore_ascii_case(row.module) && d.ordinal() == row.ordinal
-        }).count(),
+        export_descriptors()
+            .iter()
+            .filter(|d| {
+                d.module().eq_ignore_ascii_case(row.module)
+                    && d.name().eq_ignore_ascii_case(row.name)
+            })
+            .count(),
+        export_descriptors()
+            .iter()
+            .filter(|d| d.module().eq_ignore_ascii_case(row.module) && d.ordinal() == row.ordinal)
+            .count(),
     ] {
         assert_eq!(count, 1, "SDK identity must be unique: {row:?}");
     }
@@ -161,7 +178,10 @@ fn implemented_contracts_match_independent_windows_31_sdk_facts() {
             differences(&row, descriptor(&row)),
             Vec::<&str>::new(),
             "{}!{}: WINDOWS.H line {}, LIBW.LIB record {:#x}",
-            row.module, row.name, row.header_line, row.import_record_offset,
+            row.module,
+            row.name,
+            row.header_line,
+            row.import_record_offset,
         );
     }
 }
@@ -184,7 +204,10 @@ fn comparator_rejects_changed_slot_width_and_same_width_byte_kind() {
     // Byte and Word both consume two bytes, but this SDK parameter is a Word.
     let parameters = Box::leak(actual.parameters.to_vec().into_boxed_slice());
     parameters[0].kind = ArgumentKind::Byte;
-    let changed = Win16ExportDescriptor { parameters, ..*actual };
+    let changed = Win16ExportDescriptor {
+        parameters,
+        ..*actual
+    };
     assert_eq!(differences(&row, &changed), ["parameter kind/slot width"]);
 }
 
@@ -208,11 +231,20 @@ fn comparator_rejects_changed_cleanup_including_caller_and_variable_frames() {
     let row = contracts().remove(0);
     let actual = descriptor(&row);
     for cleanup in [
-        Win16ExportStackCleanup::Fixed(StackCleanup { callee_pop_bytes: 4, caller_pop_bytes: 0 }),
-        Win16ExportStackCleanup::Fixed(StackCleanup { callee_pop_bytes: 6, caller_pop_bytes: 2 }),
+        Win16ExportStackCleanup::Fixed(StackCleanup {
+            callee_pop_bytes: 4,
+            caller_pop_bytes: 0,
+        }),
+        Win16ExportStackCleanup::Fixed(StackCleanup {
+            callee_pop_bytes: 6,
+            caller_pop_bytes: 2,
+        }),
         Win16ExportStackCleanup::Variable,
     ] {
-        let changed = Win16ExportDescriptor { stack_cleanup: cleanup, ..*actual };
+        let changed = Win16ExportDescriptor {
+            stack_cleanup: cleanup,
+            ..*actual
+        };
         assert_eq!(differences(&row, &changed), ["stack cleanup"]);
     }
 }

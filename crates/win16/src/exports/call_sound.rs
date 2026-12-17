@@ -13,7 +13,8 @@ pub(super) fn decode(
         Id::SoundOpen => Win16SoundRequest::Open,
         Id::SoundClose => Win16SoundRequest::Close,
         Id::SoundSetVoiceQueueSize => Win16SoundRequest::SetVoiceQueueSize {
-            voice: signed_word(arguments, 0)?, bytes: signed_word(arguments, 1)?,
+            voice: signed_word(arguments, 0)?,
+            bytes: signed_word(arguments, 1)?,
         },
         Id::SoundSetVoiceNote => Win16SoundRequest::SetVoiceNote {
             voice: signed_word(arguments, 0)?,
@@ -44,7 +45,9 @@ pub(super) fn decode(
         },
         Id::SoundStart => Win16SoundRequest::Start,
         Id::SoundStop => Win16SoundRequest::Stop,
-        Id::SoundWaitState => Win16SoundRequest::WaitState { state: signed_word(arguments, 0)? },
+        Id::SoundWaitState => Win16SoundRequest::WaitState {
+            state: signed_word(arguments, 0)?,
+        },
         Id::SoundSyncAllVoices => Win16SoundRequest::SyncAllVoices,
         Id::SoundCountVoiceNotes => Win16SoundRequest::CountVoiceNotes {
             voice: signed_word(arguments, 0)?,
@@ -52,7 +55,8 @@ pub(super) fn decode(
         Id::SoundGetThresholdEvent => Win16SoundRequest::GetThresholdEvent,
         Id::SoundGetThresholdStatus => Win16SoundRequest::GetThresholdStatus,
         Id::SoundSetVoiceThreshold => Win16SoundRequest::SetVoiceThreshold {
-            voice: signed_word(arguments, 0)?, notes: signed_word(arguments, 1)?,
+            voice: signed_word(arguments, 0)?,
+            notes: signed_word(arguments, 1)?,
         },
         Id::MultimediaSndPlaySound => Win16SoundRequest::Play {
             api: Win16SoundPlayApi::SndPlaySound,

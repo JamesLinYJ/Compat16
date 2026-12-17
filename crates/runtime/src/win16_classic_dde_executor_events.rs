@@ -1,5 +1,7 @@
 //! Classic DDE executor support for queued event publication and retirement.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -40,9 +42,9 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        let Some((operation, disposition)) = self.process_ole1_client_dde_committed_event(
-            event.clone(), cpu, dos, memory, host,
-        )? else {
+        let Some((operation, disposition)) =
+            self.process_ole1_client_dde_committed_event(event.clone(), cpu, dos, memory, host)?
+        else {
             return Ok(false);
         };
         if matches!(event.message, crate::Win16ClassicDdeMessage::Terminate) {
@@ -63,9 +65,7 @@ impl Win16State {
             operation,
             None,
             disposition,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
         )?;
         Ok(true)
@@ -92,61 +92,61 @@ impl Win16State {
             return Ok(());
         }
         let result = (|| -> Result<(), RuntimeError> {
-            let materialized = match self.materialize_classic_dde_event_atoms(&host_event, host) {
-                Ok(event) => event,
-                Err(error) => return Err(error),
-            };
+            let materialized = self.materialize_classic_dde_event_atoms(&host_event, host)?;
             let mut event = materialized;
             self.materialize_classic_dde_event_global(&mut event, memory, host)?;
 
-            let disposition = match self
-                .route_classic_dde_queued_event(&event, cpu, dos, memory, host)?
-            {
-                Ole1ServerDdeDisposition::NotOwned => {
-                    match self.commit_ole1_client_dde_event(event.clone())? {
-                        Win16Ole1ClientDdeEventCommit::NotOwned(returned)
-                        | Win16Ole1ClientDdeEventCommit::Ambiguous(returned) => {
-                            if returned != event {
-                                return Err(dde_invariant(
-                                    "unclaimed classic DDE event changed its owned payload",
-                                ));
+            let disposition =
+                match self.route_classic_dde_queued_event(&event, cpu, dos, memory, host)? {
+                    Ole1ServerDdeDisposition::NotOwned => {
+                        match self.commit_ole1_client_dde_event(event.clone())? {
+                            Win16Ole1ClientDdeEventCommit::NotOwned(returned)
+                            | Win16Ole1ClientDdeEventCommit::Ambiguous(returned) => {
+                                if returned != event {
+                                    return Err(dde_invariant(
+                                        "unclaimed classic DDE event changed its owned payload",
+                                    ));
+                                }
+                                self.retain_classic_dde_queued_event(event.clone())?;
+                                self.retain_classic_dde_deferred_queued_event(event.clone())?;
+                                self.classic_dde.event_tracker.publication_succeeded(
+                                    event.owner,
+                                    event.endpoint,
+                                    event.worker_generation,
+                                    event.event_id,
+                                )?;
+                                // Keep this exact mailbox entry for an owner-scoped
+                                // retry. Ambiguity is not permission to acknowledge.
+                                return Ok(());
                             }
-                            self.retain_classic_dde_queued_event(event.clone())?;
-                            self.retain_classic_dde_deferred_queued_event(event.clone())?;
-                            self.classic_dde.event_tracker.publication_succeeded(
-                                event.owner,
-                                event.endpoint,
-                                event.worker_generation,
-                                event.event_id,
-                            )?;
-                            // Keep this exact mailbox entry for an owner-scoped
-                            // retry. Ambiguity is not permission to acknowledge.
-                            return Ok(());
-                        }
-                        Win16Ole1ClientDdeEventCommit::Committed(event_id)
-                        | Win16Ole1ClientDdeEventCommit::AlreadyCommitted(event_id) => {
-                            self.validate_committed_classic_dde_client_event(&event, event_id)?;
-                            self.retain_classic_dde_queued_event(event.clone())?;
-                            self.retain_classic_dde_deferred_queued_event(event.clone())?;
-                            self.classic_dde.event_tracker.publication_succeeded(
-                                event.owner,
-                                event.endpoint,
-                                event.worker_generation,
-                                event.event_id,
-                            )?;
-                            // The exact client response remains retained until
-                            // the OLE1 operation journal accepts its EventId.
-                            if self.process_classic_dde_client_committed_event(
-                                event.clone(), cpu, dos, memory, host,
-                            )? {
-                                self.remove_classic_dde_deferred_queued_event(&event)?;
+                            Win16Ole1ClientDdeEventCommit::Committed(event_id)
+                            | Win16Ole1ClientDdeEventCommit::AlreadyCommitted(event_id) => {
+                                self.validate_committed_classic_dde_client_event(&event, event_id)?;
+                                self.retain_classic_dde_queued_event(event.clone())?;
+                                self.retain_classic_dde_deferred_queued_event(event.clone())?;
+                                self.classic_dde.event_tracker.publication_succeeded(
+                                    event.owner,
+                                    event.endpoint,
+                                    event.worker_generation,
+                                    event.event_id,
+                                )?;
+                                // The exact client response remains retained until
+                                // the OLE1 operation journal accepts its EventId.
+                                if self.process_classic_dde_client_committed_event(
+                                    event.clone(),
+                                    cpu,
+                                    dos,
+                                    memory,
+                                    host,
+                                )? {
+                                    self.remove_classic_dde_deferred_queued_event(&event)?;
+                                }
+                                return Ok(());
                             }
-                            return Ok(());
                         }
                     }
-                }
-                owned => owned,
-            };
+                    owned => owned,
+                };
 
             self.retain_classic_dde_queued_event(event.clone())?;
             self.classic_dde.event_tracker.publication_succeeded(
@@ -202,13 +202,11 @@ impl Win16State {
                 continuation,
             } => {
                 self.enter_classic_dde_guest_callback(
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     far,
                     &args,
                     return_kind,
-                    continuation,
+                    *continuation,
                     host,
                 )?;
             }
@@ -304,7 +302,9 @@ impl Win16State {
             })?;
         // This list owns the materialized snapshot. Publication/ACK phases
         // remain in event_tracker and are advanced by their exact receipts.
-        self.classic_dde.queued_events.push(ClassicDdeQueuedEvent { event });
+        self.classic_dde
+            .queued_events
+            .push(ClassicDdeQueuedEvent { event });
         Ok(())
     }
 
@@ -406,7 +406,11 @@ impl Win16State {
                         self.validate_committed_classic_dde_client_event(&event, event_id)?;
                         self.retain_classic_dde_queued_event(event.clone())?;
                         if self.process_classic_dde_client_committed_event(
-                            event.clone(), cpu, dos, memory, host,
+                            event.clone(),
+                            cpu,
+                            dos,
+                            memory,
+                            host,
                         )? {
                             self.remove_classic_dde_deferred_queued_event(&event)?;
                             Ok(true)
@@ -421,8 +425,7 @@ impl Win16State {
             Ole1ServerDdeDisposition::AwaitHostOperation { .. }
             | Ole1ServerDdeDisposition::DeferredEvent(_)
             | Ole1ServerDdeDisposition::Deferred
-            | Ole1ServerDdeDisposition::OwnedMessage(_)
-            => Ok(false),
+            | Ole1ServerDdeDisposition::OwnedMessage(_) => Ok(false),
             actionable => {
                 self.apply_server_queued_disposition(
                     actionable,
@@ -491,15 +494,14 @@ impl Win16State {
         // An API-owned Release wait is a different ledger from the DDE
         // protocol transaction and from a DDE-triggered release cascade.
         // Advance it only when this exact EventId was in its latest receipt.
-        if let Some(wait) = self.pending_ole1_release_for_endpoint(event.owner, event.endpoint)? {
-            if wait.worker_generation == event.worker_generation
-                && wait.pending_events.contains(&event.event_id)
-                && !self.acknowledge_release_event(wait.callback_id, event)?
-            {
-                return Err(dde_invariant(
-                    "OLE1 API Release wait rejected an exact EventAcknowledged terminal",
-                ));
-            }
+        if let Some(wait) = self.pending_ole1_release_for_endpoint(event.owner, event.endpoint)?
+            && wait.worker_generation == event.worker_generation
+            && wait.pending_events.contains(&event.event_id)
+            && !self.acknowledge_release_event(wait.callback_id, event)?
+        {
+            return Err(dde_invariant(
+                "OLE1 API Release wait rejected an exact EventAcknowledged terminal",
+            ));
         }
 
         // Client ACK and TERMINATE responses retain their exact journal entry

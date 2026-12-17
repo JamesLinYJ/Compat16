@@ -1,6 +1,6 @@
+use crate::characters::encoded_characters;
 use crate::codepage::{CodePage, TextError};
 use crate::convert::encode;
-use crate::characters::encoded_characters;
 
 /// Uppercase an OEM-encoded name without changing its byte length or
 /// uppercasing ASCII-valued trail bytes inside CP936 characters.
@@ -57,9 +57,7 @@ pub fn uppercase_oem_name(bytes: &[u8], code_page: CodePage) -> Result<Vec<u8>, 
         let uppercase_text = uppercase_character.encode_utf8(&mut uppercase_buffer);
         match encode(uppercase_text, code_page) {
             Ok(encoded) if encoded.len() == source.len() => output.extend_from_slice(&encoded),
-            Ok(_) | Err(TextError::UnrepresentableText { .. }) => {
-                output.extend_from_slice(source)
-            }
+            Ok(_) | Err(TextError::UnrepresentableText { .. }) => output.extend_from_slice(source),
             Err(error) => return Err(error),
         }
     }

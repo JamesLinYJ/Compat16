@@ -1,17 +1,25 @@
 //! Synchronous timer queries and balanced WinMM period references.
 
+use crate::invocation::GuestIo;
+
 use compat_services::win16_multimedia::{
     TIME_BYTES, TIME_MIDI, TIME_MS, TIME_PERIODIC, TIME_SAMPLES, TIME_SMPTE, TIMERR_NOCANDO,
     TIMERR_STRUCT,
 };
 use guest_core::memory::Memory;
-use win16_abi::{Access, Win16MediaTimeRequest, Win16Mmtime16,
-    Win16TimeCaps16, MMTIME16_SIZE, TIMECAPS16_SIZE};
+use win16_abi::{
+    Access, MMTIME16_SIZE, TIMECAPS16_SIZE, Win16MediaTimeRequest, Win16Mmtime16, Win16TimeCaps16,
+};
 
-use super::{Win16State, guest_ranges::{GuestOutputRange, commit_guest_writes}};
-use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
+use super::{
+    Win16State,
+    guest_ranges::{GuestOutputRange, commit_guest_writes},
+};
+use crate::{
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
     Win16HostMediaTimeOperation as Operation, Win16HostMediaTimeResult as ResultValue,
-    Win16HostMediaTimeValue};
+    Win16HostMediaTimeValue,
+};
 
 impl Win16State {
     pub(in crate::win16_runtime) fn media_time_api(
@@ -22,7 +30,9 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         match request {
             Win16MediaTimeRequest::GetSystemTime { time, size } => {
-                if usize::from(size) < MMTIME16_SIZE { return Ok(u32::from(TIMERR_STRUCT)); }
+                if usize::from(size) < MMTIME16_SIZE {
+                    return Ok(u32::from(TIMERR_STRUCT));
+                }
                 let output = match capture_fixed_output(self, memory, time, MMTIME16_SIZE) {
                     Ok(output) => output,
                     Err(error) if is_guest_api_failure(&error) => {
@@ -32,13 +42,17 @@ impl Win16State {
                 };
                 let result = host.win16_media_time(Operation::GetSystemTime)?;
                 let ResultValue::SystemTime { result, value } = result else {
-                    return Err(invariant("timeGetSystemTime returned the wrong result shape"));
+                    return Err(invariant(
+                        "timeGetSystemTime returned the wrong result shape",
+                    ));
                 };
                 if result == 0 {
                     let (record, unknown) = encode_time_value(value);
                     if unknown {
-                        host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                            "native timeGetSystemTime returned an MMTIME arm absent from SDK 3.1"));
+                        host.report_diagnostic(&Diagnostic::warning(
+                            Kind::CompatibilityGap,
+                            "native timeGetSystemTime returned an MMTIME arm absent from SDK 3.1",
+                        ));
                     }
                     match commit_guest_writes(self, memory, vec![(output, record.to_vec())]) {
                         Ok(()) => {}
@@ -51,7 +65,9 @@ impl Win16State {
                 Ok(u32::from(result as u16))
             }
             Win16MediaTimeRequest::GetDevCaps { caps, size } => {
-                if usize::from(size) < TIMECAPS16_SIZE { return Ok(u32::from(TIMERR_STRUCT)); }
+                if usize::from(size) < TIMECAPS16_SIZE {
+                    return Ok(u32::from(TIMERR_STRUCT));
+                }
                 let output = match capture_fixed_output(self, memory, caps, TIMECAPS16_SIZE) {
                     Ok(output) => output,
                     Err(error) if is_guest_api_failure(&error) => {
@@ -60,7 +76,12 @@ impl Win16State {
                     Err(error) => return Err(error),
                 };
                 let result = host.win16_media_time(Operation::GetDevCaps)?;
-                let ResultValue::DevCaps { result, minimum_period, maximum_period } = result else {
+                let ResultValue::DevCaps {
+                    result,
+                    minimum_period,
+                    maximum_period,
+                } = result
+                else {
                     return Err(invariant("timeGetDevCaps returned the wrong result shape"));
                 };
                 if result == 0 {
@@ -76,7 +97,8 @@ impl Win16State {
                     let record = Win16TimeCaps16 {
                         minimum_period,
                         maximum_period,
-                    }.encode();
+                    }
+                    .encode();
                     match commit_guest_writes(self, memory, vec![(output, record.to_vec())]) {
                         Ok(()) => {}
                         Err(error) if is_guest_api_failure(&error) => {
@@ -89,12 +111,16 @@ impl Win16State {
             }
             Win16MediaTimeRequest::BeginPeriod { period } => {
                 if !self.media_services.can_begin_period(period) {
-                    return Err(RuntimeError::new(Kind::ResourceExhausted,
-                        "Win16 timer-period reference count is exhausted"));
+                    return Err(RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "Win16 timer-period reference count is exhausted",
+                    ));
                 }
                 match host.win16_media_time(Operation::BeginPeriod { period })? {
                     ResultValue::Period(result) => {
-                        if result == 0 { self.media_services.record_period_begin(period); }
+                        if result == 0 {
+                            self.media_services.record_period_begin(period);
+                        }
                         Ok(u32::from(result as u16))
                     }
                     _ => Err(invariant("timeBeginPeriod returned the wrong result shape")),
@@ -103,7 +129,9 @@ impl Win16State {
             Win16MediaTimeRequest::EndPeriod { period } => {
                 match host.win16_media_time(Operation::EndPeriod { period })? {
                     ResultValue::Period(result) => {
-                        if result == 0 { self.media_services.record_period_end(period); }
+                        if result == 0 {
+                            self.media_services.record_period_end(period);
+                        }
                         Ok(u32::from(result as u16))
                     }
                     _ => Err(invariant("timeEndPeriod returned the wrong result shape")),
@@ -119,7 +147,14 @@ impl Win16State {
                 procedure,
                 user,
                 flags,
-            } => self.media_time_set_event(delay, resolution, procedure, user, flags, memory, host),
+            } => self.media_time_set_event(
+                delay,
+                resolution,
+                procedure,
+                user,
+                flags,
+                GuestIo { memory, host },
+            ),
             Win16MediaTimeRequest::KillEvent { timer } => self.media_time_kill_event(timer, host),
         }
     }
@@ -131,9 +166,10 @@ impl Win16State {
         procedure: u32,
         user: u32,
         flags: u16,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         // SDK 3.1 publishes only TIME_ONESHOT (0) and TIME_PERIODIC. A null
         // procedure cannot be called, so both cases use the documented NULL id.
         if procedure == 0 || (flags != 0 && flags != TIME_PERIODIC) {
@@ -220,8 +256,10 @@ impl Win16State {
         };
         let result = self.media_time_kill_event(guest, host)?;
         if result != 0 {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                format!("completed multimedia timer retirement failed (0x{result:08X})")));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                format!("completed multimedia timer retirement failed (0x{result:08X})"),
+            ));
         }
         Ok(())
     }
@@ -232,13 +270,19 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         let mut first_error = None;
         for guest in self.media_services.timer_guests() {
-            let Some((native, callback)) = self.media_services.timer(guest) else { continue; };
+            let Some((native, callback)) = self.media_services.timer(guest) else {
+                continue;
+            };
             if let Some(native) = native {
                 let error = match host.win16_media_time(Operation::KillEvent { timer: native }) {
                     Ok(ResultValue::Kill(0)) => None,
-                    Ok(ResultValue::Kill(code)) => Some(RuntimeError::new(Kind::HostFailure,
-                        format!("multimedia timer teardown failed (0x{code:08X})"))),
-                    Ok(_) => Some(invariant("multimedia timer teardown returned the wrong host result")),
+                    Ok(ResultValue::Kill(code)) => Some(RuntimeError::new(
+                        Kind::HostFailure,
+                        format!("multimedia timer teardown failed (0x{code:08X})"),
+                    )),
+                    Ok(_) => Some(invariant(
+                        "multimedia timer teardown returned the wrong host result",
+                    )),
                     Err(error) => Some(error),
                 };
                 if let Some(error) = error {
@@ -265,10 +309,15 @@ fn capture_fixed_output(
     far: u32,
     size: usize,
 ) -> Result<GuestOutputRange, RuntimeError> {
-    let pointer = state.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
+    let pointer = state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)?;
     // MMTIME and TIMECAPS are ordinary FAR records; their bytes may not spill
     // into an adjacent huge-pointer selector.
-    state.selectors.translate(pointer, Access::Write, size, memory)
+    state
+        .selectors
+        .translate(pointer, Access::Write, size, memory)
         .map_err(crate::runtime_error)?;
     GuestOutputRange::capture(state, memory, pointer, size)
 }
@@ -279,7 +328,14 @@ fn encode_time_value(value: Win16HostMediaTimeValue) -> ([u8; MMTIME16_SIZE], bo
         Win16HostMediaTimeValue::Samples(value) => (TIME_SAMPLES, value.to_le_bytes(), false),
         Win16HostMediaTimeValue::Bytes(value) => (TIME_BYTES, value.to_le_bytes(), false),
         Win16HostMediaTimeValue::Smpte(value) => {
-            return (Win16Mmtime16 { kind: TIME_SMPTE, value }.encode(), false);
+            return (
+                Win16Mmtime16 {
+                    kind: TIME_SMPTE,
+                    value,
+                }
+                .encode(),
+                false,
+            );
         }
         Win16HostMediaTimeValue::Midi(value) => (TIME_MIDI, value.to_le_bytes(), false),
         Win16HostMediaTimeValue::Unknown { time_type, value } => {

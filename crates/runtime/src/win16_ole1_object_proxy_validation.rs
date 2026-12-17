@@ -165,8 +165,7 @@ pub(super) fn validate(
         .read(memory, slot_pointer, &mut method_wire)
         .map_err(crate::runtime_error)?;
     let actual = u32::from_le_bytes(method_wire);
-    let Some(expected) = state.ole1_object_method_gate_address(record.id, slot)
-    else {
+    let Some(expected) = state.ole1_object_method_gate_address(record.id, slot) else {
         return Ok(false);
     };
     Ok(canonical_far(actual) == canonical_far(expected))

@@ -11,8 +11,17 @@ pub enum Win16CommctrlRequest {
         status_bar: u16,
         help_id_table: u32,
     },
-    GetEffectiveClientRect { window: u16, rect: u32, control_ids: u32 },
-    CreateStatusWindow { style: u32, text: Vec<u8>, parent: u16, control_id: u16 },
+    GetEffectiveClientRect {
+        window: u16,
+        rect: u32,
+        control_ids: u32,
+    },
+    CreateStatusWindow {
+        style: u32,
+        text: Vec<u8>,
+        parent: u16,
+        control_id: u16,
+    },
     CreateToolbar {
         parent: u16,
         style: u32,
@@ -28,7 +37,12 @@ pub enum Win16CommctrlRequest {
         bitmap_height: Option<u16>,
         button_struct_size: Option<u16>,
     },
-    CreateHeaderWindow { style: u32, text: Vec<u8>, parent: u16, control_id: u16 },
+    CreateHeaderWindow {
+        style: u32,
+        text: Vec<u8>,
+        parent: u16,
+        control_id: u16,
+    },
     CreateMappedBitmap {
         instance: u16,
         bitmap_resource: u16,
@@ -50,7 +64,9 @@ pub enum Win16CommctrlRequest {
         capacity: u16,
         file_name: Vec<u8>,
     },
-    MakeDragList { list_box: u16 },
+    MakeDragList {
+        list_box: u16,
+    },
     InitCommonControls,
     /// CreateToolbarEx uses the same scalar/pointer roles as CreateToolbar;
     /// the final seven WORD values are the extended image/button dimensions.

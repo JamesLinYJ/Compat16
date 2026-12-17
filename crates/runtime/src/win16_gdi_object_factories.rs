@@ -1,5 +1,11 @@
 //! Win16 GDI object factories and guest/native handle ownership.
 
+pub(super) struct BitmapPixels {
+    pub bits_far: u32,
+    pub info_far: u32,
+    pub color_usage: u16,
+}
+
 use guest_core::memory::Memory;
 use win16_abi::{
     Point16, Win16ApiRequest, Win16Error,
@@ -58,52 +64,6 @@ impl Win16State {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn create_font(
-        &mut self,
-        height: i16,
-        width: i16,
-        escapement: i16,
-        orientation: i16,
-        weight: i16,
-        italic: u16,
-        underline: u16,
-        strikeout: u16,
-        char_set: u16,
-        out_precision: u16,
-        clip_precision: u16,
-        quality: u16,
-        pitch_and_family: u16,
-        face_name: Option<Vec<u8>>,
-        host: &mut impl RuntimeHost,
-    ) -> Result<u16, RuntimeError> {
-        // Programmer's Reference, Volume 2: the face name must not exceed
-        // LF_FACESIZE - 1. That field is 32 bytes, so a longer guest name
-        // returns a null handle.
-        if face_name.as_ref().is_some_and(|name| name.len() > 31) {
-            return Ok(0);
-        }
-        self.create_object(
-            Operation::CreateFont {
-                height,
-                width,
-                escapement,
-                orientation,
-                weight,
-                italic,
-                underline,
-                strikeout,
-                char_set,
-                out_precision,
-                clip_precision,
-                quality,
-                pitch_and_family,
-                face_name,
-            },
-            host,
-        )
-    }
-
     pub(super) fn create_font_indirect(
         &mut self,
         logfont: LogFont16,
@@ -135,8 +95,7 @@ impl Win16State {
     pub(super) fn create_bitmap(
         &mut self,
         memory: &Memory,
-        width: i16,
-        height: i16,
+        (width, height): (i16, i16),
         planes: u16,
         bits_per_pixel: u16,
         bits_far: u32,
@@ -256,18 +215,21 @@ impl Win16State {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn create_dibitmap(
         &mut self,
         memory: &Memory,
         dc_handle: u16,
         header_far: u32,
         init_flags: u32,
-        bits_far: u32,
-        info_far: u32,
-        color_usage: u16,
+        pixels: BitmapPixels,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
+        let BitmapPixels {
+            bits_far,
+            info_far,
+            color_usage,
+        } = pixels;
+
         let Some(dc) = self.guest_gdi.dc(dc_handle) else {
             return Ok(0);
         };
@@ -467,11 +429,20 @@ impl Win16State {
         self.create_object(operation, host)
     }
 
-    fn create_object(
+    pub(super) fn create_object(
         &mut self,
         operation: Operation,
         host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
+        // LF_FACESIZE includes the terminating NUL in the 32-byte guest field.
+        if let Operation::CreateFont {
+            face_name: Some(name),
+            ..
+        } = &operation
+            && name.len() >= 32
+        {
+            return Ok(0);
+        }
         let Some(object) = host.win16_create_gdi_object(operation)? else {
             return Ok(0);
         };

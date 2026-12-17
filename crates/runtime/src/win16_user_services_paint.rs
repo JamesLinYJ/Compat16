@@ -1,12 +1,17 @@
 //! Win16 USER paint calls and window-scoped device-context leases.
 
+use crate::invocation::Win16Call;
+
 use guest_core::{Registers, memory::Memory};
-use win16_abi::{Access, Win16ReturnKind, user_service_abi::{PaintStruct16, Rect16}};
+use win16_abi::{
+    Access, Win16ReturnKind,
+    user_service_abi::{PaintStruct16, Rect16},
+};
 
 use super::{Win16State, windows::WindowReturn};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostPaintInfo, Win16HostRect, Win16WindowOperation,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostPaintInfo, Win16HostRect,
+    Win16WindowOperation,
 };
 
 impl Win16State {
@@ -25,19 +30,31 @@ impl Win16State {
         if window == 0 {
             let dc = self.get_dc(0, whole_window, host)?;
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2,
-                u32::from(dc), Win16ReturnKind::Word,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                u32::from(dc),
+                Win16ReturnKind::Word,
             );
         }
         let Some(native_window) = self.window_handles.get(&window).copied() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
         let Some(guest_dc_reserved) = self.guest_gdi.reserve_dc() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
@@ -60,48 +77,78 @@ impl Win16State {
 
     pub(super) fn begin_user_get_dc_ex(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         region: u16,
         flags: u32,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         // USER ignores hrgnClip without either region flag. Never turn an
         // ignored guest word into a host object identity.
         let region = if flags & 0xc0 != 0 && region != 0 {
             match self.guest_gdi.object(region) {
                 Some(region) => Some(region),
-                None => return self.complete_return(
-                    registers, return_to.0, return_to.1, return_to.2, 0,
-                    Win16ReturnKind::Word,
-                ),
+                None => {
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
+                }
             }
-        } else { None };
-        let native_window = if window == 0 { None } else {
+        } else {
+            None
+        };
+        let native_window = if window == 0 {
+            None
+        } else {
             match self.window_handles.get(&window).copied() {
                 Some(window) => Some(window),
-                None => return self.complete_return(
-                    registers, return_to.0, return_to.1, return_to.2, 0,
-                    Win16ReturnKind::Word,
-                ),
+                None => {
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
+                }
             }
         };
         let Some(guest_dc_reserved) = self.guest_gdi.reserve_dc() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
         if let Some(native_window) = native_window {
             return self.begin_window_operation(
-                registers, memory, host,
+                registers,
+                memory,
+                host,
                 Win16WindowOperation::AcquireWindowDcEx {
-                    window: native_window, region, flags,
+                    window: native_window,
+                    region,
+                    flags,
                 },
                 WindowReturn::AcquireWindowDc {
-                    guest_dc_reserved, native_window, consumed_region: region,
+                    guest_dc_reserved,
+                    native_window,
+                    consumed_region: region,
                 },
                 return_to,
             );
@@ -116,14 +163,19 @@ impl Win16State {
             }
         };
         let dc = if let Some(native_dc) = acquired {
-            if let Some(region) = region { self.guest_gdi.retire_object_aliases(region); }
+            if let Some(region) = region {
+                self.guest_gdi.retire_object_aliases(region);
+            }
             if !self.guest_gdi.bind_dc(guest_dc_reserved, native_dc) {
                 let released = host.win16_release_screen_dc(native_dc)?;
-                return Err(RuntimeError::new(Kind::InternalInvariant, if released {
-                    "GetDCEx lost its reserved guest HDC"
-                } else {
-                    "GetDCEx lost its reserved guest HDC and could not release the screen DC"
-                }));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    if released {
+                        "GetDCEx lost its reserved guest HDC"
+                    } else {
+                        "GetDCEx lost its reserved guest HDC and could not release the screen DC"
+                    },
+                ));
             }
             guest_dc_reserved
         } else {
@@ -131,8 +183,12 @@ impl Win16State {
             0
         };
         self.complete_return(
-            registers, return_to.0, return_to.1, return_to.2,
-            u32::from(dc), Win16ReturnKind::Word,
+            registers,
+            return_to.0,
+            return_to.1,
+            return_to.2,
+            u32::from(dc),
+            Win16ReturnKind::Word,
         )
     }
 
@@ -150,20 +206,34 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let Some(native_window) = self.window_handles.get(&window).copied() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
-        let output = self.selectors.pointer_from_far(paint_output)
+        let output = self
+            .selectors
+            .pointer_from_far(paint_output)
             .map_err(crate::runtime_error)?;
-        self.selectors.translate(output, Access::Write, PaintStruct16::SIZE, memory)
+        self.selectors
+            .translate(output, Access::Write, PaintStruct16::SIZE, memory)
             .map_err(crate::runtime_error)?;
         let output = super::guest_ranges::GuestOutputRange::capture(
-            self, memory, output, PaintStruct16::SIZE,
+            self,
+            memory,
+            output,
+            PaintStruct16::SIZE,
         )?;
         let Some(guest_dc_reserved) = self.guest_gdi.reserve_dc() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
@@ -171,7 +241,9 @@ impl Win16State {
             registers,
             memory,
             host,
-            Win16WindowOperation::BeginPaint { window: native_window },
+            Win16WindowOperation::BeginPaint {
+                window: native_window,
+            },
             WindowReturn::Paint {
                 guest_dc_reserved,
                 output,
@@ -195,21 +267,33 @@ impl Win16State {
     ) -> Result<Option<u8>, RuntimeError> {
         let Some(native_window) = self.window_handles.get(&window).copied() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Void,
             );
         };
-        let pointer = self.selectors.pointer_from_far(paint_far)
+        let pointer = self
+            .selectors
+            .pointer_from_far(paint_far)
             .map_err(crate::runtime_error)?;
         let bytes = self.read_text_bytes(memory, pointer, PaintStruct16::SIZE)?;
         let encoded: [u8; PaintStruct16::SIZE] = bytes.try_into().map_err(|_| {
-            RuntimeError::new(Kind::InternalInvariant,
-                "Win16 PAINTSTRUCT read returned a different byte count")
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 PAINTSTRUCT read returned a different byte count",
+            )
         })?;
         let paint = PaintStruct16::decode(&encoded);
         let Some(native_dc) = self.guest_gdi.dc(paint.hdc) else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Void,
             );
         };
@@ -218,8 +302,15 @@ impl Win16State {
             registers,
             memory,
             host,
-            Win16WindowOperation::EndPaint { window: native_window, dc: native_dc, info },
-            WindowReturn::EndPaint { guest_dc: paint.hdc, native_dc },
+            Win16WindowOperation::EndPaint {
+                window: native_window,
+                dc: native_dc,
+                info,
+            },
+            WindowReturn::EndPaint {
+                guest_dc: paint.hdc,
+                native_dc,
+            },
             return_to,
         )
     }
@@ -238,19 +329,31 @@ impl Win16State {
         if window == 0 {
             let result = self.release_dc(0, guest_dc, host)?;
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2,
-                u32::from(result), Win16ReturnKind::Word,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                u32::from(result),
+                Win16ReturnKind::Word,
             );
         }
         let Some(native_window) = self.window_handles.get(&window).copied() else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
         let Some(native_dc) = self.guest_gdi.dc(guest_dc) else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
                 Win16ReturnKind::Word,
             );
         };
@@ -258,12 +361,17 @@ impl Win16State {
             registers,
             memory,
             host,
-            Win16WindowOperation::ReleaseWindowDc { window: Some(native_window), dc: native_dc },
-            WindowReturn::ReleaseWindowDc { guest_dc, native_dc },
+            Win16WindowOperation::ReleaseWindowDc {
+                window: Some(native_window),
+                dc: native_dc,
+            },
+            WindowReturn::ReleaseWindowDc {
+                guest_dc,
+                native_dc,
+            },
             return_to,
         )
     }
-
 }
 
 pub(in crate::win16_runtime) fn paintstruct_from_host(
@@ -274,10 +382,10 @@ pub(in crate::win16_runtime) fn paintstruct_from_host(
         hdc: handle,
         f_erase: if paint.erase { 1 } else { 0 },
         rc_paint: Rect16 {
-            left: guest_coordinate(paint.rect.left),
-            top: guest_coordinate(paint.rect.top),
-            right: guest_coordinate(paint.rect.right),
-            bottom: guest_coordinate(paint.rect.bottom),
+            left: saturated_paint_coordinate(paint.rect.left),
+            top: saturated_paint_coordinate(paint.rect.top),
+            right: saturated_paint_coordinate(paint.rect.right),
+            bottom: saturated_paint_coordinate(paint.rect.bottom),
         },
         f_restore: if paint.restore { 1 } else { 0 },
         f_inc_update: if paint.inc_update { 1 } else { 0 },
@@ -285,10 +393,27 @@ pub(in crate::win16_runtime) fn paintstruct_from_host(
     }
 }
 
-/// Host desktop/window coordinates can exceed the signed Win16 coordinate
-/// range. Saturate at the guest ABI boundary instead of wrapping across the
-/// screen; ordinary 16-bit-era coordinates are unchanged.
-pub(super) fn guest_coordinate(value: i32) -> i16 {
+/// A Win16 `RECT` edge is a signed 16-bit int. A host coordinate outside
+/// `-32768..=32767` is not stored. Windows 3.1 Programmer's Reference,
+/// Volume 2, describes the same rule for `GetWindowRect`: the guest buffer
+/// stays unchanged. Ordinary coordinates, including the signed extremes,
+/// are stored exactly.
+pub(super) fn guest_coordinate(value: i32) -> Option<i16> {
+    i16::try_from(value).ok()
+}
+
+pub(super) fn guest_rect(rect: &Win16HostRect) -> Option<Rect16> {
+    Some(Rect16 {
+        left: guest_coordinate(rect.left)?,
+        top: guest_coordinate(rect.top)?,
+        right: guest_coordinate(rect.right)?,
+        bottom: guest_coordinate(rect.bottom)?,
+    })
+}
+
+/// BeginPaint always fills a `PAINTSTRUCT`. Its writer lives in the GDI
+/// completion path, so an edge that does not fit is still saturated there.
+fn saturated_paint_coordinate(value: i32) -> i16 {
     value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 

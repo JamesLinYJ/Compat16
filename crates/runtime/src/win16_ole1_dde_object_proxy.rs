@@ -92,7 +92,6 @@ pub(super) struct Win16Ole1DdeObjectProxySpec {
 }
 
 impl Win16State {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_ole1_dde_object_proxy(
         &mut self,
         spec: Win16Ole1DdeObjectProxySpec,
@@ -452,7 +451,7 @@ fn rollback_locked(
     primary: RuntimeError,
 ) -> super::object_proxy::Win16Ole1ObjectProxyError {
     match state.heap.unlock(allocation, &mut state.selectors) {
-        Ok(remaining) if remaining == 0 => rollback_unlocked(
+        Ok(0) => rollback_unlocked(
             state,
             owner,
             allocation,

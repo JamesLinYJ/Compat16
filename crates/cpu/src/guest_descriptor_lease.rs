@@ -12,11 +12,14 @@ use guest_core::{GuestMemory, LinearAddr, MemoryError};
 use crate::{
     Cpu, CpuError, CpuExecutionMode, SegmentResolver,
     memory_access::{
-        AccessKind, AccessRequest, AccessSite, CpuBus, CpuMemoryAccess,
-        LogicalSpan, PhysicalChunk, PreparedAccess,
+        AccessKind, AccessRequest, AccessSite, CpuBus, CpuMemoryAccess, LogicalSpan, PhysicalChunk,
+        PreparedAccess,
     },
     registers::SegmentRegister,
-    system::{CpuSystem, DescriptorRecord, DescriptorType, SegmentCache, SegmentTableRegister, read_descriptor},
+    system::{
+        CpuSystem, DescriptorRecord, DescriptorType, SegmentCache, SegmentTableRegister,
+        read_descriptor,
+    },
 };
 
 /// Exact temporary descriptor installed in the CPU's currently loaded LDT.
@@ -52,7 +55,7 @@ impl CpuGuestLdtDataSegmentLease {
 #[derive(Debug)]
 pub struct CpuGuestLdtDescriptorLeaseError {
     error: CpuError,
-    lease: CpuGuestLdtDataSegmentLease,
+    lease: Box<CpuGuestLdtDataSegmentLease>,
 }
 
 /// Installation can fail after the descriptor publication attempt starts.
@@ -61,12 +64,12 @@ pub struct CpuGuestLdtDescriptorLeaseError {
 #[derive(Debug)]
 pub struct CpuGuestLdtDescriptorInstallError {
     error: CpuError,
-    lease: Option<CpuGuestLdtDataSegmentLease>,
+    lease: Option<Box<CpuGuestLdtDataSegmentLease>>,
 }
 
 impl CpuGuestLdtDescriptorInstallError {
     pub fn into_parts(self) -> (CpuError, Option<CpuGuestLdtDataSegmentLease>) {
-        (self.error, self.lease)
+        (self.error, self.lease.map(|lease| *lease))
     }
 }
 
@@ -78,7 +81,7 @@ impl From<CpuError> for CpuGuestLdtDescriptorInstallError {
 
 impl CpuGuestLdtDescriptorLeaseError {
     pub fn into_parts(self) -> (CpuError, CpuGuestLdtDataSegmentLease) {
-        (self.error, self.lease)
+        (self.error, *self.lease)
     }
 }
 
@@ -183,7 +186,10 @@ impl Cpu {
                     return Ok(false);
                 };
                 if record.descriptor.default_big
-                    || record.descriptor.validate_stack_load(selector, cpl).is_err()
+                    || record
+                        .descriptor
+                        .validate_stack_load(selector, cpl)
+                        .is_err()
                 {
                     return Ok(false);
                 }
@@ -198,7 +204,11 @@ impl Cpu {
             len,
             address32: false,
         };
-        let kind = if write { AccessKind::StackWrite } else { AccessKind::StackRead };
+        let kind = if write {
+            AccessKind::StackWrite
+        } else {
+            AccessKind::StackRead
+        };
         let mut bus = CpuMemoryAccess::new(memory, segments, &mut system, site);
         bus.logical_range_is_identity_mapped(span, kind, cache)
     }
@@ -219,19 +229,13 @@ impl Cpu {
     ) -> Result<Option<u16>, CpuError> {
         match self.architectural_execution_mode() {
             Some(CpuExecutionMode::RealAddress) => {
-                if base != (u32::from(projected_selector) << 4)
-                    || u32::from(target) > limit
-                {
+                if base != (u32::from(projected_selector) << 4) || u32::from(target) > limit {
                     return Ok(None);
                 }
                 let mut system = self.system;
                 let cache = SegmentCache::real_mode(projected_selector, true);
-                let mut bus = CpuMemoryAccess::new(
-                    memory,
-                    segments,
-                    &mut system,
-                    self.observer_site(),
-                );
+                let mut bus =
+                    CpuMemoryAccess::new(memory, segments, &mut system, self.observer_site());
                 let span = LogicalSpan {
                     register: SegmentRegister::Cs,
                     selector: projected_selector,
@@ -258,15 +262,22 @@ impl Cpu {
                     let mut system = self.system;
                     let site = self.observer_site();
                     let mut bus = CpuMemoryAccess::new(memory, segments, &mut system, site);
-                    let Some(record) = read_guest_descriptor_for_projection(&mut bus, selector)? else {
+                    let Some(record) = read_guest_descriptor_for_projection(&mut bus, selector)?
+                    else {
                         continue;
                     };
                     if record.descriptor.base != base
                         || record.descriptor.limit != limit
                         || record.descriptor.default_big
-                        || !matches!(record.descriptor.descriptor_type, DescriptorType::Code { .. })
+                        || !matches!(
+                            record.descriptor.descriptor_type,
+                            DescriptorType::Code { .. }
+                        )
                         || u32::from(target) > record.descriptor.limit
-                        || record.descriptor.validate_direct_code_transfer(selector, cpl).is_err()
+                        || record
+                            .descriptor
+                            .validate_direct_code_transfer(selector, cpl)
+                            .is_err()
                     {
                         continue;
                     }
@@ -330,25 +341,15 @@ impl Cpu {
         segments: &impl SegmentResolver,
     ) -> Result<CpuGuestLdtDataSegmentLease, CpuGuestLdtDescriptorInstallError> {
         let address = self.checked_guest_ldt_address(selector)?;
-        if limit > 0x000f_ffff
-            || self.system.cpl > 3
-            || selector & 3 != u16::from(self.system.cpl)
+        if limit > 0x000f_ffff || self.system.cpl > 3 || selector & 3 != u16::from(self.system.cpl)
         {
-            return Err(CpuError::InvalidMemoryAccessPlan {
-                ip: self.regs.eip,
-            }
-            .into());
+            return Err(CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip }.into());
         }
         let root = CpuGuestLdtRoot::capture(&self.system);
         let dpl = self.system.cpl;
         let site = self.observer_site();
         let mut system = self.system;
-        let mut bus = CpuMemoryAccess::new(
-            memory,
-            segments,
-            &mut system,
-            site,
-        );
+        let mut bus = CpuMemoryAccess::new(memory, segments, &mut system, site);
         let read = bus.prepare(AccessRequest::SystemLinear {
             address,
             len: 8,
@@ -369,18 +370,11 @@ impl Cpu {
             .into());
         }
 
-        let installed = encode_writable_16bit_data_segment(
-            base,
-            limit,
-            dpl,
-        )?;
+        let installed = encode_writable_16bit_data_segment(base, limit, dpl)?;
         let read_footprint = physical_footprint(&read, false)?;
         let physical_footprint = physical_footprint(&write, true)?;
         if read_footprint != physical_footprint {
-            return Err(CpuError::InvalidMemoryAccessPlan {
-                ip: self.regs.eip,
-            }
-            .into());
+            return Err(CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip }.into());
         }
         let mut lease = CpuGuestLdtDataSegmentLease {
             selector,
@@ -406,7 +400,7 @@ impl Cpu {
                     error_code: u32::from(selector & 0xfffc),
                     ip: self.regs.eip,
                 },
-                lease: Some(lease),
+                lease: Some(Box::new(lease)),
             }),
             Err(error) => {
                 if matches!(
@@ -419,7 +413,7 @@ impl Cpu {
                 }
                 Err(CpuGuestLdtDescriptorInstallError {
                     error,
-                    lease: Some(lease),
+                    lease: Some(Box::new(lease)),
                 })
             }
         }
@@ -434,7 +428,10 @@ impl Cpu {
         memory: &mut impl GuestMemory,
         segments: &impl SegmentResolver,
     ) -> Result<(), CpuGuestLdtDescriptorLeaseError> {
-        let fail = |error, lease| CpuGuestLdtDescriptorLeaseError { error, lease };
+        let fail = |error, lease| CpuGuestLdtDescriptorLeaseError {
+            error,
+            lease: Box::new(lease),
+        };
         match &lease.publication {
             CpuGuestLdtPublication::NotPublished => return Ok(()),
             CpuGuestLdtPublication::Indeterminate(error) => {
@@ -447,20 +444,13 @@ impl Cpu {
             || self.architectural_execution_mode() != Some(CpuExecutionMode::Protected)
         {
             return Err(fail(
-                CpuError::InvalidMemoryAccessPlan {
-                    ip: self.regs.eip,
-                },
+                CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip },
                 lease,
             ));
         }
         let site = self.observer_site();
         let mut system = self.system;
-        let mut bus = CpuMemoryAccess::new(
-            memory,
-            segments,
-            &mut system,
-            site,
-        );
+        let mut bus = CpuMemoryAccess::new(memory, segments, &mut system, site);
         let read = match bus.prepare(AccessRequest::SystemLinear {
             address: lease.address,
             len: 8,
@@ -477,9 +467,7 @@ impl Cpu {
             // The guest can remap the LDT linear slot without changing CR3.
             // Refuse to clear a descriptor from a different physical page.
             return Err(fail(
-                CpuError::InvalidMemoryAccessPlan {
-                    ip: self.regs.eip,
-                },
+                CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip },
                 lease,
             ));
         }
@@ -510,9 +498,7 @@ impl Cpu {
         };
         if write_footprint != lease.physical_footprint {
             return Err(fail(
-                CpuError::InvalidMemoryAccessPlan {
-                    ip: self.regs.eip,
-                },
+                CpuError::InvalidMemoryAccessPlan { ip: self.regs.eip },
                 lease,
             ));
         }
@@ -598,11 +584,7 @@ fn physical_footprint(
     Ok(footprint)
 }
 
-fn encode_writable_16bit_data_segment(
-    base: u32,
-    limit: u32,
-    dpl: u8,
-) -> Result<[u8; 8], CpuError> {
+fn encode_writable_16bit_data_segment(base: u32, limit: u32, dpl: u8) -> Result<[u8; 8], CpuError> {
     if dpl > 3 || limit > 0x000f_ffff {
         return Err(CpuError::InvalidMemoryAccessPlan { ip: 0 });
     }

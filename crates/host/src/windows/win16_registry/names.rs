@@ -67,7 +67,7 @@ fn exact_guest_name(
     if is_alias(name) {
         return Ok(None);
     }
-    let encoded = match codec.from_wide(name) {
+    let encoded = match codec.encode_from_utf16(name) {
         Ok(encoded) => encoded,
         Err(error) if super::guest_output_conversion_failure(&error) => return Ok(None),
         Err(error) => return Err(TextConversionError::Runtime(error)),
@@ -136,7 +136,7 @@ pub(super) fn guest_name(
         return Err(TextConversionError::GuestStatus(ERROR_FILE_NOT_FOUND));
     }
     let encoded = codec
-        .from_wide(&token)
+        .encode_from_utf16(&token)
         .map_err(TextConversionError::Runtime)?;
     let decoded = codec
         .to_wide(&encoded.bytes)

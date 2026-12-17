@@ -127,7 +127,6 @@ pub(super) fn native_worker(
                 &multimedia_wake,
                 &wake_status,
             );
-            return;
         }
     }
 }
@@ -324,17 +323,19 @@ impl NativeNcbOwner {
         let buffer_pointer = buffer
             .as_mut()
             .map_or(std::ptr::null_mut(), NativeBuffer::as_mut_ptr);
-        let mut ncb = NCB::default();
-        ncb.ncb_command = call.command | ASYNCH;
-        ncb.ncb_retcode = NRC_PENDING;
-        ncb.ncb_lsn = call.lsn;
-        ncb.ncb_num = call.num;
-        ncb.ncb_buffer = buffer_pointer;
-        ncb.ncb_length = call.native_length;
-        ncb.ncb_callname = call.call_name;
-        ncb.ncb_name = call.name;
-        ncb.ncb_rto = call.receive_timeout;
-        ncb.ncb_sto = call.send_timeout;
+        let mut ncb = NCB {
+            ncb_command: call.command | ASYNCH,
+            ncb_retcode: NRC_PENDING,
+            ncb_lsn: call.lsn,
+            ncb_num: call.num,
+            ncb_buffer: buffer_pointer,
+            ncb_length: call.native_length,
+            ncb_callname: call.call_name,
+            ncb_name: call.name,
+            ncb_rto: call.receive_timeout,
+            ncb_sto: call.send_timeout,
+            ..Default::default()
+        };
         // Win16 ncb_post is a guest callback, never a Windows function pointer.
         ncb.ncb_post = 0;
         ncb.ncb_lana_num = call.lana_num;
@@ -525,10 +526,12 @@ fn await_exact_ack(
 }
 
 fn cancel_native(owner: &mut NativeNcbOwner) -> runtime::Win16HostNetbiosResult {
-    let mut cancel = NCB::default();
-    cancel.ncb_command = NCBCANCEL;
-    cancel.ncb_buffer = owner.ncb.get().cast::<u8>();
-    cancel.ncb_lana_num = owner.call.lana_num;
+    let mut cancel = NCB {
+        ncb_command: NCBCANCEL,
+        ncb_buffer: owner.ncb.get().cast::<u8>(),
+        ncb_lana_num: owner.call.lana_num,
+        ..Default::default()
+    };
     // SAFETY: cancellation names only the retained native NCB; no guest FAR
     // address or guest-resident structure is passed to the Windows API.
     let function_return = unsafe { Netbios(&mut cancel) };

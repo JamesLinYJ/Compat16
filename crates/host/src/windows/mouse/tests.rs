@@ -1,7 +1,6 @@
-use super::{map_button_state, MouseMapper};
+use super::{MouseMapper, map_button_state};
 use windows_sys::Win32::System::Console::{
-    FROM_LEFT_1ST_BUTTON_PRESSED, FROM_LEFT_2ND_BUTTON_PRESSED,
-    RIGHTMOST_BUTTON_PRESSED,
+    FROM_LEFT_1ST_BUTTON_PRESSED, FROM_LEFT_2ND_BUTTON_PRESSED, RIGHTMOST_BUTTON_PRESSED,
 };
 
 #[test]
@@ -23,9 +22,7 @@ fn scales_coordinates_for_the_latest_text_dimensions() {
 fn console_buttons_map_to_dos_left_right_middle_bits() {
     assert_eq!(
         map_button_state(
-            FROM_LEFT_1ST_BUTTON_PRESSED
-                | RIGHTMOST_BUTTON_PRESSED
-                | FROM_LEFT_2ND_BUTTON_PRESSED,
+            FROM_LEFT_1ST_BUTTON_PRESSED | RIGHTMOST_BUTTON_PRESSED | FROM_LEFT_2ND_BUTTON_PRESSED,
         ),
         0b111,
     );

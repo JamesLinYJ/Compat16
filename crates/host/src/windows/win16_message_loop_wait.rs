@@ -23,7 +23,8 @@ pub(super) fn wait_for_input_or_command_with_filter(
 ) -> Result<WaitResult, RuntimeError> {
     loop {
         if let Some(command) = try_receive_command(state)? {
-            return Ok(WaitResult::Command(command));
+            super::worker::process_command(state, command);
+            return Ok(WaitResult::CommandProcessed);
         }
         if let Some(generation) = take_pending_guest_work_generation(state) {
             return Ok(WaitResult::PendingGuestWork { generation });
@@ -51,7 +52,8 @@ pub(super) fn wait_for_input_or_command_with_filter(
         };
         if result == WAIT_OBJECT_0 {
             if let Some(command) = try_receive_command(state)? {
-                return Ok(WaitResult::Command(command));
+                super::worker::process_command(state, command);
+                return Ok(WaitResult::CommandProcessed);
             }
             super::super::win16_window_worker::pump_classic_dde_messages(state)?;
             if let Some(generation) = take_pending_guest_work_generation(state) {
@@ -61,7 +63,8 @@ pub(super) fn wait_for_input_or_command_with_filter(
         }
         if result == WAIT_OBJECT_0 + 1 {
             if let Some(command) = try_receive_command(state)? {
-                return Ok(WaitResult::Command(command));
+                super::worker::process_command(state, command);
+                return Ok(WaitResult::CommandProcessed);
             }
             super::super::win16_window_worker::pump_classic_dde_messages(state)?;
             if let Some(generation) = take_pending_guest_work_generation(state) {

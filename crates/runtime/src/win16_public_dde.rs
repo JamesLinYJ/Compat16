@@ -248,7 +248,7 @@ pub(super) use advise_post::PostedDdeAdvises;
 
 #[path = "win16_public_dde_terminate_receipts.rs"]
 mod terminate_receipts;
-pub(super) use terminate_receipts::{TerminateReceipts, Replay as TerminateReplay};
+pub(super) use terminate_receipts::{Replay as TerminateReplay, TerminateReceipts};
 #[path = "win16_public_dde_terminate.rs"]
 mod terminate;
 

@@ -99,7 +99,7 @@ impl OwnedRegion {
         if end > u64::from(self.length) {
             return Err(MemoryError::OutOfBounds { address, length });
         }
-        usize::try_from(length).map_err(|_| MemoryError::AddressOverflow)
+        Ok(length)
     }
 
     fn native_address(&self, offset: u32) -> Result<*const c_void, MemoryError> {

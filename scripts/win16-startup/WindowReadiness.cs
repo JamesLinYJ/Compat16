@@ -10,6 +10,8 @@ namespace Compat16.PfeProbe {
     public struct WindowSnapshot {
         public IntPtr Window;
         public uint ProcessId, ThreadId, Style;
+        public string ClassName, Caption;
+        public int Width, Height;
         public bool Owned, Visible, Enabled, HasOwner, HasCaption, Dialog, Iconic, Nonempty;
         public bool IsFrame {
             get { return Window != IntPtr.Zero && Owned && Visible && Enabled && HasCaption &&
@@ -77,9 +79,18 @@ namespace Compat16.PfeProbe {
         }
     }
     public sealed class NativeWindowPlatform : IWindowPlatform {
+        readonly IntPtr desktop;
+        public WindowSnapshot[] LastOwned = Array.Empty<WindowSnapshot>();
+        public NativeWindowPlatform() { }
+        public NativeWindowPlatform(IntPtr desktop) {
+            if (desktop == IntPtr.Zero) throw new ArgumentException("Missing private desktop.");
+            this.desktop = desktop;
+        }
         delegate bool EnumWindow(IntPtr window, IntPtr parameter);
         [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
         [DllImport("user32.dll", SetLastError=true)] static extern bool EnumWindows(EnumWindow callback, IntPtr parameter);
+        [DllImport("user32.dll", SetLastError=true)] static extern bool EnumDesktopWindows(IntPtr desktop, EnumWindow callback, IntPtr parameter);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int capacity);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
@@ -112,17 +123,35 @@ namespace Compat16.PfeProbe {
             result.Style = unchecked((uint)GetWindowLongW(window, -16));
             result.Iconic = IsIconic(window);
             var name = new StringBuilder(256);
-            result.Dialog = GetClassNameW(window, name, name.Capacity) != 0 && name.ToString() == "#32770";
+            GetClassNameW(window, name, name.Capacity);
+            result.ClassName = name.ToString();
+            result.Dialog = result.ClassName == "#32770";
             Rect rect; result.Nonempty = GetWindowRect(window, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top;
+            result.Width = rect.Right - rect.Left; result.Height = rect.Bottom - rect.Top;
+            if (result.HasCaption) {
+                var caption = new StringBuilder(256);
+                GetWindowTextW(window, caption, caption.Capacity);
+                result.Caption = caption.ToString();
+            }
             return result;
         }
         public WindowSnapshot[] Snapshot(IntPtr job) {
             var windows = new List<WindowSnapshot>();
-            if (!EnumWindows(delegate(IntPtr window, IntPtr ignored) {
-                if (IsWindowVisible(window)) windows.Add(Describe(job, window));
+            EnumWindow visit = delegate(IntPtr window, IntPtr ignored) {
+                if (IsWindowVisible(window)) {
+                    WindowSnapshot snapshot = Describe(job, window);
+                    if (snapshot.Owned) windows.Add(snapshot);
+                }
                 return true;
-            }, IntPtr.Zero)) throw new InvalidOperationException("Could not enumerate fixture windows.");
-            return windows.ToArray();
+            };
+            bool ok = desktop == IntPtr.Zero ? EnumWindows(visit, IntPtr.Zero)
+                : EnumDesktopWindows(desktop, visit, IntPtr.Zero);
+            // An empty, newly created desktop can return FALSE with ERROR_SUCCESS.
+            int error = Marshal.GetLastWin32Error();
+            if (!ok && (desktop == IntPtr.Zero || error != 0 || windows.Count != 0))
+                throw new InvalidOperationException("Could not enumerate fixture windows (Win32 " + error + ").");
+            LastOwned = windows.ToArray();
+            return LastOwned;
         }
         public bool IsCurrentOwner(IntPtr job, WindowSnapshot expected) {
             WindowSnapshot current = Describe(job, expected.Window);

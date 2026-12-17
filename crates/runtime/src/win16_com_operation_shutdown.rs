@@ -65,7 +65,9 @@ impl Win16ComOperationTable {
         }
         match &entry.phase {
             Phase::Callback(callback) if callback.frame == frame => {}
-            Phase::CallbackResuming { frame: pending_frame } if *pending_frame == frame => {}
+            Phase::CallbackResuming {
+                frame: pending_frame,
+            } if *pending_frame == frame => {}
             Phase::Running => {}
             Phase::CallbackFailed {
                 failure: existing,
@@ -87,7 +89,11 @@ impl Win16ComOperationTable {
         &self,
         owner: Win16ComHostOwnerIdentity,
     ) -> Result<Vec<Win16ComGuestOperationId>, RuntimeError> {
-        let count = self.entries.iter().filter(|entry| entry.owner == owner).count();
+        let count = self
+            .entries
+            .iter()
+            .filter(|entry| entry.owner == owner)
+            .count();
         let mut operations = Vec::new();
         operations.try_reserve_exact(count).map_err(|error| {
             RuntimeError::with_source(
@@ -105,15 +111,19 @@ impl Win16ComOperationTable {
         Ok(operations)
     }
 
-    pub(in crate::win16_runtime) fn owners_for_shutdown(&self) -> Result<Vec<Win16ComHostOwnerIdentity>, RuntimeError> {
+    pub(in crate::win16_runtime) fn owners_for_shutdown(
+        &self,
+    ) -> Result<Vec<Win16ComHostOwnerIdentity>, RuntimeError> {
         let mut owners = Vec::new();
-        owners.try_reserve_exact(self.owner_shutdown.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "enumerate exact COM owner incarnations for teardown",
-                error,
-            )
-        })?;
+        owners
+            .try_reserve_exact(self.owner_shutdown.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "enumerate exact COM owner incarnations for teardown",
+                    error,
+                )
+            })?;
         owners.extend(self.owner_shutdown.iter().map(|record| record.owner));
         Ok(owners)
     }
@@ -222,7 +232,11 @@ impl Win16ComOperationTable {
                 "COM guest operation retirement has no cached exact owner receipt",
             ));
         }
-        for entry in self.entries.iter().filter(|entry| entry.owner == receipt.owner) {
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| entry.owner == receipt.owner)
+        {
             let safe = match &entry.phase {
                 Phase::Prepared | Phase::StartFailed(_) | Phase::GuestReturned => true,
                 Phase::Terminal(_) => entry.terminal_acknowledged,
@@ -271,7 +285,11 @@ impl Win16ComOperationTable {
         &mut self,
         owner: Win16ComHostOwnerIdentity,
     ) -> Result<(), RuntimeError> {
-        if self.owner_shutdown.iter().any(|record| record.owner == owner) {
+        if self
+            .owner_shutdown
+            .iter()
+            .any(|record| record.owner == owner)
+        {
             return Ok(());
         }
         self.owner_shutdown.try_reserve(1).map_err(|error| {

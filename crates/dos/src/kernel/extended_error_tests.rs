@@ -74,8 +74,10 @@ fn extended_error_real_open_records_missing_file_with_dos_classification() {
     let mut dos = DosKernel::new(0x1000);
     let mut memory = TestMemory::new();
     memory.put(0x10100, b"MISSING.TXT\0");
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_dx(0x100);
     regs.set_ax(0x3d00);
     dos.interrupt(0x21, &mut regs, &mut memory, &mut TestHost::default())
@@ -149,8 +151,10 @@ fn extended_error_unknown_external_codes_remain_exact_and_protected_query_has_no
     let mut dos = DosKernel::new(0x1000);
     dos.complete_service_failure(&mut Registers::default(), 0x1234);
     assert_error(&mut dos, 0x1234, 13, 4, 1);
-    let mut regs = Registers::default();
-    regs.ds = 0x0078;
+    let mut regs = Registers {
+        ds: 0x0078,
+        ..Default::default()
+    };
     regs.set_ax(0x5900);
     assert_eq!(
         dos.interrupt_scalar(

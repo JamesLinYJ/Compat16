@@ -1,15 +1,21 @@
+use crate::invocation::AutomationStorage;
+
 use super::*;
 
 pub(super) fn execute_variant_call(
     state: &mut Win16AutomationState,
     ordinal: u16,
     arguments: &[Arg],
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(AutomationInterfaceAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<Win16AutomationGuestResult, RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     match ordinal {
         8 => {
             let destination = guest_address(arguments, 0)?;
@@ -40,10 +46,12 @@ pub(super) fn execute_variant_call(
                 destination,
                 source,
                 ordinal == 11,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 reject_interface,
             );
             Ok(Win16AutomationGuestResult::HResult(match result {

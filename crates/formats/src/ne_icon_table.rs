@@ -28,11 +28,17 @@ pub enum NeImageResourceKind {
 
 impl NeImageResourceKind {
     pub fn group_type(self) -> u16 {
-        match self { Self::Icon => RT_GROUP_ICON, Self::Cursor => RT_GROUP_CURSOR }
+        match self {
+            Self::Icon => RT_GROUP_ICON,
+            Self::Cursor => RT_GROUP_CURSOR,
+        }
     }
 
     pub fn image_type(self) -> u16 {
-        match self { Self::Icon => RT_ICON, Self::Cursor => RT_CURSOR }
+        match self {
+            Self::Icon => RT_ICON,
+            Self::Cursor => RT_CURSOR,
+        }
     }
 
     pub fn validate_directory(self, bytes: &[u8]) -> Result<(), FormatError> {
@@ -93,12 +99,7 @@ impl NeIconResourceTable {
     /// being read. Missing icon resource types are valid.
     pub fn from_module(image: &[u8], module: &NeModule) -> Result<Self, FormatError> {
         Ok(Self {
-            resources: NeGroupedImageResources::from_module(
-                image,
-                module,
-                RT_GROUP_ICON,
-                RT_ICON,
-            )?,
+            resources: NeGroupedImageResources::from_module(image, module, RT_GROUP_ICON, RT_ICON)?,
         })
     }
 
@@ -110,7 +111,8 @@ impl NeIconResourceTable {
     /// host USER adapter can use Windows `LookupIconIdFromDirectoryEx` to pick
     /// the image matching the active display metrics.
     pub fn group_icon(&self, id: &NeResourceId) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.group_directory(id, NeImageResourceKind::Icon)
+        self.resources
+            .group_directory(id, NeImageResourceKind::Icon)
     }
 
     /// Return owned bytes for the numeric `RT_ICON` resource named by a group
@@ -138,7 +140,8 @@ impl NeCursorResourceTable {
     /// cursor resource ID. The group directory keeps size and format metadata
     /// for Windows `LookupIconIdFromDirectoryEx`. Hotspots are in the images.
     pub fn group_cursor(&self, id: &NeResourceId) -> Result<Option<Vec<u8>>, FormatError> {
-        self.resources.group_directory(id, NeImageResourceKind::Cursor)
+        self.resources
+            .group_directory(id, NeImageResourceKind::Cursor)
     }
 
     /// Return owned `RT_CURSOR` resource bytes, including the four-byte
@@ -188,11 +191,7 @@ impl NeGroupedImageResources {
         clone_bytes(bytes).map(Some)
     }
 
-    fn image(
-        &self,
-        id: u16,
-        kind: NeImageResourceKind,
-    ) -> Result<Option<Vec<u8>>, FormatError> {
+    fn image(&self, id: u16, kind: NeImageResourceKind) -> Result<Option<Vec<u8>>, FormatError> {
         let Some(resource) = self
             .images
             .iter()
@@ -215,7 +214,9 @@ fn store_first(
         return Ok(());
     }
 
-    resources.try_reserve(1).map_err(|_| FormatError::AllocationFailed)?;
+    resources
+        .try_reserve(1)
+        .map_err(|_| FormatError::AllocationFailed)?;
     resources.push(StoredResource {
         id: resource.id.clone(),
         data: extract_ne_resource(image, resource),
@@ -223,7 +224,10 @@ fn store_first(
     Ok(())
 }
 
-fn find_resource<'a>(resources: &'a [StoredResource], id: &NeResourceId) -> Option<&'a StoredResource> {
+fn find_resource<'a>(
+    resources: &'a [StoredResource],
+    id: &NeResourceId,
+) -> Option<&'a StoredResource> {
     resources
         .iter()
         .find(|resource| resource_ids_match(&resource.id, id))
@@ -232,9 +236,7 @@ fn find_resource<'a>(resources: &'a [StoredResource], id: &NeResourceId) -> Opti
 fn resource_ids_match(left: &NeResourceId, right: &NeResourceId) -> bool {
     match (left, right) {
         (NeResourceId::Numeric(left), NeResourceId::Numeric(right)) => left == right,
-        (NeResourceId::Name(left), NeResourceId::Name(right)) => {
-            left.eq_ignore_ascii_case(right)
-        }
+        (NeResourceId::Name(left), NeResourceId::Name(right)) => left.eq_ignore_ascii_case(right),
         _ => false,
     }
 }
@@ -285,13 +287,11 @@ fn read_u16(bytes: &[u8], offset: usize, context: &'static str) -> Result<u16, F
     let end = offset
         .checked_add(2)
         .ok_or(FormatError::ArithmeticOverflow)?;
-    let value = bytes
-        .get(offset..end)
-        .ok_or(FormatError::Truncated {
-            context,
-            offset,
-            needed: 2,
-        })?;
+    let value = bytes.get(offset..end).ok_or(FormatError::Truncated {
+        context,
+        offset,
+        needed: 2,
+    })?;
     let low = *value.first().ok_or(FormatError::Truncated {
         context,
         offset,

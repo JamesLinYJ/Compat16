@@ -1,5 +1,10 @@
 //! Native dialog-family USER calls that execute on the window worker.
 
+type DialogCreationRoutes = (
+    Option<super::win16_window_worker::DialogRootCreationRoute>,
+    Vec<super::win16_window_worker::DialogControlCreationRoute>,
+);
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -77,13 +82,11 @@ pub(super) fn message_box(
 /// aligned and may be released once User32 returns.
 pub(super) fn create(
     state: &Rc<RefCell<WorkerState>>,
-    operation: u64,
-    creation: runtime::Win16CreationId,
+    (operation, creation): (u64, runtime::Win16CreationId),
     guest_instance: u16,
     owner: Option<Win16HostWindow>,
     mut template: Win16HostDialogTemplate,
-    modal: bool,
-    init_parameter: u32,
+    (modal, init_parameter): (bool, u32),
     dialog_proc: DLGPROC,
 ) -> Result<Win16HostDialogResult, RuntimeError> {
     let owner_window = match resolve_window(state, owner) {
@@ -255,8 +258,7 @@ pub(super) fn create(
                     template_pointer,
                     owner_window,
                     cookie,
-                    operation,
-                    creation,
+                    (operation, creation),
                     dialog_proc,
                 )
             };
@@ -336,8 +338,7 @@ fn create_modeless(
     template: *const DLGTEMPLATE,
     owner: HWND,
     cookie: usize,
-    operation: u64,
-    creation: runtime::Win16CreationId,
+    (operation, creation): (u64, runtime::Win16CreationId),
     dialog_proc: DLGPROC,
 ) -> Result<Win16HostDialogResult, RuntimeError> {
     // SAFETY: CreateDialogIndirectParamW reads a caller-owned dialog template that stays live for the call.
@@ -582,13 +583,7 @@ fn build_creation_routes(
     menu: Option<runtime::Win16HostMenu>,
     template_base: usize,
     offsets: &[Option<(usize, usize)>],
-) -> Result<
-    Option<(
-        Option<super::win16_window_worker::DialogRootCreationRoute>,
-        Vec<super::win16_window_worker::DialogControlCreationRoute>,
-    )>,
-    RuntimeError,
-> {
+) -> Result<Option<DialogCreationRoutes>, RuntimeError> {
     if offsets.len() != template.items.len() {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -853,7 +848,11 @@ pub(super) fn is_message(
     };
     let (native_message, w_param, l_param) = match message.l_param {
         Win16MessageParam::DdeTerminate { peer } => {
-            let Some(from) = super::win16_public_dde::replay_terminate(state, window, message, peer) else { return Ok(Win16HostDialogResult::MessageHandled(false)) };
+            let Some(from) =
+                super::win16_public_dde::replay_terminate(state, window, message, peer)
+            else {
+                return Ok(Win16HostDialogResult::MessageHandled(false));
+            };
             (super::win16_public_dde::TERMINATE, from, 0)
         }
         Win16MessageParam::WindowInput(input) => {
@@ -915,7 +914,7 @@ pub(super) fn is_message(
         ),
         _ => return Ok(Win16HostDialogResult::MessageHandled(false)),
     };
-    let mut native = MSG {
+    let native = MSG {
         hwnd: window,
         message: native_message,
         wParam: w_param as WPARAM,
@@ -928,20 +927,19 @@ pub(super) fn is_message(
     };
     // SAFETY: `IsDialogMessageW` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
     Ok(Win16HostDialogResult::MessageHandled(unsafe {
-        IsDialogMessageW(dialog, &mut native) != 0
+        IsDialogMessageW(dialog, &native) != 0
     }))
 }
 
 fn validate_window_input_tag(message: Win16HostQueuedMessage) -> Result<(), RuntimeError> {
-    if let Win16MessageParam::WindowInput(input) = message.l_param {
-        if !Win16WindowInputMessage::accepts(message.message)
-            || input.message_id() != message.message
-        {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "typed window-input payload was used for a different message",
-            ));
-        }
+    if let Win16MessageParam::WindowInput(input) = message.l_param
+        && (!Win16WindowInputMessage::accepts(message.message)
+            || input.message_id() != message.message)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "typed window-input payload was used for a different message",
+        ));
     }
     Ok(())
 }

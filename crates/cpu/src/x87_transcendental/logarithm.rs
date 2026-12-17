@@ -1,15 +1,19 @@
-use rustc_apfloat::{ieee::Quad, Float, Round};
+use rustc_apfloat::{Float, Round, ieee::Quad};
 
 use crate::x87_state::{Ext80, X87State};
 
 use super::kernel;
 use super::status;
-use super::value::{self, Decoded, Number, IE, ZE};
+use super::value::{self, Decoded, IE, Number, ZE};
 use crate::x87_math::X87_DE;
 
 pub(super) fn fyl2x(state: &mut X87State, plus_one: bool) -> bool {
-    let Some(x_raw) = crate::x87::read_st(state, 0) else { return true; };
-    let Some(y_raw) = crate::x87::read_st(state, 1) else { return true; };
+    let Some(x_raw) = crate::x87::read_st(state, 0) else {
+        return true;
+    };
+    let Some(y_raw) = crate::x87::read_st(state, 1) else {
+        return true;
+    };
     // Decode without committing DE first: FYL2X/FYL2XP1 can discover a
     // higher-priority domain IE (or divide-by-zero ZE) from the pair itself.
     let x = value::decode(x_raw);
@@ -60,7 +64,9 @@ enum Logarithm {
         exponent_adjust: i32,
         exact: bool,
     },
-    Infinity { negative: bool },
+    Infinity {
+        negative: bool,
+    },
     Invalid,
 }
 
@@ -89,9 +95,7 @@ fn logarithm_operand(input: Decoded, plus_one: bool) -> (Logarithm, u16) {
                         0,
                     );
                 }
-                if x.is_negative() {
-                    ((x + kernel::one()).value, true)
-                } else if x.ilogb() <= 112 {
+                if x.is_negative() || x.ilogb() <= 112 {
                     ((x + kernel::one()).value, true)
                 } else {
                     // Above Quad's relative-precision window, +1 is smaller
@@ -139,7 +143,9 @@ enum Product {
         exponent_adjust: i32,
         known_inexact: bool,
     },
-    Infinity { negative: bool },
+    Infinity {
+        negative: bool,
+    },
     Invalid,
 }
 
@@ -152,11 +158,11 @@ struct ProductResult {
 fn product_with_log(y: Decoded, logarithm: Logarithm) -> ProductResult {
     match logarithm {
         Logarithm::Invalid => ProductResult::invalid(IE),
-        Logarithm::Infinity { negative: log_negative } => match y.number {
+        Logarithm::Infinity {
+            negative: log_negative,
+        } => match y.number {
             Number::Finite(value) if value.is_zero() => ProductResult::invalid(IE),
-            Number::Finite(value) => {
-                ProductResult::infinite(value.is_negative() ^ log_negative, 0)
-            }
+            Number::Finite(value) => ProductResult::infinite(value.is_negative() ^ log_negative, 0),
             Number::Infinity { negative } => ProductResult::infinite(negative ^ log_negative, 0),
             Number::NaN { .. } | Number::Unsupported => ProductResult::invalid(IE),
         },
@@ -184,9 +190,7 @@ fn product_with_log(y: Decoded, logarithm: Logarithm) -> ProductResult {
                 let multiplied = normalized_y.mul_r(normalized_log, Round::NearestTiesToEven);
                 let product_exponent = multiplied.value.ilogb();
                 let normalized_product = multiplied.value.scalbn(-product_exponent);
-                let product_inexact = multiplied
-                    .status
-                    .contains(rustc_apfloat::Status::INEXACT);
+                let product_inexact = multiplied.status.contains(rustc_apfloat::Status::INEXACT);
                 ProductResult::finite(
                     normalized_product,
                     y_exponent
@@ -196,9 +200,7 @@ fn product_with_log(y: Decoded, logarithm: Logarithm) -> ProductResult {
                     !exact || product_inexact,
                     0,
                 )
-                .with_flags(
-                    crate::x87_math::map_status(multiplied.status),
-                )
+                .with_flags(crate::x87_math::map_status(multiplied.status))
             }
             Number::Infinity { negative } => {
                 if log_value.is_zero() {

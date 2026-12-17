@@ -5,6 +5,8 @@
 //! frame. Source owners retain their receipt until that frame restores context
 //! and transfers callback buffers to their retained memory owners.
 
+use crate::invocation::GuestExecution;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -17,22 +19,18 @@ use win16_abi::{Access, DescriptorInfo, GlobalHandle, SelectorRef};
 use super::{CallbackKind, Win16State};
 #[path = "win16_callback_scheduler_registry.rs"]
 mod registry;
-pub(super) use registry::{
-    CallbackRegistrationRetirementProof, CallbackUnregisterOutcome,
-};
+pub(super) use registry::{CallbackRegistrationRetirementProof, CallbackUnregisterOutcome};
 #[path = "win16_callback_scheduler_entry.rs"]
 mod entry;
+use super::callback_entry::{Win16CallbackEntry, Win16CallbackEntryFrame, Win16GuestCallbackAbi};
 use super::callback_scheduler_errors::{callback_binding_error, combine_callback_failure};
-use super::callback_entry::{
-    Win16CallbackEntry, Win16CallbackEntryFrame, Win16GuestCallbackAbi,
-};
-#[path = "win16_callback_scheduler_lifecycle.rs"]
-mod lifecycle;
 #[path = "win16_callback_scheduler_buffers.rs"]
 mod buffers;
+#[path = "win16_callback_scheduler_lifecycle.rs"]
+mod lifecycle;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, Win16CallbackArgumentData,
-    Win16GuestCallbackEvent, Win16GuestCallbackToken, Win16HostMidiNotificationId,
+    DiagnosticKind as Kind, RuntimeError, Win16CallbackArgumentData, Win16GuestCallbackEvent,
+    Win16GuestCallbackToken, Win16HostMidiNotificationId,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,7 +100,9 @@ pub(super) struct AsynchronousCallbackRetirement {
 }
 
 pub(super) enum AsynchronousCallbackBeginFailure {
-    Rejected { error: RuntimeError },
+    Rejected {
+        error: RuntimeError,
+    },
     RollbackRetained {
         callback_id: super::CallbackFrameId,
         callback_token: Win16GuestCallbackToken,
@@ -133,7 +133,10 @@ impl From<AsynchronousCallbackBeginFailure> for RuntimeError {
 pub(super) enum Win16AsynchronousCallbackArgument {
     Word(u16),
     Dword(u32),
-    OwnedBytes { bytes: Vec<u8>, access: Access },
+    OwnedBytes {
+        bytes: Vec<u8>,
+        access: Access,
+    },
     GuestFarPointer {
         far: u32,
         access: Access,
@@ -173,7 +176,11 @@ impl Win16AsynchronousCallbackRequest {
                 }
             });
         }
-        Ok(Self { callback: event.callback, arguments, event })
+        Ok(Self {
+            callback: event.callback,
+            arguments,
+            event,
+        })
     }
 }
 
@@ -230,7 +237,11 @@ impl Win16CallbackScheduler {
             references.extend(frame.active_call.code_references());
             references.push(frame.registration.procedure);
         }
-        references.extend(self.pending_cleanup.iter().map(|pending| pending.registration.procedure));
+        references.extend(
+            self.pending_cleanup
+                .iter()
+                .map(|pending| pending.registration.procedure),
+        );
         references
     }
 
@@ -239,8 +250,10 @@ impl Win16CallbackScheduler {
     }
 
     pub(super) fn native_sources_quiescent(&self) -> bool {
-        self.registrations.is_empty() && self.active.is_empty()
-            && self.pending_cleanup.is_empty() && self.pending_source_retirements.is_empty()
+        self.registrations.is_empty()
+            && self.active.is_empty()
+            && self.pending_cleanup.is_empty()
+            && self.pending_source_retirements.is_empty()
     }
 
     pub(super) fn has_pending_cleanup(&self) -> bool {
@@ -250,9 +263,7 @@ impl Win16CallbackScheduler {
     /// Return the exact retained pre-entry cleanup at the queue head. The
     /// terminal driver retries this owner before retiring later callback
     /// sources, preserving the scheduler's original cleanup order.
-    pub(super) fn next_pre_entry_cleanup(
-        &self,
-    ) -> Option<(super::CallbackFrameId, bool)> {
+    pub(super) fn next_pre_entry_cleanup(&self) -> Option<(super::CallbackFrameId, bool)> {
         self.pending_cleanup
             .first()
             .map(|pending| (pending.callback_id, pending.source_bound))
@@ -269,7 +280,9 @@ impl Win16CallbackScheduler {
     pub(super) fn asynchronous_top_identity(
         &self,
     ) -> Option<(super::CallbackFrameId, Win16GuestCallbackToken)> {
-        self.active.last().map(|frame| (frame.callback_id, frame.callback_token))
+        self.active
+            .last()
+            .map(|frame| (frame.callback_id, frame.callback_token))
     }
 
     pub(super) fn has_active_midi_frame(&self) -> bool {
@@ -277,25 +290,22 @@ impl Win16CallbackScheduler {
     }
 
     pub(super) fn reserve_source_retirement(&mut self) -> Result<(), RuntimeError> {
-        self.pending_source_retirements.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "retain asynchronous callback source-retirement receipt",
-                error,
-            )
-        })
+        self.pending_source_retirements
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "retain asynchronous callback source-retirement receipt",
+                    error,
+                )
+            })
     }
 
-    pub(super) fn retain_source_retirement(
-        &mut self,
-        receipt: AsynchronousCallbackRetirement,
-    ) {
+    pub(super) fn retain_source_retirement(&mut self, receipt: AsynchronousCallbackRetirement) {
         self.pending_source_retirements.push(receipt);
     }
 
-    pub(super) fn pending_source_retirements(
-        &self,
-    ) -> &[AsynchronousCallbackRetirement] {
+    pub(super) fn pending_source_retirements(&self) -> &[AsynchronousCallbackRetirement] {
         &self.pending_source_retirements
     }
 }
@@ -375,7 +385,12 @@ impl Win16State {
         source_bound: bool,
     ) -> Result<Option<super::CallbackFrameId>, AsynchronousCallbackBeginFailure> {
         self.begin_asynchronous_guest_callback_request_from_source(
-            cpu, dos, memory, request, source_bound, None,
+            cpu,
+            dos,
+            memory,
+            request,
+            source_bound,
+            None,
         )
     }
 
@@ -389,7 +404,12 @@ impl Win16State {
     ) -> Result<Option<super::CallbackFrameId>, AsynchronousCallbackBeginFailure> {
         let request = Win16AsynchronousCallbackRequest::from_mailbox(event)?;
         self.begin_asynchronous_guest_callback_request_from_source(
-            cpu, dos, memory, request, true, Some(identity),
+            cpu,
+            dos,
+            memory,
+            request,
+            true,
+            Some(identity),
         )
     }
 
@@ -406,14 +426,15 @@ impl Win16State {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "asynchronous callback request token does not match its retained event",
-            ).into());
+            )
+            .into());
         }
         self.begin_asynchronous_guest_callback_entry_from_source(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             request.callback,
-            Win16CallbackEntry::FarCall { arguments: request.arguments },
+            Win16CallbackEntry::FarCall {
+                arguments: request.arguments,
+            },
             source_bound,
             midi_source,
         )
@@ -444,17 +465,18 @@ impl Win16State {
         callback_token: Win16GuestCallbackToken,
     ) -> Result<AsynchronousCallbackRetirement, RuntimeError> {
         self.require_asynchronous_callback_top(callback_id, callback_token)?;
-        let mut frame = self.callback_scheduler.active.pop().ok_or_else(||
-            callback_binding_error("asynchronous callback frame disappeared during retirement"))?;
+        let mut frame = self.callback_scheduler.active.pop().ok_or_else(|| {
+            callback_binding_error("asynchronous callback frame disappeared during retirement")
+        })?;
         if frame.callback_id != callback_id || frame.callback_token != callback_token {
             self.callback_scheduler.active.push(frame);
             return Err(callback_binding_error(
                 "asynchronous callback retirement removed a different family frame",
             ));
         }
-        if let Err(error) = self.release_guest_callback_entry_owner(
-            &mut frame.active_call, dos, memory,
-        ) {
+        if let Err(error) =
+            self.release_guest_callback_entry_owner(&mut frame.active_call, dos, memory)
+        {
             self.callback_scheduler.active.push(frame);
             return Err(error);
         }
@@ -490,15 +512,17 @@ impl Win16State {
                     cleanup,
                     "asynchronous callback entry failed and temporary-buffer rollback also failed",
                 );
-                self.callback_scheduler.pending_cleanup.push(AsyncPreEntryCleanup {
-                    callback_id,
-                    callback_token,
-                    registration,
-                    buffers,
-                    primary,
-                    source_bound,
-                    phase: AsyncPreEntryCleanupPhase::BuffersPending,
-                });
+                self.callback_scheduler
+                    .pending_cleanup
+                    .push(AsyncPreEntryCleanup {
+                        callback_id,
+                        callback_token,
+                        registration,
+                        buffers,
+                        primary,
+                        source_bound,
+                        phase: AsyncPreEntryCleanupPhase::BuffersPending,
+                    });
                 AsynchronousCallbackBeginFailure::RollbackRetained {
                     callback_id,
                     callback_token,
@@ -512,8 +536,12 @@ impl Win16State {
         &mut self,
         callback_id: super::CallbackFrameId,
     ) -> Result<Option<AsynchronousCallbackRetirement>, RuntimeError> {
-        let Some(index) = self.callback_scheduler.pending_cleanup.iter()
-            .position(|pending| pending.callback_id == callback_id) else {
+        let Some(index) = self
+            .callback_scheduler
+            .pending_cleanup
+            .iter()
+            .position(|pending| pending.callback_id == callback_id)
+        else {
             return Ok(None);
         };
         if self.callback_scheduler.pending_cleanup[index].phase
@@ -550,7 +578,8 @@ impl Win16State {
                 AsyncPreEntryCleanupPhase::SourceReleasePending;
         } else {
             self.callback_scheduler.pending_cleanup.remove(index);
-            self.callback_scheduler.retire_requested_registration(receipt.callback_token);
+            self.callback_scheduler
+                .retire_requested_registration(receipt.callback_token);
         }
         Ok(Some(receipt))
     }
@@ -560,8 +589,12 @@ impl Win16State {
         callback_id: super::CallbackFrameId,
         callback_token: Win16GuestCallbackToken,
     ) -> Result<(), RuntimeError> {
-        let Some(index) = self.callback_scheduler.pending_cleanup.iter()
-            .position(|pending| pending.callback_id == callback_id) else {
+        let Some(index) = self
+            .callback_scheduler
+            .pending_cleanup
+            .iter()
+            .position(|pending| pending.callback_id == callback_id)
+        else {
             return Err(callback_binding_error(
                 "asynchronous callback source-release receipt is no longer retained",
             ));
@@ -576,7 +609,8 @@ impl Win16State {
             ));
         }
         self.callback_scheduler.pending_cleanup.remove(index);
-        self.callback_scheduler.retire_requested_registration(callback_token);
+        self.callback_scheduler
+            .retire_requested_registration(callback_token);
         Ok(())
     }
 
@@ -585,15 +619,23 @@ impl Win16State {
         callback_id: super::CallbackFrameId,
         callback_token: Win16GuestCallbackToken,
     ) -> Result<(), RuntimeError> {
-        let Some(index) = self.callback_scheduler.pending_source_retirements.iter()
-            .position(|receipt| receipt.callback_id == callback_id
-                && receipt.callback_token == callback_token) else {
+        let Some(index) = self
+            .callback_scheduler
+            .pending_source_retirements
+            .iter()
+            .position(|receipt| {
+                receipt.callback_id == callback_id && receipt.callback_token == callback_token
+            })
+        else {
             return Err(callback_binding_error(
                 "asynchronous callback terminal source receipt was not retained",
             ));
         };
-        self.callback_scheduler.pending_source_retirements.remove(index);
-        self.callback_scheduler.retire_requested_registration(callback_token);
+        self.callback_scheduler
+            .pending_source_retirements
+            .remove(index);
+        self.callback_scheduler
+            .retire_requested_registration(callback_token);
         Ok(())
     }
 
@@ -606,5 +648,4 @@ impl Win16State {
     pub(super) fn asynchronous_callback_code_references(&self) -> Vec<u32> {
         self.callback_scheduler.code_references()
     }
-
 }

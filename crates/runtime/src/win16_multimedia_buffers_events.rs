@@ -1,5 +1,11 @@
 //! Consume exact native WAVE events into guest state and notification receipts.
 
+struct WaveCallbackTarget {
+    route: WaveCallbackRoute,
+    guest_handle: u16,
+    instance: u32,
+}
+
 use super::*;
 
 impl Win16State {
@@ -75,30 +81,30 @@ impl Win16State {
             Win16HostWaveEventKind::Open => {
                 if let Some(callback) = device.callback.filter(|_| deliver_callbacks) {
                     self.queue_wave_callback(
-                        callback,
-                        device.guest_handle,
-                        device.instance,
+                        WaveCallbackTarget {
+                            route: callback,
+                            guest_handle: device.guest_handle,
+                            instance: device.instance,
+                        },
                         wave_message(device.direction, true),
-                        0,
+                        (0, None),
                         None,
-                        None,
-                        device.host,
-                        event_sequence,
+                        (device.host, event_sequence),
                     )?;
                 }
             }
             Win16HostWaveEventKind::Close => {
                 if let Some(callback) = device.callback.filter(|_| deliver_callbacks) {
                     self.queue_wave_callback(
-                        callback,
-                        device.guest_handle,
-                        device.instance,
+                        WaveCallbackTarget {
+                            route: callback,
+                            guest_handle: device.guest_handle,
+                            instance: device.instance,
+                        },
                         wave_message(device.direction, false),
-                        0,
-                        None,
+                        (0, None),
                         Some(device.host),
-                        device.host,
-                        event_sequence,
+                        (device.host, event_sequence),
                     )?;
                 } else {
                     // Native Close does not prove producer quiescence. Retain
@@ -143,12 +149,12 @@ impl Win16State {
                     ));
                 }
                 let projection = record.completion_projection;
-                if let WaveCompletionProjection::Committed(projected) = projection {
-                    if projected != header {
-                        return Err(wave_invariant(
-                            "WAVE completion changed state after successful unprepare",
-                        ));
-                    }
+                if let WaveCompletionProjection::Committed(projected) = projection
+                    && projected != header
+                {
+                    return Err(wave_invariant(
+                        "WAVE completion changed state after successful unprepare",
+                    ));
                 }
                 if deliver_callbacks && projection == WaveCompletionProjection::Pending {
                     self.validate_header_record_ranges(&record, memory)?;
@@ -172,20 +178,21 @@ impl Win16State {
                             .then_some(input_bytes.as_slice()),
                     )?;
                 }
-                if deliver_callbacks {
-                    if let Some(callback) = device.callback {
-                        self.queue_wave_callback(
-                            callback,
-                            device.guest_handle,
-                            device.instance,
-                            wave_completion_message(device.direction),
+                if deliver_callbacks && let Some(callback) = device.callback {
+                    self.queue_wave_callback(
+                        WaveCallbackTarget {
+                            route: callback,
+                            guest_handle: device.guest_handle,
+                            instance: device.instance,
+                        },
+                        wave_completion_message(device.direction),
+                        (
                             record.header_far,
                             Some(record.header_range.start().selector().generation()),
-                            None,
-                            device.host,
-                            event_sequence,
-                        )?;
-                    }
+                        ),
+                        None,
+                        (device.host, event_sequence),
+                    )?;
                 }
                 if let Some(current) = self.wave_audio.headers.get_mut(index) {
                     current.native_queued = false;
@@ -203,13 +210,14 @@ impl Win16State {
                         WaveCompletionProjection::Suppressed
                     };
                 }
-                let callback_source_retained = self.wave_audio.pending_callbacks.iter().any(|pending| {
-                    pending.source.id == device.host.0
-                        && pending.source.generation == device.generation
-                        && pending.source.sequence == event_sequence
-                        && pending.guest_handle == record.guest_handle
-                        && pending.header_far == record.header_far
-                });
+                let callback_source_retained =
+                    self.wave_audio.pending_callbacks.iter().any(|pending| {
+                        pending.source.id == device.host.0
+                            && pending.source.generation == device.generation
+                            && pending.source.sequence == event_sequence
+                            && pending.guest_handle == record.guest_handle
+                            && pending.header_far == record.header_far
+                    });
                 if !record.guest_prepared && !callback_source_retained {
                     self.wave_audio.headers.remove(index);
                 }
@@ -237,16 +245,18 @@ impl Win16State {
 
     fn queue_wave_callback(
         &mut self,
-        route: WaveCallbackRoute,
-        guest_handle: u16,
-        instance: u32,
+        target: WaveCallbackTarget,
         message: u16,
-        header_far: u32,
-        header_selector_generation: Option<u64>,
+        (header_far, header_selector_generation): (u32, Option<u64>),
         closed_device: Option<Win16HostWaveDevice>,
-        source_device: Win16HostWaveDevice,
-        source_sequence: u64,
+        (source_device, source_sequence): (Win16HostWaveDevice, u64),
     ) -> Result<(), RuntimeError> {
+        let WaveCallbackTarget {
+            route,
+            guest_handle,
+            instance,
+        } = target;
+
         let notification_id = self.wave_audio.allocate_notification_id()?;
         let device_generation = self
             .wave_audio
@@ -254,9 +264,7 @@ impl Win16State {
             .iter()
             .find(|device| device.host == source_device)
             .map(|device| device.generation)
-            .ok_or_else(|| wave_invariant(
-                "WAVE notification source device lost its generation",
-            ))?;
+            .ok_or_else(|| wave_invariant("WAVE notification source device lost its generation"))?;
         self.wave_audio
             .pending_callbacks
             .try_reserve(1)

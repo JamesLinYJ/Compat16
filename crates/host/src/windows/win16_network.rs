@@ -305,7 +305,7 @@ impl Win16NetworkHost {
                 // SAFETY: connect reads a caller-owned sockaddr of the length passed with it.
                 let result = unsafe { connect(raw, address.as_ptr().cast(), length) };
                 let error =
-                    (result == SOCKET_ERROR).then(|| crate::windows::win32_safe::wsa_last_error());
+                    (result == SOCKET_ERROR).then(crate::windows::win32_safe::wsa_last_error);
                 self.async_state
                     .note_connect(token, attempt_id, notice, result, error);
                 self.async_state
@@ -530,7 +530,7 @@ impl Win16NetworkHost {
                 // SAFETY: send reads a caller-owned byte span.
                 let result = unsafe { send(raw, buffer, length, i32::from(flags)) };
                 let error =
-                    (result == SOCKET_ERROR).then(|| crate::windows::win32_safe::wsa_last_error());
+                    (result == SOCKET_ERROR).then(crate::windows::win32_safe::wsa_last_error);
                 self.async_state.note_send(token, result, error);
                 match error {
                     Some(code) => fail(code, Win16HostNetworkValue::Signed(result)),
@@ -569,7 +569,7 @@ impl Win16NetworkHost {
                     )
                 };
                 let error =
-                    (result == SOCKET_ERROR).then(|| crate::windows::win32_safe::wsa_last_error());
+                    (result == SOCKET_ERROR).then(crate::windows::win32_safe::wsa_last_error);
                 self.async_state.note_send(token, result, error);
                 match error {
                     Some(code) => fail(code, Win16HostNetworkValue::Signed(result)),
@@ -623,13 +623,14 @@ impl Win16NetworkHost {
                     &self.identity_source,
                     &self.sockets,
                     token,
-                    task,
-                    window,
-                    guest_hwnd,
-                    message,
+                    async_ops::AsyncRecipient {
+                        owner: task,
+                        window,
+                        guest_hwnd,
+                        message,
+                    },
                     events,
-                    registration_generation,
-                    expected_source_id,
+                    (registration_generation, expected_source_id),
                 )
             }
             Win16HostNetworkCall::AsyncQuery {
@@ -646,10 +647,12 @@ impl Win16NetworkHost {
                 }
                 self.async_state.start_async_query(
                     &self.identity_source,
-                    task,
-                    window,
-                    guest_hwnd,
-                    message,
+                    async_ops::AsyncRecipient {
+                        owner: task,
+                        window,
+                        guest_hwnd,
+                        message,
+                    },
                     query,
                     capacity,
                     request_generation,

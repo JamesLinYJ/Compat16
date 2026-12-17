@@ -41,7 +41,7 @@ pub(super) fn restore(key: &[u8; 32], ciphertext: &[u8]) -> Option<JitArtifact> 
         return None;
     }
     let bytes = &plaintext[HEADER..];
-    if &Sha256::digest(bytes)[..] != &plaintext[40..HEADER] {
+    if Sha256::digest(bytes)[..] != plaintext[40..HEADER] {
         return None;
     }
     let mut body = Vec::new();

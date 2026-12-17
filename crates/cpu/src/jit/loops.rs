@@ -1,4 +1,13 @@
 //! Checked 16/32-bit register and RAM loops. Cpu::step remains one instruction.
+struct LoopLocation {
+    key: u64,
+    ip: u32,
+    address: PhysAddr,
+    length: usize,
+    bits: u32,
+    protected_ip: bool,
+}
+
 use super::{ExecutionEngine, mapping, regions, translation};
 use crate::{
     Cpu, CpuError, CpuExecutionMode, CpuModel, RealModeSegments, SegmentAccess, SegmentResolver,
@@ -20,11 +29,15 @@ pub(super) struct Loops {
     pub float_blocks: super::floating::Cache,
     pub profile: regions::Profile,
     probes: HashMap<u64, Probe>,
+    // A buffered plan never owns a RAM pointer. Revalidate the CS mapping
+    // and every code byte before each execution quantum.
     resume: Option<(u16, Arc<Plan>, RegionPosition)>,
+    pub buffer_hits: u64,
 }
 #[derive(Default)]
 struct Probe {
     seen: u8,
+    retry: u8,
     plan: Option<Arc<Plan>>,
 }
 enum Body {
@@ -53,27 +66,46 @@ struct Ready {
     entry: RegionPosition,
 }
 impl Loops {
+    /// A cold site does not need speculative segment resolution, much less
+    /// a page walk. Rejected graph shapes are sampled less often, but never
+    /// permanently blacklisted (a client can replace its own code).
+    fn should_scan(&mut self, key: u64) -> bool {
+        if self.probes.len() == 1024 && !self.probes.contains_key(&key) {
+            self.probes.clear();
+        }
+        if self.probes.try_reserve(1).is_err() {
+            return false;
+        }
+        let probe = self.probes.entry(key).or_default();
+        if probe.plan.is_some() {
+            return true;
+        }
+        probe.seen += 1;
+        let threshold = probe.retry.max(8);
+        if probe.seen < threshold {
+            return false;
+        }
+        probe.seen = 0;
+        probe.retry = threshold.saturating_mul(2).min(128);
+        true
+    }
+
     fn plan(
         &mut self,
-        key: u64,
-        ip: u32,
-        address: PhysAddr,
-        length: usize,
-        bits: u32,
-        protected_ip: bool,
+        location: LoopLocation,
         memory: &impl GuestMemory,
         model: CpuModel,
         cs: u16,
     ) -> Result<Option<Arc<Plan>>, CpuError> {
-        if self.probes.len() == 1024 && !self.probes.contains_key(&key) {
-            self.probes.clear();
-        }
-        if !self.probes.contains_key(&key) {
-            if self.probes.try_reserve(1).is_err() {
-                return Ok(None);
-            }
-            self.probes.insert(key, Probe::default());
-        }
+        let LoopLocation {
+            key,
+            ip,
+            address,
+            length,
+            bits,
+            protected_ip,
+        } = location;
+
         let probe = self.probes.get_mut(&key).expect("inserted probe");
         if let Some(plan) = probe.plan.as_ref() {
             // A temporary segment limit can prevent validation without
@@ -98,13 +130,9 @@ impl Loops {
             }
             probe.plan = None;
             probe.seen = 0;
+            probe.retry = 0;
             return Ok(None);
         }
-        probe.seen += 1;
-        if probe.seen < 8 {
-            return Ok(None);
-        }
-        probe.seen = 0;
         let mut bytes = [0u8; 255];
         if length == 0 || !memory.read_plain_code(address, &mut bytes[..length])? {
             return Ok(None);
@@ -346,7 +374,7 @@ impl Cpu {
     ) -> Result<Option<Ready>, CpuError> {
         if self.jit.engine != ExecutionEngine::Jit
             || max == 0
-            || self.system.cr0 & crate::system::CR0_PG != 0
+            || (self.system.cr0 & crate::system::CR0_PG != 0 && resolver.managed_pages().is_none())
             || self.regs.eflags & ((1 << 8) | (1 << 16) | (1 << 17)) != 0
             || self.system.debug.control & 0xff != 0
             || self.deferred_data_breakpoint_hits.matching != 0
@@ -390,7 +418,11 @@ impl Cpu {
             && plan.model == self.model
             && plan.bits == bits
             && plan.protected_ip == protected_ip
-            && matches!(&plan.body, Body::Linked(body) if body.site(entry) == Some(ip))
+            && match &plan.body {
+                Body::Linked(body) => body.site(entry) == Some(ip),
+                Body::Registers(_) | Body::Memory { .. } => plan.start == ip,
+                Body::Floating(_) => false,
+            }
         {
             let address = mapping::range(
                 self,
@@ -405,6 +437,7 @@ impl Cpu {
                 if memory.read_plain_code(address, &mut actual[..plan.bytes.len()])?
                     && actual[..plan.bytes.len()] == plan.bytes
                 {
+                    self.jit.loops.buffer_hits = self.jit.loops.buffer_hits.saturating_add(1);
                     return Ok(Some(Ready {
                         plan,
                         address,
@@ -414,6 +447,10 @@ impl Cpu {
                     }));
                 }
             }
+        }
+        let key = (u64::from(self.regs.cs) << 32) | u64::from(ip);
+        if !self.jit.loops.should_scan(key) {
+            return Ok(None);
         }
         let remaining = if bits == 16 && !protected_ip {
             0x10000 - u64::from(ip)
@@ -425,14 +462,15 @@ impl Cpu {
         else {
             return Ok(None);
         };
-        let key = (u64::from(self.regs.cs) << 32) | u64::from(ip);
         let Some(plan) = self.jit.loops.plan(
-            key,
-            ip,
-            address,
-            length,
-            bits,
-            protected_ip,
+            LoopLocation {
+                key,
+                ip,
+                address,
+                length,
+                bits,
+                protected_ip,
+            },
             memory,
             self.model,
             self.regs.cs,
@@ -471,7 +509,7 @@ impl Cpu {
         self.control_transfer = None;
         self.invalidate_control_transfer_provenance();
     }
-    fn execute_register_loop(&mut self, ready: &Ready) -> Option<u32> {
+    fn execute_register_loop(&mut self, ready: Ready) -> Option<u32> {
         if let Body::Linked(body) = &ready.plan.body {
             let mut output = state(self);
             let result =
@@ -485,7 +523,7 @@ impl Cpu {
             let ip = body.site(result.next)?;
             self.apply_loop(output, result.retired, ip);
             if matches!(result.next, RegionPosition::Block { .. }) {
-                self.jit.loops.resume = Some((self.regs.cs, ready.plan.clone(), result.next));
+                self.jit.loops.resume = Some((self.regs.cs, ready.plan, result.next));
             }
             return Some(result.retired);
         }
@@ -509,6 +547,9 @@ impl Cpu {
                 *ready.plan.sites.last()?
             },
         );
+        if result.backedge_taken {
+            self.jit.loops.resume = Some((self.regs.cs, ready.plan, ready.entry));
+        }
         Some(retired)
     }
     pub(super) fn try_integer_loop_compiled(
@@ -519,7 +560,7 @@ impl Cpu {
         let Some(ready) = self.ready_loop(memory, &RealModeSegments, max)? else {
             return Ok(None);
         };
-        Ok(self.execute_register_loop(&ready))
+        Ok(self.execute_register_loop(ready))
     }
     pub(super) fn try_loop_with_context(
         &mut self,
@@ -541,7 +582,7 @@ impl Cpu {
             );
         }
         let Body::Memory { ir, segment } = &ready.plan.body else {
-            return Ok(self.execute_register_loop(&ready));
+            return Ok(self.execute_register_loop(ready));
         };
         // Preserve the existing memory-loop single-step fallback. Exact
         // one-instruction resumption is specific to linked integer regions.
@@ -616,6 +657,9 @@ impl Cpu {
         }
         let ip = ready.plan.sites[result.next_instruction as usize];
         self.apply_loop(output, result.retired, ip);
+        if ip == ready.plan.start {
+            self.jit.loops.resume = Some((self.regs.cs, ready.plan, ready.entry));
+        }
         Ok(Some(result.retired))
     }
 }

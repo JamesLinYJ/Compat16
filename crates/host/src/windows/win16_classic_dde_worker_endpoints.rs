@@ -1,20 +1,30 @@
+pub(super) struct InitiateFrame {
+    pub worker_generation: u64,
+    pub operation_id: Win16ClassicDdeOperationId,
+    pub callback: Win16HostCallback,
+    pub frame: Win16HostClassicDdeCallbackFrame,
+    pub event_id: Win16ClassicDdeEventId,
+}
+
 use super::*;
 
 pub(super) fn reply_initiate(
     state: &Rc<RefCell<WorkerState>>,
-    identity: Win16ClassicDdeOperationIdentity,
-    owner: guest_core::OwnerId,
+    (identity, owner): (Win16ClassicDdeOperationIdentity, guest_core::OwnerId),
     endpoint: Win16HostClassicDdeEndpoint,
-    worker_generation: u64,
-    operation_id: Win16ClassicDdeOperationId,
-    callback: Win16HostCallback,
-    frame: Win16HostClassicDdeCallbackFrame,
-    event_id: Win16ClassicDdeEventId,
+    initiate: InitiateFrame,
     peer: Win16HostClassicDdePeer,
     accepted: bool,
-    application_atom: Option<&Win16ClassicDdeAtom>,
-    topic_atom: Option<&Win16ClassicDdeAtom>,
+    (application_atom, topic_atom): (Option<&Win16ClassicDdeAtom>, Option<&Win16ClassicDdeAtom>),
 ) -> Result<runtime::Win16HostClassicDdeInitiateReplyReceipt, RuntimeError> {
+    let InitiateFrame {
+        worker_generation,
+        operation_id,
+        callback,
+        frame,
+        event_id,
+    } = initiate;
+
     if identity.owner != owner || identity.worker_generation != worker_generation {
         return Err(invariant(
             "ReplyInitiate host operation crossed its callback owner/generation",
@@ -24,11 +34,13 @@ pub(super) fn reply_initiate(
         state,
         endpoint,
         owner,
-        worker_generation,
-        operation_id,
-        callback,
-        frame,
-        event_id,
+        InitiateFrame {
+            worker_generation,
+            operation_id,
+            callback,
+            frame,
+            event_id,
+        },
         peer,
     )?;
     let Win16ClassicDdeMessage::Initiate { application, topic } =
@@ -114,13 +126,17 @@ pub(super) fn exact_initiate_frame(
     state: &Rc<RefCell<WorkerState>>,
     endpoint: Win16HostClassicDdeEndpoint,
     owner: guest_core::OwnerId,
-    worker_generation: u64,
-    operation_id: Win16ClassicDdeOperationId,
-    callback: Win16HostCallback,
-    frame: Win16HostClassicDdeCallbackFrame,
-    event_id: Win16ClassicDdeEventId,
+    initiate: InitiateFrame,
     peer: Win16HostClassicDdePeer,
 ) -> Result<(), RuntimeError> {
+    let InitiateFrame {
+        worker_generation,
+        operation_id,
+        callback,
+        frame,
+        event_id,
+    } = initiate;
+
     let worker = state.borrow();
     let active = worker
         .active_classic_dde_operations
@@ -264,19 +280,21 @@ pub(super) fn create_incoming_conversation(
 
 pub(super) fn forward_initiate_to_child(
     state: &Rc<RefCell<WorkerState>>,
-    identity: Win16ClassicDdeOperationIdentity,
-    owner: guest_core::OwnerId,
+    (identity, owner): (Win16ClassicDdeOperationIdentity, guest_core::OwnerId),
     parent: Win16HostClassicDdeEndpoint,
-    worker_generation: u64,
-    operation_id: Win16ClassicDdeOperationId,
-    callback: Win16HostCallback,
-    frame: Win16HostClassicDdeCallbackFrame,
-    event_id: Win16ClassicDdeEventId,
+    initiate: InitiateFrame,
     child: Win16HostClassicDdeEndpoint,
     peer: Win16HostClassicDdePeer,
-    application_atom: Option<&Win16ClassicDdeAtom>,
-    topic_atom: Option<&Win16ClassicDdeAtom>,
+    (application_atom, topic_atom): (Option<&Win16ClassicDdeAtom>, Option<&Win16ClassicDdeAtom>),
 ) -> Result<runtime::Win16HostClassicDdeResult, RuntimeError> {
+    let InitiateFrame {
+        worker_generation,
+        operation_id,
+        callback,
+        frame,
+        event_id,
+    } = initiate;
+
     if identity.owner != owner || identity.worker_generation != worker_generation {
         return Err(invariant(
             "ForwardInitiate crossed parent callback owner/generation",
@@ -394,7 +412,8 @@ pub(super) fn create_endpoint(
     let endpoint = Win16HostClassicDdeEndpoint(allocate_identity(state)?);
     let parent_hwnd = {
         let worker = state.borrow();
-        let parent_hwnd = match parent {
+
+        match parent {
             Some(parent) => {
                 let record = worker.classic_dde_endpoints.get(&parent).ok_or_else(|| {
                     RuntimeError::new(
@@ -408,8 +427,7 @@ pub(super) fn create_endpoint(
                 record.hwnd
             }
             None => std::ptr::null_mut(),
-        };
-        parent_hwnd
+        }
     };
     // SAFETY: A null module name requests this process's loaded module.
     let instance = crate::windows::win32_safe::current_module();

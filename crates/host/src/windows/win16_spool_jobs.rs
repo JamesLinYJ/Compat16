@@ -313,7 +313,7 @@ impl Win16SpoolJobs {
             copy_wide_units(stable_printer_name, "copy native Win16 spool printer name")?;
         let indexed_printer_name =
             copy_wide_units(stable_printer_name, "copy Win16 spool printer index name")?;
-        let returned_queue_name = codec.from_wide(stable_printer_name).map_or_else(
+        let returned_queue_name = codec.encode_from_utf16(stable_printer_name).map_or_else(
             |_| copy_bytes(output_target, "copy returned Win16 spool queue name"),
             |value| Ok(value.bytes),
         )?;
@@ -388,10 +388,10 @@ impl Win16SpoolJobs {
                 && key.3 == NetworkJobIndexKind::SnapshotLease)
                 .then_some(*token)
         });
-        if let Some(token) = existing {
-            if self.jobs.contains_key(&token) {
-                return Ok((token, false));
-            }
+        if let Some(token) = existing
+            && self.jobs.contains_key(&token)
+        {
+            return Ok((token, false));
         }
         let key_name = copy_wide_units(printer_name, "copy network queue job index name")?;
         let native_printer_name =

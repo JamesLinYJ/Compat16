@@ -111,7 +111,7 @@ enum Win16ToolhelpInterruptResume {
 
 enum Win16ToolhelpInterruptCallOwner {
     Legacy(u64),
-    Architectural(Win16ToolhelpArchitecturalOwner),
+    Architectural(Box<Win16ToolhelpArchitecturalOwner>),
 }
 
 struct Win16ToolhelpArchitecturalOwner {

@@ -3,12 +3,12 @@ use super::*;
 // Independent, hand-encoded fixtures: one literal group and one group
 // whose third token copies the overlapping `AB` ring sequence.
 const LITERAL_FIXTURE: &[u8] = &[
-    b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 4, 0, 0, 0,
-    0x0f, b'D', b'A', b'T', b'A',
+    b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 4, 0, 0, 0, 0x0f, b'D', b'A', b'T',
+    b'A',
 ];
 const OVERLAP_FIXTURE: &[u8] = &[
-    b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 5, 0, 0, 0,
-    0x03, b'A', b'B', 0xf0, 0xf0,
+    b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 5, 0, 0, 0, 0x03, b'A', b'B', 0xf0,
+    0xf0,
 ];
 
 #[test]
@@ -38,7 +38,10 @@ fn stream_reads_partially_and_seeks_with_bounds() {
     assert_eq!(stream.read(&mut rest), 2);
     assert_eq!(&rest[..2], &b"TA"[..]);
     assert_eq!(stream.read(&mut rest), 0);
-    assert_eq!(stream.seek(SeekFrom::Current(-5)), Err(LzError::InvalidSeek));
+    assert_eq!(
+        stream.seek(SeekFrom::Current(-5)),
+        Err(LzError::InvalidSeek)
+    );
     assert_eq!(stream.seek(SeekFrom::Start(5)), Err(LzError::InvalidSeek));
 }
 
@@ -48,7 +51,10 @@ fn legacy_end_seek_counts_back_from_eof() {
     assert_eq!(stream.seek_lz(2, LzSeekOrigin::Start).unwrap(), 2);
     assert_eq!(stream.seek_lz(1, LzSeekOrigin::Current).unwrap(), 3);
     assert_eq!(stream.seek_lz(1, LzSeekOrigin::End).unwrap(), 3);
-    assert_eq!(stream.seek_lz(5, LzSeekOrigin::End), Err(LzError::InvalidSeek));
+    assert_eq!(
+        stream.seek_lz(5, LzSeekOrigin::End),
+        Err(LzError::InvalidSeek)
+    );
 }
 
 #[test]
@@ -61,8 +67,7 @@ fn rejects_size_limits_and_truncated_tokens() {
         })
     );
     let truncated_literal = &[
-        b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 2, 0, 0, 0,
-        0x01, b'A',
+        b'S', b'Z', b'D', b'D', 0x88, 0xf0, 0x27, 0x33, b'A', b'x', 2, 0, 0, 0, 0x01, b'A',
     ];
     assert_eq!(
         decode_szdd(truncated_literal, 2),

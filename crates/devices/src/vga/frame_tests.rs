@@ -1,6 +1,6 @@
 use super::{
-    attribute_dac_index, cga_byte, chain4_byte, dac_rgb, expand_dac, render_with_mode_into,
-    VgaFrame,
+    VgaFrame, attribute_dac_index, cga_byte, chain4_byte, dac_rgb, expand_dac,
+    render_with_mode_into,
 };
 use crate::vga::{ModeInfo, ModeKind, VgaDevice, VgaState};
 
@@ -9,7 +9,12 @@ use crate::vga::{ModeInfo, ModeKind, VgaDevice, VgaState};
 fn render_with_mode(state: &VgaState, mode: ModeInfo) -> Option<VgaFrame> {
     let mut pixels = Vec::new();
     let (width, height) = render_with_mode_into(state, mode, &mut pixels)?;
-    Some(VgaFrame { width, height, pixels, generation: state.generation })
+    Some(VgaFrame {
+        width,
+        height,
+        pixels,
+        generation: state.generation,
+    })
 }
 
 fn mode(kind: ModeKind, width: u16, height: u16) -> ModeInfo {
@@ -104,10 +109,12 @@ fn chain4_uses_interleaved_plane_lanes_and_crtc_start_and_offset() {
     state.vram[12] = 10;
 
     let frame = render_with_mode(&state, mode(ModeKind::Chain4, 4, 2)).unwrap();
-    assert_eq!(frame.pixels.as_slice(), &[
-        0x14_00_00, 0x18_00_00, 0x1c_00_00, 0x20_00_00,
-        0x28_00_00, 0, 0, 0,
-    ][..]);
+    assert_eq!(
+        frame.pixels.as_slice(),
+        &[
+            0x14_00_00, 0x18_00_00, 0x1c_00_00, 0x20_00_00, 0x28_00_00, 0, 0, 0,
+        ][..]
+    );
     assert_eq!(frame.generation, state.generation);
 }
 
@@ -133,10 +140,7 @@ fn cga_packed_bytes_use_odd_even_planes_and_alternating_scanline_banks() {
     assert_eq!(cga_byte(&state, 0), 0b10_01_11_00);
     assert_eq!(cga_byte(&state, 1), 0b00_10_01_11);
     let frame = render_with_mode(&state, mode(ModeKind::Cga2, 8, 2)).unwrap();
-    let expected_red: [u8; 16] = [
-            81, 40, 121, 0, 0, 81, 40, 121,
-            40, 0, 0, 0, 0, 0, 0, 0,
-        ];
+    let expected_red: [u8; 16] = [81, 40, 121, 0, 0, 81, 40, 121, 40, 0, 0, 0, 0, 0, 0, 0];
     let expected = expected_red.map(|red| u32::from(red) << 16);
     assert_eq!(frame.pixels.as_slice(), &expected[..]);
 }
@@ -250,6 +254,9 @@ fn bios_pixel_writes_land_at_the_crtc_start_and_stride_for_graphics_modes() {
         assert_eq!(frame.generation, vga.generation());
         assert_eq!((frame.width, frame.height), (width, height));
         let index = usize::from(y) * usize::from(width) + usize::from(x);
-        assert_eq!(frame.pixels[index], expected, "mode {bios_mode:#04x}, ({x},{y})");
+        assert_eq!(
+            frame.pixels[index], expected,
+            "mode {bios_mode:#04x}, ({x},{y})"
+        );
     }
 }

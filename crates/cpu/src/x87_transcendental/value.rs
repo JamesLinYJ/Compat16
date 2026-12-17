@@ -26,7 +26,10 @@ pub(crate) struct Decoded {
 pub(crate) fn decode(raw: Ext80) -> Decoded {
     let negative = raw.sign_exponent & 0x8000 != 0;
     match x87_math::classify(raw) {
-        Classification::Unsupported => Decoded { number: Number::Unsupported, flags: IE },
+        Classification::Unsupported => Decoded {
+            number: Number::Unsupported,
+            flags: IE,
+        },
         Classification::SignalingNaN => Decoded {
             number: Number::NaN { raw },
             flags: IE,
@@ -35,13 +38,20 @@ pub(crate) fn decode(raw: Ext80) -> Decoded {
             number: Number::NaN { raw },
             flags: 0,
         },
-        Classification::Infinity => Decoded { number: Number::Infinity { negative }, flags: 0 },
-        Classification::Zero | Classification::Finite => {
-            match x87_math::to_quad(raw) {
-                Ok((value, flags)) => Decoded { number: Number::Finite(value), flags },
-                Err(flags) => Decoded { number: Number::Unsupported, flags: flags | IE },
-            }
-        }
+        Classification::Infinity => Decoded {
+            number: Number::Infinity { negative },
+            flags: 0,
+        },
+        Classification::Zero | Classification::Finite => match x87_math::to_quad(raw) {
+            Ok((value, flags)) => Decoded {
+                number: Number::Finite(value),
+                flags,
+            },
+            Err(flags) => Decoded {
+                number: Number::Unsupported,
+                flags: flags | IE,
+            },
+        },
     }
 }
 
@@ -50,7 +60,10 @@ pub(crate) fn sign(raw: Ext80) -> bool {
 }
 
 pub(crate) fn raw_zero(negative: bool) -> Ext80 {
-    Ext80 { significand: 0, sign_exponent: if negative { 0x8000 } else { 0 } }
+    Ext80 {
+        significand: 0,
+        sign_exponent: if negative { 0x8000 } else { 0 },
+    }
 }
 
 pub(crate) fn raw_infinity(negative: bool) -> Ext80 {
@@ -70,7 +83,10 @@ pub(crate) fn raw_nan(negative: bool, payload: u64) -> Ext80 {
 /// Preserve the first NaN's sign and payload while quieting it. Unsupported
 /// encodings take precedence and produce the x87 masked-invalid indefinite.
 pub(crate) fn propagated_nan(values: &[Decoded]) -> Option<Ext80> {
-    if values.iter().any(|value| matches!(value.number, Number::Unsupported)) {
+    if values
+        .iter()
+        .any(|value| matches!(value.number, Number::Unsupported))
+    {
         return Some(crate::x87::indefinite());
     }
     values.iter().find_map(|value| match value.number {

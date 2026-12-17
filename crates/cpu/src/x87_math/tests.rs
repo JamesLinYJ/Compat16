@@ -219,7 +219,10 @@ fn unmasked_fscale_extreme_finite_exponents_apply_bias_before_massive_range() {
     let overflow = scale(one, positive_exponent, DEFAULT_CW & !(1 << 3));
     let overflow_range = overflow.range.unwrap();
     assert_eq!(overflow_range.kind, RegisterRangeKind::Overflow);
-    assert_eq!(classify(overflow_range.biased_value), Classification::Infinity);
+    assert_eq!(
+        classify(overflow_range.biased_value),
+        Classification::Infinity
+    );
     assert_eq!(overflow.exceptions & (X87_OE | X87_PE), X87_OE);
 
     let underflow = scale(one, negative_exponent, DEFAULT_CW & !(1 << 4));
@@ -447,14 +450,9 @@ fn infinite_fscale_exponent_uses_exact_class_result_for_all_rc_and_masks() {
                     if mask_pattern & 2 == 0 {
                         control_word &= !(1 << 4);
                     }
-                    let input = normal(
-                        1 << 63,
-                        if negative_value { 0xbfff } else { 0x3fff },
-                    );
-                    let infinite_scale = normal(
-                        1 << 63,
-                        if negative_scale { 0xffff } else { 0x7fff },
-                    );
+                    let input = normal(1 << 63, if negative_value { 0xbfff } else { 0x3fff });
+                    let infinite_scale =
+                        normal(1 << 63, if negative_scale { 0xffff } else { 0x7fff });
                     let result = scale(input, infinite_scale, control_word);
                     let sign = if negative_value { 0x8000 } else { 0 };
                     let expected = if negative_scale {
@@ -517,37 +515,80 @@ fn fscale_reports_directed_overflow_for_both_signs() {
         (DEFAULT_CW | 0x0c00, true, false),
     ];
     for (control_word, negative, infinity) in cases {
-        let largest = normal(
-            u64::MAX,
-            if negative { 0xfffe } else { 0x7ffe },
-        );
+        let largest = normal(u64::MAX, if negative { 0xfffe } else { 0x7ffe });
         let result = scale(largest, normal(1 << 63, 0x4000), control_word);
         assert_eq!(result.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
-        assert_eq!(classify(result.value), if infinity { Classification::Infinity } else { Classification::Finite });
-        assert_eq!(result.value.sign_exponent & 0x8000, if negative { 0x8000 } else { 0 });
+        assert_eq!(
+            classify(result.value),
+            if infinity {
+                Classification::Infinity
+            } else {
+                Classification::Finite
+            }
+        );
+        assert_eq!(
+            result.value.sign_exponent & 0x8000,
+            if negative { 0x8000 } else { 0 }
+        );
     }
 }
 
 #[test]
 fn binary32_and_binary64_stores_report_directed_overflow_for_both_signs() {
     let cases = [
-        (DEFAULT_CW, 0x7f80_0000, 0xff80_0000, 0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000),
-        (DEFAULT_CW | 0x0400, 0x7f7f_ffff, 0xff80_0000, 0x7fef_ffff_ffff_ffff, 0xfff0_0000_0000_0000),
-        (DEFAULT_CW | 0x0800, 0x7f80_0000, 0xff7f_ffff, 0x7ff0_0000_0000_0000, 0xffef_ffff_ffff_ffff),
-        (DEFAULT_CW | 0x0c00, 0x7f7f_ffff, 0xff7f_ffff, 0x7fef_ffff_ffff_ffff, 0xffef_ffff_ffff_ffff),
+        (
+            DEFAULT_CW,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7ff0_0000_0000_0000,
+            0xfff0_0000_0000_0000,
+        ),
+        (
+            DEFAULT_CW | 0x0400,
+            0x7f7f_ffff,
+            0xff80_0000,
+            0x7fef_ffff_ffff_ffff,
+            0xfff0_0000_0000_0000,
+        ),
+        (
+            DEFAULT_CW | 0x0800,
+            0x7f80_0000,
+            0xff7f_ffff,
+            0x7ff0_0000_0000_0000,
+            0xffef_ffff_ffff_ffff,
+        ),
+        (
+            DEFAULT_CW | 0x0c00,
+            0x7f7f_ffff,
+            0xff7f_ffff,
+            0x7fef_ffff_ffff_ffff,
+            0xffef_ffff_ffff_ffff,
+        ),
     ];
     let positive_f32_overflow = normal(1 << 63, 0x407f); // 2^128
-    let negative_f32_overflow = Ext80 { sign_exponent: 0xc07f, ..positive_f32_overflow };
+    let negative_f32_overflow = Ext80 {
+        sign_exponent: 0xc07f,
+        ..positive_f32_overflow
+    };
     let positive_f64_overflow = normal(1 << 63, 0x43ff); // 2^1024
-    let negative_f64_overflow = Ext80 { sign_exponent: 0xc3ff, ..positive_f64_overflow };
+    let negative_f64_overflow = Ext80 {
+        sign_exponent: 0xc3ff,
+        ..positive_f64_overflow
+    };
 
     for (control_word, pos32, neg32, pos64, neg64) in cases {
         let single_positive = to_f32_bits(positive_f32_overflow, control_word);
         assert_eq!(single_positive.bits as u32, pos32);
-        assert_eq!(single_positive.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            single_positive.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
         let single_negative = to_f32_bits(negative_f32_overflow, control_word);
         assert_eq!(single_negative.bits as u32, neg32);
-        assert_eq!(single_negative.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            single_negative.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
 
         let double_positive_exact = to_f64_bits(positive_f32_overflow, control_word);
         assert_eq!(double_positive_exact.bits, 0x47f0_0000_0000_0000);
@@ -558,17 +599,29 @@ fn binary32_and_binary64_stores_report_directed_overflow_for_both_signs() {
 
         let single_positive_huge = to_f32_bits(positive_f64_overflow, control_word);
         assert_eq!(single_positive_huge.bits as u32, pos32);
-        assert_eq!(single_positive_huge.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            single_positive_huge.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
         let single_negative_huge = to_f32_bits(negative_f64_overflow, control_word);
         assert_eq!(single_negative_huge.bits as u32, neg32);
-        assert_eq!(single_negative_huge.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            single_negative_huge.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
 
         let double_positive = to_f64_bits(positive_f64_overflow, control_word);
         assert_eq!(double_positive.bits, pos64);
-        assert_eq!(double_positive.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            double_positive.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
         let double_negative = to_f64_bits(negative_f64_overflow, control_word);
         assert_eq!(double_negative.bits, neg64);
-        assert_eq!(double_negative.exceptions & (X87_OE | X87_PE), X87_OE | X87_PE);
+        assert_eq!(
+            double_negative.exceptions & (X87_OE | X87_PE),
+            X87_OE | X87_PE
+        );
     }
 }
 

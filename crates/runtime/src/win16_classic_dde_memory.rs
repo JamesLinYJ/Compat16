@@ -4,7 +4,7 @@
 //! handle is paired with the exact GlobalHeap generation and EventId that
 //! caused its allocation; stale guest WORD reuse is never freed as cleanup.
 
-use guest_core::{memory::Memory, OwnerId};
+use guest_core::{OwnerId, memory::Memory};
 use win16_abi::global::{GMEM_DDESHARE, GMEM_MOVEABLE, GMEM_ZEROINIT};
 
 use crate::{
@@ -30,7 +30,12 @@ pub(super) struct ClassicDdeGuestGlobalLease {
 
 impl ClassicDdeGuestGlobalLease {
     fn matches_event(&self, event: &Win16HostClassicDdeEvent) -> bool {
-        self.matches_identity(event.owner, event.endpoint, event.worker_generation, event.event_id)
+        self.matches_identity(
+            event.owner,
+            event.endpoint,
+            event.worker_generation,
+            event.event_id,
+        )
     }
 
     fn matches_identity(
@@ -78,48 +83,70 @@ impl Win16State {
                 bytes,
             },
             ..
-        } if bytes.is_empty()) {
+        } if bytes.is_empty())
+        {
             // A warm-link notification has an item atom but no data block to
             // materialize as a guest HGLOBAL.
             return Ok(None);
         }
-        if let Win16ClassicDdeMessage::Advise { options, format, global, .. } = &event.message {
+        if let Win16ClassicDdeMessage::Advise {
+            options,
+            format,
+            global,
+            ..
+        } = &event.message
+        {
             options.validate_block(*format, &global.bytes)?;
         }
         let owner = event.owner;
         let endpoint = event.endpoint;
         let worker_generation = event.worker_generation;
         let event_id = event.event_id;
-        let Some(block) = global_block_mut(&mut event.message) else { return Ok(None); };
-        let current = self.tasks.current().ok_or_else(|| dde_global_invariant(
-            "classic DDE HGLOBAL materialization has no current task owner"))?;
+        let Some(block) = global_block_mut(&mut event.message) else {
+            return Ok(None);
+        };
+        let current = self.tasks.current().ok_or_else(|| {
+            dde_global_invariant("classic DDE HGLOBAL materialization has no current task owner")
+        })?;
         if current != event.owner {
             return Err(dde_global_invariant(
-                "classic DDE HGLOBAL materialization crossed the current task owner"));
+                "classic DDE HGLOBAL materialization crossed the current task owner",
+            ));
         }
         let mut content = Vec::new();
-        content.try_reserve_exact(block.bytes.len()).map_err(|error| {
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "retain exact classic DDE transfer bytes for retry", error)
-        })?;
+        content
+            .try_reserve_exact(block.bytes.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "retain exact classic DDE transfer bytes for retry",
+                    error,
+                )
+            })?;
         content.extend_from_slice(&block.bytes);
-        let existing_index = self.classic_dde.guest_globals.iter().position(|lease|
-            lease.matches_identity(owner, endpoint, worker_generation, event_id));
+        let existing_index =
+            self.classic_dde.guest_globals.iter().position(|lease| {
+                lease.matches_identity(owner, endpoint, worker_generation, event_id)
+            });
         if let Some(index) = existing_index {
             let existing = &self.classic_dde.guest_globals[index];
             if existing.transfer != block.transfer
                 || existing.content != content
-                || self.global_handles.get(&existing.handle)
+                || self
+                    .global_handles
+                    .get(&existing.handle)
                     .is_none_or(|identity| identity.generation() != existing.generation)
             {
                 return Err(dde_global_invariant(
-                    "classic DDE EventId replay no longer owns its exact guest HGLOBAL"));
+                    "classic DDE EventId replay no longer owns its exact guest HGLOBAL",
+                ));
             }
             if existing.materialized {
                 let token = existing.guest_token();
                 if block.guest_global.is_some_and(|incoming| incoming != token) {
                     return Err(dde_global_invariant(
-                        "classic DDE EventId changed its exact materialized HGLOBAL token"));
+                        "classic DDE EventId changed its exact materialized HGLOBAL token",
+                    ));
                 }
                 block.guest_global = Some(token);
                 return Ok(Some(token));
@@ -127,55 +154,84 @@ impl Win16State {
         }
         if block.guest_global.is_some() {
             return Err(dde_global_invariant(
-                "classic DDE ingress supplied a guest HGLOBAL without its runtime lease"));
+                "classic DDE ingress supplied a guest HGLOBAL without its runtime lease",
+            ));
         }
         if block.bytes.is_empty() {
-            return Err(RuntimeError::new(Kind::InvalidInput,
-                "classic DDE transfer block has no validated header bytes"));
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "classic DDE transfer block has no validated header bytes",
+            ));
         }
         let size = u32::try_from(block.bytes.len()).map_err(|error| {
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "classic DDE guest transfer exceeds GlobalAlloc size", error)
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "classic DDE guest transfer exceeds GlobalAlloc size",
+                error,
+            )
         })?;
-        self.classic_dde.guest_globals.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve exact classic DDE guest HGLOBAL lease", error)
-        })?;
+        self.classic_dde
+            .guest_globals
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact classic DDE guest HGLOBAL lease",
+                    error,
+                )
+            })?;
 
         let (handle, identity) = if let Some(index) = existing_index {
             let lease = &self.classic_dde.guest_globals[index];
-            (lease.handle, self.global_handles.get(&lease.handle).copied()
-                .ok_or_else(|| dde_global_invariant(
-                    "retryable classic DDE HGLOBAL generation disappeared"))?)
+            (
+                lease.handle,
+                self.global_handles
+                    .get(&lease.handle)
+                    .copied()
+                    .ok_or_else(|| {
+                        dde_global_invariant("retryable classic DDE HGLOBAL generation disappeared")
+                    })?,
+            )
         } else {
             // The local copy is allocated by the guest's built-in KERNEL on
             // behalf of the DDE transport. Keep the allocation's module owner
             // separate from the task and event that track its retirement.
-            let caller = self.modules.by_name(b"KERNEL")
+            let caller = self
+                .modules
+                .by_name(b"KERNEL")
                 .map(super::global_memory::GlobalMemoryCaller::BuiltinModule);
             let handle = self.global_alloc_with_context(
-                GMEM_MOVEABLE | GMEM_DDESHARE | GMEM_ZEROINIT, size, caller, memory, host,
+                GMEM_MOVEABLE | GMEM_DDESHARE | GMEM_ZEROINIT,
+                size,
+                caller,
+                memory,
+                host,
             )?;
             if handle == 0 {
-                return Err(RuntimeError::new(Kind::ResourceExhausted,
-                    "GlobalAlloc could not materialize a classic DDE guest transfer"));
+                return Err(RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "GlobalAlloc could not materialize a classic DDE guest transfer",
+                ));
             }
             let Some(identity) = self.global_handles.get(&handle).copied() else {
                 let _ = self.global_free(handle)?;
                 return Err(dde_global_invariant(
-                    "GlobalAlloc omitted the classic DDE guest HGLOBAL generation"));
+                    "GlobalAlloc omitted the classic DDE guest HGLOBAL generation",
+                ));
             };
-            self.classic_dde.guest_globals.push(ClassicDdeGuestGlobalLease {
-                owner: event.owner,
-                endpoint: event.endpoint,
-                worker_generation: event.worker_generation,
-                event_id: event.event_id,
-                transfer: block.transfer,
-                handle,
-                generation: identity.generation(),
-                content,
-                materialized: false,
-            });
+            self.classic_dde
+                .guest_globals
+                .push(ClassicDdeGuestGlobalLease {
+                    owner: event.owner,
+                    endpoint: event.endpoint,
+                    worker_generation: event.worker_generation,
+                    event_id: event.event_id,
+                    transfer: block.transfer,
+                    handle,
+                    generation: identity.generation(),
+                    content,
+                    materialized: false,
+                });
             (handle, identity)
         };
         let far = self.global_lock(handle, memory)?;
@@ -189,16 +245,26 @@ impl Win16State {
                 },
             );
             if let Err(cleanup) = cleanup {
-                return Err(RuntimeError::new(Kind::ResourceExhausted,
-                    "GlobalLock could not expose the classic DDE guest transfer")
-                    .with_cleanup("retire failed DDE guest HGLOBAL copy", cleanup));
+                return Err(RuntimeError::new(
+                    Kind::ResourceExhausted,
+                    "GlobalLock could not expose the classic DDE guest transfer",
+                )
+                .with_cleanup("retire failed DDE guest HGLOBAL copy", cleanup));
             }
-            return Err(RuntimeError::new(Kind::ResourceExhausted,
-                "GlobalLock could not expose the classic DDE guest transfer"));
+            return Err(RuntimeError::new(
+                Kind::ResourceExhausted,
+                "GlobalLock could not expose the classic DDE guest transfer",
+            ));
         }
-        let write_result = self.selectors.pointer_from_far(far)
+        let write_result = self
+            .selectors
+            .pointer_from_far(far)
             .map_err(crate::runtime_error)
-            .and_then(|pointer| self.selectors.write(memory, pointer, &block.bytes).map_err(crate::runtime_error));
+            .and_then(|pointer| {
+                self.selectors
+                    .write(memory, pointer, &block.bytes)
+                    .map_err(crate::runtime_error)
+            });
         let unlock_result = self.global_unlock(handle);
         if let Err(error) = write_result {
             let cleanup = self.free_classic_dde_guest_global_exact(
@@ -211,8 +277,9 @@ impl Win16State {
             );
             return Err(match cleanup {
                 Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(
-                    "release failed classic DDE guest HGLOBAL copy", cleanup),
+                Err(cleanup) => {
+                    error.with_cleanup("release failed classic DDE guest HGLOBAL copy", cleanup)
+                }
             });
         }
         unlock_result?;
@@ -221,11 +288,18 @@ impl Win16State {
             handle,
             generation: identity.generation(),
         };
-        let lease = self.classic_dde.guest_globals.iter_mut().find(|lease|
-            lease.matches_identity(owner, endpoint, worker_generation, event_id) && lease.handle == handle
-                && lease.generation == identity.generation())
-            .ok_or_else(|| dde_global_invariant(
-                "classic DDE HGLOBAL lease disappeared after copy"))?;
+        let lease = self
+            .classic_dde
+            .guest_globals
+            .iter_mut()
+            .find(|lease| {
+                lease.matches_identity(owner, endpoint, worker_generation, event_id)
+                    && lease.handle == handle
+                    && lease.generation == identity.generation()
+            })
+            .ok_or_else(|| {
+                dde_global_invariant("classic DDE HGLOBAL lease disappeared after copy")
+            })?;
         lease.materialized = true;
         block.guest_global = Some(guest_global);
         Ok(Some(guest_global))
@@ -241,30 +315,43 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         if guest.owner != owner {
             return Err(dde_global_invariant(
-                "classic DDE guest HGLOBAL release crossed task owner"));
+                "classic DDE guest HGLOBAL release crossed task owner",
+            ));
         }
-        let index = self.classic_dde.guest_globals.iter().position(|lease|
-            lease.owner == owner && lease.handle == guest.handle
-                && lease.generation == guest.generation)
-            .ok_or_else(|| dde_global_invariant(
-                "classic DDE guest HGLOBAL release lost its exact lease"))?;
+        let index = self
+            .classic_dde
+            .guest_globals
+            .iter()
+            .position(|lease| {
+                lease.owner == owner
+                    && lease.handle == guest.handle
+                    && lease.generation == guest.generation
+            })
+            .ok_or_else(|| {
+                dde_global_invariant("classic DDE guest HGLOBAL release lost its exact lease")
+            })?;
         let identity = self.global_handles.get(&guest.handle).copied();
         if identity.is_none_or(|identity| identity.generation() != guest.generation) {
             self.classic_dde.guest_globals.remove(index);
             return Ok(());
         }
         if self.global_free(guest.handle)? == 0 {
-            if self.global_handles.get(&guest.handle).is_some_and(|identity|
-                identity.generation() == guest.generation)
+            if self
+                .global_handles
+                .get(&guest.handle)
+                .is_some_and(|identity| identity.generation() == guest.generation)
             {
                 return Err(dde_global_invariant(
-                    "GlobalFree reported success without retiring the exact DDE HGLOBAL"));
+                    "GlobalFree reported success without retiring the exact DDE HGLOBAL",
+                ));
             }
             self.classic_dde.guest_globals.remove(index);
             Ok(())
         } else {
-            Err(RuntimeError::new(Kind::HostFailure,
-                "classic DDE guest HGLOBAL remains locked or pinned"))
+            Err(RuntimeError::new(
+                Kind::HostFailure,
+                "classic DDE guest HGLOBAL remains locked or pinned",
+            ))
         }
     }
 
@@ -272,8 +359,10 @@ impl Win16State {
         &self,
         event: &Win16HostClassicDdeEvent,
     ) -> Option<Win16ClassicDdeGuestGlobal> {
-        self.classic_dde.guest_globals.iter().find(|lease|
-            lease.matches_event(event))
+        self.classic_dde
+            .guest_globals
+            .iter()
+            .find(|lease| lease.matches_event(event))
             .map(ClassicDdeGuestGlobalLease::guest_token)
     }
 
@@ -287,11 +376,12 @@ impl Win16State {
         worker_generation: u64,
         event_id: Win16ClassicDdeEventId,
     ) -> Result<bool, RuntimeError> {
-        let Some(lease) = self.classic_dde.guest_globals.iter().find(|lease|
-            lease.owner == owner && lease.endpoint == endpoint
+        let Some(lease) = self.classic_dde.guest_globals.iter().find(|lease| {
+            lease.owner == owner
+                && lease.endpoint == endpoint
                 && lease.worker_generation == worker_generation
-                && lease.event_id == event_id)
-        else {
+                && lease.event_id == event_id
+        }) else {
             return Ok(false);
         };
         let token = lease.guest_token();
@@ -304,17 +394,21 @@ impl Win16State {
         event: &Win16HostClassicDdeEvent,
         guest: Win16ClassicDdeGuestGlobal,
     ) -> Result<(), RuntimeError> {
-        if !self.classic_dde_guest_global_for_event(event).is_some_and(|expected|
-            expected == guest)
+        if !self
+            .classic_dde_guest_global_for_event(event)
+            .is_some_and(|expected| expected == guest)
         {
             return Err(dde_global_invariant(
-                "classic DDE HGLOBAL retirement changed its exact event lease"));
+                "classic DDE HGLOBAL retirement changed its exact event lease",
+            ));
         }
         self.free_classic_dde_guest_global_exact(event.owner, guest)
     }
 }
 
-fn global_block_mut(message: &mut Win16ClassicDdeMessage) -> Option<&mut Win16ClassicDdeGlobalBlock> {
+fn global_block_mut(
+    message: &mut Win16ClassicDdeMessage,
+) -> Option<&mut Win16ClassicDdeGlobalBlock> {
     match message {
         Win16ClassicDdeMessage::Advise { global, .. }
         | Win16ClassicDdeMessage::Poke { global, .. }

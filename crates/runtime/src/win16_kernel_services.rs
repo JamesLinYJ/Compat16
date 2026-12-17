@@ -1,10 +1,9 @@
 //! Dispatch for checked KERNEL, TOOLHELP, and SYSTEM guest-service requests.
 
-use guest_core::{memory::Memory, Registers};
+use guest_core::{Registers, memory::Memory};
 use win16_abi::{
     Access, Win16ApiRequest, Win16KernelMemoryRequest, Win16KernelModuleRequest,
-    Win16KernelStringRequest, Win16KernelTaskRequest, Win16SystemRequest,
-    Win16ToolhelpRequest,
+    Win16KernelStringRequest, Win16KernelTaskRequest, Win16SystemRequest, Win16ToolhelpRequest,
 };
 
 use super::Win16State;
@@ -28,38 +27,31 @@ impl Win16State {
     ) -> Result<Win16KernelServicesResult, RuntimeError> {
         let result = match request {
             Win16ApiRequest::KernelMemory(request) => match request {
-                Win16KernelMemoryRequest::IsBadReadPointer { pointer, length } => {
-                    u32::from(self.kernel_is_bad_memory_pointer(
-                        pointer, length, Access::Read, memory,
-                    )?)
-                }
-                Win16KernelMemoryRequest::IsBadWritePointer { pointer, length } => {
-                    u32::from(self.kernel_is_bad_memory_pointer(
-                        pointer, length, Access::Write, memory,
-                    )?)
-                }
+                Win16KernelMemoryRequest::IsBadReadPointer { pointer, length } => u32::from(
+                    self.kernel_is_bad_memory_pointer(pointer, length, Access::Read, memory)?,
+                ),
+                Win16KernelMemoryRequest::IsBadWritePointer { pointer, length } => u32::from(
+                    self.kernel_is_bad_memory_pointer(pointer, length, Access::Write, memory)?,
+                ),
                 Win16KernelMemoryRequest::IsBadCodePointer { pointer } => {
                     u32::from(self.kernel_is_bad_code_pointer(pointer, memory))
                 }
                 Win16KernelMemoryRequest::IsBadStringPointer { pointer, maximum } => {
                     u32::from(self.kernel_is_bad_string_pointer(pointer, maximum, memory))
                 }
-                Win16KernelMemoryRequest::IsBadHugeReadPointer { pointer, length } => {
-                    u32::from(self.kernel_is_bad_huge_memory_pointer(
-                        pointer, length, Access::Read, memory,
-                    )?)
-                }
-                Win16KernelMemoryRequest::IsBadHugeWritePointer { pointer, length } => {
-                    u32::from(self.kernel_is_bad_huge_memory_pointer(
-                        pointer, length, Access::Write, memory,
-                    )?)
-                }
+                Win16KernelMemoryRequest::IsBadHugeReadPointer { pointer, length } => u32::from(
+                    self.kernel_is_bad_huge_memory_pointer(pointer, length, Access::Read, memory)?,
+                ),
+                Win16KernelMemoryRequest::IsBadHugeWritePointer { pointer, length } => u32::from(
+                    self.kernel_is_bad_huge_memory_pointer(pointer, length, Access::Write, memory)?,
+                ),
             },
             Win16ApiRequest::KernelTask(request) => match request {
                 Win16KernelTaskRequest::GetCurrentPDB => self.kernel_get_current_pdb(),
-                Win16KernelTaskRequest::GetDOSEnvironment => {
-                    self.compat.environment_pointer(&self.selectors, memory)?.far_value()
-                }
+                Win16KernelTaskRequest::GetDOSEnvironment => self
+                    .compat
+                    .environment_pointer(&self.selectors, memory)?
+                    .far_value(),
                 Win16KernelTaskRequest::GetNumTasks => u32::from(self.kernel_get_num_tasks()?),
                 Win16KernelTaskRequest::GetTaskDS => {
                     let selector = u32::from(self.kernel_get_task_ds());
@@ -106,26 +98,32 @@ impl Win16State {
                 }
             },
             Win16ApiRequest::KernelModule(request) => match request {
-                Win16KernelModuleRequest::GetModuleName { module, output, capacity } => {
+                Win16KernelModuleRequest::GetModuleName {
+                    module,
+                    output,
+                    capacity,
+                } => {
                     u32::from(self.kernel_get_module_name(module, output, capacity, memory, host)?)
                 }
                 Win16KernelModuleRequest::GetExePtr { handle } => {
                     u32::from(self.kernel_get_exe_ptr(handle, host))
                 }
-                Win16KernelModuleRequest::GetExeVersion => {
-                    u32::from(self.kernel_get_exe_version())
-                }
+                Win16KernelModuleRequest::GetExeVersion => u32::from(self.kernel_get_exe_version()),
                 Win16KernelModuleRequest::GetExpWinVer { module } => {
                     self.kernel_get_exp_win_ver(module, host)
                 }
             },
             Win16ApiRequest::KernelString(request) => match request {
-                Win16KernelStringRequest::Lstrcatn { destination, source, limit } => {
-                    self.kernel_lstrcatn(destination, source, limit, memory)?
-                }
-                Win16KernelStringRequest::Lstrcpyn { destination, source, limit } => {
-                    self.kernel_lstrcpyn(destination, &source, limit, memory)?
-                }
+                Win16KernelStringRequest::Lstrcatn {
+                    destination,
+                    source,
+                    limit,
+                } => self.kernel_lstrcatn(destination, source, limit, memory)?,
+                Win16KernelStringRequest::Lstrcpyn {
+                    destination,
+                    source,
+                    limit,
+                } => self.kernel_lstrcpyn(destination, &source, limit, memory)?,
             },
             Win16ApiRequest::Toolhelp(request) => match request {
                 Win16ToolhelpRequest::SystemHeapInfo { output } => {
@@ -140,9 +138,11 @@ impl Win16State {
                 Win16ToolhelpRequest::TaskSwitch { .. } => {
                     u32::from(self.toolhelp_task_switch_unavailable())
                 }
-                Win16ToolhelpRequest::NotifyRegister { task, callback, flags } => {
-                    u32::from(self.toolhelp_notify_register(task, callback, flags, memory)?)
-                }
+                Win16ToolhelpRequest::NotifyRegister {
+                    task,
+                    callback,
+                    flags,
+                } => u32::from(self.toolhelp_notify_register(task, callback, flags, memory)?),
                 Win16ToolhelpRequest::NotifyUnregister { task } => {
                     u32::from(self.toolhelp_notify_unregister(task)?)
                 }
@@ -191,12 +191,18 @@ impl Win16State {
                     };
                     u32::from(self.toolhelp_timer_count(output, start_tick, memory, host)?)
                 }
-                Win16ToolhelpRequest::MemoryRead { selector, offset, output, count } => {
-                    self.toolhelp_memory_read(selector, offset, output, count, memory)?
-                }
-                Win16ToolhelpRequest::MemoryWrite { selector, offset, input, count } => {
-                    self.toolhelp_memory_write(selector, offset, input, count, memory)?
-                }
+                Win16ToolhelpRequest::MemoryRead {
+                    selector,
+                    offset,
+                    output,
+                    count,
+                } => self.toolhelp_memory_read(selector, offset, output, count, memory)?,
+                Win16ToolhelpRequest::MemoryWrite {
+                    selector,
+                    offset,
+                    input,
+                    count,
+                } => self.toolhelp_memory_write(selector, offset, input, count, memory)?,
                 Win16ToolhelpRequest::TerminateApp { task, exit_code } => {
                     if self.toolhelp_terminate_app_target(task)? {
                         return Ok(Win16KernelServicesResult::TerminateApp { exit_code });
@@ -207,8 +213,12 @@ impl Win16State {
             Win16ApiRequest::System(request) => match request {
                 Win16SystemRequest::GetSystemMSecCount => self.system_msec_count(host)?,
             },
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "kernel-family dispatcher received an unrelated Win16 request")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "kernel-family dispatcher received an unrelated Win16 request",
+                ));
+            }
         };
         Ok(Win16KernelServicesResult::Return(result))
     }

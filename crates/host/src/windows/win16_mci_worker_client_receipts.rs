@@ -14,8 +14,8 @@ impl Win16MciWorker {
             BeginDisconnected,
             Resume(Result<(), RuntimeError>),
             ResumeDisconnected,
-                Quiesce(Result<Win16HostMciQuiescenceReceipt, RuntimeError>),
-                QuiesceDisconnected,
+            Quiesce(Result<Win16HostMciQuiescenceReceipt, RuntimeError>),
+            QuiesceDisconnected,
         }
         let mut index = 0;
         while index < self.deferred_receipts.len() {
@@ -262,13 +262,11 @@ impl Win16MciWorker {
             match response {
                 Some(Ok(Ok(actual))) => {
                     let returned_matches = actual.returned_yield == Some(expected);
-                    let operation_matches = matches!(
-                        &actual.step,
-                        Win16HostMciStep::Complete(_)
-                    ) || matches!(
-                        &actual.step,
-                        Win16HostMciStep::Yield(event) if event.operation == operation
-                    );
+                    let operation_matches = matches!(&actual.step, Win16HostMciStep::Complete(_))
+                        || matches!(
+                            &actual.step,
+                            Win16HostMciStep::Yield(event) if event.operation == operation
+                        );
                     if !returned_matches || !operation_matches {
                         let error = Arc::new(RuntimeError::new(
                             Kind::InternalInvariant,
@@ -315,9 +313,8 @@ impl Win16MciWorker {
                     index += 1;
                 }
                 Some(Err(TryRecvError::Empty)) => {
-                    self.unclaimed[index].outcome = UnclaimedMciOutcome::AwaitingYieldResult {
-                        expected,
-                    };
+                    self.unclaimed[index].outcome =
+                        UnclaimedMciOutcome::AwaitingYieldResult { expected };
                     index += 1;
                 }
                 Some(Err(TryRecvError::Disconnected)) => {

@@ -1,5 +1,7 @@
 //! Win16 WAVE open, callback registration, and guest handle publication.
 
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use super::*;
 use guest_core::{OwnerId, Selector};
 
@@ -10,12 +12,16 @@ impl Win16State {
         output_handle: u32,
         device: u16,
         format_far: u32,
-        callback_far: u32,
-        instance: u32,
-        flags: u32,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        callback: DeviceCallback,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
     ) -> Result<u32, RuntimeError> {
+        let GuestIo { memory, host } = io;
+        let DeviceCallback {
+            callback_far,
+            instance,
+            flags,
+        } = callback;
+
         let supported_flags =
             CALLBACK_TYPEMASK | WAVE_FORMAT_QUERY | WAVE_ALLOWSYNC | WAVE_FORMAT_DIRECT;
         if flags & !supported_flags != 0 {
@@ -105,8 +111,7 @@ impl Win16State {
                             identity.task_selector_generation,
                         )?
                     };
-                    let Some(queue) = queue
-                    else {
+                    let Some(queue) = queue else {
                         self.warn_wave_unsupported(
                             host,
                             "Win16 WAVE CALLBACK_TASK has no exact bound USER task queue",
@@ -219,7 +224,12 @@ impl Win16State {
             // Even an unpublished or closing owner may still receive events.
             // Close(token) would act on that owner. Only the host can dispose
             // of a second native allocation behind the same opaque token.
-            if self.wave_audio.devices.iter().any(|owner| owner.host == token) {
+            if self
+                .wave_audio
+                .devices
+                .iter()
+                .any(|owner| owner.host == token)
+            {
                 self.unregister_wave_callback(callback);
                 return Err(wave_invariant("WAVE open returned a retained device token"));
             }
@@ -283,7 +293,10 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         if let Err(primary) = super::super::guest_ranges::commit_guest_output_with_selectors(
-            &self.selectors, memory, &output, &record.guest_handle.to_le_bytes(),
+            &self.selectors,
+            memory,
+            &output,
+            &record.guest_handle.to_le_bytes(),
         ) {
             self.unregister_wave_callback(record.callback.take());
             // Native callbacks may already be queued. Keep their exact token
@@ -301,7 +314,9 @@ impl Win16State {
                 Ok(Win16HostWaveResult::Scalar(code)) => {
                     Some(cleanup::wave_cleanup_error("unpublished open", code))
                 }
-                Ok(_) => Some(wave_invariant("WAVE open rollback returned the wrong result")),
+                Ok(_) => Some(wave_invariant(
+                    "WAVE open rollback returned the wrong result",
+                )),
                 Err(error) => Some(error),
             };
             // The slot was reserved before the open. A failed close is still
@@ -322,11 +337,12 @@ impl Win16State {
     }
 }
 
-fn current_wave_task_identity(
-    state: &Win16State,
-) -> Result<WaveTaskIdentity, RuntimeError> {
+fn current_wave_task_identity(state: &Win16State) -> Result<WaveTaskIdentity, RuntimeError> {
     let owner = state.tasks.current().ok_or_else(|| {
-        RuntimeError::new(Kind::InternalInvariant, "Win16 has no current task for WAVE callback")
+        RuntimeError::new(
+            Kind::InternalInvariant,
+            "Win16 has no current task for WAVE callback",
+        )
     })?;
     let guest_htask = state.task_handles.get(&owner).copied().ok_or_else(|| {
         RuntimeError::new(
@@ -343,9 +359,10 @@ fn wave_task_identity(
     guest_htask: u16,
 ) -> Result<WaveTaskIdentity, RuntimeError> {
     let task = state.tasks.info(owner).map_err(crate::runtime_error)?;
-    if matches!(task.state,
-        win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited)
-    {
+    if matches!(
+        task.state,
+        win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited
+    ) {
         return Err(RuntimeError::new(
             Kind::GuestFault,
             "Win16 WAVE callback task is already terminating",

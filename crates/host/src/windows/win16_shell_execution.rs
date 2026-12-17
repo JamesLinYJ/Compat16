@@ -111,14 +111,25 @@ pub(super) fn execute(
     match operation {
         Win16HostShellExecutionOperation::QueryProcess { process } => {
             let worker = state.borrow();
-            let handle = worker.shell_processes.iter()
+            let handle = worker
+                .shell_processes
+                .iter()
                 .find(|lease| lease.token == process)
                 .and_then(|lease| lease.handle.as_ref())
-                .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                    "process query has no retained native lease"))?;
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InvalidInput,
+                        "process query has no retained native lease",
+                    )
+                })?;
             let running = process_is_running(handle)?;
-            Ok(super::super::win16_modal::NativeModalOperationOutcome::Returned(
-                Win16WindowResult::ShellExecution(Win16HostShellExecutionResult::ProcessRunning(running))))
+            Ok(
+                super::super::win16_modal::NativeModalOperationOutcome::Returned(
+                    Win16WindowResult::ShellExecution(
+                        Win16HostShellExecutionResult::ProcessRunning(running),
+                    ),
+                ),
+            )
         }
         Win16HostShellExecutionOperation::ReleaseProcess { process } => {
             let released = match process {
@@ -341,10 +352,12 @@ fn win_exec(
         0
     };
     let command = &mut prepared.native_command;
-    let mut startup = STARTUPINFOW::default();
-    startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    startup.dwFlags = STARTF_USESHOWWINDOW;
-    startup.wShowWindow = show;
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: show,
+        ..Default::default()
+    };
     let mut process = PROCESS_INFORMATION::default();
     let application_name = application.as_ptr();
     let command_line = command.as_mut_ptr();
@@ -381,7 +394,12 @@ fn win_exec(
         let error = crate::windows::win32_safe::last_error();
         if error == ERROR_ELEVATION_REQUIRED && prepared.native_environment.is_none() {
             let result = shell_execute_for_elevation(
-                state, token, command, &cwd, show, program_path.clone(),
+                state,
+                token,
+                command,
+                &cwd,
+                show,
+                program_path.clone(),
             );
             if !matches!(&result, Ok(Ok(_))) {
                 retire_process_reservation(state, token);
@@ -515,8 +533,10 @@ fn shell_execute_for_elevation(
         b'e' as u16,
         0,
     ];
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        ..Default::default()
+    };
     // The shell brokers UAC consent. A verified executable can have a
     // temporary non-.exe suffix, so supply the documented executable class
     // instead of changing its path or registering a file association.
@@ -735,19 +755,21 @@ fn execute_file(
             )));
         }
     };
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
-    info.hwnd = hwnd;
-    info.lpVerb = operation.as_ptr();
-    info.lpFile = file.as_ptr();
-    info.lpParameters = parameters
-        .as_ref()
-        .map_or(std::ptr::null(), |value| value.as_ptr());
-    info.lpDirectory = directory
-        .as_ref()
-        .map_or(std::ptr::null(), |value| value.as_ptr());
-    info.nShow = i32::from(show);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        hwnd,
+        lpVerb: operation.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(std::ptr::null(), |value| value.as_ptr()),
+        nShow: i32::from(show),
+        ..Default::default()
+    };
 
     // Shell association and error UI is owned by the native shell target and
     // is not enrolled in the ShellAbout modal scope; no cancellation guarantee
@@ -1035,7 +1057,7 @@ fn about(
         // arguments, shows its dialog, and returns nonzero when shown. It
         // retains no pointer. No pointer is a guest address.
         let shown = unsafe { ShellAboutW(hwnd, app_title, other_text, native_icon) } != 0;
-        let last_error = (!shown).then(|| crate::windows::win32_safe::last_error());
+        let last_error = (!shown).then(crate::windows::win32_safe::last_error);
         (shown, last_error)
     })?;
     use super::super::win16_modal::{
@@ -1163,8 +1185,11 @@ fn process_is_running(process: &impl AsRawHandle) -> Result<bool, RuntimeError> 
     match unsafe { WaitForSingleObject(process_handle, 0) } {
         WAIT_OBJECT_0 => Ok(false),
         WAIT_TIMEOUT => Ok(true),
-        _ => Err(RuntimeError::with_source(Kind::HostFailure,
-            "poll retained Win16 application process", std::io::Error::last_os_error())),
+        _ => Err(RuntimeError::with_source(
+            Kind::HostFailure,
+            "poll retained Win16 application process",
+            std::io::Error::last_os_error(),
+        )),
     }
 }
 

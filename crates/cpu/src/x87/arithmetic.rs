@@ -1,13 +1,13 @@
 use core::cmp::Ordering;
 
-use x86_decoder::Mnemonic as M;
 use guest_core::Registers;
+use x86_decoder::Mnemonic as M;
 
+use crate::CpuError;
 use crate::memory_access::{CpuBus, DataAlignment};
 use crate::x86_decode::{NormalizedInstruction, Operand};
-use crate::x87_state::{Ext80, X87State, X87Tag, X87_C0, X87_C1, X87_C2, X87_C3};
 use crate::x87_math::{self, BinaryOp};
-use crate::CpuError;
+use crate::x87_state::{Ext80, X87_C0, X87_C1, X87_C2, X87_C3, X87State, X87Tag};
 
 use super::{
     clear_conditions, commit_register_math_result, memory_location, raise_flags,
@@ -23,25 +23,54 @@ pub(super) fn execute(
 ) -> Result<bool, CpuError> {
     use M as Mnemonic;
     match instruction.mnemonic {
-        Mnemonic::Fcmovb | Mnemonic::Fcmovbe | Mnemonic::Fcmove | Mnemonic::Fcmovnb |
-        Mnemonic::Fcmovnbe | Mnemonic::Fcmovne | Mnemonic::Fcmovnu | Mnemonic::Fcmovu => {
-            execute_fcmov(regs, state, instruction)
-        }
-        Mnemonic::Fcom | Mnemonic::Fcomp | Mnemonic::Fcompp | Mnemonic::Fucom | Mnemonic::Fucomp | Mnemonic::Fucompp |
-        Mnemonic::Fcomi | Mnemonic::Fcomip | Mnemonic::Fucomi | Mnemonic::Fucomip | Mnemonic::Ficom | Mnemonic::Ficomp => {
-            execute_compare(regs, bus, state, instruction)
-        }
-        Mnemonic::Fadd | Mnemonic::Faddp | Mnemonic::Fiadd | Mnemonic::Fsub | Mnemonic::Fsubp |
-        Mnemonic::Fsubr | Mnemonic::Fsubrp | Mnemonic::Fisub | Mnemonic::Fisubr | Mnemonic::Fmul |
-        Mnemonic::Fmulp | Mnemonic::Fimul | Mnemonic::Fdiv | Mnemonic::Fdivp | Mnemonic::Fdivr |
-        Mnemonic::Fdivrp | Mnemonic::Fidiv | Mnemonic::Fidivr => {
-            execute_binary(regs, bus, state, instruction, jit)
-        }
-        Mnemonic::Fsqrt | Mnemonic::Frndint | Mnemonic::Fscale | Mnemonic::Fxtract |
-        Mnemonic::Fabs | Mnemonic::Fchs | Mnemonic::Ftst | Mnemonic::Fxam |
-        Mnemonic::Fprem | Mnemonic::Fprem1 => {
-            execute_unary_or_scale(state, instruction)
-        }
+        Mnemonic::Fcmovb
+        | Mnemonic::Fcmovbe
+        | Mnemonic::Fcmove
+        | Mnemonic::Fcmovnb
+        | Mnemonic::Fcmovnbe
+        | Mnemonic::Fcmovne
+        | Mnemonic::Fcmovnu
+        | Mnemonic::Fcmovu => execute_fcmov(regs, state, instruction),
+        Mnemonic::Fcom
+        | Mnemonic::Fcomp
+        | Mnemonic::Fcompp
+        | Mnemonic::Fucom
+        | Mnemonic::Fucomp
+        | Mnemonic::Fucompp
+        | Mnemonic::Fcomi
+        | Mnemonic::Fcomip
+        | Mnemonic::Fucomi
+        | Mnemonic::Fucomip
+        | Mnemonic::Ficom
+        | Mnemonic::Ficomp => execute_compare(regs, bus, state, instruction),
+        Mnemonic::Fadd
+        | Mnemonic::Faddp
+        | Mnemonic::Fiadd
+        | Mnemonic::Fsub
+        | Mnemonic::Fsubp
+        | Mnemonic::Fsubr
+        | Mnemonic::Fsubrp
+        | Mnemonic::Fisub
+        | Mnemonic::Fisubr
+        | Mnemonic::Fmul
+        | Mnemonic::Fmulp
+        | Mnemonic::Fimul
+        | Mnemonic::Fdiv
+        | Mnemonic::Fdivp
+        | Mnemonic::Fdivr
+        | Mnemonic::Fdivrp
+        | Mnemonic::Fidiv
+        | Mnemonic::Fidivr => execute_binary(regs, bus, state, instruction, jit),
+        Mnemonic::Fsqrt
+        | Mnemonic::Frndint
+        | Mnemonic::Fscale
+        | Mnemonic::Fxtract
+        | Mnemonic::Fabs
+        | Mnemonic::Fchs
+        | Mnemonic::Ftst
+        | Mnemonic::Fxam
+        | Mnemonic::Fprem
+        | Mnemonic::Fprem1 => execute_unary_or_scale(state, instruction),
         _ => Ok(false),
     }
 }
@@ -56,13 +85,21 @@ fn execute_compare(
     let mnemonic = instruction.mnemonic;
     let memory_operand = instruction.operands[..usize::from(instruction.operand_count)]
         .iter()
-        .find_map(|operand| if let Operand::Memory(mem) = operand { Some(*mem) } else { None });
+        .find_map(|operand| {
+            if let Operand::Memory(mem) = operand {
+                Some(*mem)
+            } else {
+                None
+            }
+        });
     let right_index = if matches!(mnemonic, Mnemonic::Fcompp | Mnemonic::Fucompp) {
         1
     } else {
         second_register(instruction)
     };
-    let Some(left) = read_st(state, 0) else { return Ok(true); };
+    let Some(left) = read_st(state, 0) else {
+        return Ok(true);
+    };
     let (right, source_flags) = if let Some(mem) = memory_operand {
         let width = instruction.memory_width;
         let integer_memory = matches!(mnemonic, Mnemonic::Ficom | Mnemonic::Ficomp);
@@ -73,15 +110,35 @@ fn execute_compare(
         let bytes = read_bytes(bus, location, alignment)?;
         memory_source(&bytes, integer_memory, instruction)?
     } else {
-        let Some(value) = read_st(state, right_index) else { return Ok(true); };
+        let Some(value) = read_st(state, right_index) else {
+            return Ok(true);
+        };
         (value, 0)
     };
     let compared = x87_math::compare_with_input_flags(left, right, source_flags);
     let ordering = compared.ordering;
-    let fucom = matches!(mnemonic, Mnemonic::Fucom | Mnemonic::Fucomp | Mnemonic::Fucompp | Mnemonic::Fucomi | Mnemonic::Fucomip);
-    let invalid = if fucom { 0 } else if is_nan(left) || is_nan(right) { 1 } else { 0 };
-    if !raise_flags(state, compared.exceptions | invalid) { return Ok(true); }
-    if matches!(mnemonic, Mnemonic::Fcomi | Mnemonic::Fcomip | Mnemonic::Fucomi | Mnemonic::Fucomip) {
+    let fucom = matches!(
+        mnemonic,
+        Mnemonic::Fucom
+            | Mnemonic::Fucomp
+            | Mnemonic::Fucompp
+            | Mnemonic::Fucomi
+            | Mnemonic::Fucomip
+    );
+    let invalid = if fucom {
+        0
+    } else if is_nan(left) || is_nan(right) {
+        1
+    } else {
+        0
+    };
+    if !raise_flags(state, compared.exceptions | invalid) {
+        return Ok(true);
+    }
+    if matches!(
+        mnemonic,
+        Mnemonic::Fcomi | Mnemonic::Fcomip | Mnemonic::Fucomi | Mnemonic::Fucomip
+    ) {
         set_integer_compare_flags(regs, ordering);
     } else {
         set_compare(state, ordering);
@@ -91,11 +148,17 @@ fn execute_compare(
         Mnemonic::Fcompp | Mnemonic::Fucompp => 2,
         _ => 0,
     };
-    for _ in 0..pops { super::pop(state); }
+    for _ in 0..pops {
+        super::pop(state);
+    }
     Ok(true)
 }
 
-fn execute_fcmov(regs: &Registers, state: &mut X87State, instruction: &NormalizedInstruction) -> Result<bool, CpuError> {
+fn execute_fcmov(
+    regs: &Registers,
+    state: &mut X87State,
+    instruction: &NormalizedInstruction,
+) -> Result<bool, CpuError> {
     use M as Mnemonic;
     let condition = match instruction.mnemonic {
         Mnemonic::Fcmovb => regs.eflags & 1 != 0,
@@ -110,7 +173,9 @@ fn execute_fcmov(regs: &Registers, state: &mut X87State, instruction: &Normalize
     };
     if condition {
         let source = second_register(instruction);
-        let Some(value) = read_st(state, source) else { return Ok(true); };
+        let Some(value) = read_st(state, source) else {
+            return Ok(true);
+        };
         if read_st(state, 0).is_some() {
             write_st(state, 0, value);
         }
@@ -128,8 +193,17 @@ fn execute_binary(
     let mnemonic = instruction.mnemonic;
     let memory_operand = instruction.operands[..usize::from(instruction.operand_count)]
         .iter()
-        .find_map(|operand| if let Operand::Memory(mem) = operand { Some(*mem) } else { None });
-    let integer_memory = matches!(mnemonic, M::Fiadd | M::Fisub | M::Fisubr | M::Fimul | M::Fidiv | M::Fidivr);
+        .find_map(|operand| {
+            if let Operand::Memory(mem) = operand {
+                Some(*mem)
+            } else {
+                None
+            }
+        });
+    let integer_memory = matches!(
+        mnemonic,
+        M::Fiadd | M::Fisub | M::Fisubr | M::Fimul | M::Fidiv | M::Fidivr
+    );
     let (destination, lhs, rhs, input_flags) = if let Some(mem) = memory_operand {
         let width = instruction.memory_width;
         let alignment = source_alignment(width, integer_memory, instruction)?;
@@ -138,20 +212,37 @@ fn execute_binary(
         state.data_segment = location.selector;
         let bytes = read_bytes(bus, location, alignment)?;
         let (source, flags) = memory_source(&bytes, integer_memory, instruction)?;
-        let Some(lhs) = read_st(state, 0) else { return Ok(true); };
+        let Some(lhs) = read_st(state, 0) else {
+            return Ok(true);
+        };
         (0, lhs, source, flags)
     } else {
         let (destination, source) = binary_register_indices(instruction);
-        let Some(lhs) = read_st(state, destination) else { return Ok(true); };
-        let Some(rhs) = read_st(state, source) else { return Ok(true); };
+        let Some(lhs) = read_st(state, destination) else {
+            return Ok(true);
+        };
+        let Some(rhs) = read_st(state, source) else {
+            return Ok(true);
+        };
         (destination, lhs, rhs, 0)
     };
-    let reversed = matches!(mnemonic, M::Fsubr | M::Fsubrp | M::Fisubr | M::Fdivr | M::Fdivrp | M::Fidivr);
+    let reversed = matches!(
+        mnemonic,
+        M::Fsubr | M::Fsubrp | M::Fisubr | M::Fdivr | M::Fdivrp | M::Fidivr
+    );
     let (operation, lhs, rhs) = match mnemonic {
         M::Fadd | M::Faddp | M::Fiadd => (BinaryOp::Add, lhs, rhs),
-        M::Fsub | M::Fsubp | M::Fsubr | M::Fsubrp | M::Fisub | M::Fisubr => (BinaryOp::Sub, if reversed { rhs } else { lhs }, if reversed { lhs } else { rhs }),
+        M::Fsub | M::Fsubp | M::Fsubr | M::Fsubrp | M::Fisub | M::Fisubr => (
+            BinaryOp::Sub,
+            if reversed { rhs } else { lhs },
+            if reversed { lhs } else { rhs },
+        ),
         M::Fmul | M::Fmulp | M::Fimul => (BinaryOp::Mul, lhs, rhs),
-        M::Fdiv | M::Fdivp | M::Fdivr | M::Fdivrp | M::Fidiv | M::Fidivr => (BinaryOp::Div, if reversed { rhs } else { lhs }, if reversed { lhs } else { rhs }),
+        M::Fdiv | M::Fdivp | M::Fdivr | M::Fdivrp | M::Fidiv | M::Fidivr => (
+            BinaryOp::Div,
+            if reversed { rhs } else { lhs },
+            if reversed { lhs } else { rhs },
+        ),
         _ => return Ok(false),
     };
     // Checked operand access and x87 stack/exception selection stay here.
@@ -159,13 +250,19 @@ fn execute_binary(
     // exceptional paths reuse the full APFloat implementation exactly once.
     let accelerated = if input_flags == 0 {
         jit.binary_float(operation, lhs, rhs, state.control_word)
-    } else { None };
-    let result = accelerated.unwrap_or_else(|| x87_math::binary_with_input_flags(
-        operation, lhs, rhs, state.control_word, input_flags));
+    } else {
+        None
+    };
+    let result = accelerated.unwrap_or_else(|| {
+        x87_math::binary_with_input_flags(operation, lhs, rhs, state.control_word, input_flags)
+    });
     if let Some((value, c1)) = commit_register_math_result(state, result) {
         set_c1(state, c1);
         write_st(state, destination, value);
-        if matches!(mnemonic, M::Faddp | M::Fsubp | M::Fsubrp | M::Fmulp | M::Fdivp | M::Fdivrp) {
+        if matches!(
+            mnemonic,
+            M::Faddp | M::Fsubp | M::Fsubrp | M::Fmulp | M::Fdivp | M::Fdivrp
+        ) {
             super::pop(state);
         }
     }
@@ -188,7 +285,9 @@ fn execute_unary_or_scale(
         return execute_remainder(state, mnemonic == Mnemonic::Fprem1);
     }
 
-    let Some(source) = super::read_st_with_outcome(state, 0) else { return Ok(true); };
+    let Some(source) = super::read_st_with_outcome(state, 0) else {
+        return Ok(true);
+    };
     let value = source.value;
     match mnemonic {
         Mnemonic::Fabs | Mnemonic::Fchs => {
@@ -219,7 +318,9 @@ fn execute_unary_or_scale(
             }
         }
         Mnemonic::Fscale => {
-            let Some(exponent) = read_st(state, 1) else { return Ok(true); };
+            let Some(exponent) = read_st(state, 1) else {
+                return Ok(true);
+            };
             let result = x87_math::scale(value, exponent, state.control_word);
             if let Some((value, c1)) = commit_register_math_result(state, result) {
                 set_c1(state, c1);
@@ -285,8 +386,12 @@ fn execute_fxam(state: &mut X87State) {
 }
 
 fn execute_remainder(state: &mut X87State, nearest_even: bool) -> Result<bool, CpuError> {
-    let Some(dividend) = read_st(state, 0) else { return Ok(true); };
-    let Some(divisor) = read_st(state, 1) else { return Ok(true); };
+    let Some(dividend) = read_st(state, 0) else {
+        return Ok(true);
+    };
+    let Some(divisor) = read_st(state, 1) else {
+        return Ok(true);
+    };
     let result = x87_math::remainder(dividend, divisor, nearest_even);
     if !raise_flags(state, result.exceptions) {
         return Ok(true);
@@ -297,9 +402,15 @@ fn execute_remainder(state: &mut X87State, nearest_even: bool) -> Result<bool, C
         state.status_word |= X87_C2;
     } else {
         clear_conditions(state);
-        if result.quotient_low3 & 0b100 != 0 { state.status_word |= X87_C0; }
-        if result.quotient_low3 & 0b001 != 0 { state.status_word |= X87_C1; }
-        if result.quotient_low3 & 0b010 != 0 { state.status_word |= X87_C3; }
+        if result.quotient_low3 & 0b100 != 0 {
+            state.status_word |= X87_C0;
+        }
+        if result.quotient_low3 & 0b001 != 0 {
+            state.status_word |= X87_C1;
+        }
+        if result.quotient_low3 & 0b010 != 0 {
+            state.status_word |= X87_C3;
+        }
     }
     Ok(true)
 }
@@ -309,17 +420,35 @@ fn memory_source(
     integer: bool,
     instruction: &NormalizedInstruction,
 ) -> Result<(Ext80, u16), CpuError> {
-    let raw = bytes.iter().take(8).enumerate().fold(0_u64, |value, (index, byte)| value | (u64::from(*byte) << (index * 8)));
+    let raw = bytes
+        .iter()
+        .take(8)
+        .enumerate()
+        .fold(0_u64, |value, (index, byte)| {
+            value | (u64::from(*byte) << (index * 8))
+        });
     if integer {
-        if !matches!(bytes.len(), 2 | 4) { return Err(unsupported(instruction)); }
+        if !matches!(bytes.len(), 2 | 4) {
+            return Err(unsupported(instruction));
+        }
         let bits = (bytes.len() * 8) as u32;
-        let signed = if bits == 64 { raw as i64 } else { ((raw << (64 - bits)) as i64) >> (64 - bits) };
+        let signed = if bits == 64 {
+            raw as i64
+        } else {
+            ((raw << (64 - bits)) as i64) >> (64 - bits)
+        };
         let result = x87_math::from_i128(i128::from(signed));
         return Ok((result.value, result.exceptions));
     }
     match bytes.len() {
-        4 => { let result = x87_math::from_f32_bits(raw as u32); Ok((result.value, result.exceptions)) }
-        8 => { let result = x87_math::from_f64_bits(raw); Ok((result.value, result.exceptions)) }
+        4 => {
+            let result = x87_math::from_f32_bits(raw as u32);
+            Ok((result.value, result.exceptions))
+        }
+        8 => {
+            let result = x87_math::from_f64_bits(raw);
+            Ok((result.value, result.exceptions))
+        }
         10 => Ok((Ext80::from_le_bytes(bytes.try_into().unwrap_or([0; 10])), 0)),
         _ => Err(unsupported(instruction)),
     }
@@ -343,14 +472,17 @@ fn is_nan(value: Ext80) -> bool {
 }
 
 fn second_register(instruction: &NormalizedInstruction) -> u8 {
-    instruction.float_register(1)
+    instruction
+        .float_register(1)
         .or_else(|| instruction.float_register(0))
         .unwrap_or(1)
 }
 
 fn binary_register_indices(instruction: &NormalizedInstruction) -> (u8, u8) {
     let destination = instruction.float_register(0).unwrap_or(0);
-    let source = instruction.float_register(1).unwrap_or(if destination == 0 { 1 } else { 0 });
+    let source = instruction
+        .float_register(1)
+        .unwrap_or(if destination == 0 { 1 } else { 0 });
     (destination, source)
 }
 
@@ -376,5 +508,8 @@ fn set_integer_compare_flags(regs: &mut Registers, result: Option<Ordering>) {
 }
 
 fn unsupported(instruction: &NormalizedInstruction) -> CpuError {
-    CpuError::UnsupportedOpcode { opcode: instruction.decoded.opcode, ip: instruction.decoded.start_ip }
+    CpuError::UnsupportedOpcode {
+        opcode: instruction.decoded.opcode,
+        ip: instruction.decoded.start_ip,
+    }
 }

@@ -50,13 +50,21 @@ impl Win16HostAcmNativeFailure {
         Self { operation, result }
     }
 
-    pub const fn operation(self) -> Win16HostAcmNativeOperation { self.operation }
-    pub const fn result(self) -> u32 { self.result }
+    pub const fn operation(self) -> Win16HostAcmNativeOperation {
+        self.operation
+    }
+    pub const fn result(self) -> u32 {
+        self.result
+    }
 }
 
 impl fmt::Display for Win16HostAcmNativeFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} returned MMRESULT {:#x}", self.operation, self.result)
+        write!(
+            formatter,
+            "{} returned MMRESULT {:#x}",
+            self.operation, self.result
+        )
     }
 }
 
@@ -70,16 +78,29 @@ pub struct Win16HostAcmHandle {
 
 impl Win16HostAcmHandle {
     /// Host-created identity; its parts are opaque to the runtime consumer.
-    pub const fn new(token: u64, generation: u32) -> Self { Self { token, generation } }
-    pub const fn token(self) -> u64 { self.token }
-    pub const fn generation(self) -> u32 { self.generation }
+    pub const fn new(token: u64, generation: u32) -> Self {
+        Self { token, generation }
+    }
+    pub const fn token(self) -> u64 {
+        self.token
+    }
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostAcmObjectKind { DriverId, Driver, Stream }
+pub enum Win16HostAcmObjectKind {
+    DriverId,
+    Driver,
+    Stream,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostAcmTagKind { Format, Filter }
+pub enum Win16HostAcmTagKind {
+    Format,
+    Filter,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16HostAcmDetailQuery {
@@ -129,32 +150,84 @@ pub struct Win16HostAcmItemDetails {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostAcmEnumerationRecord {
-    Driver { driver_id: Win16HostAcmHandle, support: u32 },
-    Tag { driver_id: Win16HostAcmHandle, support: u32, details: Win16HostAcmTagDetails },
-    Item { driver_id: Win16HostAcmHandle, support: u32, details: Win16HostAcmItemDetails },
+    Driver {
+        driver_id: Win16HostAcmHandle,
+        support: u32,
+    },
+    Tag {
+        driver_id: Win16HostAcmHandle,
+        support: u32,
+        details: Win16HostAcmTagDetails,
+    },
+    Item {
+        driver_id: Win16HostAcmHandle,
+        support: u32,
+        details: Win16HostAcmItemDetails,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostAcmChooseKind { Format, Filter }
+pub enum Win16HostAcmChooseKind {
+    Format,
+    Filter,
+}
 
 #[derive(Debug)]
 pub enum Win16HostAcmOperation {
     GetVersion,
-    Metrics { object: Option<(Win16HostAcmObjectKind, Win16HostAcmHandle)>, metric: u16 },
-    DriverEnum { instance: u32, flags: u32 },
-    DriverAdd { module_instance: u16, name: Option<Vec<u8>>, priority: u32, flags: u32 },
-    DriverRemove { driver_id: Win16HostAcmHandle, flags: u32 },
+    Metrics {
+        object: Option<(Win16HostAcmObjectKind, Win16HostAcmHandle)>,
+        metric: u16,
+    },
+    DriverEnum {
+        instance: u32,
+        flags: u32,
+    },
+    DriverAdd {
+        module_instance: u16,
+        name: Option<Vec<u8>>,
+        priority: u32,
+        flags: u32,
+    },
+    DriverRemove {
+        driver_id: Win16HostAcmHandle,
+        flags: u32,
+    },
     /// Retire only a host-side borrowed identity created by enumeration or
     /// acmDriverID. Added driver IDs require the real acmDriverRemove path.
-    DriverIdRelease { driver_id: Win16HostAcmHandle },
-    DriverOpen { driver_id: Win16HostAcmHandle, flags: u32 },
-    DriverClose { driver: Win16HostAcmHandle, flags: u32 },
-    DriverId { object_kind: Win16HostAcmObjectKind, object: Win16HostAcmHandle, flags: u32 },
-    DriverPriority { driver_id: Win16HostAcmHandle, priority: u32, flags: u32 },
+    DriverIdRelease {
+        driver_id: Win16HostAcmHandle,
+    },
+    DriverOpen {
+        driver_id: Win16HostAcmHandle,
+        flags: u32,
+    },
+    DriverClose {
+        driver: Win16HostAcmHandle,
+        flags: u32,
+    },
+    DriverId {
+        object_kind: Win16HostAcmObjectKind,
+        object: Win16HostAcmHandle,
+        flags: u32,
+    },
+    DriverPriority {
+        driver_id: Win16HostAcmHandle,
+        priority: u32,
+        flags: u32,
+    },
     /// The host adapter only forwards documented scalar ACM messages; an
     /// unclassified message returns MMSYSERR_NOTSUPPORTED there.
-    DriverMessage { driver: Win16HostAcmHandle, message: u16, param1: u32, param2: u32 },
-    DriverDetails { driver_id: Win16HostAcmHandle, flags: u32 },
+    DriverMessage {
+        driver: Win16HostAcmHandle,
+        message: u16,
+        param1: u32,
+        param2: u32,
+    },
+    DriverDetails {
+        driver_id: Win16HostAcmHandle,
+        flags: u32,
+    },
     TagDetails {
         kind: Win16HostAcmTagKind,
         driver: Option<(Win16HostAcmObjectKind, Win16HostAcmHandle)>,
@@ -213,8 +286,15 @@ pub enum Win16HostAcmOperation {
         flags: u32,
         query_only: bool,
     },
-    StreamClose { stream: Win16HostAcmHandle, flags: u32 },
-    StreamSize { stream: Win16HostAcmHandle, input_bytes: u32, flags: u32 },
+    StreamClose {
+        stream: Win16HostAcmHandle,
+        flags: u32,
+    },
+    StreamSize {
+        stream: Win16HostAcmHandle,
+        input_bytes: u32,
+        flags: u32,
+    },
     StreamPrepareHeader {
         stream: Win16HostAcmHandle,
         header_token: u64,
@@ -227,7 +307,11 @@ pub enum Win16HostAcmOperation {
         destination: Vec<u8>,
         reserved: [u32; 10],
     },
-    StreamUnprepareHeader { stream: Win16HostAcmHandle, header_token: u64, flags: u32 },
+    StreamUnprepareHeader {
+        stream: Win16HostAcmHandle,
+        header_token: u64,
+        flags: u32,
+    },
     StreamConvert {
         stream: Win16HostAcmHandle,
         header_token: u64,
@@ -235,19 +319,43 @@ pub enum Win16HostAcmOperation {
         destination: Vec<u8>,
         flags: u32,
     },
-    StreamReset { stream: Win16HostAcmHandle, flags: u32 },
+    StreamReset {
+        stream: Win16HostAcmHandle,
+        flags: u32,
+    },
 }
 
 #[derive(Debug)]
 pub enum Win16HostAcmResult {
     Scalar(u32),
-    Metric { result: u32, value: u32 },
-    Handle { result: u32, handle: Option<Win16HostAcmHandle> },
-    Enumerated { result: u32, records: Vec<Win16HostAcmEnumerationRecord> },
-    DriverDetails { result: u32, details: Win16HostAcmDriverDetails },
-    TagDetails { result: u32, details: Win16HostAcmTagDetails },
-    ItemDetails { result: u32, details: Win16HostAcmItemDetails },
-    FormatSuggest { result: u32, destination: Vec<u8> },
+    Metric {
+        result: u32,
+        value: u32,
+    },
+    Handle {
+        result: u32,
+        handle: Option<Win16HostAcmHandle>,
+    },
+    Enumerated {
+        result: u32,
+        records: Vec<Win16HostAcmEnumerationRecord>,
+    },
+    DriverDetails {
+        result: u32,
+        details: Box<Win16HostAcmDriverDetails>,
+    },
+    TagDetails {
+        result: u32,
+        details: Win16HostAcmTagDetails,
+    },
+    ItemDetails {
+        result: u32,
+        details: Win16HostAcmItemDetails,
+    },
+    FormatSuggest {
+        result: u32,
+        destination: Vec<u8>,
+    },
     Chosen {
         result: u32,
         data: Vec<u8>,
@@ -259,8 +367,14 @@ pub enum Win16HostAcmResult {
         /// `None` means pszName was NULL; `Some` owns the full cchName buffer.
         saved_name: Option<Vec<u8>>,
     },
-    StreamSize { result: u32, output_bytes: u32 },
-    StreamOpened { result: u32, stream: Option<Win16HostAcmHandle> },
+    StreamSize {
+        result: u32,
+        output_bytes: u32,
+    },
+    StreamOpened {
+        result: u32,
+        stream: Option<Win16HostAcmHandle>,
+    },
     StreamHeader {
         result: u32,
         status: u32,

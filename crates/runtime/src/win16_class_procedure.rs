@@ -17,20 +17,37 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         // This preflight is a runtime safety policy, not a claim about the
         // historical error code for every malformed Win16 callback pointer.
-        if !self.valid_class_window_procedure(address, memory) { return Ok(0); }
-        let Some(&native) = self.window_handles.get(&window) else { return Ok(0); };
-        if window == 0 || self.window_host_class(window) != Some(class)
+        if !self.valid_class_window_procedure(address, memory) {
+            return Ok(0);
+        }
+        let Some(&native) = self.window_handles.get(&window) else {
+            return Ok(0);
+        };
+        if window == 0
+            || self.window_host_class(window) != Some(class)
             || self.window_system_classes.contains_key(&window)
         {
             return Ok(0);
         }
-        let Some(entry) = self.window_classes.entries.iter_mut()
-            .find(|entry| entry.host_class == class) else { return Ok(0); };
-        let Some(procedure) = self.window_procedures.get_mut(&window) else { return Ok(0); };
-        if procedure.class != class { return Ok(0); }
-        let Some(history) = self.window_data.get_mut(&window).and_then(|state|
-            state.procedure_roots_for_owner_mut(native, class, procedure.instance))
-        else { return Ok(0); };
+        let Some(entry) = self
+            .window_classes
+            .entries
+            .iter_mut()
+            .find(|entry| entry.host_class == class)
+        else {
+            return Ok(0);
+        };
+        let Some(procedure) = self.window_procedures.get_mut(&window) else {
+            return Ok(0);
+        };
+        if procedure.class != class {
+            return Ok(0);
+        }
+        let Some(history) = self.window_data.get_mut(&window).and_then(|state| {
+            state.procedure_roots_for_owner_mut(native, class, procedure.instance)
+        }) else {
+            return Ok(0);
+        };
 
         // The selected HWND history and class history have different owners.
         // Reserve both before publishing either root or changing either FAR.
@@ -41,13 +58,21 @@ impl Win16State {
             &mut procedure.address,
             history,
             address,
-            |roots| roots.try_reserve(1).map_err(|_| RuntimeError::new(
-                Kind::ResourceExhausted, "Win16 class procedure history cannot grow")),
+            |roots| {
+                roots.try_reserve(1).map_err(|_| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "Win16 class procedure history cannot grow",
+                    )
+                })
+            },
         )
     }
 
     fn valid_class_window_procedure(&self, address: u32, memory: &Memory) -> bool {
-        if address == 0 { return false; }
+        if address == 0 {
+            return false;
+        }
         let selector = (address >> 16) as u16;
         // SelectorTable identifies descriptors by raw >> 3. RPL/TI aliases
         // must not turn service or callback-return gates into guest WNDPROCs.
@@ -63,8 +88,14 @@ impl Win16State {
             // gates. Only a published WNDPROC gate has the required ABI.
             return false;
         }
-        self.selectors.pointer_from_far(address).ok().is_some_and(|pointer|
-            self.selectors.translate(pointer, Access::Execute, 1, memory).is_ok())
+        self.selectors
+            .pointer_from_far(address)
+            .ok()
+            .is_some_and(|pointer| {
+                self.selectors
+                    .translate(pointer, Access::Execute, 1, memory)
+                    .is_ok()
+            })
     }
 }
 
@@ -81,14 +112,22 @@ fn replace_procedures(
 ) -> Result<u32, RuntimeError> {
     let old_class = *class_address;
     let old_window = *window_address;
-    let retain_class = old_class != 0 && old_class != replacement
-        && !class_history.contains(&old_class);
-    let retain_window = old_window != 0 && old_window != replacement
-        && !window_history.contains(&old_window);
-    if retain_class { reserve(class_history)?; }
-    if retain_window { reserve(window_history)?; }
-    if retain_class { class_history.push(old_class); }
-    if retain_window { window_history.push(old_window); }
+    let retain_class =
+        old_class != 0 && old_class != replacement && !class_history.contains(&old_class);
+    let retain_window =
+        old_window != 0 && old_window != replacement && !window_history.contains(&old_window);
+    if retain_class {
+        reserve(class_history)?;
+    }
+    if retain_window {
+        reserve(window_history)?;
+    }
+    if retain_class {
+        class_history.push(old_class);
+    }
+    if retain_window {
+        window_history.push(old_window);
+    }
     *class_address = replacement;
     *window_address = replacement;
     // These are raw FAR roots, like saved SetWindowLong chains. They retain
@@ -109,16 +148,25 @@ mod tests {
             let mut class_history = vec![0x3456_0030];
             let mut window_history = vec![0x4567_0040];
             let mut calls = 0;
-            let error = replace_procedures(&mut class_address, &mut class_history,
-                &mut window_address, &mut window_history, 0x5678_0050, |roots| {
+            let error = replace_procedures(
+                &mut class_address,
+                &mut class_history,
+                &mut window_address,
+                &mut window_history,
+                0x5678_0050,
+                |roots| {
                     calls += 1;
                     if calls == failure {
-                        return Err(RuntimeError::new(Kind::ResourceExhausted,
-                            "injected procedure history reservation failure"));
+                        return Err(RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "injected procedure history reservation failure",
+                        ));
                     }
                     roots.try_reserve(1).unwrap();
                     Ok(())
-                }).unwrap_err();
+                },
+            )
+            .unwrap_err();
             assert_eq!(error.kind(), Kind::ResourceExhausted);
             assert_eq!(calls, failure);
             assert_eq!(class_address, 0x1234_0010);
@@ -134,10 +182,18 @@ mod tests {
         let mut window_address = 0x2345_0020;
         let mut class_history = vec![class_address];
         let mut window_history = vec![window_address];
-        assert_eq!(replace_procedures(&mut class_address, &mut class_history,
-            &mut window_address, &mut window_history, 0x5678_0050,
-            |_| panic!("already-rooted procedures cannot require allocation")).unwrap(),
-            0x1234_0010);
+        assert_eq!(
+            replace_procedures(
+                &mut class_address,
+                &mut class_history,
+                &mut window_address,
+                &mut window_history,
+                0x5678_0050,
+                |_| panic!("already-rooted procedures cannot require allocation")
+            )
+            .unwrap(),
+            0x1234_0010
+        );
         assert_eq!((class_address, window_address), (0x5678_0050, 0x5678_0050));
         assert_eq!(class_history, [0x1234_0010]);
         assert_eq!(window_history, [0x2345_0020]);

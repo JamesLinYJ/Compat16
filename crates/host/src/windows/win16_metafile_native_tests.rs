@@ -282,22 +282,26 @@ fn metafile_native_nested_enumeration_keeps_exact_tables_and_callbacks() {
     let create = record(0x02fa, &[0, 1, 0, 0xff, 0]);
     let mut outer = None;
     let mut inner = None;
-    let (success, retired) = f.enumerate(stream(&[create.clone()], 1), |f, id, bytes| {
-        let table = f.table(id);
-        outer = f.draw(Some(id), bytes, table)[0];
-        let (ok, retired) = f.enumerate(stream(&[create.clone()], 1), |f, nested, bytes| {
-            assert_ne!(nested, id);
-            assert_eq!(f.table(nested), vec![None]);
-            let table = f.table(nested);
-            inner = f.draw(Some(nested), bytes, table)[0];
+    let (success, retired) =
+        f.enumerate(stream(std::slice::from_ref(&create), 1), |f, id, bytes| {
+            let table = f.table(id);
+            outer = f.draw(Some(id), bytes, table)[0];
+            let (ok, retired) = f.enumerate(
+                stream(std::slice::from_ref(&create), 1),
+                |f, nested, bytes| {
+                    assert_ne!(nested, id);
+                    assert_eq!(f.table(nested), vec![None]);
+                    let table = f.table(nested);
+                    inner = f.draw(Some(nested), bytes, table)[0];
+                    true
+                },
+            );
+            assert!(ok);
+            assert_eq!(retired, vec![inner.unwrap()]);
+            assert_ne!(outer, inner);
+            assert_eq!(f.table(id), vec![outer]);
             true
         });
-        assert!(ok);
-        assert_eq!(retired, vec![inner.unwrap()]);
-        assert_ne!(outer, inner);
-        assert_eq!(f.table(id), vec![outer]);
-        true
-    });
     assert!(success);
     assert_eq!(retired, vec![outer.unwrap()]);
     assert!(f.objects.metafile_object(inner.unwrap()).unwrap().is_none());
@@ -362,14 +366,28 @@ fn wing_bitmap(
     use super::super::super::{
         win16_wing_dib_header::BitmapInfoHeaderWire, win16_wing_dib_storage::Win16DibSectionOwner,
     };
-    let header = BitmapInfoHeaderWire::new(40, 2, 2, 1, 32, 0, 16, 0, 0, 0, 0).into_bytes();
+    let header =
+        BitmapInfoHeaderWire::new(crate::windows::win16_wing_dib_header::BitmapHeaderFields {
+            size: 40,
+            width: 2,
+            height: 2,
+            planes: 1,
+            bit_count: 32,
+            compression: 0,
+            image_size: 16,
+            x_pixels_per_meter: 0,
+            y_pixels_per_meter: 0,
+            colors_used: 0,
+            colors_important: 0,
+        })
+        .into_bytes();
     let dc = f.dcs.lease_dc(f.dc).unwrap().unwrap();
     let created = Win16DibSectionOwner::create(dc.native(), &header, 16)
         .unwrap()
         .unwrap();
     let token = f
         .objects
-        .adopt_dib_section(created.bitmap, Arc::clone(&created.owner))
+        .adopt_dib_section(created.bitmap, std::rc::Rc::clone(&created.owner))
         .unwrap()
         .unwrap();
     created.memory.validate_read(0, 4).unwrap();

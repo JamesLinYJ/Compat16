@@ -3,6 +3,8 @@
 //! This is nested under `win16_runtime`: all guest addresses remain checked
 //! RAM offsets, while identities and recovery leases stay private to the task.
 
+use crate::invocation::Pe32Execution;
+
 use guest_core::{arena::ReservedRegion, memory::Memory};
 use win16_abi::{
     Win16CallFrame, Win16ReturnKind,
@@ -464,10 +466,12 @@ impl super::Win16State {
                 let return_to =
                     self.far_return(&cpu.regs, memory, source_stack_cleanup.callee_pop_bytes)?;
                 let value = self.pe32_dispatch.load_library(
-                    cpu,
-                    memory,
-                    &mut self.win32_imports,
-                    host,
+                    Pe32Execution {
+                        cpu,
+                        memory,
+                        imports: &mut self.win32_imports,
+                        host,
+                    },
                     &library_name,
                     reserved_hfile,
                     flags,
@@ -544,10 +548,12 @@ impl super::Win16State {
                 })?;
                 let return_to = self.far_return(&cpu.regs, memory, cleanup)?;
                 let value = self.pe32_dispatch.call_procedure(
-                    cpu,
-                    memory,
-                    &mut self.win32_imports,
-                    host,
+                    Pe32Execution {
+                        cpu,
+                        memory,
+                        imports: &mut self.win32_imports,
+                        host,
+                    },
                     &self.selectors,
                     call,
                     step_limit,

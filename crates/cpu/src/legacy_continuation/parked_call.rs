@@ -11,6 +11,8 @@ pub struct PreparedLegacyParkedCallResume<ParkedProof, CallProof> {
     rearmed: LegacyCpuCallContinuation<CallProof>,
 }
 
+type ResumeResult<T, E> = Result<T, LegacyCpuContinuationError<E>>;
+
 impl Cpu {
     /// The parked and call register images must be the same original caller.
     /// Each binding validates its own retained roots and growth history; a
@@ -22,10 +24,7 @@ impl Cpu {
         policy: CallEffectPolicy,
         parked_binding: &P,
         caller_binding: &C,
-    ) -> Result<
-        PreparedLegacyParkedCallResume<P::Proof, C::Proof>,
-        LegacyCpuContinuationError<P::Error>,
-    >
+    ) -> ResumeResult<PreparedLegacyParkedCallResume<P::Proof, C::Proof>, P::Error>
     where
         P: LegacyCpuBinding,
         C: LegacyCpuBinding<Error = P::Error>,
@@ -85,7 +84,7 @@ impl Cpu {
         prepared: PreparedLegacyParkedCallResume<P::Proof, C::Proof>,
         parked_binding: &P,
         caller_binding: &C,
-    ) -> Result<LegacyCpuCallContinuation<C::Proof>, LegacyCpuContinuationError<P::Error>>
+    ) -> ResumeResult<LegacyCpuCallContinuation<C::Proof>, P::Error>
     where
         P: LegacyCpuBinding,
         C: LegacyCpuBinding<Error = P::Error>,

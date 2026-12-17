@@ -170,7 +170,7 @@ impl Win16NetworkHost {
         let mut last = None;
         loop {
             let token = self.sockets.keys().copied().find(|token| {
-                last.map_or(true, |previous| *token > previous)
+                last.is_none_or(|previous| *token > previous)
                     && self.socket_owners.get(token) == Some(&task)
             });
             let Some(token) = token else {

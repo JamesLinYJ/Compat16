@@ -9,9 +9,8 @@ use super::super::far_callback::Win16FarCallbackFrame;
 use super::super::{CallbackFrameId, CallbackKind, Win16State};
 use super::methods::is_known_oleobject_protocol;
 use super::{
-    OLE1_ERROR_ADDRESS, OLE1_ERROR_OBJECT, OLE1_OK,
-    OLE1_WAIT_FOR_RELEASE, Win16Ole1CallbackStage, Win16Ole1ClientProxyId,
-    Win16Ole1ObjectEffect,
+    OLE1_ERROR_ADDRESS, OLE1_ERROR_OBJECT, OLE1_OK, OLE1_WAIT_FOR_RELEASE, Win16Ole1CallbackStage,
+    Win16Ole1ClientProxyId, Win16Ole1ObjectEffect,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
@@ -33,7 +32,9 @@ impl Win16Ole1CallbackFrame {
         self.callback_id
     }
 
-    pub(in crate::win16_runtime) fn com_identity(&self) -> Option<super::Win16Ole1ComCallbackIdentity> {
+    pub(in crate::win16_runtime) fn com_identity(
+        &self,
+    ) -> Option<super::Win16Ole1ComCallbackIdentity> {
         match self.stage {
             Win16Ole1CallbackStage::ClientComAdviseNotification { callback, .. } => Some(callback),
             _ => None,

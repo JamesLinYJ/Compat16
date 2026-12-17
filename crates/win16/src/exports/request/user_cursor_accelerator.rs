@@ -76,8 +76,8 @@ pub fn decode_accelerator_resource(
     entries
         .try_reserve_exact(count)
         .map_err(|_| Win16AcceleratorResourceError::AllocationFailed)?;
-    let mut records = bytes.chunks_exact(ACCELERATOR_ENTRY_BYTES);
-    for record in records.by_ref() {
+    let (records, remainder) = bytes.as_chunks::<ACCELERATOR_ENTRY_BYTES>();
+    for record in records {
         let wire = AcceleratorEntry16Wire::read_from_bytes(record)
             .map_err(|_| Win16AcceleratorResourceError::TruncatedRecord)?;
         let last = wire.flags & ACCELERATOR_END != 0;
@@ -90,7 +90,7 @@ pub fn decode_accelerator_resource(
             return Ok(entries);
         }
     }
-    if !records.remainder().is_empty() {
+    if !remainder.is_empty() {
         return Err(Win16AcceleratorResourceError::TruncatedRecord);
     }
     Err(Win16AcceleratorResourceError::MissingLastMarker)

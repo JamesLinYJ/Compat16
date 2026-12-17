@@ -33,17 +33,17 @@ pub(super) fn route_data_terminal(
                 ));
             }
             if !receipt.queued {
-                journal.cancel_call(call).map_err(|message| {
-                    RuntimeError::new(Kind::InternalInvariant, message)
-                })?;
+                journal
+                    .cancel_call(call)
+                    .map_err(|message| RuntimeError::new(Kind::InternalInvariant, message))?;
                 Ok(Win16Ole1ClientDdeDisposition::DdeCallRejected {
                     operation: binding_operation,
                     call,
                 })
             } else {
-                journal.bind_post_receipt(call, &receipt).map_err(|message| {
-                    RuntimeError::new(Kind::InternalInvariant, message)
-                })?;
+                journal
+                    .bind_post_receipt(call, &receipt)
+                    .map_err(|message| RuntimeError::new(Kind::InternalInvariant, message))?;
                 Ok(Win16Ole1ClientDdeDisposition::DdeCallPosted {
                     operation: binding_operation,
                     call,

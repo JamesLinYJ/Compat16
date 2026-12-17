@@ -1,5 +1,14 @@
 //! Checked callbacks and exact Release-target helpers for OLESVR task exit.
 
+type PendingOwnerRelease = (
+    Ole1ReleaseTarget,
+    crate::Win16HostClassicDdeEndpoint,
+    u64,
+    Vec<crate::Win16ClassicDdeConversationId>,
+);
+
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::{OwnerId, memory::Memory};
 use win16_abi::Access;
@@ -422,9 +431,7 @@ impl super::Win16State {
             return Err(error);
         }
         let active_call = match self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &arguments,
             Win16FarCallbackConvention::Pascal,
@@ -463,15 +470,7 @@ impl super::Win16State {
     pub(super) fn next_owner_release_wait(
         &self,
         owner: OwnerId,
-    ) -> Result<
-        Option<(
-            Ole1ReleaseTarget,
-            crate::Win16HostClassicDdeEndpoint,
-            u64,
-            Vec<crate::Win16ClassicDdeConversationId>,
-        )>,
-        RuntimeError,
-    > {
+    ) -> Result<Option<PendingOwnerRelease>, RuntimeError> {
         for (document, record) in self.ole1_server_state.owner_documents(owner) {
             if !record.conversations.is_empty() {
                 let target = self.document_release_identity(owner, document)?;

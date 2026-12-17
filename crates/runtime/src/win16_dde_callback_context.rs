@@ -1,8 +1,8 @@
 //! Temporary Win16 CONVCONTEXT16 allocation for DDE callbacks.
 
+use compat_services::win16_dde::DdeConvContext16;
 use guest_core::{OwnerId, memory::Memory};
 use win16_abi::{AllocationFlags, GlobalHandle};
-use compat_services::win16_dde::DdeConvContext16;
 
 use super::Win16State;
 use crate::RuntimeError;
@@ -37,14 +37,20 @@ impl Win16State {
                 AllocationFlags::fixed().with_zero_init(),
             )
             .map_err(crate::runtime_error)?;
-        let frame = self.dde_callbacks.last_mut().expect("exact DDE owner checked");
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .expect("exact DDE owner checked");
         frame.context_allocation = Some(allocation);
         frame.context_allocation_locked = false;
         let pointer = self
             .heap
             .lock(allocation, &mut self.selectors, memory)
             .map_err(crate::runtime_error)?;
-        let frame = self.dde_callbacks.last_mut().expect("exact DDE owner retained");
+        let frame = self
+            .dde_callbacks
+            .last_mut()
+            .expect("exact DDE owner retained");
         frame.context_allocation_locked = true;
         let encoded = DdeConvContext16 {
             flags: context.flags,
@@ -60,4 +66,3 @@ impl Win16State {
         Ok((allocation, pointer.far_value()))
     }
 }
-

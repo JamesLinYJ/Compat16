@@ -1,7 +1,7 @@
 //! Task resource cleanup after every PE32 image owner has retired.
 
-use super::*;
 use super::super::aggregate_errors;
+use super::*;
 
 impl Pe32ThunkDispatcher {
     pub(super) fn retire_import_resources(
@@ -29,8 +29,14 @@ impl Pe32ThunkDispatcher {
             handles.extend(imports.live_guest_handles());
         }
         if let Err(error) = searches.try_reserve_exact(search_count) {
-            keep_first(&mut first_error, RuntimeError::with_source(
-                Kind::ResourceExhausted, "reserve PE32 task search cleanup list", error));
+            keep_first(
+                &mut first_error,
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve PE32 task search cleanup list",
+                    error,
+                ),
+            );
         } else {
             searches.extend(imports.live_guest_search_handles());
         }
@@ -61,33 +67,46 @@ impl Pe32ThunkDispatcher {
                         Win32HostImportValue::Bool(false) => {
                             let primary = native_cleanup_failure(
                                 "FindClose for PE32 task search",
-                                Win32HostImportValue::Bool(false), last_error);
+                                Win32HostImportValue::Bool(false),
+                                last_error,
+                            );
                             match imports.finish_close_search_handle(guest, false) {
                                 Ok(()) => Some(primary),
                                 Err(cleanup) => Some(aggregate_errors(
                                     "native search close and owner restoration failed",
-                                    primary, cleanup)),
+                                    primary,
+                                    cleanup,
+                                )),
                             }
                         }
                         value => {
                             let primary = native_cleanup_failure(
-                                "FindClose for PE32 task search", value, last_error);
+                                "FindClose for PE32 task search",
+                                value,
+                                last_error,
+                            );
                             match imports.finish_close_search_handle(guest, false) {
                                 Ok(()) => Some(primary),
                                 Err(cleanup) => Some(aggregate_errors(
                                     "native search result and owner restoration failed",
-                                    primary, cleanup)),
+                                    primary,
+                                    cleanup,
+                                )),
                             }
                         }
                     };
-                    if let Some(error) = error { keep_first(&mut first_error, error); }
+                    if let Some(error) = error {
+                        keep_first(&mut first_error, error);
+                    }
                 }
                 Err(primary) => {
                     let error = match imports.finish_close_search_handle(guest, false) {
                         Ok(()) => primary,
                         Err(cleanup) => aggregate_errors(
                             "task search close failed and owner restoration failed",
-                            primary, cleanup),
+                            primary,
+                            cleanup,
+                        ),
                     };
                     keep_first(&mut first_error, error);
                 }
@@ -179,7 +198,8 @@ impl Pe32ThunkDispatcher {
                 }
             };
             match host.win32_import(Win32HostImportCall::FreeSystemModule {
-                module: native, owner: host_owner,
+                module: native,
+                owner: host_owner,
             }) {
                 Ok(response) => {
                     let last_error = response.last_error;

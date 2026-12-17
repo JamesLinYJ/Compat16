@@ -6,9 +6,7 @@ use crate::{
     CpuCompatibilityGap, CpuError, CpuExecutionMode,
     memory_access::{AccessKind, CpuBus, LogicalSpan},
     memory_values, read_register,
-    system::{
-        CR0_PE, CR0_TS, CpuSystem, DR6_WRITABLE_MASK, DR7_GD, DR7_WRITABLE_MASK,
-    },
+    system::{CR0_PE, CR0_TS, CpuSystem, DR6_WRITABLE_MASK, DR7_GD, DR7_WRITABLE_MASK},
     write_register,
     x86_decode::{
         NormalizedSystemInstruction, SystemOperand, SystemOperation, SystemRegister,
@@ -93,9 +91,7 @@ fn execute_move(
                 system.debug.status |= 1 << 13;
                 system.debug.control &= !DR7_GD;
                 *bus.system_mut() = system;
-                return Err(CpuError::DebugFault {
-                    ip: instruction.ip,
-                });
+                return Err(CpuError::DebugFault { ip: instruction.ip });
             }
             require_privileged_context(registers, bus, instruction)?;
             let index = canonical_debug_register(register.index);
@@ -132,13 +128,12 @@ fn write_control_register(
         0 => {
             let current = *bus.system();
             let mut next = current;
-            if current.cr0 & CR0_PE == 0 && value & CR0_PE != 0 {
-                if !bus.architectural_mode_active() {
-                    return Err(compatibility_gap(
-                        instruction,
-                        CpuCompatibilityGap::ProtectedModeTransition,
-                    ));
-                }
+            if current.cr0 & CR0_PE == 0 && value & CR0_PE != 0 && !bus.architectural_mode_active()
+            {
+                return Err(compatibility_gap(
+                    instruction,
+                    CpuCompatibilityGap::ProtectedModeTransition,
+                ));
             }
             next.write_cr0(value)
                 .map_err(|_| general_protection_fault(instruction))?;
@@ -259,13 +254,11 @@ fn execute_lmsw(
     let mut next = current;
     next.write_cr0((current.cr0 & !0x0f) | (source & 0x0f) | (current.cr0 & CR0_PE))
         .map_err(|_| general_protection_fault(instruction))?;
-    if current.cr0 & CR0_PE == 0 && next.cr0 & CR0_PE != 0 {
-        if !bus.architectural_mode_active() {
-            return Err(compatibility_gap(
-                instruction,
-                CpuCompatibilityGap::ProtectedModeTransition,
-            ));
-        }
+    if current.cr0 & CR0_PE == 0 && next.cr0 & CR0_PE != 0 && !bus.architectural_mode_active() {
+        return Err(compatibility_gap(
+            instruction,
+            CpuCompatibilityGap::ProtectedModeTransition,
+        ));
     }
     // LMSW cannot clear PE; the helper's sticky-PE rule leaves no valid mode
     // change here. Commit only after every read and architectural check passes.

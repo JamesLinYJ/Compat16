@@ -11,7 +11,7 @@ impl Ole1ServerState {
         atoms: Vec<u16>,
     ) -> Result<Ole1UnpublishedCleanupId, Ole1Status> {
         if atoms.is_empty()
-            || atoms.iter().any(|atom| *atom == 0)
+            || atoms.contains(&0)
             || endpoint.is_some() != worker_generation.is_some()
             || endpoint.is_some_and(|endpoint| endpoint.0 == 0)
             || worker_generation.is_some_and(|generation| generation == 0)

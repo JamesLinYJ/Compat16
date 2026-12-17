@@ -7,6 +7,8 @@
 mod context;
 mod events;
 mod paint;
+mod text;
+pub(crate) use text::TextFrame;
 
 #[cfg(test)]
 mod tests;
@@ -86,7 +88,7 @@ impl fmt::Display for WindowingError {
                 "Native window callback context is unavailable because the window was destroyed or initialization failed.",
             ),
             Self::SurfaceStatePoisoned => {
-                f.write_str("Native window surface state was poisoned by a previous panic.")
+                f.write_str("Native window surface is already borrowed by a reentrant update.")
             }
             Self::IdentifierExhausted => {
                 f.write_str("No unique 64-bit host window class identifiers remain.")
@@ -305,7 +307,42 @@ impl Windowing {
         handle: WindowHandle,
         surface: &Surface,
     ) -> Result<(), WindowingError> {
-        let dib = paint::OwnedDib::from_surface(surface)?;
+        self.present(
+            handle,
+            paint::Frame::Bitmap(paint::OwnedDib::from_surface(surface)?),
+        )
+    }
+
+    pub(crate) fn update_text(
+        &mut self,
+        handle: WindowHandle,
+        frame: TextFrame,
+    ) -> Result<(), WindowingError> {
+        self.present(handle, paint::Frame::Text(frame))
+    }
+
+    pub(crate) fn track_drag(&self, handle: WindowHandle) -> Result<(), WindowingError> {
+        self.windows
+            .get(&handle)
+            .ok_or(WindowingError::UnknownWindow(handle))?
+            .context()?
+            .track_drag();
+        Ok(())
+    }
+
+    pub(crate) fn client_size(&self, handle: WindowHandle) -> Result<(i32, i32), WindowingError> {
+        let hwnd = self.window_handle(handle)?;
+        let mut rect = windows_sys::Win32::Foundation::RECT::default();
+        // SAFETY: This HWND belongs to the UI thread. The caller owns the rectangle.
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rect) }
+            == 0
+        {
+            return Err(native_error("GetClientRect"));
+        }
+        Ok((rect.right, rect.bottom))
+    }
+
+    fn present(&mut self, handle: WindowHandle, frame: paint::Frame) -> Result<(), WindowingError> {
         let hwnd = self.window_handle(handle)?;
         let context = self
             .windows
@@ -314,12 +351,20 @@ impl Windowing {
             .context()?;
         *context
             .surface
-            .lock()
-            .map_err(|_| WindowingError::SurfaceStatePoisoned)? = Some(dib);
+            .try_borrow_mut()
+            .map_err(|_| WindowingError::SurfaceStatePoisoned)? = Some(Rc::new(frame));
+        context.painted.set(false);
         if { paint::invalidate(hwnd, None) } == 0 {
             return Err(native_error("InvalidateRect"));
         }
         Ok(())
+    }
+
+    pub(crate) fn painted(&self, handle: WindowHandle) -> bool {
+        self.windows
+            .get(&handle)
+            .and_then(|window| window.context.as_ref())
+            .is_some_and(|context| context.painted.get() && !context.is_destroyed())
     }
 
     /// Clears a window's software image and invalidates its client area.
@@ -332,8 +377,9 @@ impl Windowing {
             .context()?;
         *context
             .surface
-            .lock()
+            .try_borrow_mut()
             .map_err(|_| WindowingError::SurfaceStatePoisoned)? = None;
+        context.painted.set(false);
         if { paint::invalidate(hwnd, None) } == 0 {
             return Err(native_error("InvalidateRect"));
         }
@@ -527,16 +573,13 @@ impl Windowing {
     }
 
     fn reap_destroyed_windows(&mut self) {
-        loop {
-            let Some(handle) = self.windows.iter().find_map(|(handle, window)| {
-                window
-                    .context
-                    .as_ref()
-                    .filter(|context| context.is_destroyed())
-                    .map(|_| *handle)
-            }) else {
-                break;
-            };
+        while let Some(handle) = self.windows.iter().find_map(|(handle, window)| {
+            window
+                .context
+                .as_ref()
+                .filter(|context| context.is_destroyed())
+                .map(|_| *handle)
+        }) {
             self.windows.remove(&handle);
             self.destroyed.insert(handle);
         }

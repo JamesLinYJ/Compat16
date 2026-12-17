@@ -1,5 +1,7 @@
 //! Typed MCI command parameter projection to official Windows MCI structures.
 
+type MciCommandReply = (Win16HostMciResult, Option<(u32, Option<u32>)>);
+
 use std::ptr;
 
 use runtime::{
@@ -54,25 +56,33 @@ pub(super) fn send_command(
     } else {
         None
     };
-    let callback = if flags & MCI_NOTIFY_VALUE != 0 {
+    // A null MCI_NOTIFY callback still executes the command. Windows returns
+    // success for MCI_CLOSE of MCI_ALL_DEVICE_ID with MCI_NOTIFY and a null
+    // parameter block, and for a string notify with a null hwnd. Every
+    // all-device command, not only CLOSE, has no single device generation.
+    // Skip the single-device route instead of failing the call. OPEN is sent
+    // to the all-devices id and still reserves its new-device route.
+    // MCIERR_NO_WINDOW remains the display-window error.
+    let all_devices = native_id == MCI_ALL_DEVICE_ID && message != MCI_OPEN_VALUE;
+    let notification = if flags & MCI_NOTIFY_VALUE != 0 && !all_devices {
+        match notify_target {
+            Some(notification_window) => Some(notify::reserve_command_notification(
+                context,
+                message,
+                native_id,
+                &parameters,
+                notification_window,
+                open_source_id,
+            )?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let callback = if notification.is_some() {
         context.state.sink as usize
     } else {
         0
-    };
-    let notification = if flags & MCI_NOTIFY_VALUE != 0 {
-        let Some(notification_window) = notify_target else {
-            return Ok(unsupported(MCIERR_NO_WINDOW_VALUE));
-        };
-        Some(notify::reserve_command_notification(
-            context,
-            message,
-            native_id,
-            &parameters,
-            notification_window,
-            open_source_id,
-        )?)
-    } else {
-        None
     };
     if message == MCI_CLOSE_VALUE {
         let closing_device = match target {
@@ -202,7 +212,7 @@ unsafe fn command_unsafe(
     flags: u32,
     callback: usize,
     parameters: P,
-) -> Result<(Win16HostMciResult, Option<(u32, Option<u32>)>), RuntimeError> {
+) -> Result<MciCommandReply, RuntimeError> {
     let mut output = Win16HostMciOutput::None;
     let code = match (message, parameters) {
         (
@@ -641,8 +651,7 @@ unsafe fn command_unsafe(
         ) => file::send(
             context,
             native_id,
-            message,
-            flags,
+            (message, flags),
             callback,
             filename,
             rectangle,

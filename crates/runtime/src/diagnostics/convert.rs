@@ -13,9 +13,7 @@ fn memory_kind(error: &MemoryError) -> Kind {
     match error {
         MemoryError::AllocationFailed
         | MemoryError::MappingIdentityExhausted
-        | MemoryError::RoutingEpochExhausted => {
-            Kind::ResourceExhausted
-        }
+        | MemoryError::RoutingEpochExhausted => Kind::ResourceExhausted,
         MemoryError::InvalidMapping => Kind::InternalInvariant,
         MemoryError::AtomicityUnavailable => Kind::CompatibilityGap,
         MemoryError::StorageAccess { .. } => Kind::HostFailure,
@@ -76,7 +74,11 @@ fn cpu_kind(error: &CpuError) -> Kind {
         CpuError::NestedExceptionDelivery { original, delivery } => {
             cpu_delivery_kind(cpu_kind(original), cpu_kind(delivery))
         }
-        CpuError::ProcessorShutdown { original, delivery, double_fault } => {
+        CpuError::ProcessorShutdown {
+            original,
+            delivery,
+            double_fault,
+        } => {
             let preceding = cpu_delivery_kind(cpu_kind(original), cpu_kind(delivery));
             cpu_delivery_kind(preceding, cpu_kind(double_fault))
         }
@@ -110,8 +112,7 @@ impl From<CpuContextRestoreError> for RuntimeError {
         } else {
             Kind::InternalInvariant
         };
-        Self::from_source(kind, error)
-            .with_context("restore a scheduler-owned CPU context")
+        Self::from_source(kind, error).with_context("restore a scheduler-owned CPU context")
     }
 }
 
@@ -130,9 +131,7 @@ fn dos_error_kind(error: &DosError) -> Kind {
     match error {
         DosError::Memory(error) => memory_kind(error),
         DosError::HostOperation(_) => Kind::HostFailure,
-        DosError::MalformedGuestInput(_) | DosError::InvalidMcbSignature { .. } => {
-            Kind::GuestFault
-        }
+        DosError::MalformedGuestInput(_) | DosError::InvalidMcbSignature { .. } => Kind::GuestFault,
         DosError::HostContractViolation(_)
         | DosError::HostMemoryContractViolation { .. }
         | DosError::RollbackFailure { .. } => Kind::InternalInvariant,

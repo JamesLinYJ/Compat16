@@ -64,9 +64,15 @@ pub enum Win16SoundWaitTarget {
 pub enum Win16SoundHostOperation {
     /// Reserve the play device exclusively for the SOUND.DRV queue. The owner
     /// must return a real reservation, not a local runtime boolean.
-    OpenSound { format: Win16SoundPcmFormat },
-    CloseSound { session: Win16SoundSession },
-    QueryPcmFormat { format: Win16SoundPcmFormat },
+    OpenSound {
+        format: Win16SoundPcmFormat,
+    },
+    CloseSound {
+        session: Win16SoundSession,
+    },
+    QueryPcmFormat {
+        format: Win16SoundPcmFormat,
+    },
     PlayOwnedPcm {
         session: Win16SoundSession,
         format: Win16SoundPcmFormat,
@@ -81,22 +87,30 @@ pub enum Win16SoundHostOperation {
         note_frame_boundaries: Vec<u64>,
     },
     /// Return a measured cumulative sample-frame position for this token.
-    PlaybackPosition { playback: Win16SoundPlayback },
+    PlaybackPosition {
+        playback: Win16SoundPlayback,
+    },
     /// Release a completed playback after the runtime commits its final
     /// measured position and queue prefix.
-    RetirePlayback { playback: Win16SoundPlayback },
+    RetirePlayback {
+        playback: Win16SoundPlayback,
+    },
     WaitPlayback {
         playback: Win16SoundPlayback,
         /// `SampleFrame` is absolute within this playback, not its last append.
         target: Win16SoundWaitTarget,
     },
-    StopPlayback { playback: Win16SoundPlayback },
+    StopPlayback {
+        playback: Win16SoundPlayback,
+    },
     PlayWave {
         source: Win16SoundSource,
         flags: u32,
     },
     /// Stop only the matching SOUND-owned asynchronous PlaySound lease.
-    StopPlayWave { lease: Win16SoundLease },
+    StopPlayWave {
+        lease: Win16SoundLease,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,19 +119,42 @@ pub enum Win16SoundHostResult {
         result: u16,
         session: Option<Win16SoundSession>,
     },
-    SoundClosed { result: u16 },
-    PcmFormat { result: u32, supported: bool },
-    PcmStarted { result: u32, playback: Option<Win16SoundPlayback> },
-    PcmAppended { result: u32 },
+    SoundClosed {
+        result: u16,
+    },
+    PcmFormat {
+        result: u32,
+        supported: bool,
+    },
+    PcmStarted {
+        result: u32,
+        playback: Option<Win16SoundPlayback>,
+    },
+    PcmAppended {
+        result: u32,
+    },
     /// `complete` means every owned header is quiescent. Natural completion
     /// reports the full accepted frame count; confirmed Stop/Reset completion
     /// may report a shorter measured prefix.
-    PlaybackPosition { result: u32, frames_played: u64, complete: bool },
+    PlaybackPosition {
+        result: u32,
+        frames_played: u64,
+        complete: bool,
+    },
     /// Idempotent receipt for the exact playback token's host record release.
-    PlaybackRetired { result: u32 },
+    PlaybackRetired {
+        result: u32,
+    },
     /// Same completion and cumulative-frame contract as PlaybackPosition.
-    PlaybackWait { result: u32, frames_played: u64, complete: bool },
-    PlaybackStopped { result: u32, status: Win16SoundStopStatus },
+    PlaybackWait {
+        result: u32,
+        frames_played: u64,
+        complete: bool,
+    },
+    PlaybackStopped {
+        result: u32,
+        status: Win16SoundStopStatus,
+    },
     PlayWave {
         result: bool,
         lease: Option<Win16SoundLease>,
@@ -128,7 +165,10 @@ pub enum Win16SoundHostResult {
     /// `NotOwned` is an exact retirement receipt for this lease even when
     /// `result` is false: the owner did not stop the replacement playback,
     /// but this caller's old token is no longer live.
-    PlayWaveStopped { result: bool, status: Win16SoundStopStatus },
+    PlayWaveStopped {
+        result: bool,
+        status: Win16SoundStopStatus,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

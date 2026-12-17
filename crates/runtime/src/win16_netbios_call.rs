@@ -5,17 +5,28 @@
 //! layouts; neither selector FAR values nor guest memory addresses cross the
 //! host boundary.
 
+type PreparedNetbiosPayload = (
+    crate::Win16HostNetbiosPayload,
+    Option<GuestOutputRange>,
+    Option<u16>,
+    u16,
+    u8,
+    [u8; 16],
+);
+
+use crate::invocation::Win16Call;
+
 use guest_core::memory::Memory;
 use guest_core::{GuestMemory, Registers, Selector};
 use win16_abi::{Access, SegmentedPointer};
 use zerocopy::{FromBytes, IntoBytes};
 
-use super::netbios_wire::{
-    NCB16_BYTES, NCBASTAT, NCBCHAINSEND, NCBCHAINSENDNA, NCBDGRECV, NCBDGRECVBC,
-    NCBDGSEND, NCBDGSENDBC, NCBENUM, NCBFINDNAME, NCBRECV, NCBRECVANY, NCBACTION,
-    NCBSEND, NCBSENDNA, NCBSSTAT, Ncb16Wire, ACTION_HEADER_BYTES,
-};
 use super::netbios_validation::{self, NetbiosCallValidation};
+use super::netbios_wire::{
+    ACTION_HEADER_BYTES, NCB16_BYTES, NCBACTION, NCBASTAT, NCBCHAINSEND, NCBCHAINSENDNA, NCBDGRECV,
+    NCBDGRECVBC, NCBDGSEND, NCBDGSENDBC, NCBENUM, NCBFINDNAME, NCBRECV, NCBRECVANY, NCBSEND,
+    NCBSENDNA, NCBSSTAT, Ncb16Wire,
+};
 use super::{
     Win16State,
     guest_ranges::{GuestOutputRange, commit_guest_writes},
@@ -72,7 +83,13 @@ pub(super) fn execute(
             Ok(result) => result,
             Err(error) if error.kind() == Kind::GuestFault => {
                 return complete_guest_status(
-                    state, registers, memory, &ncb_output, ncb, NRC_BADDR, return_to,
+                    state,
+                    registers,
+                    memory,
+                    &ncb_output,
+                    ncb,
+                    NRC_BADDR,
+                    return_to,
                 );
             }
             Err(error) => return Err(error),
@@ -87,7 +104,13 @@ pub(super) fn execute(
         let second_length = usize::from(u16::from_le_bytes([ncb.callname[0], ncb.callname[1]]));
         if usize::from(ncb.length.get()) + second_length > usize::from(u16::MAX) {
             return complete_guest_status(
-                state, registers, memory, &ncb_output, ncb, NRC_BUFLEN, return_to,
+                state,
+                registers,
+                memory,
+                &ncb_output,
+                ncb,
+                NRC_BUFLEN,
+                return_to,
             );
         }
     }
@@ -96,7 +119,13 @@ pub(super) fn execute(
         // Returning the native documented buffer-length status here avoids
         // giving an undersized owned allocation to an API that writes it.
         return complete_guest_status(
-            state, registers, memory, &ncb_output, ncb, NRC_BUFLEN, return_to,
+            state,
+            registers,
+            memory,
+            &ncb_output,
+            ncb,
+            NRC_BUFLEN,
+            return_to,
         );
     }
     let (payload, output_range, buffer_capacity, native_length, host_command, call_name) =
@@ -104,7 +133,13 @@ pub(super) fn execute(
             Ok(prepared) => prepared,
             Err(error) if error.kind() == Kind::GuestFault => {
                 return complete_guest_status(
-                    state, registers, memory, &ncb_output, ncb, NRC_BADDR, return_to,
+                    state,
+                    registers,
+                    memory,
+                    &ncb_output,
+                    ncb,
+                    NRC_BADDR,
+                    return_to,
                 );
             }
             Err(error) => return Err(error),
@@ -132,14 +167,15 @@ pub(super) fn execute(
     validation.length = ncb.length.get();
     if asynchronous {
         state.submit_netbios_async(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             call,
             validation,
             ncb,
-            ncb_output,
-            output_range,
+            (ncb_output, output_range),
             return_to,
         )
     } else {
@@ -179,10 +215,7 @@ fn complete_guest_status(
     state.complete_kernel_register_return(registers, return_to)
 }
 
-pub(super) fn result_for_ncb(
-    ncb: Ncb16Wire,
-    status: u8,
-) -> crate::Win16HostNetbiosResult {
+pub(super) fn result_for_ncb(ncb: Ncb16Wire, status: u8) -> crate::Win16HostNetbiosResult {
     crate::Win16HostNetbiosResult {
         function_return: status,
         retcode: status,
@@ -281,17 +314,7 @@ pub(super) fn prepare_payload(
     state: &Win16State,
     memory: &Memory,
     ncb: &Ncb16Wire,
-) -> Result<
-    (
-        crate::Win16HostNetbiosPayload,
-        Option<GuestOutputRange>,
-        Option<u16>,
-        u16,
-        u8,
-        [u8; 16],
-    ),
-    RuntimeError,
-> {
+) -> Result<PreparedNetbiosPayload, RuntimeError> {
     let command = ncb.command_code();
     if matches!(command, NCBASTAT | NCBSSTAT) {
         let buffer = ncb.buffer_far_value();
@@ -402,7 +425,9 @@ pub(super) fn prepare_payload(
             .selectors
             .translate(pointer, Access::Read, capacity, memory)
             .map_err(crate::runtime_error)?;
-        memory.read(address, &mut bytes).map_err(crate::runtime_error)?;
+        memory
+            .read(address, &mut bytes)
+            .map_err(crate::runtime_error)?;
         return Ok((
             crate::Win16HostNetbiosPayload::Bytes {
                 bytes,
@@ -441,13 +466,16 @@ pub(super) fn prepare_payload(
         }
         let mut bytes = allocate_bytes(total_length, "copy both Win16 chain-send buffers")?;
         if first_length != 0 {
-            let first = state.selectors.pointer_from_far(first_far).map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::GuestFault,
-                    "NCBCHAINSEND first buffer has an invalid selector",
-                    error,
-                )
-            })?;
+            let first = state
+                .selectors
+                .pointer_from_far(first_far)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::GuestFault,
+                        "NCBCHAINSEND first buffer has an invalid selector",
+                        error,
+                    )
+                })?;
             require_one_selector_access(state, first, first_length, Access::Read, memory)?;
             let address = state
                 .selectors
@@ -458,13 +486,16 @@ pub(super) fn prepare_payload(
                 .map_err(crate::runtime_error)?;
         }
         if second_length != 0 {
-            let second = state.selectors.pointer_from_far(second_far).map_err(|error| {
-                RuntimeError::with_source(
-                    Kind::GuestFault,
-                    "NCBCHAINSEND second buffer has an invalid selector",
-                    error,
-                )
-            })?;
+            let second = state
+                .selectors
+                .pointer_from_far(second_far)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::GuestFault,
+                        "NCBCHAINSEND second buffer has an invalid selector",
+                        error,
+                    )
+                })?;
             require_one_selector_access(state, second, second_length, Access::Read, memory)?;
             let address = state
                 .selectors

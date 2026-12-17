@@ -4,11 +4,11 @@ impl Win16State {
         owner: guest_core::OwnerId,
         server_long: i32,
         output_far: u32,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let handle = Ole1ServerHandle::from_guest_long(server_long as u32);
         if self.ole1_server_state.server(owner, handle).is_none() {
             return Ok(u32::from(OLE_ERROR_HANDLE));

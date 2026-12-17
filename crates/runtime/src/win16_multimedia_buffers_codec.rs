@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use guest_core::{memory::Memory, GuestMemory};
+use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::{Access, SegmentedPointer};
 use zerocopy::FromBytes;
 

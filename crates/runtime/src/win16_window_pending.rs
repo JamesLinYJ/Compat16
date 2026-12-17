@@ -2,12 +2,9 @@
 
 use guest_core::Registers;
 
-use super::{
-    Win16State, WindowOperationFrame, WindowOperationLifecycle,
-    windows::WindowReturn,
-};
-use crate::{DiagnosticKind as Kind, RuntimeError};
+use super::{Win16State, WindowOperationFrame, WindowOperationLifecycle, windows::WindowReturn};
 use crate::Win16HostWindowOperationId;
+use crate::{DiagnosticKind as Kind, RuntimeError};
 
 impl Win16State {
     /// A callback can suspend a wait while nested guest calls add more frames.
@@ -19,12 +16,20 @@ impl Win16State {
         return_to: (u16, u16, u32),
         mut result: WindowReturn,
     ) -> Result<(), RuntimeError> {
-        let entry_context = self.window_dispatch_context.clone().or_else(|| {
-            self.window_operations.last().map(|frame| frame.entry_context.clone())
-        }).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 USER operation has no full context from a real guest entry",
-        ))?;
+        let entry_context = self
+            .window_dispatch_context
+            .clone()
+            .or_else(|| {
+                self.window_operations
+                    .last()
+                    .map(|frame| frame.entry_context.clone())
+            })
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 USER operation has no full context from a real guest entry",
+                )
+            })?;
         let id = self.next_window_operation;
         let Some(next) = id.checked_add(1) else {
             let error = RuntimeError::new(
@@ -100,11 +105,14 @@ impl Win16State {
         worker_generation: u64,
         kind: crate::Win16NativeWindowOperationKind,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "native USER begin returned an operation identity without a runtime owner",
-        ))?;
-        if operation_id.0 == 0 || worker_generation == 0
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "native USER begin returned an operation identity without a runtime owner",
+            )
+        })?;
+        if operation_id.0 == 0
+            || worker_generation == 0
             || frame.native_source != Some(kind)
             || frame.host_operation.is_some()
             || frame.worker_generation.is_some()
@@ -126,10 +134,12 @@ impl Win16State {
         &mut self,
         kind: crate::Win16NativeWindowOperationKind,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 USER begin has no retained runtime operation",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 USER begin has no retained runtime operation",
+            )
+        })?;
         if frame.native_source != Some(kind)
             || frame.lifecycle != WindowOperationLifecycle::GuestOnly
         {
@@ -146,10 +156,12 @@ impl Win16State {
         &mut self,
         cause: std::sync::Arc<RuntimeError>,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "rejected Win16 USER begin lost its runtime owner",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "rejected Win16 USER begin lost its runtime owner",
+            )
+        })?;
         if frame.lifecycle != WindowOperationLifecycle::BeginPending
             || frame.host_operation.is_some()
         {
@@ -167,17 +179,21 @@ impl Win16State {
         &mut self,
         failure: std::sync::Arc<crate::Win16WindowOperationStartedFailure>,
     ) -> Result<(), RuntimeError> {
-        let frame = self.window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "failed native USER response has no runtime operation owner",
-        ))?;
+        let frame = self.window_operations.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "failed native USER response has no runtime operation owner",
+            )
+        })?;
         let operation_id = failure.operation.operation_id;
         let worker_generation = failure.worker_generation;
         let kind = failure.operation.kind;
         let state = failure.state;
         if operation_id.0 == 0 || worker_generation == 0 {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "host StartedFailure contains a zero enqueued operation identity"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "host StartedFailure contains a zero enqueued operation identity",
+            ));
         }
         if frame.host_operation.is_none() {
             if frame.native_source != Some(kind)
@@ -195,8 +211,7 @@ impl Win16State {
             || frame.native_source != Some(kind)
             || !matches!(
                 frame.lifecycle,
-                WindowOperationLifecycle::Started
-                    | WindowOperationLifecycle::ReturnedWithError
+                WindowOperationLifecycle::Started | WindowOperationLifecycle::ReturnedWithError
             )
         {
             return Err(RuntimeError::new(
@@ -204,11 +219,13 @@ impl Win16State {
                 "failed native USER response changed its exact started operation identity",
             ));
         }
-        if let Some(previous) = frame.terminal_started_failure.as_ref() {
-            if !std::sync::Arc::ptr_eq(previous, &failure) {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "USER StartedFailure retry did not preserve the host-created Arc identity"));
-            }
+        if let Some(previous) = frame.terminal_started_failure.as_ref()
+            && !std::sync::Arc::ptr_eq(previous, &failure)
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "USER StartedFailure retry did not preserve the host-created Arc identity",
+            ));
         }
         frame.terminal_started_failure = Some(std::sync::Arc::clone(&failure));
         frame.native_state = Some(state);
@@ -228,9 +245,10 @@ impl Win16State {
         callback: crate::Win16HostCallback,
         _source: crate::Win16NativeCallbackSource,
     ) -> Result<(), RuntimeError> {
-        let mut matches = self.window_operations.iter().filter(|frame| {
-            frame.host_operation == Some(operation_id)
-        });
+        let mut matches = self
+            .window_operations
+            .iter()
+            .filter(|frame| frame.host_operation == Some(operation_id));
         let Some(frame) = matches.next() else {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -241,7 +259,9 @@ impl Win16State {
             || self.window_operations.last().map(|top| top.id) != Some(frame.id)
             || operation_id.0 == 0
             || callback.0 == 0
-            || !frame.worker_generation.is_some_and(|generation| generation != 0)
+            || !frame
+                .worker_generation
+                .is_some_and(|generation| generation != 0)
             || frame.lifecycle != WindowOperationLifecycle::Started
             || frame.native_state != Some(crate::Win16NativeWindowOperationState::Active)
         {

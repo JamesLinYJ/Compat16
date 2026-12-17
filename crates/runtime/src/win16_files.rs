@@ -1,10 +1,12 @@
 //! Win16 task HFILE ownership and storage-query result conversion.
 
 use super::{FIRST_GUEST_HFILE, Win16State};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDriveKind, Win16HostFile,
+    Win16HostFileClose,
+};
 use compat_services::win16_lzexpand::OFSTRUCT_BYTES;
 use guest_core::memory::Memory;
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostDriveKind, Win16HostFile,
-    Win16HostFileClose};
 
 // Windows 3.1 GetDriveType results. Zero means the type cannot be
 // determined. One means the root directory does not exist. WINDOWS.H names
@@ -23,57 +25,89 @@ const LAST_GUEST_HFILE: u16 = i16::MAX as u16;
 
 impl Win16State {
     pub(super) fn open_structured_file(
-        &mut self, path: &[u8], ofstruct: u32, style: u16,
-        memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        path: &[u8],
+        ofstruct: u32,
+        style: u16,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
-        let pointer = self.selectors.pointer_from_far(ofstruct).map_err(crate::runtime_error)?;
+        let pointer = self
+            .selectors
+            .pointer_from_far(ofstruct)
+            .map_err(crate::runtime_error)?;
         let previous = self.read_text_bytes(memory, pointer, OFSTRUCT_BYTES)?;
         let output = self.prepare_text_write(memory, pointer, OFSTRUCT_BYTES)?;
         // OF_REOPEN reads its saved pathname before considering any other flag.
         let input = if style & 0x8000 != 0 {
             let saved = &previous[8..];
-            &saved[..saved.iter().position(|&byte| byte == 0).unwrap_or(saved.len())]
-        } else { path };
+            &saved[..saved
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(saved.len())]
+        } else {
+            path
+        };
         let text = host.decode_win16_ansi(input)?;
-        let search_name = (style & 0x9100 == 0 && !text.contains(['\\', '/', ':']))
-            .then_some(text.as_str());
+        let search_name =
+            (style & 0x9100 == 0 && !text.contains(['\\', '/', ':'])).then_some(text.as_str());
         let Some(resolved) = self.legacy_file_path(input, host)? else {
             let mut failed = previous;
-            if style & 0x8000 == 0 { failed[0] = OFSTRUCT_BYTES as u8; }
+            if style & 0x8000 == 0 {
+                failed[0] = OFSTRUCT_BYTES as u8;
+            }
             failed[2..4].copy_from_slice(&3u16.to_le_bytes());
             output.commit(memory, &failed)?;
             return Ok(super::INVALID_GUEST_HFILE);
         };
         let opened = host.win16_open_file(&resolved, search_name, style, previous)?;
         if opened.ofstruct.len() != OFSTRUCT_BYTES {
-            if let Some(file) = opened.file { let _ = host.win16_file_close(file)?; }
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "host OpenFile returned an invalid OFSTRUCT size"));
+            if let Some(file) = opened.file {
+                let _ = host.win16_file_close(file)?;
+            }
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "host OpenFile returned an invalid OFSTRUCT size",
+            ));
         }
         if let Err(error) = output.commit(memory, &opened.ofstruct) {
-            if let Some(file) = opened.file { let _ = host.win16_file_close(file)?; }
+            if let Some(file) = opened.file {
+                let _ = host.win16_file_close(file)?;
+            }
             return Err(error);
         }
         let result = match opened.file {
             Some(file) if opened.result >= 0 => match self.allocate_file_number(file) {
                 Some(number) => number,
-                None => { let _ = host.win16_file_close(file)?; super::INVALID_GUEST_HFILE }
+                None => {
+                    let _ = host.win16_file_close(file)?;
+                    super::INVALID_GUEST_HFILE
+                }
             },
             Some(file) => {
                 let _ = host.win16_file_close(file)?;
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "host OpenFile returned a file for a failed result"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "host OpenFile returned a file for a failed result",
+                ));
             }
             None => opened.result as u16,
         };
         host.observe_win16_io(&crate::Win16IoEvent::Open {
-            path, mode: style, created: style & 0x1000 != 0, result: Some(result),
+            path,
+            mode: style,
+            created: style & 0x1000 != 0,
+            result: Some(result),
         });
         Ok(result)
     }
 
     pub(super) fn open_legacy_file(
-        &mut self, path: &[u8], mode: u16, created: bool, host: &mut impl RuntimeHost,
+        &mut self,
+        path: &[u8],
+        mode: u16,
+        created: bool,
+        host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
         let Some(resolved) = self.legacy_file_path(path, host)? else {
             return Ok(super::INVALID_GUEST_HFILE);
@@ -86,23 +120,32 @@ impl Win16State {
         let result = match opened {
             Ok(Some(file)) => match self.allocate_file_number(file) {
                 Some(number) => Ok(number),
-                None => host.win16_file_close(file).map(|_| super::INVALID_GUEST_HFILE),
+                None => host
+                    .win16_file_close(file)
+                    .map(|_| super::INVALID_GUEST_HFILE),
             },
             Ok(None) => Ok(super::INVALID_GUEST_HFILE),
             Err(error) => Err(error),
         };
         host.observe_win16_io(&crate::Win16IoEvent::Open {
-            path, mode, created, result: result.as_ref().ok().copied(),
+            path,
+            mode,
+            created,
+            result: result.as_ref().ok().copied(),
         });
         result
     }
 
     pub(super) fn legacy_file_path(
-        &self, bytes: &[u8], host: &impl RuntimeHost,
+        &self,
+        bytes: &[u8],
+        host: &impl RuntimeHost,
     ) -> Result<Option<crate::Win16GuestPath>, RuntimeError> {
         let owner = self.current_task_owner()?;
-        let result = host.decode_win16_ansi(bytes).and_then(|text|
-            self.kernel_file_system.resolve_guest_path_text(owner, &text, false));
+        let result = host.decode_win16_ansi(bytes).and_then(|text| {
+            self.kernel_file_system
+                .resolve_guest_path_text(owner, &text, false)
+        });
         match result {
             Ok(path) => Ok(Some(path)),
             Err(error) if matches!(error.kind(), Kind::GuestFault | Kind::InvalidInput) => Ok(None),
@@ -111,28 +154,40 @@ impl Win16State {
     }
 
     pub(super) fn close_legacy_file(
-        &mut self, file: u16, host: &mut impl RuntimeHost,
+        &mut self,
+        file: u16,
+        host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
-        let network_result = self.tasks.current().and_then(|owner|
-            self.network_print_hfile_is_owned(owner, file).then_some(owner));
+        let network_result = self.tasks.current().and_then(|owner| {
+            self.network_print_hfile_is_owned(owner, file)
+                .then_some(owner)
+        });
         let result = if let Some(owner) = network_result {
             self.close_network_print_hfile(owner, file, host)
                 .map(|result| result.unwrap_or(u32::from(super::INVALID_GUEST_HFILE)))
-        } else { match self.files.get(&file).copied() {
-            Some(native) => host.win16_file_close(native).map(|closed| {
-                if self.invalidate_file_close(native, closed) { 0 }
-                else { u32::from(super::INVALID_GUEST_HFILE) }
-            }),
-            None => Ok(u32::from(super::INVALID_GUEST_HFILE)),
-        }};
+        } else {
+            match self.files.get(&file).copied() {
+                Some(native) => host.win16_file_close(native).map(|closed| {
+                    if self.invalidate_file_close(native, closed) {
+                        0
+                    } else {
+                        u32::from(super::INVALID_GUEST_HFILE)
+                    }
+                }),
+                None => Ok(u32::from(super::INVALID_GUEST_HFILE)),
+            }
+        };
         host.observe_win16_io(&crate::Win16IoEvent::Close {
-            file, result: result.as_ref().ok().copied(),
+            file,
+            result: result.as_ref().ok().copied(),
         });
         result
     }
 
     pub(super) fn drive_type(
-        &self, drive: u16, host: &mut impl RuntimeHost,
+        &self,
+        drive: u16,
+        host: &mut impl RuntimeHost,
     ) -> Result<u16, RuntimeError> {
         Ok(guest_drive_type(host.win16_drive_kind(drive)?))
     }
@@ -155,7 +210,9 @@ impl Win16State {
             } else {
                 number + 1
             };
-            let print_owned = self.network_print_jobs.values()
+            let print_owned = self
+                .network_print_jobs
+                .values()
                 .any(|jobs| jobs.owns_hfile(number));
             if !self.files.contains_key(&number) && !print_owned {
                 return Some(number);
@@ -199,10 +256,14 @@ impl Win16State {
                         format!("Win16 registry cleanup returned system status {status}; native ownership remains with the host"),
                     ));
                 }
-                Ok(_) => return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 registry cleanup received a different operation result")),
-                Err(error) => host.report_diagnostic(
-                    error.with_context("Win16 registry cleanup").diagnostic()),
+                Ok(_) => {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 registry cleanup received a different operation result",
+                    ));
+                }
+                Err(error) => host
+                    .report_diagnostic(error.with_context("Win16 registry cleanup").diagnostic()),
             }
         }
         let mut pending: std::collections::BTreeSet<Win16HostFile> =
@@ -218,8 +279,12 @@ impl Win16State {
                     }
                 }
                 Ok(_) => {
-                    first_error.get_or_insert_with(|| RuntimeError::new(
-                        Kind::HostFailure, "native Win16 file could not be closed"));
+                    first_error.get_or_insert_with(|| {
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "native Win16 file could not be closed",
+                        )
+                    });
                 }
                 Err(error) => {
                     first_error.get_or_insert(error);

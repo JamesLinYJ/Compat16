@@ -3,7 +3,9 @@
 //! A host completion is copied here before guest writes or callback entry.
 //! Its exact identity remains until commit and, for POST, callback CPU restoration.
 
-use guest_core::{memory::Memory, Registers};
+use crate::invocation::Win16Call;
+
+use guest_core::memory::Memory;
 use std::sync::Arc;
 use win16_abi::SegmentedPointer;
 
@@ -19,11 +21,16 @@ use super::netbios_wire::{NCB16_BYTES, NRC_PENDING, Ncb16Wire};
 use super::{CallbackFrameId, Win16State};
 #[path = "win16_netbios_teardown.rs"]
 mod teardown;
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16CallbackArgumentData,
+    Win16GuestCallbackEvent, Win16GuestCallbackToken, Win16HostNetbiosId, Win16HostNetbiosResult,
+    Win16HostNetbiosTeardownReason, Win16HostNetbiosTeardownReceipt,
+};
 use teardown::{TeardownProgress, remember_failure, report_retirement_failure_warnings_once};
-use teardown::{retained_teardown_error, shared_netbios_error, teardown_handoff_started, teardown_receipt_did_not_regress};
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16CallbackArgumentData,
-    Win16GuestCallbackEvent, Win16GuestCallbackToken, Win16HostNetbiosId,
-    Win16HostNetbiosResult, Win16HostNetbiosTeardownReason, Win16HostNetbiosTeardownReceipt};
+use teardown::{
+    retained_teardown_error, shared_netbios_error, teardown_handoff_started,
+    teardown_receipt_did_not_regress,
+};
 
 const NRC_CANCEL: u8 = 0x26;
 const NRC_GOODRET: u8 = 0x00;
@@ -48,11 +55,15 @@ struct PendingNcb {
     validation: NetbiosCallValidation,
     post: Option<Win16GuestCallbackToken>,
     completion: Option<Win16HostNetbiosResult>,
-    result_written: bool, callback_id: Option<CallbackFrameId>,
-    callback_cleanup: bool, callback_acknowledged: bool,
+    result_written: bool,
+    callback_id: Option<CallbackFrameId>,
+    callback_cleanup: bool,
+    callback_acknowledged: bool,
     teardown: Option<Win16HostNetbiosTeardownReceipt>,
-    teardown_guest_cleanup: TeardownGuestCleanup, retirement_diagnostics_reported: bool,
-    source_cause: Option<Arc<RuntimeError>>, terminal_state_query_error: Option<Arc<RuntimeError>>,
+    teardown_guest_cleanup: TeardownGuestCleanup,
+    retirement_diagnostics_reported: bool,
+    source_cause: Option<Arc<RuntimeError>>,
+    terminal_state_query_error: Option<Arc<RuntimeError>>,
 }
 
 #[derive(Clone, Copy)]
@@ -72,16 +83,19 @@ pub(in crate::win16_runtime) enum NetbiosDispatch {
 impl Win16State {
     pub(super) fn submit_netbios_async(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         call: crate::Win16HostNetbiosCall,
         validation: NetbiosCallValidation,
         ncb: Ncb16Wire,
-        ncb_output: GuestOutputRange,
-        buffer_output: Option<GuestOutputRange>,
+        (ncb_output, buffer_output): (GuestOutputRange, Option<GuestOutputRange>),
         return_to: (u16, u16, u32),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         if ncb.post.get() != 0 {
             return Err(RuntimeError::new(
                 Kind::CompatibilityGap,
@@ -110,27 +124,26 @@ impl Win16State {
                 "inline terminal NetBIOS submission has no exact native source identity",
             ));
         }
-        if submission.id.0 != 0
-            && !submission.inline_terminal
-            && submission.completion.is_some()
-        {
+        if submission.id.0 != 0 && !submission.inline_terminal && submission.completion.is_some() {
             return Err(netbios_invariant(
                 "pending NetBIOS submission supplied an unclassified terminal snapshot",
             ));
         }
         if submission.id.0 == 0 {
             let completed = match submission.completion {
-                Some(result) => netbios_validation::validate_result(&validation, &result).and_then(|()| {
-                    netbios_call::commit_result_to_guest(
-                        self,
-                        memory,
-                        &ncb_output,
-                        buffer_output.as_ref(),
-                        ncb,
-                        &result,
-                    )?;
-                    Ok(result)
-                }),
+                Some(result) => {
+                    netbios_validation::validate_result(&validation, &result).and_then(|()| {
+                        netbios_call::commit_result_to_guest(
+                            self,
+                            memory,
+                            &ncb_output,
+                            buffer_output.as_ref(),
+                            ncb,
+                            &result,
+                        )?;
+                        Ok(result)
+                    })
+                }
                 None => Err(RuntimeError::new(
                     Kind::InternalInvariant,
                     "immediate NetBIOS submission omitted its terminal result",
@@ -162,7 +175,8 @@ impl Win16State {
             } else {
                 TeardownGuestCleanup::NotNeeded
             },
-            retirement_diagnostics_reported: false, source_cause: None,
+            retirement_diagnostics_reported: false,
+            source_cause: None,
             terminal_state_query_error: None,
         });
         if submission.inline_terminal {
@@ -179,9 +193,13 @@ impl Win16State {
                     pending.ncb,
                     result,
                 )?;
-                self.netbios.pending.last_mut().ok_or_else(|| {
-                    netbios_invariant("inline NetBIOS source row disappeared after commit")
-                })?.result_written = true;
+                self.netbios
+                    .pending
+                    .last_mut()
+                    .ok_or_else(|| {
+                        netbios_invariant("inline NetBIOS source row disappeared after commit")
+                    })?
+                    .result_written = true;
                 registers.set_al(result.function_return);
                 // No unverified guest POST continuation is accepted. Keep an
                 // inline terminal source reachable until exact ACK succeeds.
@@ -258,18 +276,20 @@ impl Win16State {
                     ));
                 }
                 if let Some(previous_cause) = previous.cause.as_ref()
-                    && receipt.cause.as_ref().is_none_or(|cause| {
-                        !Arc::ptr_eq(previous_cause, cause)
-                    })
+                    && receipt
+                        .cause
+                        .as_ref()
+                        .is_none_or(|cause| !Arc::ptr_eq(previous_cause, cause))
                 {
                     return Err(netbios_invariant(
                         "NetBIOS teardown discarded or replaced its original typed cause",
                     ));
                 }
                 if let Some(previous_cleanup) = previous.cleanup_error.as_ref()
-                    && receipt.cleanup_error.as_ref().is_none_or(|cleanup| {
-                        !Arc::ptr_eq(previous_cleanup, cleanup)
-                    })
+                    && receipt
+                        .cleanup_error
+                        .as_ref()
+                        .is_none_or(|cleanup| !Arc::ptr_eq(previous_cleanup, cleanup))
                 {
                     return Err(netbios_invariant(
                         "NetBIOS teardown discarded or replaced a cached native cleanup error",
@@ -295,9 +315,7 @@ impl Win16State {
             }
             TeardownGuestCleanup::CallbackPending => {
                 let token = self.netbios.pending[index].post.ok_or_else(|| {
-                    netbios_invariant(
-                        "NetBIOS callback-retirement phase lost its exact POST token",
-                    )
+                    netbios_invariant("NetBIOS callback-retirement phase lost its exact POST token")
                 })?;
                 let proof = match self.unregister_guest_callback_if_quiescent(token) {
                     CallbackUnregisterOutcome::Unregistered(proof)
@@ -316,9 +334,7 @@ impl Win16State {
             }
             TeardownGuestCleanup::CallbackRetired(proof) => {
                 let token = self.netbios.pending[index].post.ok_or_else(|| {
-                    netbios_invariant(
-                        "cached callback-retirement proof lost its exact POST token",
-                    )
+                    netbios_invariant("cached callback-retirement proof lost its exact POST token")
                 })?;
                 if !proof.matches_token(token) {
                     return Err(netbios_invariant(
@@ -327,10 +343,13 @@ impl Win16State {
                 }
             }
         }
-        let exact_receipt = self.netbios.pending[index].teardown.as_ref()
-            .ok_or_else(|| netbios_invariant(
-                "retired NetBIOS source lost its exact teardown receipt",
-            ))?.clone();
+        let exact_receipt = self.netbios.pending[index]
+            .teardown
+            .as_ref()
+            .ok_or_else(|| {
+                netbios_invariant("retired NetBIOS source lost its exact teardown receipt")
+            })?
+            .clone();
         if !exact_receipt.native_owner_retired() {
             return Err(netbios_invariant(
                 "NetBIOS teardown ACK was attempted without native retirement proof",
@@ -351,30 +370,36 @@ impl Win16State {
 
     pub(in crate::win16_runtime) fn dispatch_pending_netbios_notification(
         &mut self,
-        cpu: &mut x86_cpu::Cpu, dos: &mut dos_kernel::DosKernel,
+        cpu: &mut x86_cpu::Cpu,
+        dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<NetbiosDispatch, RuntimeError> {
-        if let Some((index, callback_id)) = self.netbios.pending.iter()
-            .enumerate()
-            .find_map(|(index, pending)| {
-                (pending.callback_cleanup)
-                    .then_some(pending.callback_id.map(|id| (index, id)))
-                    .flatten()
-            })
+        if let Some((index, callback_id)) =
+            self.netbios
+                .pending
+                .iter()
+                .enumerate()
+                .find_map(|(index, pending)| {
+                    (pending.callback_cleanup)
+                        .then_some(pending.callback_id.map(|id| (index, id)))
+                        .flatten()
+                })
         {
-            let receipt = self.retry_asynchronous_pre_entry_cleanup(callback_id)?
-                .ok_or_else(|| netbios_invariant(
-                    "NetBIOS callback rollback receipt disappeared before retry",
-                ))?;
+            let receipt = self
+                .retry_asynchronous_pre_entry_cleanup(callback_id)?
+                .ok_or_else(|| {
+                    netbios_invariant("NetBIOS callback rollback receipt disappeared before retry")
+                })?;
             if receipt.callback_id != callback_id || !receipt.source_bound {
                 return Err(netbios_invariant(
                     "NetBIOS callback rollback returned a different source-bound frame",
                 ));
             }
-            let pending = self.netbios.pending.get(index).ok_or_else(|| {
-                netbios_invariant("NetBIOS callback rollback row disappeared")
-            })?;
+            let pending =
+                self.netbios.pending.get(index).ok_or_else(|| {
+                    netbios_invariant("NetBIOS callback rollback row disappeared")
+                })?;
             if pending.post != Some(receipt.callback_token) {
                 return Err(netbios_invariant(
                     "NetBIOS callback rollback receipt does not match its guest POST",
@@ -415,9 +440,11 @@ impl Win16State {
                         pending_index += 1;
                         continue;
                     }
-                    TeardownProgress::NotAccepted => return Err(netbios_invariant(
-                        "host discarded an already accepted NetBIOS teardown request",
-                    )),
+                    TeardownProgress::NotAccepted => {
+                        return Err(netbios_invariant(
+                            "host discarded an already accepted NetBIOS teardown request",
+                        ));
+                    }
                 }
             }
             if self.netbios.pending[pending_index].completion.is_none() {
@@ -462,9 +489,7 @@ impl Win16State {
                             Ok(TeardownProgress::NotAccepted) => reported,
                             Ok(TeardownProgress::Retained) => reported.with_cleanup(
                                 "NetBIOS terminal wake failed and its source remains retained",
-                                retained_teardown_error(
-                                    &self.netbios.pending[pending_index],
-                                ),
+                                retained_teardown_error(&self.netbios.pending[pending_index]),
                             ),
                             Err(cleanup) => reported.with_cleanup(
                                 "NetBIOS terminal wake and native teardown both failed",
@@ -494,11 +519,19 @@ impl Win16State {
                 (
                     pending.ncb,
                     pending.ncb_output.try_clone()?,
-                    pending.buffer_output.as_ref().map(GuestOutputRange::try_clone).transpose()?,
+                    pending
+                        .buffer_output
+                        .as_ref()
+                        .map(GuestOutputRange::try_clone)
+                        .transpose()?,
                     pending.validation,
-                    pending.completion.as_ref().ok_or_else(|| {
-                        netbios_invariant("ready NetBIOS source has no terminal result")
-                    })?.clone(),
+                    pending
+                        .completion
+                        .as_ref()
+                        .ok_or_else(|| {
+                            netbios_invariant("ready NetBIOS source has no terminal result")
+                        })?
+                        .clone(),
                 )
             };
             netbios_validation::validate_result(&validation, &result)?;
@@ -549,10 +582,8 @@ impl Win16State {
             arguments: callback_arguments,
             event,
         };
-        match self.begin_asynchronous_guest_callback_request_source(
-            cpu,
-            dos, memory, request, true,
-        ) {
+        match self.begin_asynchronous_guest_callback_request_source(cpu, dos, memory, request, true)
+        {
             Ok(Some(callback_id)) => {
                 self.netbios.pending[index].callback_id = Some(callback_id);
                 Ok(NetbiosDispatch::CallbackEntered)
@@ -577,9 +608,12 @@ impl Win16State {
         retirement: AsynchronousCallbackRetirement,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
-        let Some(index) = self.netbios.pending.iter().position(|pending| {
-            pending.callback_id == Some(retirement.callback_id)
-        }) else {
+        let Some(index) = self
+            .netbios
+            .pending
+            .iter()
+            .position(|pending| pending.callback_id == Some(retirement.callback_id))
+        else {
             return Ok(false);
         };
         if self.netbios.pending[index].post != Some(retirement.callback_token)
@@ -675,9 +709,8 @@ impl Win16State {
                         Kind::HostFailure,
                         "committed NetBIOS result remains retained after its exact guest ACK",
                     ),
-                    Err(error) => error.with_context(
-                        "retry the exact guest ACK for a committed NetBIOS result",
-                    ),
+                    Err(error) => error
+                        .with_context("retry the exact guest ACK for a committed NetBIOS result"),
                 };
                 let ack_cause = Arc::new(ack_failure);
                 if self.netbios.pending[index].source_cause.is_none() {
@@ -694,9 +727,12 @@ impl Win16State {
                 );
                 match explicit_teardown {
                     Ok(TeardownProgress::Retired) => {
-                        remember_failure(&mut failures, reported.with_context(
-                            "native teardown retired the source after the guest ACK failure",
-                        ));
+                        remember_failure(
+                            &mut failures,
+                            reported.with_context(
+                                "native teardown retired the source after the guest ACK failure",
+                            ),
+                        );
                         continue;
                     }
                     Ok(TeardownProgress::Retained) => remember_failure(
@@ -728,8 +764,12 @@ impl Win16State {
                 continue;
             }
 
-            let reason = self.netbios.pending[index].teardown.as_ref()
-                .map_or(Win16HostNetbiosTeardownReason::TaskTeardown, |receipt| receipt.reason);
+            let reason = self.netbios.pending[index]
+                .teardown
+                .as_ref()
+                .map_or(Win16HostNetbiosTeardownReason::TaskTeardown, |receipt| {
+                    receipt.reason
+                });
             match self.advance_netbios_teardown(index, reason, host) {
                 Ok(TeardownProgress::Retired) => continue,
                 Ok(TeardownProgress::Retained) => remember_failure(
@@ -767,17 +807,23 @@ pub(super) fn cancel_target(
     if target_far == 0 {
         return Ok(netbios_call::result_for_ncb(*ncb, NRC_CANCEL));
     }
-    let target = state.selectors.pointer_from_far(target_far).map_err(|error| {
-        RuntimeError::with_source(
-            Kind::GuestFault,
-            "NCBCANCEL names an invalid guest NCB FAR pointer",
-            error,
-        )
-    })?;
+    let target = state
+        .selectors
+        .pointer_from_far(target_far)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::GuestFault,
+                "NCBCANCEL names an invalid guest NCB FAR pointer",
+                error,
+            )
+        })?;
     GuestOutputRange::capture(state, memory, target, NCB16_BYTES)?;
-    let Some(pending) = state.netbios.pending.iter().find(|pending| {
-        pending.guest_ncb == target
-    }) else {
+    let Some(pending) = state
+        .netbios
+        .pending
+        .iter()
+        .find(|pending| pending.guest_ncb == target)
+    else {
         return Ok(netbios_call::result_for_ncb(*ncb, NRC_CANCEL));
     };
     let result = host.win16_netbios_cancel(pending.host_id)?;

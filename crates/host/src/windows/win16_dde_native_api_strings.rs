@@ -115,7 +115,7 @@ pub(super) fn query_string(
     };
     if let Err(error) = validate_guest_code_page(code_page) {
         if is_guest_parameter_error(&error) {
-            return Ok(invalid_query_result(capacity)?);
+            return invalid_query_result(capacity);
         }
         return Err(error);
     }
@@ -205,7 +205,7 @@ pub(super) fn query_string(
         let characters = match guest_dde_text_length(context, text, code_page) {
             Ok(characters) => characters,
             Err(error) if is_guest_parameter_error(&error) => {
-                return Ok(invalid_query_result(capacity)?);
+                return invalid_query_result(capacity);
             }
             Err(error) => return Err(error),
         };
@@ -221,7 +221,7 @@ pub(super) fn query_string(
         match guest_dde_text_from_wide(context, text, code_page, byte_capacity) {
             Ok(converted) => converted,
             Err(error) if is_guest_parameter_error(&error) => {
-                return Ok(invalid_query_result(capacity)?);
+                return invalid_query_result(capacity);
             }
             Err(error) => return Err(error),
         };
@@ -287,7 +287,7 @@ fn guest_dde_text_from_wide(
     if byte_capacity == 0 {
         return Ok((Vec::new(), 0));
     }
-    let converted = codec.from_wide_bounded(text, byte_capacity.saturating_sub(1))?;
+    let converted = codec.encode_from_utf16_bounded(text, byte_capacity.saturating_sub(1))?;
     let characters = u32::try_from(converted.bytes.len()).map_err(|error| {
         RuntimeError::with_source(
             Kind::ResourceExhausted,
@@ -319,7 +319,7 @@ fn guest_dde_text_length(
     } else {
         guest_codec(code_page)?
     };
-    u32::try_from(codec.from_wide(text)?.bytes.len()).map_err(|error| {
+    u32::try_from(codec.encode_from_utf16(text)?.bytes.len()).map_err(|error| {
         RuntimeError::with_source(
             Kind::ResourceExhausted,
             "DDE guest-byte result length exceeds the return value width",
@@ -392,14 +392,12 @@ pub(super) fn keep_string(
     } else {
         native_error(native_instance)
     };
-    if succeeded {
-        if let Err(error) = context.state.borrow_mut().retain_string(string) {
-            // SAFETY: DdeFreeStringHandle releases a string handle this instance created.
-            unsafe {
-                DdeFreeStringHandle(native_instance, native_string);
-            }
-            return Err(error);
+    if succeeded && let Err(error) = context.state.borrow_mut().retain_string(string) {
+        // SAFETY: DdeFreeStringHandle releases a string handle this instance created.
+        unsafe {
+            DdeFreeStringHandle(native_instance, native_string);
         }
+        return Err(error);
     }
     Ok(result(Win16HostDdeValue::Boolean(succeeded), error))
 }

@@ -89,6 +89,9 @@ fn raw_physical_accesses_route_to_device_and_raw_slices_cannot_bypass_it() {
         .map_device(PhysAddr(0x000a_0000), 0x1000, device.clone())
         .expect("map device aperture");
 
+    assert!(memory.copy_ram(PhysAddr(0x9ffff), PhysAddr(0), 2).is_err());
+    assert!(memory.copy_ram(PhysAddr(0), PhysAddr(0x9ffff), 2).is_err());
+    assert!(memory.zero_ram(PhysAddr(0x9ffff), 2).is_err());
     memory
         .write_physical(PhysAddr(0x000a_0020), &[0x12, 0x34])
         .expect("route physical write to device");
@@ -120,7 +123,7 @@ fn a20_bus_routes_aliases_to_the_same_physical_device_aperture() {
     memory
         .write_physical(PhysAddr(0x001a_0010), &[0xca])
         .expect("initialize distinct raw physical byte");
-    memory.set_a20_enabled(false);
+    memory.set_a20_enabled(false).unwrap();
 
     {
         let mut bus = memory.bus();
@@ -149,7 +152,7 @@ fn a20_bus_preflights_all_decoded_device_chunks_before_latch_reads() {
         .map_device(PhysAddr(0x0020_0000), 2, second.clone())
         .expect("map second decoded aperture");
     second.reject_read.set(true);
-    memory.set_a20_enabled(false);
+    memory.set_a20_enabled(false).unwrap();
 
     let bus = memory.bus();
     let mut output = vec![0xaa; 0x60002];

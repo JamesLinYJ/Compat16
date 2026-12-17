@@ -10,9 +10,8 @@ use crate::{DiagnosticKind, RuntimeError};
 #[path = "win16_host_dde_retirement.rs"]
 mod retirement;
 pub use retirement::{
-    Win16DdeOperationRequestPhase, Win16DdeOperationStartedFailure,
-    Win16DdeSourceRetiredProof, Win16HostDdeCallbackStep, Win16HostDdeResume,
-    Win16HostDdeStep,
+    Win16DdeOperationRequestPhase, Win16DdeOperationStartedFailure, Win16DdeSourceRetiredProof,
+    Win16HostDdeCallbackStep, Win16HostDdeResume, Win16HostDdeStep,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -251,12 +250,16 @@ impl Win16DdeOperationRetirementProof {
         let Some(cancellation) = cancellations.next() else {
             return false;
         };
-        if cancellations.next().is_some() || !same_operation_cancellation(cancellation, &self.cancellation) {
+        if cancellations.next().is_some()
+            || !same_operation_cancellation(cancellation, &self.cancellation)
+        {
             return false;
         }
-        let actual_callbacks: Vec<_> = receipt.cancelled_callbacks.iter().filter(|callback| {
-            callback.parent_operation == Some(self.cancellation.operation)
-        }).collect();
+        let actual_callbacks: Vec<_> = receipt
+            .cancelled_callbacks
+            .iter()
+            .filter(|callback| callback.parent_operation == Some(self.cancellation.operation))
+            .collect();
         if actual_callbacks.len() != self.callback_receipts.len()
             || self.callback_receipts.iter().any(|expected| {
                 !matches!(
@@ -264,18 +267,28 @@ impl Win16DdeOperationRetirementProof {
                     Win16DdeCallbackCancellationStatus::FrameAcknowledged
                 ) || !matches!(
                     expected.source,
-                    Win16DdeCancellationSource::GuestReply | Win16DdeCancellationSource::OwnerShutdown
-                ) || actual_callbacks.iter().filter(|actual| same_callback_cancellation(actual, expected)).count() != 1
+                    Win16DdeCancellationSource::GuestReply
+                        | Win16DdeCancellationSource::OwnerShutdown
+                ) || actual_callbacks
+                    .iter()
+                    .filter(|actual| same_callback_cancellation(actual, expected))
+                    .count()
+                    != 1
             })
             || actual_callbacks.iter().any(|actual| {
-                self.callback_receipts.iter().filter(|expected| same_callback_cancellation(actual, expected)).count() != 1
+                self.callback_receipts
+                    .iter()
+                    .filter(|expected| same_callback_cancellation(actual, expected))
+                    .count()
+                    != 1
             })
         {
             return false;
         }
-        let mut guards = receipt.native_transfer_guards.iter().filter(|guard| {
-            guard.operation == self.cancellation.operation
-        });
+        let mut guards = receipt
+            .native_transfer_guards
+            .iter()
+            .filter(|guard| guard.operation == self.cancellation.operation);
         match (&self.transfer_guard, guards.next()) {
             (None, None) => guards.next().is_none(),
             (Some(expected), Some(actual)) => {
@@ -291,10 +304,7 @@ impl Win16DdeOperationRetirementProof {
     /// operation and terminal report. A NativeCompleteError carries the same
     /// original cause Arc from the worker completion record; SubmittedPending
     /// may later resolve to shutdown cancellation or an actual normal return.
-    pub fn matches_started_failure(
-        &self,
-        failure: &Win16DdeOperationStartedFailure,
-    ) -> bool {
+    pub fn matches_started_failure(&self, failure: &Win16DdeOperationStartedFailure) -> bool {
         if self.owner != failure.owner
             || self.worker_generation != failure.worker_generation
             || self.cancellation.operation != failure.operation
@@ -302,18 +312,19 @@ impl Win16DdeOperationRetirementProof {
             return false;
         }
         match failure.request_phase {
-            Win16DdeOperationRequestPhase::SubmittedPending => matches!(
-                self.cancellation.status,
-                Win16DdeOperationCancellationStatus::CompletedDuringAbort
-                    | Win16DdeOperationCancellationStatus::CancelledByOwnerShutdown
-                    | Win16DdeOperationCancellationStatus::NativeCompleteError
-                    | Win16DdeOperationCancellationStatus::NativeCompleteReturned
-            ) && (self.cancellation.status
-                != Win16DdeOperationCancellationStatus::NativeCompleteError
-                || self.cancellation.failure.is_some()),
+            Win16DdeOperationRequestPhase::SubmittedPending => {
+                matches!(
+                    self.cancellation.status,
+                    Win16DdeOperationCancellationStatus::CompletedDuringAbort
+                        | Win16DdeOperationCancellationStatus::CancelledByOwnerShutdown
+                        | Win16DdeOperationCancellationStatus::NativeCompleteError
+                        | Win16DdeOperationCancellationStatus::NativeCompleteReturned
+                ) && (self.cancellation.status
+                    != Win16DdeOperationCancellationStatus::NativeCompleteError
+                    || self.cancellation.failure.is_some())
+            }
             Win16DdeOperationRequestPhase::NativeCompleteError => {
-                self.cancellation.status
-                    == Win16DdeOperationCancellationStatus::NativeCompleteError
+                self.cancellation.status == Win16DdeOperationCancellationStatus::NativeCompleteError
                     && self
                         .cancellation
                         .failure
@@ -495,8 +506,7 @@ impl Win16DdeAbortReceipt {
         if never_created {
             return true;
         }
-        self.owner_status == Win16DdeAbortOwnerStatus::Quiesced
-            && self.quiescence_evidence_ready()
+        self.owner_status == Win16DdeAbortOwnerStatus::Quiesced && self.quiescence_evidence_ready()
     }
 
     /// Complete worker and native evidence before the shutdown loop promotes
@@ -508,24 +518,24 @@ impl Win16DdeAbortReceipt {
             && self.native_owner_receipt.is_none()
             && self.owner_status == Win16DdeAbortOwnerStatus::NotStarted
             && self.worker_status == Win16DdeAbortWorkerStatus::NotStarted;
-        let native_owner_done = never_created || self.native_owner_receipt.is_some_and(|receipt| {
-            self.owner == Some(receipt.owner)
-                && self.worker_generation == Some(receipt.worker_generation)
-                && self.request_id == Some(receipt.request_id)
-                && receipt.request_id != 0
-                && receipt.all_native_callbacks_returned
-                && receipt.all_active_operations_returned
-                && receipt.all_native_replies_released_or_transferred
-                && receipt.all_native_transfer_guards_retired
-                && receipt.all_native_instances_uninitialized
-                && receipt.control_window_destroyed
-        });
+        let native_owner_done = never_created
+            || self.native_owner_receipt.is_some_and(|receipt| {
+                self.owner == Some(receipt.owner)
+                    && self.worker_generation == Some(receipt.worker_generation)
+                    && self.request_id == Some(receipt.request_id)
+                    && receipt.request_id != 0
+                    && receipt.all_native_callbacks_returned
+                    && receipt.all_active_operations_returned
+                    && receipt.all_native_replies_released_or_transferred
+                    && receipt.all_native_transfer_guards_retired
+                    && receipt.all_native_instances_uninitialized
+                    && receipt.control_window_destroyed
+            });
         (never_created || self.worker_status == Win16DdeAbortWorkerStatus::Joined)
             && native_owner_done
-            && self
-                .cancelled_callbacks
-                .iter()
-                .all(|callback| callback.status == Win16DdeCallbackCancellationStatus::FrameAcknowledged)
+            && self.cancelled_callbacks.iter().all(|callback| {
+                callback.status == Win16DdeCallbackCancellationStatus::FrameAcknowledged
+            })
             && self.cancelled_operations.iter().all(|operation| {
                 matches!(
                     operation.status,
@@ -548,8 +558,7 @@ impl Win16DdeAbortReceipt {
                 )
             })
             && self.native_transfer_guards.iter().all(|guard| {
-                if guard.source == Win16DdeNativeTransferGuardSource::Retained
-                {
+                if guard.source == Win16DdeNativeTransferGuardSource::Retained {
                     return false;
                 }
                 let mut matches = self
@@ -572,13 +581,17 @@ impl Win16DdeAbortReceipt {
                         || operation.status
                             == Win16DdeOperationCancellationStatus::CancelledByOwnerShutdown)
             })
-            && self.native_transfer_guards.iter().enumerate().all(|(index, guard)| {
-                !self.native_transfer_guards[..index].iter().any(|prior| {
-                    prior.operation == guard.operation
-                        && prior.data == guard.data
-                        && prior.instance == guard.instance
+            && self
+                .native_transfer_guards
+                .iter()
+                .enumerate()
+                .all(|(index, guard)| {
+                    !self.native_transfer_guards[..index].iter().any(|prior| {
+                        prior.operation == guard.operation
+                            && prior.data == guard.data
+                            && prior.instance == guard.instance
+                    })
                 })
-            })
             && self.cleanup_failures.iter().all(|failure| {
                 matches!(
                     failure.status,
@@ -746,35 +759,139 @@ pub enum Win16HostDdeTransactionData {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostDdeCall {
-    Initialize { existing: Option<Win16HostDdeInstance>, callback_route: u64, flags: u32, reserved: u32 },
-    Uninitialize { instance: Win16HostDdeInstance },
-    ConnectList { instance: Win16HostDdeInstance, service: Option<Win16HostDdeString>, topic: Option<Win16HostDdeString>, list: Option<Win16HostDdeConversationList>, context: Option<Win16HostDdeContext> },
-    QueryNextServer { list: Win16HostDdeConversationList, previous: Option<Win16HostDdeConversation> },
-    DisconnectList { list: Win16HostDdeConversationList },
-    Connect { instance: Win16HostDdeInstance, service: Option<Win16HostDdeString>, topic: Option<Win16HostDdeString>, context: Option<Win16HostDdeContext> },
-    Disconnect { conversation: Win16HostDdeConversation },
-    QueryConversationInfo { conversation: Win16HostDdeConversation, transaction: u32 },
-    SetUserHandle { conversation: Win16HostDdeConversation, transaction: u32, user_data: u32 },
-    ClientTransaction { instance: Win16HostDdeInstance, data: Win16HostDdeTransactionData, conversation: Win16HostDdeConversation, item: Option<Win16HostDdeString>, format: u16, transaction_type: u16, timeout: u32, return_result: bool, copyback: Option<Vec<u8>> },
-    AbandonTransaction { instance: Win16HostDdeInstance, conversation: Option<Win16HostDdeConversation>, transaction: u32 },
-    PostAdvise { instance: Win16HostDdeInstance, topic: Option<Win16HostDdeString>, item: Option<Win16HostDdeString> },
-    CreateData { instance: Win16HostDdeInstance, data: Option<Vec<u8>>, count: u32, offset: u32, item: Option<Win16HostDdeString>, format: u16, flags: u16 },
-    AddData { data: Win16HostDdeData, bytes: Vec<u8>, offset: u32 },
-    GetData { data: Win16HostDdeData, capacity: Option<u32>, offset: u32 },
-    AccessData { data: Win16HostDdeData },
+    Initialize {
+        existing: Option<Win16HostDdeInstance>,
+        callback_route: u64,
+        flags: u32,
+        reserved: u32,
+    },
+    Uninitialize {
+        instance: Win16HostDdeInstance,
+    },
+    ConnectList {
+        instance: Win16HostDdeInstance,
+        service: Option<Win16HostDdeString>,
+        topic: Option<Win16HostDdeString>,
+        list: Option<Win16HostDdeConversationList>,
+        context: Option<Win16HostDdeContext>,
+    },
+    QueryNextServer {
+        list: Win16HostDdeConversationList,
+        previous: Option<Win16HostDdeConversation>,
+    },
+    DisconnectList {
+        list: Win16HostDdeConversationList,
+    },
+    Connect {
+        instance: Win16HostDdeInstance,
+        service: Option<Win16HostDdeString>,
+        topic: Option<Win16HostDdeString>,
+        context: Option<Win16HostDdeContext>,
+    },
+    Disconnect {
+        conversation: Win16HostDdeConversation,
+    },
+    QueryConversationInfo {
+        conversation: Win16HostDdeConversation,
+        transaction: u32,
+    },
+    SetUserHandle {
+        conversation: Win16HostDdeConversation,
+        transaction: u32,
+        user_data: u32,
+    },
+    ClientTransaction {
+        instance: Win16HostDdeInstance,
+        data: Win16HostDdeTransactionData,
+        conversation: Win16HostDdeConversation,
+        item: Option<Win16HostDdeString>,
+        format: u16,
+        transaction_type: u16,
+        timeout: u32,
+        return_result: bool,
+        copyback: Option<Vec<u8>>,
+    },
+    AbandonTransaction {
+        instance: Win16HostDdeInstance,
+        conversation: Option<Win16HostDdeConversation>,
+        transaction: u32,
+    },
+    PostAdvise {
+        instance: Win16HostDdeInstance,
+        topic: Option<Win16HostDdeString>,
+        item: Option<Win16HostDdeString>,
+    },
+    CreateData {
+        instance: Win16HostDdeInstance,
+        data: Option<Vec<u8>>,
+        count: u32,
+        offset: u32,
+        item: Option<Win16HostDdeString>,
+        format: u16,
+        flags: u16,
+    },
+    AddData {
+        data: Win16HostDdeData,
+        bytes: Vec<u8>,
+        offset: u32,
+    },
+    GetData {
+        data: Win16HostDdeData,
+        capacity: Option<u32>,
+        offset: u32,
+    },
+    AccessData {
+        data: Win16HostDdeData,
+    },
     /// `copyback` is present only for a guest-access snapshot whose DDEML
     /// ownership state allowed writes when that snapshot was opened.
-    UnaccessData { data: Win16HostDdeData, copyback: Option<Vec<u8>> },
-    FreeData { data: Win16HostDdeData },
-    GetLastError { instance: Win16HostDdeInstance },
-    CreateString { instance: Win16HostDdeInstance, value: Vec<u8>, code_page: i16 },
-    FreeString { instance: Win16HostDdeInstance, string: Win16HostDdeString },
-    QueryString { instance: Win16HostDdeInstance, string: Win16HostDdeString, capacity: Option<u32>, code_page: i16 },
-    KeepString { instance: Win16HostDdeInstance, string: Win16HostDdeString },
-    EnableCallback { instance: Win16HostDdeInstance, conversation: Option<Win16HostDdeConversation>, command: u16 },
-    NameService { instance: Win16HostDdeInstance, service: Option<Win16HostDdeString>, reserved: Option<Win16HostDdeString>, command: u16 },
-    CompareStrings { left: Win16HostDdeString, right: Win16HostDdeString },
-    Reconnect { conversation: Win16HostDdeConversation },
+    UnaccessData {
+        data: Win16HostDdeData,
+        copyback: Option<Vec<u8>>,
+    },
+    FreeData {
+        data: Win16HostDdeData,
+    },
+    GetLastError {
+        instance: Win16HostDdeInstance,
+    },
+    CreateString {
+        instance: Win16HostDdeInstance,
+        value: Vec<u8>,
+        code_page: i16,
+    },
+    FreeString {
+        instance: Win16HostDdeInstance,
+        string: Win16HostDdeString,
+    },
+    QueryString {
+        instance: Win16HostDdeInstance,
+        string: Win16HostDdeString,
+        capacity: Option<u32>,
+        code_page: i16,
+    },
+    KeepString {
+        instance: Win16HostDdeInstance,
+        string: Win16HostDdeString,
+    },
+    EnableCallback {
+        instance: Win16HostDdeInstance,
+        conversation: Option<Win16HostDdeConversation>,
+        command: u16,
+    },
+    NameService {
+        instance: Win16HostDdeInstance,
+        service: Option<Win16HostDdeString>,
+        reserved: Option<Win16HostDdeString>,
+        command: u16,
+    },
+    CompareStrings {
+        left: Win16HostDdeString,
+        right: Win16HostDdeString,
+    },
+    Reconnect {
+        conversation: Win16HostDdeConversation,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -787,12 +904,28 @@ pub enum Win16HostDdeValue {
     Conversation(Option<Win16HostDdeConversation>),
     ConversationList(Option<Win16HostDdeConversationList>),
     Data(Option<Win16HostDdeData>),
-    DisconnectedList { succeeded: bool, members: Vec<Win16HostDdeConversation> },
-    ClientTransaction { data: Option<Win16HostDdeData>, succeeded: bool, entered_native: bool },
-    AccessData { bytes: Vec<u8>, writable: bool },
-    GetData { bytes: Vec<u8>, copied: u32 },
-    Text { bytes: Vec<u8>, characters: u32 },
-    ConversationInfo(Win16HostDdeConversationInfo),
+    DisconnectedList {
+        succeeded: bool,
+        members: Vec<Win16HostDdeConversation>,
+    },
+    ClientTransaction {
+        data: Option<Win16HostDdeData>,
+        succeeded: bool,
+        entered_native: bool,
+    },
+    AccessData {
+        bytes: Vec<u8>,
+        writable: bool,
+    },
+    GetData {
+        bytes: Vec<u8>,
+        copied: u32,
+    },
+    Text {
+        bytes: Vec<u8>,
+        characters: u32,
+    },
+    ConversationInfo(Box<Win16HostDdeConversationInfo>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

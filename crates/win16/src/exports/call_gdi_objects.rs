@@ -94,11 +94,17 @@ pub(super) fn decode(
             let (style, color) = match export {
                 Win16ExportId::GdiCreateHatchBrush => (2, dword_argument(arguments, 1)?),
                 Win16ExportId::GdiCreatePatternBrush => (3, 0),
-                Win16ExportId::GdiCreateDibPatternBrush => (5, u32::from(word_argument(arguments, 1)?)),
+                Win16ExportId::GdiCreateDibPatternBrush => {
+                    (5, u32::from(word_argument(arguments, 1)?))
+                }
                 _ => unreachable!(),
             };
             Win16ApiRequest::GdiObjects(super::Win16GdiObjectsRequest::CreateBrushIndirect {
-                logbrush: LogBrush16 { style, color, hatch: word_argument(arguments, 0)? as i16 },
+                logbrush: LogBrush16 {
+                    style,
+                    color,
+                    hatch: word_argument(arguments, 0)? as i16,
+                },
             })
         }
         Win16ExportId::GdiCreateBrushIndirect => {

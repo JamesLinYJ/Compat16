@@ -263,9 +263,12 @@ fn palette_colors(palette: HPALETTE) -> Result<Option<Vec<Rgb>>, RuntimeError> {
             error,
         )
     })?;
-    colors.extend(entries.into_iter().filter_map(|entry| {
-        (u32::from(entry.peFlags) & PC_EXPLICIT == 0).then(|| Rgb::from_palette_entry(entry))
-    }));
+    colors.extend(
+        entries
+            .into_iter()
+            .filter(|&entry| u32::from(entry.peFlags) & PC_EXPLICIT == 0)
+            .map(Rgb::from_palette_entry),
+    );
     Ok(Some(colors))
 }
 
@@ -469,20 +472,21 @@ fn make_pattern_dib(
             error,
         )
     })?;
-    let header = BitmapInfoHeaderWire::new(
-        BITMAPINFOHEADER_SIZE as u32,
-        width,
-        // A negative DIB height preserves threshold rows in top-down order.
-        height,
-        1,
-        8,
-        BI_RGB,
-        image_size,
-        0,
-        0,
-        colors_used,
-        0,
-    );
+    let header =
+        BitmapInfoHeaderWire::new(crate::windows::win16_wing_dib_header::BitmapHeaderFields {
+            size: BITMAPINFOHEADER_SIZE as u32,
+            width,
+            // A negative DIB height preserves threshold rows in top-down order.
+            height,
+            planes: 1,
+            bit_count: 8,
+            compression: BI_RGB,
+            image_size,
+            x_pixels_per_meter: 0,
+            y_pixels_per_meter: 0,
+            colors_used,
+            colors_important: 0,
+        });
     let header_bytes = header.into_bytes();
     bytes.extend_from_slice(&header_bytes);
 

@@ -6,8 +6,8 @@ use crate::x87_state::Ext80;
 use super::X87_EXCEPTION_MASK;
 use super::rounding::{self, X87_DE, X87_IE, X87_OE, X87_PE, X87_UE};
 use super::{
-    decode, from_apfloat, map_status, round_from_control_word, RegisterRangeKind,
-    RegisterRangeResult,
+    RegisterRangeKind, RegisterRangeResult, decode, from_apfloat, map_status,
+    round_from_control_word,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -273,12 +273,8 @@ pub(crate) fn from_quad_wide(
         };
     }
 
-    let (rounded, unbounded) = rounding::round_quad_extended_bits(
-        value,
-        exponent_adjust,
-        round,
-        known_inexact,
-    );
+    let (rounded, unbounded) =
+        rounding::round_quad_extended_bits(value, exponent_adjust, round, known_inexact);
     let mut exceptions = rounded.flags;
     let range = if exceptions & X87_OE != 0 && control_word & (1 << 3) == 0 {
         Some(RegisterRangeResult {

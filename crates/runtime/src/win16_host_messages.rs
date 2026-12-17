@@ -3,7 +3,9 @@
 //! Neither a guest address nor a native pointer is represented by these types.
 //! Add a distinct variant for messages with handles or nested structures.
 
-use crate::{RuntimeError, Win16HostBrush, Win16HostClass, Win16HostDc, Win16HostMenu, Win16HostWindow};
+use crate::{
+    RuntimeError, Win16HostBrush, Win16HostClass, Win16HostDc, Win16HostMenu, Win16HostWindow,
+};
 use std::sync::Arc;
 
 /// The exact guest-facing class spelling used when rebuilding CREATESTRUCT16.
@@ -229,30 +231,60 @@ pub struct Win16HostQueuedDdePoke {
 pub struct Win16HostQueuedDelivery {
     pub message: Option<Win16HostQueuedMessage>,
     pub drop_files: Option<Win16HostQueuedDropFiles>,
-    pub dde_advise: Option<Win16HostQueuedDdeAdvise>,
-    pub dde_data: Option<Win16HostQueuedDdeData>,
-    pub dde_poke: Option<Win16HostQueuedDdePoke>,
+    pub dde_advise: Option<Box<Win16HostQueuedDdeAdvise>>,
+    pub dde_data: Option<Box<Win16HostQueuedDdeData>>,
+    pub dde_poke: Option<Box<Win16HostQueuedDdePoke>>,
 }
 
 impl Win16HostQueuedDelivery {
     pub fn message(message: Win16HostQueuedMessage) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: None, dde_data: None, dde_poke: None }
+        Self {
+            message: Some(message),
+            drop_files: None,
+            dde_advise: None,
+            dde_data: None,
+            dde_poke: None,
+        }
     }
 
     pub fn dde_advise(message: Win16HostQueuedMessage, options: Win16HostQueuedDdeAdvise) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: Some(options), dde_data: None, dde_poke: None }
+        Self {
+            message: Some(message),
+            drop_files: None,
+            dde_advise: Some(Box::new(options)),
+            dde_data: None,
+            dde_poke: None,
+        }
     }
 
     pub fn dde_poke(message: Win16HostQueuedMessage, poke: Win16HostQueuedDdePoke) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: None, dde_data: None, dde_poke: Some(poke) }
+        Self {
+            message: Some(message),
+            drop_files: None,
+            dde_advise: None,
+            dde_data: None,
+            dde_poke: Some(Box::new(poke)),
+        }
     }
 
     pub fn dde_data(message: Win16HostQueuedMessage, data: Win16HostQueuedDdeData) -> Self {
-        Self { message: Some(message), drop_files: None, dde_advise: None, dde_data: Some(data), dde_poke: None }
+        Self {
+            message: Some(message),
+            drop_files: None,
+            dde_advise: None,
+            dde_data: Some(Box::new(data)),
+            dde_poke: None,
+        }
     }
 
     pub fn empty() -> Self {
-        Self { message: None, drop_files: None, dde_advise: None, dde_data: None, dde_poke: None }
+        Self {
+            message: None,
+            drop_files: None,
+            dde_advise: None,
+            dde_data: None,
+            dde_poke: None,
+        }
     }
 }
 
@@ -304,8 +336,13 @@ pub struct Win16HostActivationApp {
 /// an HWND and child ID; button-down notifications carry packed coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16HostParentNotificationData {
-    Child { child: Option<Win16HostWindow>, id: u16 },
-    Mouse { coordinates: u32 },
+    Child {
+        child: Option<Win16HostWindow>,
+        id: u16,
+    },
+    Mouse {
+        coordinates: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -413,11 +450,17 @@ pub enum Win16DdeItemAckKind {
     Advise,
     Data,
     /// POKE replies echo the item or a verified replacement atom of the same name.
-    Poke { original_item: u16 },
+    Poke {
+        original_item: u16,
+    },
     /// A negative REQUEST response. The wire can carry a newly created atom for the same name.
-    Request { original_item: u16 },
+    Request {
+        original_item: u16,
+    },
     /// Status reply to a link cancellation. The all-items selector is echoed as zero.
-    Unadvise { original_item: u16 },
+    Unadvise {
+        original_item: u16,
+    },
 }
 
 impl Win16DdeItemAckKind {
@@ -434,7 +477,9 @@ impl Win16DdeItemAckKind {
 
     pub fn original_item(self, wire_item: u16) -> u16 {
         match self {
-            Self::Poke { original_item } | Self::Request { original_item } | Self::Unadvise { original_item } => original_item,
+            Self::Poke { original_item }
+            | Self::Request { original_item }
+            | Self::Unadvise { original_item } => original_item,
             Self::Advise | Self::Data => wire_item,
         }
     }
@@ -451,16 +496,47 @@ pub struct Win16DdeItemAck {
 
 impl Win16DdeItemAck {
     pub fn parameter(self) -> Win16MessageParam {
-        let Self { kind, peer, item, status, transfer } = self;
+        let Self {
+            kind,
+            peer,
+            item,
+            status,
+            transfer,
+        } = self;
         match kind {
-            Win16DdeItemAckKind::Advise => Win16MessageParam::DdeAdviseAck { peer, item, status, transfer },
-            Win16DdeItemAckKind::Data => Win16MessageParam::DdeDataAck { peer, item, status, transfer },
-            Win16DdeItemAckKind::Poke { original_item } =>
-                Win16MessageParam::DdePokeAck { peer, item, status, transfer, original_item },
-            Win16DdeItemAckKind::Request { original_item } =>
-                Win16MessageParam::DdeRequestAck { peer, item, status, transfer, original_item },
-            Win16DdeItemAckKind::Unadvise { original_item } =>
-                Win16MessageParam::DdeUnadviseAck { peer, item, status, transfer, original_item },
+            Win16DdeItemAckKind::Advise => Win16MessageParam::DdeAdviseAck {
+                peer,
+                item,
+                status,
+                transfer,
+            },
+            Win16DdeItemAckKind::Data => Win16MessageParam::DdeDataAck {
+                peer,
+                item,
+                status,
+                transfer,
+            },
+            Win16DdeItemAckKind::Poke { original_item } => Win16MessageParam::DdePokeAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            },
+            Win16DdeItemAckKind::Request { original_item } => Win16MessageParam::DdeRequestAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            },
+            Win16DdeItemAckKind::Unadvise { original_item } => Win16MessageParam::DdeUnadviseAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            },
         }
     }
 }
@@ -468,19 +544,66 @@ impl Win16DdeItemAck {
 impl Win16MessageParam {
     pub fn dde_item_ack(self) -> Option<Win16DdeItemAck> {
         let (kind, peer, item, status, transfer) = match self {
-            Self::DdeAdviseAck { peer, item, status, transfer } =>
-                (Win16DdeItemAckKind::Advise, peer, item, status, transfer),
-            Self::DdeDataAck { peer, item, status, transfer } =>
-                (Win16DdeItemAckKind::Data, peer, item, status, transfer),
-            Self::DdePokeAck { peer, item, status, transfer, original_item } =>
-                (Win16DdeItemAckKind::Poke { original_item }, peer, item, status, transfer),
-            Self::DdeRequestAck { peer, item, status, transfer, original_item } =>
-                (Win16DdeItemAckKind::Request { original_item }, peer, item, status, transfer),
-            Self::DdeUnadviseAck { peer, item, status, transfer, original_item } =>
-                (Win16DdeItemAckKind::Unadvise { original_item }, peer, item, status, transfer),
+            Self::DdeAdviseAck {
+                peer,
+                item,
+                status,
+                transfer,
+            } => (Win16DdeItemAckKind::Advise, peer, item, status, transfer),
+            Self::DdeDataAck {
+                peer,
+                item,
+                status,
+                transfer,
+            } => (Win16DdeItemAckKind::Data, peer, item, status, transfer),
+            Self::DdePokeAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            } => (
+                Win16DdeItemAckKind::Poke { original_item },
+                peer,
+                item,
+                status,
+                transfer,
+            ),
+            Self::DdeRequestAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            } => (
+                Win16DdeItemAckKind::Request { original_item },
+                peer,
+                item,
+                status,
+                transfer,
+            ),
+            Self::DdeUnadviseAck {
+                peer,
+                item,
+                status,
+                transfer,
+                original_item,
+            } => (
+                Win16DdeItemAckKind::Unadvise { original_item },
+                peer,
+                item,
+                status,
+                transfer,
+            ),
             _ => return None,
         };
-        Some(Win16DdeItemAck { kind, peer, item, status, transfer })
+        Some(Win16DdeItemAck {
+            kind,
+            peer,
+            item,
+            status,
+            transfer,
+        })
     }
 }
 
@@ -492,17 +615,39 @@ impl Win16MessageParam {
 pub enum Win16MessageParam {
     /// UNADVISE preserves both scalar words, including zero wildcard values.
     /// The receiving worker keeps the same receipt through queue removal.
-    DdeUnadvise { peer: Win16HostWindow, format: u16, item: u16,
-        receipt: crate::Win16ClassicDdeTransferId, native_removed: bool },
+    DdeUnadvise {
+        peer: Win16HostWindow,
+        format: u16,
+        item: u16,
+        receipt: crate::Win16ClassicDdeTransferId,
+        native_removed: bool,
+    },
     /// REQUEST carries a format and an atom. The receiving worker preserves
     /// its delivery receipt from the first peek through removal.
-    DdeRequest { peer: Win16HostWindow, format: u16, item: u16,
-        receipt: crate::Win16ClassicDdeTransferId, native_removed: bool },
+    DdeRequest {
+        peer: Win16HostWindow,
+        format: u16,
+        item: u16,
+        receipt: crate::Win16ClassicDdeTransferId,
+        native_removed: bool,
+    },
     /// Queue-only DATA envelope. Native HGLOBALs are never embedded in MSG16.
-    DdePoke { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
-    DdeData { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
+    DdePoke {
+        peer: Win16HostWindow,
+        item: u16,
+        receipt: crate::Win16ClassicDdeTransferId,
+    },
+    DdeData {
+        peer: Win16HostWindow,
+        item: u16,
+        receipt: crate::Win16ClassicDdeTransferId,
+    },
     /// Queue-only. The sidecar owns the full DDEADVISE allocation.
-    DdeAdvise { peer: Win16HostWindow, item: u16, receipt: crate::Win16ClassicDdeTransferId },
+    DdeAdvise {
+        peer: Win16HostWindow,
+        item: u16,
+        receipt: crate::Win16ClassicDdeTransferId,
+    },
     /// Packed status and item from one directed asynchronous advisory transfer.
     DdeAdviseAck {
         peer: Win16HostWindow,
@@ -511,17 +656,44 @@ pub enum Win16MessageParam {
         transfer: crate::Win16ClassicDdeTransferId,
     },
     /// Posted confirmation of a non-null DATA transfer that requested an ACK.
-    DdeDataAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId },
+    DdeDataAck {
+        peer: Win16HostWindow,
+        item: u16,
+        status: u16,
+        transfer: crate::Win16ClassicDdeTransferId,
+    },
     /// Posted item ACK carrying both the POKE sender's atom and the wire reply atom.
-    DdePokeAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
+    DdePokeAck {
+        peer: Win16HostWindow,
+        item: u16,
+        status: u16,
+        transfer: crate::Win16ClassicDdeTransferId,
+        original_item: u16,
+    },
     /// Negative REQUEST reply; item is the actual atom returned to the guest.
-    DdeRequestAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
+    DdeRequestAck {
+        peer: Win16HostWindow,
+        item: u16,
+        status: u16,
+        transfer: crate::Win16ClassicDdeTransferId,
+        original_item: u16,
+    },
     /// Positive or negative status for the exact pending UNADVISE selector.
-    DdeUnadviseAck { peer: Win16HostWindow, item: u16, status: u16, transfer: crate::Win16ClassicDdeTransferId, original_item: u16 },
+    DdeUnadviseAck {
+        peer: Win16HostWindow,
+        item: u16,
+        status: u16,
+        transfer: crate::Win16ClassicDdeTransferId,
+        original_item: u16,
+    },
     /// WM_DDE_TERMINATE carries its sender HWND in wParam and a zero lParam.
-    DdeTerminate { peer: Win16HostWindow },
+    DdeTerminate {
+        peer: Win16HostWindow,
+    },
     /// Queue-only, host-proven reply from a peer that has since been destroyed.
-    DdeTerminateRetired { peer: Win16HostWindow },
+    DdeTerminateRetired {
+        peer: Win16HostWindow,
+    },
     WindowInput(crate::Win16WindowInputMessage),
     ActivationApp(Win16HostActivationApp),
     ParentNotification(Win16HostParentNotification),
@@ -601,13 +773,19 @@ pub struct Win16HostMinMaxInfo {
 /// An owned request whose completion may follow synchronous guest callbacks.
 #[derive(Debug)]
 pub enum Win16WindowOperation {
-    EnumMetafile { dc: crate::Win16HostDc, bits: Vec<u8> },
+    EnumMetafile {
+        dc: crate::Win16HostDc,
+        bits: Vec<u8>,
+    },
     GrayString {
         dc: crate::Win16HostDc,
         brush: Option<crate::Win16HostGdiObject>,
         text: Option<Vec<u8>>,
         count: i32,
-        x: i16, y: i16, width: i16, height: i16,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
         callback: bool,
     },
     /// Pointer-free DDEML call executed on the same owner-thread continuation
@@ -812,7 +990,9 @@ impl Win16WindowOperation {
             Self::Default { .. } => Kind::Default,
             Self::Send { .. } => Kind::Send,
             Self::StaticIcon { .. } => Kind::StaticIcon,
-            Self::QueryProcedure { .. } | Self::QuerySubclassProcedure { .. } => Kind::QueryProcedure,
+            Self::QueryProcedure { .. } | Self::QuerySubclassProcedure { .. } => {
+                Kind::QueryProcedure
+            }
             Self::SetProcedure { .. } => Kind::SetProcedure,
             Self::CallProcedure { .. } => Kind::CallProcedure,
             Self::Show { .. } => Kind::Show,
@@ -871,8 +1051,12 @@ pub struct Win16WindowTerminalAck {
 /// copied from the worker's live callback owner before abort changes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16NativeCallbackSource {
-    Metafile { dc: crate::Win16HostDc },
-    GrayString { dc: crate::Win16HostDc },
+    Metafile {
+        dc: crate::Win16HostDc,
+    },
+    GrayString {
+        dc: crate::Win16HostDc,
+    },
     WindowMessage {
         window: Win16HostWindow,
         class: Option<Win16HostClass>,
@@ -995,7 +1179,10 @@ impl Win16HostWindowCreationResult {
 #[derive(Debug)]
 pub enum Win16WindowResult {
     GrayString(bool),
-    EnumMetafile { success: bool, retired: Vec<crate::Win16HostGdiObject> },
+    EnumMetafile {
+        success: bool,
+        retired: Vec<crate::Win16HostGdiObject>,
+    },
     /// A terminal native modal cancellation; worker code must place this in
     /// the abort receipt and never dispatch it as a guest API completion.
     NativeModalCancelled(Win16NativeModalCancellation),
@@ -1192,7 +1379,7 @@ pub enum Win16WindowStep {
         /// Owned creation provenance is independent of the current message.
         /// USER may call a custom dialog WndProc before its CREATESTRUCT
         /// message is projected to the guest.
-        creation_data: Option<Win16HostCreationData>,
+        creation_data: Option<Box<Win16HostCreationData>>,
         window: Win16HostWindow,
         class: Win16HostClass,
         message: Win16HostMessage,

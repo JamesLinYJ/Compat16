@@ -10,7 +10,10 @@ fn prolog_module(code_size: u32) -> NeModule {
     module.segments[1].file_offset = None;
     module.segments[1].file_size = 0;
     module.segments[1].flags = 1;
-    module.entries[0].kind = NeEntryKind::Fixed { segment: 1, offset: 0 };
+    module.entries[0].kind = NeEntryKind::Fixed {
+        segment: 1,
+        offset: 0,
+    };
     module.entries[0].flags = 3;
     module
 }
@@ -23,7 +26,10 @@ fn loaded_code(module: &NeModule, bytes: &[u8]) -> (Vec<u8>, Selector) {
     let code = loaded.segment_selector(1).expect("code selector");
     let data = loaded.segment_selector(2).expect("data selector");
     let length = module.segments[0].memory_size as usize;
-    let start = resolver.selector_range(code, 0, length).expect("code mapping").0 as usize;
+    let start = resolver
+        .selector_range(code, 0, length)
+        .expect("code mapping")
+        .0 as usize;
     (memory.0[start..start + length].to_vec(), data)
 }
 
@@ -33,7 +39,10 @@ fn shared_data_exports_load_the_final_dgroup_selector() {
         for movable in [false, true] {
             let mut module = prolog_module(16);
             if movable {
-                module.entries[0].kind = NeEntryKind::Movable { segment: 1, offset: 0 };
+                module.entries[0].kind = NeEntryKind::Movable {
+                    segment: 1,
+                    offset: 0,
+                };
             }
             let mut bytes = vec![0xcc; 16];
             bytes[..3].copy_from_slice(&prefix);
@@ -68,7 +77,10 @@ fn ineligible_entries_and_non_windows_modules_keep_original_bytes() {
         bytes[..3].copy_from_slice(&[0x1e, 0x58, 0x90]);
         match case {
             0 => module.entries[0].flags = 1, // DLL NODATA export.
-            1 => { module.header.flags = 2; module.entries[0].flags = 0; }
+            1 => {
+                module.header.flags = 2;
+                module.entries[0].flags = 0;
+            }
             2 => module.segments[0].flags = 1, // Exported data, not code.
             3 => module.header.automatic_data_segment = 0,
             4 => module.header.target_os = 1, // OS/2.
@@ -92,7 +104,10 @@ fn arbitrary_and_short_entry_prefixes_are_not_rewritten() {
         assert_eq!(loaded_code(&module, &bytes).0, bytes);
     }
     let mut module = prolog_module(16);
-    module.entries[0].kind = NeEntryKind::Fixed { segment: 1, offset: 14 };
+    module.entries[0].kind = NeEntryKind::Fixed {
+        segment: 1,
+        offset: 14,
+    };
     let mut bytes = vec![0xcc; 16];
     bytes[14..].copy_from_slice(&[0x1e, 0x58]);
     assert_eq!(loaded_code(&module, &bytes).0, bytes);

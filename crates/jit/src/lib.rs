@@ -162,6 +162,7 @@ pub struct CodeCache {
     entries: HashMap<Vec<Instruction>, Entry>,
     statistics: Statistics,
     enabled: bool,
+    warmup: [u8; 2],
 }
 impl Default for CodeCache {
     fn default() -> Self {
@@ -170,6 +171,7 @@ impl Default for CodeCache {
             entries: HashMap::new(),
             statistics: Statistics::default(),
             enabled: true,
+            warmup: [HOT_THRESHOLD, 2],
         }
     }
 }
@@ -237,11 +239,7 @@ impl CodeCache {
                 Entry::Rejected => return None,
                 Entry::Cold(count) => {
                     *count = count.saturating_add(1);
-                    let threshold = if instructions.len() > 1 {
-                        2
-                    } else {
-                        HOT_THRESHOLD
-                    };
+                    let threshold = self.warmup[usize::from(instructions.len() > 1)];
                     if *count < threshold {
                         return None;
                     }

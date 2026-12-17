@@ -186,7 +186,7 @@ impl RuntimeHost for WindowsHost {
     }
     fn encode_win16_ansi(&self, text: &str) -> Result<Vec<u8>, RuntimeError> {
         let wide: Vec<u16> = text.encode_utf16().collect();
-        let encoded = self.win16_dcs.text_codec().from_wide(&wide)?;
+        let encoded = self.win16_dcs.text_codec().encode_from_utf16(&wide)?;
         if encoded.used_default_char == Some(true) {
             return Err(RuntimeError::new(
                 Kind::InvalidInput,
@@ -998,7 +998,9 @@ impl RuntimeHost for WindowsHost {
         atom: u16,
         capacity: u16,
     ) -> Result<(Vec<u8>, u16), RuntimeError> {
-        Ok(self.win16_query_global_atom_name(atom, capacity)?.unwrap_or_default())
+        Ok(self
+            .win16_query_global_atom_name(atom, capacity)?
+            .unwrap_or_default())
     }
     fn win16_query_global_atom_name(
         &mut self,
@@ -1364,6 +1366,23 @@ impl RuntimeHost for WindowsHost {
     fn report_diagnostic(&mut self, diagnostic: &Diagnostic) {
         eprintln!("runtime: {diagnostic}");
     }
+    fn observe_dpmi_service(
+        &mut self,
+        count: u64,
+        before: &runtime::GuestRegisters,
+        after: &runtime::GuestRegisters,
+        switched: bool,
+    ) {
+        if let Some(trace) = &mut self.dos_service_trace
+            && let Err(error) = trace.dpmi(count, before, after, switched)
+        {
+            self.dos_service_trace = None;
+            self.report_diagnostic(
+                &Diagnostic::warning(Kind::HostFailure, "DPMI trace write failed")
+                    .with_cause(error),
+            );
+        }
+    }
     fn observe_dos_service(
         &mut self,
         instruction_count: u64,
@@ -1418,6 +1437,12 @@ impl RuntimeHost for WindowsHost {
     ) -> Result<(), RuntimeError> {
         self.win16_comm.flush(port, queue)
     }
+    fn win16_comm_lines(
+        &mut self,
+        port: runtime::Win16HostCommPort,
+    ) -> Result<runtime::Win16HostCommLines, RuntimeError> {
+        self.win16_comm.lines(port)
+    }
 
     fn epoch_seconds(&self) -> i64 {
         SystemTime::now()
@@ -1450,9 +1475,16 @@ impl RuntimeHost for WindowsHost {
         runtime_host_mouse::drag_poll(self, wait_for_change)
     }
     fn render_graphics(&mut self, frame: &devices::vga::VgaFrame) -> Result<(), RuntimeError> {
+        if let Some(terminal) = &mut self.dos_terminal {
+            terminal.dirty = false;
+        }
         runtime_host_windows::render_graphics(self, frame)
     }
     fn render_text(&mut self, screen: &ConsoleSnapshot) -> Result<(), RuntimeError> {
-        runtime_host_windows::render_text(self, screen)
+        runtime_host_windows::render_text(self, screen)?;
+        if let Some(terminal) = &mut self.dos_terminal {
+            terminal.sync(screen);
+        }
+        Ok(())
     }
 }

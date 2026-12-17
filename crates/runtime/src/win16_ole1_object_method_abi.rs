@@ -226,32 +226,46 @@ pub(super) fn method_compatibility_gap(slot: u8) -> Option<&'static str> {
     Some(match slot {
         0 => "OLE1 QueryProtocol has no registered guest protocol adapter for this native object",
         2 => "OLE1 Show needs native window activation and visibility reconciliation",
-        3 => "OLE1 DoVerb has two Win16 BOOL flags not represented by the typed IOleObject::DoVerb request",
+        3 => {
+            "OLE1 DoVerb has two Win16 BOOL flags not represented by the typed IOleObject::DoVerb request"
+        }
         4 => "OLE1 GetData needs checked STGMEDIUM-to-Win16 HGLOBAL conversion and release",
         5 => "OLE1 SetData has no typed IDataObject::SetData request",
         6 => "OLE1 SetTargetDevice needs OLETARGETDEVICE-to-DVTARGETDEVICE conversion",
         7 => "OLE1 SetBounds needs guest RECT-to-native extent conversion with view coordinates",
         8 => "OLE1 EnumFormats has no checked IEnumFORMATETC cursor and guest clip-format mapping",
         9 => "OLE1 SetColorScheme needs checked LOGPALETTE-to-native palette conversion",
-        10 => "OLE1 Delete needs the server-side OLE deletion contract, distinct from client Release",
+        10 => {
+            "OLE1 Delete needs the server-side OLE deletion contract, distinct from client Release"
+        }
         12 => "OLE1 SaveToStream needs an OLESTREAM adapter and exact guest stream callbacks",
         13 => "OLE1 Clone needs native clone creation plus checked client/document rebinding",
-        14 => "OLE1 CopyFromLink needs moniker/link creation and release-notification reconciliation",
+        14 => {
+            "OLE1 CopyFromLink needs moniker/link creation and release-notification reconciliation"
+        }
         15 => "OLE1 Equal needs canonical native identity comparison across owner-bound references",
         16 => "OLE1 CopyToClipboard needs checked IDataObject clipboard ownership transfer",
         17 => "OLE1 Draw needs guest HDC/RECT transfer and native drawing-surface ownership",
         18 => "OLE1 Activate needs checked HWND/RECT mapping and native UI activation callbacks",
         19 => "OLE1 Execute needs HGLOBAL command conversion and the OLE1 DDE execute path",
         22 => "OLE1 Reconnect needs a native moniker/container reconnection contract",
-        23 => "OLE1 ObjectConvert needs a second typed create transaction and checked object replacement",
+        23 => {
+            "OLE1 ObjectConvert needs a second typed create transaction and checked object replacement"
+        }
         26 => "OLE1 Rename needs moniker rebinding and copied guest client notifications",
-        27 => "OLE1 QueryName needs bounded guest output conversion from the native moniker display name",
+        27 => {
+            "OLE1 QueryName needs bounded guest output conversion from the native moniker display name"
+        }
         28 => "OLE1 QueryType needs a registered OLE1 class-to-type mapping",
         29 => "OLE1 QueryBounds needs native HIMETRIC extent-to-guest RECT conversion",
         30 => "OLE1 QuerySize needs a defined OLE1 size source and guest DWORD conversion",
-        31 => "OLE1 QueryOpen needs a typed storage/open-state query not exposed by the current COM request DTO",
+        31 => {
+            "OLE1 QueryOpen needs a typed storage/open-state query not exposed by the current COM request DTO"
+        }
         32 => "OLE1 QueryOutOfDate needs native link/source version reconciliation",
-        36 => "OLE1 RequestData needs the OLE1 request/advise transaction and guest medium conversion",
+        36 => {
+            "OLE1 RequestData needs the OLE1 request/advise transaction and guest medium conversion"
+        }
         38 => "OLE1 ChangeData is marked internal-only in the Windows 3.1 OLE.H client vtable",
         _ => return None,
     })

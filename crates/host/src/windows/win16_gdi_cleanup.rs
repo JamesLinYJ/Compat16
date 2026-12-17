@@ -1,7 +1,7 @@
 //! DC cleanup results preserve the native component that owns each lease.
 
-use runtime::{Win16HostDc, Win16HostGdiCleanup};
 use super::{DcOrigin, Win16DcState};
+use runtime::{Win16HostDc, Win16HostGdiCleanup};
 
 impl Win16DcState {
     pub(super) fn cleanup(&mut self, token: Win16HostDc) -> bool {
@@ -19,10 +19,15 @@ impl Win16DcState {
             // Task cleanup has already closed native windows and callbacks;
             // retiring the guest alias does not transfer that lease to GDI or
             // authorize a ReleaseDC/DeleteDC call on another thread.
-            Some(DcOrigin::Window { .. } | DcOrigin::FunctionCallback { .. }) =>
-                return Win16HostGdiCleanup::Borrowed,
+            Some(DcOrigin::Window { .. } | DcOrigin::FunctionCallback { .. }) => {
+                return Win16HostGdiCleanup::Borrowed;
+            }
             None => return Win16HostGdiCleanup::Absent,
         };
-        if released { Win16HostGdiCleanup::Released } else { Win16HostGdiCleanup::Failed }
+        if released {
+            Win16HostGdiCleanup::Released
+        } else {
+            Win16HostGdiCleanup::Failed
+        }
     }
 }

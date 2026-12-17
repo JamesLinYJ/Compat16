@@ -10,7 +10,7 @@ impl Win16Ole1ClientDdeJournal {
         endpoint: Win16HostClassicDdeEndpoint,
         application_name: &[u8],
         topic_name: &[u8],
-        purpose: Win16Ole1InitiatePurpose,
+        purpose: Win16Ole1InitiateTopic,
     ) -> Result<(), &'static str> {
         if owner.0 == 0
             || endpoint.0 == 0
@@ -72,17 +72,15 @@ impl Win16Ole1ClientDdeJournal {
             .initiate_attempts
             .iter()
             .find(|attempt| attempt.operation == operation)
-        {
-            if attempt.owner != owner
+            && (attempt.owner != owner
                 || attempt.endpoint != endpoint
                 || attempt.host.is_some()
                 || attempt.first_responder.is_some()
                 || attempt.pending_first_responder.is_some()
                 || !attempt.extra_responders.is_empty()
-                || !attempt.pending_extra_responders.is_empty()
-            {
-                return Err("cannot discard a hosted or responder-bearing OLE1 INITIATE attempt");
-            }
+                || !attempt.pending_extra_responders.is_empty())
+        {
+            return Err("cannot discard a hosted or responder-bearing OLE1 INITIATE attempt");
         }
         self.initiate_attempts
             .retain(|attempt| attempt.operation != operation);

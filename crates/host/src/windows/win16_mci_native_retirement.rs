@@ -51,10 +51,9 @@ pub(super) fn string_notification_source_id(
         return Ok(if notify { open_source_id } else { None });
     }
     let Some(device) = device else {
-        return Err(RuntimeError::new(
-            Kind::CompatibilityGap,
-            "MCI string NOTIFY has no exact native device generation and shared source owner",
-        ));
+        // CLOSE ALL and other commands with no single device still run.
+        // There is no one guest route for every device's MM_MCINOTIFY.
+        return Ok(None);
     };
     Ok(Some(context.state.notification_source_id(device)?))
 }
@@ -109,9 +108,9 @@ pub(super) fn disable_yield_sources_for_close(
         if registrations.iter().any(|owner| owner.device == *device) {
             continue;
         }
-        let mut native_data = 0_u32;
+        let native_data = 0_u32;
         // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-        match unsafe { mciGetYieldProc(*native_id, &mut native_data) } {
+        match unsafe { mciGetYieldProc(*native_id, &native_data) } {
             Some(proc) if proc as usize == mci_yield_proc as *const () as usize => {
                 return Err(RuntimeError::new(
                     Kind::CompatibilityGap,

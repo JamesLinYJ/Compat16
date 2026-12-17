@@ -3,8 +3,8 @@
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 
-use super::toolhelp_notify::{Win16ToolhelpNotifyData, Win16ToolhelpNotifyEvent};
 use super::Win16State;
+use super::toolhelp_notify::{Win16ToolhelpNotifyData, Win16ToolhelpNotifyEvent};
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 #[path = "win16_toolhelp_notify_exit/modules.rs"]
@@ -52,10 +52,12 @@ struct PendingTaskExit {
 impl Win16ToolhelpTaskExitState {
     fn next_id(&self) -> Result<u64, RuntimeError> {
         let id = self.next_id.max(1);
-        id.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted,
-            "Win16 ToolHelp task-exit notification identity exhausted",
-        ))?;
+        id.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 ToolHelp task-exit notification identity exhausted",
+            )
+        })?;
         Ok(id)
     }
 
@@ -83,16 +85,26 @@ impl Win16ToolhelpTaskExitState {
 
     pub(super) fn notification_completed(&mut self, id: u64) -> Result<(), RuntimeError> {
         let Some(pending) = self.pending.as_mut() else {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp terminal notification completed without a task-exit request"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp terminal notification completed without a task-exit request",
+            ));
         };
         if pending.id != id {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp terminal notification belongs to a stale task-exit generation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp terminal notification belongs to a stale task-exit generation",
+            ));
         }
-        pending.outstanding_notifications = pending.outstanding_notifications.checked_sub(1)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp terminal notification completion underflowed"))?;
+        pending.outstanding_notifications = pending
+            .outstanding_notifications
+            .checked_sub(1)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "ToolHelp terminal notification completion underflowed",
+                )
+            })?;
         Ok(())
     }
 
@@ -101,15 +113,20 @@ impl Win16ToolhelpTaskExitState {
         id: u64,
         callback: super::CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "ToolHelp terminal callback lost its task-exit continuation",
-        ))?;
-        if pending.id != id || pending.active_dispatch_callback != Some(callback)
+        let pending = self.pending.ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp terminal callback lost its task-exit continuation",
+            )
+        })?;
+        if pending.id != id
+            || pending.active_dispatch_callback != Some(callback)
             || pending.outstanding_notifications == 0
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp terminal callback completion does not match its exact active generation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp terminal callback completion does not match its exact active generation",
+            ));
         }
         Ok(())
     }
@@ -121,18 +138,26 @@ impl Win16ToolhelpTaskExitState {
         queued: usize,
     ) -> Result<(), RuntimeError> {
         self.validate_notification_completion(id, callback)?;
-        let pending = self.pending.ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "validated ToolHelp exit continuation disappeared during RIP preflight",
-        ))?;
-        let expected = queued.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "ToolHelp RIP cancellation event count overflowed",
-        ))?;
-        if pending.rip.is_none() || pending.outstanding_notifications != expected
-            || pending.modules != TaskExitModulePhase::Pending {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "handled ToolHelp RIP does not own the exact remaining terminal notification batch"));
+        let pending = self.pending.ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "validated ToolHelp exit continuation disappeared during RIP preflight",
+            )
+        })?;
+        let expected = queued.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp RIP cancellation event count overflowed",
+            )
+        })?;
+        if pending.rip.is_none()
+            || pending.outstanding_notifications != expected
+            || pending.modules != TaskExitModulePhase::Pending
+        {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "handled ToolHelp RIP does not own the exact remaining terminal notification batch",
+            ));
         }
         Ok(())
     }
@@ -143,20 +168,27 @@ impl Win16ToolhelpTaskExitState {
         callback: super::CallbackFrameId,
         queued: usize,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "handled ToolHelp RIP lost its task-exit continuation",
-        ))?;
-        let expected = queued.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "ToolHelp RIP cancellation event count overflowed",
-        ))?;
-        if pending.id != id || pending.rip.is_none()
+        let pending = self.pending.ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "handled ToolHelp RIP lost its task-exit continuation",
+            )
+        })?;
+        let expected = queued.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp RIP cancellation event count overflowed",
+            )
+        })?;
+        if pending.id != id
+            || pending.rip.is_none()
             || pending.active_dispatch_callback != Some(callback)
             || pending.outstanding_notifications != expected
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "handled ToolHelp RIP cancellation changed after its exact preflight"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "handled ToolHelp RIP cancellation changed after its exact preflight",
+            ));
         }
         self.pending = None;
         Ok(())
@@ -168,22 +200,27 @@ impl Win16ToolhelpTaskExitState {
         notification: u16,
         callback: super::CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.as_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "ToolHelp callback entry lost its terminal continuation",
-        ))?;
+        let pending = self.pending.as_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp callback entry lost its terminal continuation",
+            )
+        })?;
         let notification_matches_request = match notification {
             super::toolhelp_notify::NFY_RIP => pending.rip.is_some(),
             super::toolhelp_notify::NFY_EXITTASK => true,
             _ => false,
         };
-        if pending.id != id || !notification_matches_request
+        if pending.id != id
+            || !notification_matches_request
             || pending.outstanding_notifications == 0
             || pending.active_dispatch_callback.is_some()
             || pending.active_drain_callback.is_some()
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp terminal drain entered a second callback before the first returned"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp terminal drain entered a second callback before the first returned",
+            ));
         }
         pending.active_dispatch_callback = Some(callback);
         pending.active_drain_callback = Some(callback);
@@ -198,16 +235,20 @@ impl Win16ToolhelpTaskExitState {
         id: u64,
         callback: super::CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.as_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "ToolHelp FIFO callback entry lost its task-exit continuation",
-        ))?;
+        let pending = self.pending.as_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp FIFO callback entry lost its task-exit continuation",
+            )
+        })?;
         if pending.id != id
             || (pending.active_dispatch_callback.is_some()
                 && pending.active_drain_callback.is_none())
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "ToolHelp FIFO callback entry does not match the active task-exit drain"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "ToolHelp FIFO callback entry does not match the active task-exit drain",
+            ));
         }
         if pending.active_drain_callback.is_none() {
             pending.active_drain_callback = Some(callback);
@@ -220,13 +261,17 @@ impl Win16ToolhelpTaskExitState {
         id: u64,
         callback: super::CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.as_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "aborted ToolHelp terminal entry lost its task-exit continuation",
-        ))?;
+        let pending = self.pending.as_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "aborted ToolHelp terminal entry lost its task-exit continuation",
+            )
+        })?;
         if pending.id != id || pending.active_dispatch_callback != Some(callback) {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "aborted ToolHelp terminal entry does not match the exact active callback"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "aborted ToolHelp terminal entry does not match the exact active callback",
+            ));
         }
         pending.active_dispatch_callback = None;
         if pending.active_drain_callback == Some(callback) {
@@ -240,13 +285,17 @@ impl Win16ToolhelpTaskExitState {
         id: u64,
         callback: super::CallbackFrameId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.pending.as_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "aborted ToolHelp FIFO entry lost its task-exit continuation",
-        ))?;
+        let pending = self.pending.as_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "aborted ToolHelp FIFO entry lost its task-exit continuation",
+            )
+        })?;
         if pending.id != id {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "aborted ToolHelp FIFO entry belongs to a stale task-exit generation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "aborted ToolHelp FIFO entry belongs to a stale task-exit generation",
+            ));
         }
         if pending.active_drain_callback == Some(callback) {
             pending.active_drain_callback = None;
@@ -268,14 +317,12 @@ impl Win16ToolhelpTaskExitState {
     }
 
     pub(super) fn has_active_notification_callback(&self) -> bool {
-        self.pending.is_some_and(|pending|
-            pending.active_dispatch_callback.is_some() || pending.active_drain_callback.is_some())
+        self.pending.is_some_and(|pending| {
+            pending.active_dispatch_callback.is_some() || pending.active_drain_callback.is_some()
+        })
     }
 
-    pub(super) fn notification_callback_completed(
-        &mut self,
-        callback: super::CallbackFrameId,
-    ) {
+    pub(super) fn notification_callback_completed(&mut self, callback: super::CallbackFrameId) {
         if let Some(pending) = self.pending.as_mut()
             && pending.active_dispatch_callback == Some(callback)
         {
@@ -297,11 +344,15 @@ impl Win16ToolhelpTaskExitState {
     }
 
     fn clear(&mut self, id: u64) -> Result<(), RuntimeError> {
-        if self.pending.is_none_or(|pending| pending.id != id
-            || pending.outstanding_notifications != 0 || pending.modules != TaskExitModulePhase::Ready)
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 task exit finalized before its exact ToolHelp callbacks completed"));
+        if self.pending.is_none_or(|pending| {
+            pending.id != id
+                || pending.outstanding_notifications != 0
+                || pending.modules != TaskExitModulePhase::Ready
+        }) {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 task exit finalized before its exact ToolHelp callbacks completed",
+            ));
         }
         self.pending = None;
         Ok(())
@@ -317,24 +368,30 @@ impl Win16State {
         let task = self.current_task_handle()?;
         if let Some(pending) = self.toolhelp_task_exit.pending() {
             if matches!(pending.modules, TaskExitModulePhase::Running(_)) {
-                return Err(RuntimeError::new(Kind::GuestFault,
-                    "Win16 DLL cleanup requested task termination recursively"));
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 DLL cleanup requested task termination recursively",
+                ));
             }
             if pending.task == task && pending.status == status && pending.rip == rip {
                 return Ok(());
             }
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "a different Win16 task-exit request replaced the active terminal continuation"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "a different Win16 task-exit request replaced the active terminal continuation",
+            ));
         }
 
         let id = self.toolhelp_task_exit.next_id()?;
         let event_count = usize::from(rip.is_some()) + 1;
         let mut events = Vec::new();
-        events.try_reserve_exact(event_count).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve Win16 ToolHelp terminal notifications",
-            error,
-        ))?;
+        events.try_reserve_exact(event_count).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 ToolHelp terminal notifications",
+                error,
+            )
+        })?;
         if let Some(rip) = rip {
             events.push(Win16ToolhelpNotifyEvent {
                 task,
@@ -364,12 +421,13 @@ impl Win16State {
         // was already running before the terminal batch was published. Keep
         // the outermost exact event as the FIFO barrier so terminal callbacks
         // cannot overtake that active event or its nested module-entry work.
-        let active_drain_callback = self.toolhelp_notify_frames.iter()
+        let active_drain_callback = self
+            .toolhelp_notify_frames
+            .iter()
             .find(|frame| frame.task == task)
             .map(|frame| frame.callback_id);
-        self.toolhelp_task_exit.publish(
-            id, task, status, rip, outstanding, active_drain_callback,
-        );
+        self.toolhelp_task_exit
+            .publish(id, task, status, rip, outstanding, active_drain_callback);
         Ok(())
     }
 
@@ -383,36 +441,47 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<u8>, RuntimeError> {
-        let Some(pending) = self.toolhelp_task_exit.pending() else { return Ok(None); };
+        let Some(pending) = self.toolhelp_task_exit.pending() else {
+            return Ok(None);
+        };
         if self.current_task_handle()? != pending.task {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 terminal continuation changed its exact guest task owner"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 terminal continuation changed its exact guest task owner",
+            ));
         }
         if pending.active_dispatch_callback.is_some()
             || pending.active_drain_callback.is_some()
-            || self.toolhelp_notify_frames.iter().any(|frame|
-                frame.termination_id == Some(pending.id))
+            || self
+                .toolhelp_notify_frames
+                .iter()
+                .any(|frame| frame.termination_id == Some(pending.id))
         {
             return Ok(None);
         }
         if pending.outstanding_notifications != 0 {
-            let dispatched = self.dispatch_pending_toolhelp_notify_for_termination(
-                cpu, dos, memory,
-            )?;
-            if self.toolhelp_task_exit.pending()
+            let dispatched =
+                self.dispatch_pending_toolhelp_notify_for_termination(cpu, dos, memory)?;
+            if self
+                .toolhelp_task_exit
+                .pending()
                 .is_some_and(|current| current.outstanding_notifications != 0)
             {
                 if !dispatched {
-                    return Err(RuntimeError::new(Kind::CompatibilityGap,
-                        "Win16 terminal ToolHelp callbacks are pending at a CPU boundary where checked guest entry is unsafe"));
+                    return Err(RuntimeError::new(
+                        Kind::CompatibilityGap,
+                        "Win16 terminal ToolHelp callbacks are pending at a CPU boundary where checked guest entry is unsafe",
+                    ));
                 }
                 return Ok(None);
             }
         }
-        let owner = self.tasks.current().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 task-exit continuation has no exact runtime owner",
-        ))?;
+        let owner = self.tasks.current().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 task-exit continuation has no exact runtime owner",
+            )
+        })?;
         if !self.service_task_exit_modules(cpu, dos, memory, host)? {
             return Ok(None);
         }

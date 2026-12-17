@@ -2,8 +2,8 @@ use crate::{
     keyboard::{BiosKeyboard, KeyStroke},
     mouse::{GuestCallbackRequest, MouseDevice, MouseInput},
     rtc::{ClockReading, RtcState},
-    video::{ConsoleSnapshot, VideoBdaUpdate, VideoDevice},
     vga::VgaDevice,
+    video::{ConsoleSnapshot, VideoBdaUpdate, VideoDevice},
 };
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
@@ -17,19 +17,33 @@ pub(crate) const VIDEO_EQUIPMENT_WORD: u16 = 0x0020;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceError {
     Memory(MemoryError),
-    UnsupportedInterrupt { interrupt: u8, function: u16 },
-    InvalidRequest { interrupt: u8, function: u16, detail: &'static str },
+    UnsupportedInterrupt {
+        interrupt: u8,
+        function: u16,
+    },
+    InvalidRequest {
+        interrupt: u8,
+        function: u16,
+        detail: &'static str,
+    },
 }
 
 impl std::fmt::Display for DeviceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Memory(error) => write!(f, "BIOS device memory access failed: {error}"),
-            Self::UnsupportedInterrupt { interrupt, function } => write!(
+            Self::UnsupportedInterrupt {
+                interrupt,
+                function,
+            } => write!(
                 f,
                 "unsupported BIOS interrupt INT {interrupt:02X}h function {function:04X}h"
             ),
-            Self::InvalidRequest { interrupt, function, detail } => write!(
+            Self::InvalidRequest {
+                interrupt,
+                function,
+                detail,
+            } => write!(
                 f,
                 "invalid BIOS request for INT {interrupt:02X}h function {function:04X}h: {detail}"
             ),
@@ -38,11 +52,16 @@ impl std::fmt::Display for DeviceError {
 }
 impl std::error::Error for DeviceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self { Self::Memory(error) => Some(error), _ => None }
+        match self {
+            Self::Memory(error) => Some(error),
+            _ => None,
+        }
     }
 }
 impl From<MemoryError> for DeviceError {
-    fn from(value: MemoryError) -> Self { Self::Memory(value) }
+    fn from(value: MemoryError) -> Self {
+        Self::Memory(value)
+    }
 }
 
 /// Requests for the runtime or host adapter. Guest callbacks retain guest
@@ -69,7 +88,9 @@ pub struct BiosDevices {
 }
 
 impl Default for BiosDevices {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BiosDevices {
@@ -142,7 +163,9 @@ impl BiosDevices {
 
     /// Stage a key through the offline view. A host with access to guest
     /// memory can deliver directly with push_key_to_bda.
-    pub fn push_key(&mut self, key: KeyStroke) -> bool { self.keyboard.push(key) }
+    pub fn push_key(&mut self, key: KeyStroke) -> bool {
+        self.keyboard.push(key)
+    }
 
     /// Query the current guest queue, including direct changes to the BIOS data area.
     pub fn keys_empty(&mut self, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
@@ -150,12 +173,19 @@ impl BiosDevices {
     }
 
     /// Check room and write access before dequeuing a key from the host.
-    pub fn can_accept_host_key(&mut self, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
+    pub fn can_accept_host_key(
+        &mut self,
+        memory: &mut impl GuestMemory,
+    ) -> Result<bool, DeviceError> {
         self.keyboard.can_accept_host_key(memory)
     }
 
     /// Deliver a host keystroke to the current guest-selected AT buffer.
-    pub fn push_key_to_bda(&mut self, key: KeyStroke, memory: &mut impl GuestMemory) -> Result<bool, DeviceError> {
+    pub fn push_key_to_bda(
+        &mut self,
+        key: KeyStroke,
+        memory: &mut impl GuestMemory,
+    ) -> Result<bool, DeviceError> {
         self.keyboard.push_to_bda(key, memory)
     }
 
@@ -170,23 +200,37 @@ impl BiosDevices {
         self.mouse.inject(input)
     }
 
-    pub fn video_snapshot(&self) -> ConsoleSnapshot { self.video.snapshot() }
+    pub fn video_snapshot(&self) -> ConsoleSnapshot {
+        self.video.snapshot()
+    }
 
-    pub fn refresh_video_from_guest(&mut self, memory: &impl GuestMemory) -> Result<(), DeviceError> {
+    pub fn refresh_video_from_guest(
+        &mut self,
+        memory: &impl GuestMemory,
+    ) -> Result<(), DeviceError> {
         self.video.refresh_from_guest(memory)?;
         Ok(())
     }
 
     /// Refresh guest-written VGA text cells and request a render only on change.
-    pub fn refresh_video_action(&mut self, memory: &impl GuestMemory) -> Result<Option<DeviceAction>, DeviceError> {
+    pub fn refresh_video_action(
+        &mut self,
+        memory: &impl GuestMemory,
+    ) -> Result<Option<DeviceAction>, DeviceError> {
         let version = self.video.version();
         self.video.refresh_from_guest(memory)?;
         Ok((self.video.is_text() && self.video.version() != version)
             .then(|| DeviceAction::RenderText(self.video.snapshot())))
     }
 
-    pub fn update_clock(&mut self, memory: &mut impl GuestMemory, epoch_seconds: i64) -> Result<ClockReading, DeviceError> {
-        self.rtc.update_bda(memory, epoch_seconds).map_err(DeviceError::from)
+    pub fn update_clock(
+        &mut self,
+        memory: &mut impl GuestMemory,
+        epoch_seconds: i64,
+    ) -> Result<ClockReading, DeviceError> {
+        self.rtc
+            .update_bda(memory, epoch_seconds)
+            .map_err(DeviceError::from)
     }
 
     /// Dispatch a supported BIOS vector and surface host work as explicit
@@ -208,7 +252,8 @@ impl BiosDevices {
                 } else if crate::vga::bios::dispatch(self.video.vga(), regs, memory)? {
                     VideoBdaUpdate::None
                 } else {
-                    self.video.dispatch_int10(regs, memory, self.bda_initialized)?
+                    self.video
+                        .dispatch_int10(regs, memory, self.bda_initialized)?
                 };
                 if let Some(screen) = self.finish_video(memory, update, old_version)? {
                     outcome.actions.push(DeviceAction::RenderText(screen));
@@ -220,7 +265,12 @@ impl BiosDevices {
             0x17 => crate::printer_bios::dispatch(regs),
             0x1a => self.rtc.dispatch_int1a(regs, memory, epoch_seconds)?,
             0x33 => self.mouse.dispatch_int33(regs, memory, &mut outcome)?,
-            _ => return Err(DeviceError::UnsupportedInterrupt { interrupt, function: u16::from(regs.ah()) }),
+            _ => {
+                return Err(DeviceError::UnsupportedInterrupt {
+                    interrupt,
+                    function: u16::from(regs.ah()),
+                });
+            }
         }
         Ok(outcome)
     }
@@ -251,7 +301,9 @@ impl BiosDevices {
         read: impl FnOnce(&M, &mut [u8]) -> Result<(), E>,
     ) -> Result<Option<ConsoleSnapshot>, E> {
         let old_version = self.video.version();
-        self.video.refresh_from_guest(memory).map_err(DeviceError::from)?;
+        self.video
+            .refresh_from_guest(memory)
+            .map_err(DeviceError::from)?;
         let update = self.video.write_string(regs, memory, read)?;
         Ok(self.finish_video(memory, update, old_version)?)
     }
@@ -263,8 +315,10 @@ impl BiosDevices {
         old_version: u64,
     ) -> Result<Option<ConsoleSnapshot>, DeviceError> {
         self.sync_video_bda(memory, update)?;
-        Ok((self.video.is_text() && self.video.version() != old_version)
-            .then(|| self.video.snapshot()))
+        Ok(
+            (self.video.is_text() && self.video.version() != old_version)
+                .then(|| self.video.snapshot()),
+        )
     }
 
     fn sync_video_bda(
@@ -294,25 +348,42 @@ impl BiosDevices {
         memory.write_u16(PhysAddr(BDA_BASE + 0x60), self.video.cursor_shape())?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x84), rows.saturating_sub(1) as u8)?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x85), self.video.char_height())?;
-        memory.write_u8(PhysAddr(BDA_BASE + 0x87), (control & 0x7f) | (u8::from(preserve) << 7))?;
+        memory.write_u8(
+            PhysAddr(BDA_BASE + 0x87),
+            (control & 0x7f) | (u8::from(preserve) << 7),
+        )?;
         Ok(())
     }
 
     fn sync_page_bda(&self, memory: &mut impl GuestMemory) -> Result<(), MemoryError> {
-        memory.write_u16(PhysAddr(BDA_BASE + 0x4e), self.video.display_start_bytes() as u16)?;
+        memory.write_u16(
+            PhysAddr(BDA_BASE + 0x4e),
+            self.video.display_start_bytes() as u16,
+        )?;
         memory.write_u8(PhysAddr(BDA_BASE + 0x62), self.video.active_page())
     }
 
     fn sync_cursor_bda(&self, memory: &mut impl GuestMemory, page: u8) -> Result<(), MemoryError> {
         let (column, row) = self.video.cursor_for_page(page).unwrap_or((0, 0));
-        memory.write(PhysAddr(BDA_BASE + 0x50 + u32::from(page) * 2), &[column, row])
+        memory.write(
+            PhysAddr(BDA_BASE + 0x50 + u32::from(page) * 2),
+            &[column, row],
+        )
     }
 }
 
-pub(crate) fn high_byte(value: u32) -> u8 { (value >> 8) as u8 }
-pub(crate) fn low_byte(value: u32) -> u8 { value as u8 }
-pub(crate) fn set_high_byte(value: &mut u32, byte: u8) { *value = (*value & !0xff00) | (u32::from(byte) << 8); }
-pub(crate) fn set_low_byte(value: &mut u32, byte: u8) { *value = (*value & !0xff) | u32::from(byte); }
+pub(crate) fn high_byte(value: u32) -> u8 {
+    (value >> 8) as u8
+}
+pub(crate) fn low_byte(value: u32) -> u8 {
+    value as u8
+}
+pub(crate) fn set_high_byte(value: &mut u32, byte: u8) {
+    *value = (*value & !0xff00) | (u32::from(byte) << 8);
+}
+pub(crate) fn set_low_byte(value: &mut u32, byte: u8) {
+    *value = (*value & !0xff) | u32::from(byte);
+}
 
 fn write_word(bytes: &mut [u8], offset: usize, value: u16) {
     bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());

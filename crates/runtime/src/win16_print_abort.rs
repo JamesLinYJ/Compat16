@@ -11,19 +11,22 @@
 //! the procedure's BOOL. It does not cancel an open spool job. A live DC with
 //! no procedure still continues, and an unknown HDC still returns FALSE.
 //!
-//! `Escape` `STARTDOC`, `NEWFRAME`, and `ENDDOC`, plus `StartDoc`, `StartPage`,
-//! `EndPage`, and `EndDoc`, enter the procedure once with code 0 before the
-//! host print call. A zero return is `SP_APPABORT` (-2) and that host call is
-//! skipped. The Windows 3.1 SDK says GDI terminates a canceled print operation
-//! before returning the error, so the application must not send `ENDDOC` or
-//! `ABORTDOC` for it. `StartPage`, `EndPage`, `EndDoc`, and the `NEWFRAME` and
-//! `ENDDOC` escapes therefore abort the host document when one is already
-//! open. `StartDoc` and `STARTDOC` have not opened a host document, so a zero
-//! return does not call `AbortDoc`. `AbortDoc` and `Escape` `ABORTDOC` do not
-//! ask the procedure, because the application has already canceled the job.
+//! `Escape` `STARTDOC`, `NEXTBAND`, `NEWFRAME`, and `ENDDOC`, plus `StartDoc`,
+//! `StartPage`, `EndPage`, and `EndDoc`, enter the procedure once with code 0
+//! before the host print call. A zero return is `SP_APPABORT` (-2) and that
+//! host call is skipped. The Windows 3.1 SDK says GDI terminates a canceled
+//! print operation before returning the error, so the application must not
+//! send `ENDDOC` or `ABORTDOC` for it. `StartPage`, `EndPage`, `EndDoc`, and
+//! the `NEXTBAND`, `NEWFRAME`, and `ENDDOC` escapes therefore abort the host
+//! document when one is already open. `StartDoc` and `STARTDOC` have not
+//! opened a host document, so a zero return does not call `AbortDoc`.
+//! `AbortDoc` and `Escape` `ABORTDOC` do not ask the procedure, because the
+//! application has already canceled the job.
 //! Drawing calls such as `TextOut` and `BitBlt` do not enter it. A spooler
 //! disk-full condition is not synthesized; the application passes
 //! `SP_OUTOFDISK` through `QueryAbort`.
+
+use crate::invocation::{GuestExecution, ReturnSite};
 
 use dos_kernel::DosKernel;
 use guest_core::{Registers, Selector, memory::Memory};
@@ -81,14 +84,17 @@ impl Win16State {
 
     pub(super) fn begin_query_abort(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         dc: u16,
         code: i16,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let Some(procedure) = self.installed_abort_proc(dc) else {
             let continue_job = u32::from(self.guest_gdi.dc(dc).is_some());
             return self.complete_return(
@@ -101,14 +107,14 @@ impl Win16State {
             );
         };
         self.enter_abort_proc(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             dc,
             code,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             AbortContinuation::Query,
         )?;
         Ok(None)
@@ -146,14 +152,14 @@ impl Win16State {
             ));
         };
         self.enter_abort_proc(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             dc,
             0,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             AbortContinuation::Device(request),
         )?;
         Ok(None)
@@ -285,9 +291,7 @@ impl Win16State {
                 ended,
                 CallbackKind::PrintAbort,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active_call,
             ) {
                 self.print_abort_callbacks
@@ -345,16 +349,19 @@ impl Win16State {
 
     fn enter_abort_proc(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         procedure: u32,
         dc: u16,
         code: i16,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         after: AbortContinuation,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if !self.abort_procedure_executable(procedure, memory) {
             return Err(RuntimeError::new(
                 Kind::GuestFault,
@@ -437,9 +444,7 @@ impl Win16State {
         let saved = frame.saved.clone();
         cpu.regs = saved;
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback,
             &[
                 Win16FarCallbackArgument::Word(dc),
@@ -460,20 +465,22 @@ impl Win16State {
 }
 
 fn escape_calls_abort(escape: i16) -> bool {
-    // STARTDOC (10), NEWFRAME (1), ENDDOC (11). ABORTDOC (2) is an explicit cancel.
-    matches!(escape, 1 | 10 | 11)
+    // STARTDOC (10), NEXTBAND (3), NEWFRAME (1), ENDDOC (11).
+    // ABORTDOC (2) is an explicit cancel.
+    matches!(escape, 1 | 3 | 10 | 11)
 }
 
-/// `StartPage`, `EndPage`, `EndDoc`, `NEWFRAME`, and `ENDDOC` continue a
-/// document that `StartDoc` already opened. A false abort procedure cancels
-/// that document. `STARTDOC` and `StartDoc` run before the host document exists.
+/// `StartPage`, `EndPage`, `EndDoc`, `NEXTBAND`, `NEWFRAME`, and `ENDDOC`
+/// continue a document that `StartDoc` already opened. A false abort procedure
+/// cancels that document. `STARTDOC` and `StartDoc` run before the host
+/// document exists.
 fn false_abort_cancels_open_document(request: &GdiDeviceRequest) -> bool {
     match request {
         GdiDeviceRequest::Print { operation, .. } => matches!(
             operation,
             PrintOperation::StartPage | PrintOperation::EndPage | PrintOperation::EndDocument
         ),
-        GdiDeviceRequest::Escape { escape, .. } => matches!(*escape, 1 | 11),
+        GdiDeviceRequest::Escape { escape, .. } => matches!(*escape, 1 | 3 | 11),
         _ => false,
     }
 }
@@ -493,7 +500,9 @@ impl Win16State {
                 "Win16 print abort lost the device context of an open document",
             ));
         };
-        self.abort_print_document_if_open(dc, host)
+        self.abort_print_document_if_open(dc, host)?;
+        self.guest_gdi.clear_next_band(dc);
+        Ok(())
     }
 }
 

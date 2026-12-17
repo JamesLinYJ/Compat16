@@ -1,5 +1,7 @@
 //! Native CALLBACK_FUNCTION trampoline. It records, signals and returns.
 
+type CallbackRegistration = (usize, Arc<CallbackContext>);
+
 use std::collections::VecDeque;
 use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -198,7 +200,7 @@ impl CallbackContext {
     }
 }
 
-static CALLBACKS: OnceLock<Mutex<Vec<(usize, Arc<CallbackContext>)>>> = OnceLock::new();
+static CALLBACKS: OnceLock<Mutex<Vec<CallbackRegistration>>> = OnceLock::new();
 static UNKNOWN_CONTEXT: AtomicBool = AtomicBool::new(false);
 
 fn registry() -> &'static Mutex<Vec<(usize, Arc<CallbackContext>)>> {

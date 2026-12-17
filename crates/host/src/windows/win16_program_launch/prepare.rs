@@ -121,29 +121,29 @@ pub(in crate::windows) fn prepare(
                 break;
             }
         }
-        if matches!(&found, Err(2 | 3)) {
-            if let Some(path) = environment.split(|byte| *byte == 0).find_map(|entry| {
+        if matches!(&found, Err(2 | 3))
+            && let Some(path) = environment.split(|byte| *byte == 0).find_map(|entry| {
                 (entry.len() >= 5 && entry[..5].eq_ignore_ascii_case(b"PATH="))
                     .then_some(&entry[5..])
-            }) {
-                let path = host
-                    .filesystem
-                    .guest_code_page()
-                    .decode(path)
-                    .map_err(|error| failure("decode inherited WinExec PATH", error))?;
-                for directory in path.split(';').map(|value| value.trim_matches('"')) {
-                    if directory.is_empty() {
-                        continue;
-                    }
-                    found = task_candidate(
-                        &mut host.filesystem,
-                        &directories,
-                        *owner,
-                        &format!("{directory}\\{file_name}"),
-                    );
-                    if !matches!(&found, Err(2 | 3)) {
-                        break;
-                    }
+            })
+        {
+            let path = host
+                .filesystem
+                .guest_code_page()
+                .decode(path)
+                .map_err(|error| failure("decode inherited WinExec PATH", error))?;
+            for directory in path.split(';').map(|value| value.trim_matches('"')) {
+                if directory.is_empty() {
+                    continue;
+                }
+                found = task_candidate(
+                    &mut host.filesystem,
+                    &directories,
+                    *owner,
+                    &format!("{directory}\\{file_name}"),
+                );
+                if !matches!(&found, Err(2 | 3)) {
+                    break;
                 }
             }
         }

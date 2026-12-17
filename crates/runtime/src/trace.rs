@@ -1,13 +1,13 @@
 //! Opt-in bounded instruction history for failure diagnosis.
 //! Reads only the process-owned guest bus; it cannot access host physical RAM.
 
+use crate::{DiagnosticKind, RuntimeError};
+use guest_core::{
+    AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, Registers, memory::Memory,
+};
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::ops::Range;
-use crate::{DiagnosticKind, RuntimeError};
-use guest_core::{
-    AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, Registers, memory::Memory, real_address,
-};
 use win16_abi::SelectorTable;
 
 const CAPACITY: usize = 64;
@@ -20,29 +20,42 @@ struct Entry {
     a20_enabled: bool,
 }
 
-pub(crate) struct InstructionTrace { entries: VecDeque<Entry> }
+pub(crate) struct InstructionTrace {
+    entries: VecDeque<Entry>,
+}
 
 impl InstructionTrace {
     pub(crate) fn new() -> Result<Self, RuntimeError> {
         let mut entries = VecDeque::new();
-        entries.try_reserve_exact(CAPACITY)
-            .map_err(|error| RuntimeError::with_source(DiagnosticKind::ResourceExhausted, "allocate bounded instruction trace", error))?;
+        entries.try_reserve_exact(CAPACITY).map_err(|error| {
+            RuntimeError::with_source(
+                DiagnosticKind::ResourceExhausted,
+                "allocate bounded instruction trace",
+                error,
+            )
+        })?;
         Ok(Self { entries })
     }
 
-    pub(crate) fn record(&mut self, count: u64, registers: &Registers, memory: &mut Memory) {
+    pub(crate) fn record(
+        &mut self,
+        count: u64,
+        cpu: &x86_cpu::Cpu,
+        memory: &mut Memory,
+        pages: Option<&x86_cpu::managed_pages::ManagedPages>,
+    ) {
         let mut entry = Entry {
-            instruction_count: count, registers: registers.clone(), bytes: [0; 15],
-            readable: 0, a20_enabled: memory.a20_enabled(),
+            instruction_count: count,
+            registers: cpu.regs.clone(),
+            bytes: [0; 15],
+            readable: 0,
+            a20_enabled: memory.a20_enabled(),
         };
-        let bus = memory.bus();
-        for offset in 0..15u16 {
-            let address = real_address(registers.cs, registers.ip().wrapping_add(offset));
-            let Ok(byte) = bus.read_u8(address) else { break; };
-            entry.bytes[usize::from(offset)] = byte;
-            entry.readable += 1;
+        entry.readable =
+            cpu.diagnostic_instruction_bytes_with_pages(&memory.bus(), &mut entry.bytes, pages);
+        if self.entries.len() == CAPACITY {
+            self.entries.pop_front();
         }
-        if self.entries.len() == CAPACITY { self.entries.pop_front(); }
         self.entries.push_back(entry);
     }
 
@@ -54,19 +67,32 @@ impl InstructionTrace {
         selectors: &SelectorTable,
     ) {
         let mut entry = Entry {
-            instruction_count: count, registers: registers.clone(), bytes: [0; 15],
-            readable: 0, a20_enabled: memory.a20_enabled(),
+            instruction_count: count,
+            registers: registers.clone(),
+            bytes: [0; 15],
+            readable: 0,
+            a20_enabled: memory.a20_enabled(),
         };
         for offset in 0..15_u16 {
-            let Some(ip) = registers.ip().checked_add(offset) else { break; };
+            let Some(ip) = registers.ip().checked_add(offset) else {
+                break;
+            };
             let Ok(pointer) = selectors.pointer_from_raw(guest_core::Selector(registers.cs), ip)
-                else { break; };
-            let Ok(()) = selectors.read(memory, pointer,
-                &mut entry.bytes[usize::from(offset)..usize::from(offset) + 1])
-                else { break; };
+            else {
+                break;
+            };
+            let Ok(()) = selectors.read(
+                memory,
+                pointer,
+                &mut entry.bytes[usize::from(offset)..usize::from(offset) + 1],
+            ) else {
+                break;
+            };
             entry.readable += 1;
         }
-        if self.entries.len() == CAPACITY { self.entries.pop_front(); }
+        if self.entries.len() == CAPACITY {
+            self.entries.pop_front();
+        }
         self.entries.push_back(entry);
     }
 
@@ -74,10 +100,32 @@ impl InstructionTrace {
         let mut text = String::new();
         for entry in &self.entries {
             let r = &entry.registers;
-            let _ = write!(text, "#{} {:04X}:{:08X} SS:SP={:04X}:{:08X} DS={:04X} ES={:04X} AX={:08X} BX={:08X} CX={:08X} DX={:08X} SI={:08X} DI={:08X} BP={:08X} FLAGS={:08X} A20={} bytes=",
-                entry.instruction_count, r.cs, r.eip, r.ss, r.esp, r.ds, r.es, r.eax, r.ebx, r.ecx, r.edx, r.esi, r.edi, r.ebp, r.eflags, u8::from(entry.a20_enabled));
-            for byte in &entry.bytes[..entry.readable] { let _ = write!(text, "{byte:02X}"); }
-            if entry.readable < entry.bytes.len() { text.push_str(" <unreadable>"); }
+            let _ = write!(
+                text,
+                "#{} {:04X}:{:08X} SS:SP={:04X}:{:08X} DS={:04X} ES={:04X} AX={:08X} BX={:08X} CX={:08X} DX={:08X} SI={:08X} DI={:08X} BP={:08X} FLAGS={:08X} A20={} bytes=",
+                entry.instruction_count,
+                r.cs,
+                r.eip,
+                r.ss,
+                r.esp,
+                r.ds,
+                r.es,
+                r.eax,
+                r.ebx,
+                r.ecx,
+                r.edx,
+                r.esi,
+                r.edi,
+                r.ebp,
+                r.eflags,
+                u8::from(entry.a20_enabled)
+            );
+            for byte in &entry.bytes[..entry.readable] {
+                let _ = write!(text, "{byte:02X}");
+            }
+            if entry.readable < entry.bytes.len() {
+                text.push_str(" <unreadable>");
+            }
             text.push('\n');
         }
         text
@@ -215,18 +263,28 @@ impl GuestMemoryWriteWatch {
         if length == 0 || length > MAX_GUEST_MEMORY_WATCH_BYTES {
             return Err(RuntimeError::new(
                 DiagnosticKind::InvalidInput,
-                format!("guest memory watch length must be between 1 and {MAX_GUEST_MEMORY_WATCH_BYTES} bytes"),
+                format!(
+                    "guest memory watch length must be between 1 and {MAX_GUEST_MEMORY_WATCH_BYTES} bytes"
+                ),
             ));
         }
-        address.checked_add(length).ok_or_else(|| RuntimeError::new(
-            DiagnosticKind::InvalidInput,
-            "guest memory watch range overflows the physical address space",
-        ))?;
+        address.checked_add(length).ok_or_else(|| {
+            RuntimeError::new(
+                DiagnosticKind::InvalidInput,
+                "guest memory watch range overflows the physical address space",
+            )
+        })?;
 
         let mut recent = VecDeque::new();
-        recent.try_reserve_exact(WATCH_RECENT_CHANGES).map_err(|error| {
-            RuntimeError::with_source(DiagnosticKind::ResourceExhausted, "allocate recent guest memory watch history", error)
-        })?;
+        recent
+            .try_reserve_exact(WATCH_RECENT_CHANGES)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "allocate recent guest memory watch history",
+                    error,
+                )
+            })?;
         Ok(Self {
             address,
             length: length as usize,
@@ -244,11 +302,15 @@ impl GuestMemoryWriteWatch {
     }
 
     pub(crate) fn set_cpu_history(&mut self, history: String) {
-        if self.cpu_history.is_none() { self.cpu_history = Some(history); }
+        if self.cpu_history.is_none() {
+            self.cpu_history = Some(history);
+        }
     }
 
     fn overlaps(&self, address: PhysAddr, length: usize) -> bool {
-        if length == 0 { return false; }
+        if length == 0 {
+            return false;
+        }
         let write_start = u64::from(address.0);
         let write_end = write_start.saturating_add(length as u64);
         let watch_start = u64::from(self.address);
@@ -323,7 +385,9 @@ impl GuestMemoryWriteWatch {
                 self.incomplete = self.incomplete.saturating_add(1);
             }
         }
-        if self.recent.len() == WATCH_RECENT_CHANGES { self.recent.pop_front(); }
+        if self.recent.len() == WATCH_RECENT_CHANGES {
+            self.recent.pop_front();
+        }
         self.recent.push_back(change);
         self.records = self.records.saturating_add(1);
         if matches!(context.boundary, GuestWriteBoundary::CpuStep) && self.cpu_history.is_none() {
@@ -335,21 +399,34 @@ impl GuestMemoryWriteWatch {
         use std::fmt::Write;
         let mut output = String::new();
         let end = u64::from(self.address) + self.length as u64;
-        let _ = writeln!(output,
+        let _ = writeln!(
+            output,
             "guest memory watch: 0x{:08X}..0x{:08X} ({} bytes); records={}, incomplete={}",
-            self.address, end, self.length, self.records, self.incomplete);
-        if self.records == 0 && self.incomplete == 0 { output.push_str("  no overlapping writes recorded\n"); }
+            self.address, end, self.length, self.records, self.incomplete
+        );
+        if self.records == 0 && self.incomplete == 0 {
+            output.push_str("  no overlapping writes recorded\n");
+        }
         if self.records == 0 && self.incomplete != 0 {
-            output.push_str("  no complete write records; some overlapping writes could not be observed\n");
+            output.push_str(
+                "  no complete write records; some overlapping writes could not be observed\n",
+            );
         }
         if let Some(history) = &self.cpu_history {
-            output.push_str("instruction history captured at the first CPU write (oldest first):\n");
+            output
+                .push_str("instruction history captured at the first CPU write (oldest first):\n");
             output.push_str(history);
         }
-        if let Some(change) = &self.first { format_memory_change(&mut output, "first", change); }
+        if let Some(change) = &self.first {
+            format_memory_change(&mut output, "first", change);
+        }
         let (first, second) = self.recent.as_slices();
-        for change in first { format_memory_change(&mut output, "recent", change); }
-        for change in second { format_memory_change(&mut output, "recent", change); }
+        for change in first {
+            format_memory_change(&mut output, "recent", change);
+        }
+        for change in second {
+            format_memory_change(&mut output, "recent", change);
+        }
         output
     }
 }
@@ -385,8 +462,13 @@ pub(crate) struct GuestMemoryWriteObserver<'a, M> {
 }
 
 impl<'a, M: GuestMemory> GuestMemoryWriteObserver<'a, M> {
-    pub(crate) fn new(inner: M, watch: Option<&'a mut GuestMemoryWriteWatch>, instruction_count: u64,
-        registers: &Registers, boundary: GuestWriteBoundary) -> Self {
+    pub(crate) fn new(
+        inner: M,
+        watch: Option<&'a mut GuestMemoryWriteWatch>,
+        instruction_count: u64,
+        registers: &Registers,
+        boundary: GuestWriteBoundary,
+    ) -> Self {
         Self {
             inner,
             watch,
@@ -415,7 +497,9 @@ impl<'a, M: GuestMemory> GuestMemoryWriteObserver<'a, M> {
 }
 
 impl<M: GuestMemory> GuestMemory for GuestMemoryWriteObserver<'_, M> {
-    fn len(&self) -> u32 { self.inner.len() }
+    fn len(&self) -> u32 {
+        self.inner.len()
+    }
     fn validate_read(&self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
         self.inner.validate_read(address, length)
     }
@@ -465,13 +549,13 @@ impl<M: GuestMemory> GuestMemory for GuestMemoryWriteObserver<'_, M> {
         }
 
         let result = self.inner.write(address, bytes);
-        if result.is_ok() {
-            if let Some(watch) = self.watch.as_deref_mut() {
-                if capture_ready {
-                    watch.record_write_input(context, &watched_ranges, input);
-                } else {
-                    watch.incomplete = watch.incomplete.saturating_add(1);
-                }
+        if result.is_ok()
+            && let Some(watch) = self.watch.as_deref_mut()
+        {
+            if capture_ready {
+                watch.record_write_input(context, &watched_ranges, input);
+            } else {
+                watch.incomplete = watch.incomplete.saturating_add(1);
             }
         }
         result
@@ -486,9 +570,9 @@ impl<M: GuestMemory> GuestMemory for GuestMemoryWriteObserver<'_, M> {
         let Some(watch) = self.watch.as_deref() else {
             return self.inner.atomic_update(ranges, value, update);
         };
-        let overlaps = ranges.iter().any(|range| {
-            watch.overlaps(PhysAddr(range.offset), range.length)
-        });
+        let overlaps = ranges
+            .iter()
+            .any(|range| watch.overlaps(PhysAddr(range.offset), range.length));
         if !overlaps {
             return self.inner.atomic_update(ranges, value, update);
         }
@@ -556,7 +640,12 @@ impl<M: GuestMemory> GuestMemory for GuestMemoryWriteObserver<'_, M> {
         drop(observed_update);
         if let Some(watch) = self.watch.as_deref_mut() {
             if result.is_ok() && callback_seen && capture_ready && !capture_failed {
-                watch.record_atomic_transform(context, &watched_ranges, atomic_input, atomic_output);
+                watch.record_atomic_transform(
+                    context,
+                    &watched_ranges,
+                    atomic_input,
+                    atomic_output,
+                );
             } else if callback_seen || result.is_ok() {
                 watch.incomplete = watch.incomplete.saturating_add(1);
             }
@@ -590,8 +679,8 @@ fn watch_write_slices(
         let overlap_start = range_start.max(watch_start);
         let overlap_end = range_end.min(watch_end);
         if overlap_start < overlap_end {
-            let start = value_offset
-                .checked_add(usize::try_from(overlap_start - range_start).ok()?)?;
+            let start =
+                value_offset.checked_add(usize::try_from(overlap_start - range_start).ok()?)?;
             let end = start.checked_add(usize::try_from(overlap_end - overlap_start).ok()?)?;
             watched_ranges.push(AtomicMemoryRange {
                 offset: u32::try_from(overlap_start).ok()?,
@@ -610,15 +699,32 @@ fn watch_write_slices(
 
 fn format_memory_change(output: &mut String, retention: &str, change: &MemoryChange) {
     use std::fmt::Write;
-    let _ = write!(output,
+    let _ = write!(
+        output,
         "  {retention} #{:010} {} CS:IP={:04X}:{:08X} EAX={:08X} EBX={:08X} ECX={:08X} EDX={:08X} ESI={:08X} EDI={:08X} EBP={:08X} DS={:04X} ES={:04X} SS:ESP={:04X}:{:08X} EFLAGS={:08X} code=",
-        change.instruction_count, change.boundary.name(), change.cs, change.eip,
-        change.eax, change.ebx, change.ecx, change.edx, change.esi, change.edi,
-        change.ebp, change.ds, change.es, change.ss, change.esp, change.eflags);
+        change.instruction_count,
+        change.boundary.name(),
+        change.cs,
+        change.eip,
+        change.eax,
+        change.ebx,
+        change.ecx,
+        change.edx,
+        change.esi,
+        change.edi,
+        change.ebp,
+        change.ds,
+        change.es,
+        change.ss,
+        change.esp,
+        change.eflags
+    );
     if change.code_readable == 0 {
         output.push_str("<unreadable>");
     } else {
-        for byte in &change.code[..change.code_readable] { let _ = write!(output, "{byte:02X}"); }
+        for byte in &change.code[..change.code_readable] {
+            let _ = write!(output, "{byte:02X}");
+        }
     }
     output.push_str(" write-ranges=");
     for (index, range) in change.write_ranges.iter().enumerate() {
@@ -632,7 +738,10 @@ fn format_memory_change(output: &mut String, retention: &str, change: &MemoryCha
             output.push_str(" write-input=");
             write_hex(output, input);
         }
-        MemoryWriteData::AtomicTransform { input, output: after } => {
+        MemoryWriteData::AtomicTransform {
+            input,
+            output: after,
+        } => {
             output.push_str(" atomic-input=");
             write_hex(output, input);
             output.push_str(" atomic-output=");
@@ -644,7 +753,9 @@ fn format_memory_change(output: &mut String, retention: &str, change: &MemoryCha
 
 fn write_hex(output: &mut String, bytes: &[u8]) {
     use std::fmt::Write;
-    for byte in bytes { let _ = write!(output, "{byte:02X}"); }
+    for byte in bytes {
+        let _ = write!(output, "{byte:02X}");
+    }
 }
 
 #[cfg(test)]

@@ -53,19 +53,17 @@ impl MouseInputBridge {
         input: MouseInput,
     ) -> Result<(), RuntimeError> {
         if let Some(request) = devices.push_mouse_input(input) {
-            if request.event_mask == EVENT_MOVEMENT {
-                if let Some(last) = self.pending_callbacks.back_mut() {
-                    if last.entry == request.entry
-                        && last.event_mask == EVENT_MOVEMENT
-                        && last.buttons == request.buttons
-                    {
-                        last.x = request.x;
-                        last.y = request.y;
-                        last.motion_x = request.motion_x;
-                        last.motion_y = request.motion_y;
-                        return Ok(());
-                    }
-                }
+            if request.event_mask == EVENT_MOVEMENT
+                && let Some(last) = self.pending_callbacks.back_mut()
+                && last.entry == request.entry
+                && last.event_mask == EVENT_MOVEMENT
+                && last.buttons == request.buttons
+            {
+                last.x = request.x;
+                last.y = request.y;
+                last.motion_x = request.motion_x;
+                last.motion_y = request.motion_y;
+                return Ok(());
             }
             self.pending_callbacks.try_reserve(1).map_err(|error| {
                 RuntimeError::with_source(
@@ -120,7 +118,7 @@ impl MouseInputBridge {
                 cpu.regs.esp == saved.stack_pointer
             } else {
                 cpu.regs.sp() == saved.stack_pointer as u16
-        };
+            };
         if !returned_to_stub {
             return Ok(false);
         }
@@ -173,9 +171,7 @@ impl MouseInputBridge {
         if !cpu.allows_real_mode_service_intercepts() {
             return Ok(false);
         }
-        if self.saved_cpu_callback.is_some()
-            || cpu.regs.eflags & INTERRUPT_FLAG == 0
-        {
+        if self.saved_cpu_callback.is_some() || cpu.regs.eflags & INTERRUPT_FLAG == 0 {
             return Ok(false);
         }
         #[cfg(test)]

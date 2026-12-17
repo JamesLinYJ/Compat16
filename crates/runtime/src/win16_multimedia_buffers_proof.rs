@@ -27,10 +27,7 @@ impl WaveUserSourceRetirementReceipt {
 }
 
 impl Win16State {
-    pub(super) fn wave_user_target_is_retired(
-        &self,
-        pending: &PendingWaveCallback,
-    ) -> bool {
+    pub(super) fn wave_user_target_is_retired(&self, pending: &PendingWaveCallback) -> bool {
         match pending.route {
             WaveCallbackRoute::Window {
                 window,
@@ -66,18 +63,24 @@ impl Win16State {
             return Ok(None);
         }
         match pending.route {
-            WaveCallbackRoute::Window { window, guest_hwnd, .. }
-                if self.window_handles.get(&guest_hwnd) == Some(&window) => return Ok(None),
+            WaveCallbackRoute::Window {
+                window, guest_hwnd, ..
+            } if self.window_handles.get(&guest_hwnd) == Some(&window) => return Ok(None),
             WaveCallbackRoute::Task { task, queue }
                 if self.tasks.current() != Some(task.owner)
                     || self.current_task_handle().ok() != Some(task.guest_htask)
                     || !self.wave_task_identity_is_live(task)
-                    || !self.user_task_queue.is_some_and(|(owner, handle, generation, current)| {
-                        owner == task.owner
-                            && handle == task.guest_htask
-                            && generation == task.task_selector_generation
-                            && current == queue
-                    }) => return Ok(None),
+                    || !self.user_task_queue.is_some_and(
+                        |(owner, handle, generation, current)| {
+                            owner == task.owner
+                                && handle == task.guest_htask
+                                && generation == task.task_selector_generation
+                                && current == queue
+                        },
+                    ) =>
+            {
+                return Ok(None);
+            }
             WaveCallbackRoute::Function { .. } => return Ok(None),
             _ => {}
         }
@@ -111,14 +114,14 @@ impl Win16State {
                 None => return Ok(None),
             };
         let Some(device) = self.wave_audio.devices.iter().find(|device| {
-            device.host.0 == pending.source.id
-                && device.generation == pending.source.generation
+            device.host.0 == pending.source.id && device.generation == pending.source.generation
         }) else {
             return Ok(None);
         };
-        let (Some(close_event_sequence), Some(quiescence_event_sequence)) =
-            (device.close_event_sequence, device.producer_quiescence_sequence)
-        else {
+        let (Some(close_event_sequence), Some(quiescence_event_sequence)) = (
+            device.close_event_sequence,
+            device.producer_quiescence_sequence,
+        ) else {
             return Ok(None);
         };
         if !device.closing
@@ -126,17 +129,26 @@ impl Win16State {
             || quiescence_event_sequence <= close_event_sequence
             || device.last_received_sequence != quiescence_event_sequence
             || pending.source.sequence > close_event_sequence
-            || self.wave_audio.pending_host_events.iter()
+            || self
+                .wave_audio
+                .pending_host_events
+                .iter()
                 .any(|event| event.device == device.host)
         {
             return Ok(None);
         }
         if pending.header_far != 0
-            && self.wave_audio.headers.iter().filter(|header| {
-                header.host_device == device.host
-                    && header.guest_handle == pending.guest_handle
-                    && header.header_far == pending.header_far
-            }).count() != 1
+            && self
+                .wave_audio
+                .headers
+                .iter()
+                .filter(|header| {
+                    header.host_device == device.host
+                        && header.guest_handle == pending.guest_handle
+                        && header.header_far == pending.header_far
+                })
+                .count()
+                != 1
         {
             return Ok(None);
         }
@@ -191,7 +203,11 @@ impl Win16State {
         {
             return false;
         }
-        match (&pending.post_failure, proof.terminal_post_operation, proof.terminal_post_state) {
+        match (
+            &pending.post_failure,
+            proof.terminal_post_operation,
+            proof.terminal_post_state,
+        ) {
             (Some(failure), Some(operation), Some(state))
                 if proof.terminal_post_acknowledged
                     && failure.operation == operation
@@ -212,8 +228,7 @@ impl Win16State {
             _ => return false,
         }
         let Some(device) = self.wave_audio.devices.iter().find(|device| {
-            device.host == proof.device
-                && device.generation == proof.device_generation
+            device.host == proof.device && device.generation == proof.device_generation
         }) else {
             return false;
         };
@@ -226,17 +241,26 @@ impl Win16State {
             || device.producer_quiescence_sequence != Some(proof.quiescence_event_sequence)
             || proof.quiescence_event_sequence <= proof.close_event_sequence
             || device.last_received_sequence != proof.quiescence_event_sequence
-            || self.wave_audio.pending_host_events.iter()
+            || self
+                .wave_audio
+                .pending_host_events
+                .iter()
                 .any(|event| event.device == proof.device)
         {
             return false;
         }
         if pending.header_far != 0
-            && self.wave_audio.headers.iter().filter(|header| {
-                header.host_device == proof.device
-                    && header.guest_handle == pending.guest_handle
-                    && header.header_far == pending.header_far
-            }).count() != 1
+            && self
+                .wave_audio
+                .headers
+                .iter()
+                .filter(|header| {
+                    header.host_device == proof.device
+                        && header.guest_handle == pending.guest_handle
+                        && header.header_far == pending.header_far
+                })
+                .count()
+                != 1
         {
             return false;
         }
@@ -319,12 +343,17 @@ impl Win16State {
             return Ok(None);
         }
         match (callback_id, pending.dispatch) {
-            (Some(id), WaveCallbackDispatchState::CallbackRunning(active_id)) if id == active_id => {
+            (Some(id), WaveCallbackDispatchState::CallbackRunning(active_id))
+                if id == active_id =>
+            {
                 self.require_asynchronous_callback_top(id, receipt.callback)?;
             }
-            (None, WaveCallbackDispatchState::Available
+            (
+                None,
+                WaveCallbackDispatchState::Available
                 | WaveCallbackDispatchState::CallbackUnavailable
-                | WaveCallbackDispatchState::CallbackRetired(_)) => {}
+                | WaveCallbackDispatchState::CallbackRetired(_),
+            ) => {}
             _ => return Ok(None),
         }
         let Some(device) = self.wave_audio.devices.iter().find(|device| {
@@ -332,24 +361,39 @@ impl Win16State {
         }) else {
             return Ok(None);
         };
-        let (Some(close_event_sequence), Some(quiescence_event_sequence)) =
-            (device.close_event_sequence, device.producer_quiescence_sequence)
-        else {
+        let (Some(close_event_sequence), Some(quiescence_event_sequence)) = (
+            device.close_event_sequence,
+            device.producer_quiescence_sequence,
+        ) else {
             return Ok(None);
         };
-        let guest_header_count = self.wave_audio.headers.iter()
-            .filter(|header| header.host_device == device.host).count();
+        let guest_header_count = self
+            .wave_audio
+            .headers
+            .iter()
+            .filter(|header| header.host_device == device.host)
+            .count();
         if pending.header_far != 0
-            && self.wave_audio.headers.iter().filter(|header| {
-                header.host_device == device.host
-                    && header.guest_handle == pending.guest_handle
-                    && header.header_far == pending.header_far
-            }).count() != 1
+            && self
+                .wave_audio
+                .headers
+                .iter()
+                .filter(|header| {
+                    header.host_device == device.host
+                        && header.guest_handle == pending.guest_handle
+                        && header.header_far == pending.header_far
+                })
+                .count()
+                != 1
         {
             return Ok(None);
         }
-        let pending_host_event_count = self.wave_audio.pending_host_events.iter()
-            .filter(|event| event.device == device.host).count();
+        let pending_host_event_count = self
+            .wave_audio
+            .pending_host_events
+            .iter()
+            .filter(|event| event.device == device.host)
+            .count();
         if !device.closing
             || device.close_result != Some(0)
             || quiescence_event_sequence <= close_event_sequence
@@ -388,21 +432,33 @@ impl Win16State {
         &mut self,
         device: Win16HostWaveDevice,
     ) {
-        let Some(record) = self.wave_audio.devices.iter().find(|record| record.host == device) else {
+        let Some(record) = self
+            .wave_audio
+            .devices
+            .iter()
+            .find(|record| record.host == device)
+        else {
             return;
         };
         if record.close_result != Some(0)
             || record.producer_quiescence_sequence.is_none()
-            || self.wave_audio.pending_host_events.iter().any(|event| event.device == device)
-            || self.wave_audio.pending_callbacks.iter().any(|source| source.source.id == device.0
-                && source.source.generation == record.generation)
+            || self
+                .wave_audio
+                .pending_host_events
+                .iter()
+                .any(|event| event.device == device)
+            || self.wave_audio.pending_callbacks.iter().any(|source| {
+                source.source.id == device.0 && source.source.generation == record.generation
+            })
         {
             return;
         }
         let callback = record.callback;
         // The reaper proves WinMM no longer owns these headers. Closed guest
         // devices cannot unprepare them, so discard only drained metadata.
-        self.wave_audio.headers.retain(|header| header.host_device != device);
+        self.wave_audio
+            .headers
+            .retain(|header| header.host_device != device);
         self.wave_audio.retire_device(device);
         self.unregister_wave_callback(callback);
     }
@@ -414,10 +470,12 @@ impl Win16State {
     ) -> bool {
         let dispatch_matches = match proof.callback_id {
             Some(id) => pending.dispatch == WaveCallbackDispatchState::CallbackRunning(id),
-            None => matches!(pending.dispatch,
+            None => matches!(
+                pending.dispatch,
                 WaveCallbackDispatchState::Available
                     | WaveCallbackDispatchState::CallbackUnavailable
-                    | WaveCallbackDispatchState::CallbackRetired(_)),
+                    | WaveCallbackDispatchState::CallbackRetired(_)
+            ),
         };
         if pending.notification_id != proof.callback.notification_id
             || pending.source != proof.callback.source
@@ -446,11 +504,19 @@ impl Win16State {
             || device.close_event_sequence != Some(proof.close_event_sequence)
             || device.producer_quiescence_sequence != Some(proof.quiescence_event_sequence)
             || device.last_received_sequence != proof.quiescence_event_sequence
-            || self.wave_audio.headers.iter()
-                .filter(|header| header.host_device == proof.device).count()
+            || self
+                .wave_audio
+                .headers
+                .iter()
+                .filter(|header| header.host_device == proof.device)
+                .count()
                 != proof.guest_header_count
-            || self.wave_audio.pending_host_events.iter()
-                .filter(|event| event.device == proof.device).count()
+            || self
+                .wave_audio
+                .pending_host_events
+                .iter()
+                .filter(|event| event.device == proof.device)
+                .count()
                 != proof.pending_host_event_count
             || proof.pending_host_event_count != 0
         {
@@ -458,15 +524,10 @@ impl Win16State {
         }
         let mut pending_count = 0usize;
         let mut pending_max_sequence = 0u64;
-        for source in self
-            .wave_audio
-            .pending_callbacks
-            .iter()
-            .filter(|source| {
-                source.source.id == proof.device.0
-                    && source.source.generation == proof.device_generation
-            })
-        {
+        for source in self.wave_audio.pending_callbacks.iter().filter(|source| {
+            source.source.id == proof.device.0
+                && source.source.generation == proof.device_generation
+        }) {
             if source.source.sequence > proof.close_event_sequence {
                 return false;
             }

@@ -9,8 +9,13 @@ pub(super) fn reserve_command_notification(
     notification_window: runtime::Win16HostWindow,
     open_source_id: Option<u64>,
 ) -> Result<runtime::Win16HostMciNotificationId, RuntimeError> {
-    let device = if message != MCI_OPEN_VALUE { target_device(parameters, native_id, context) } else { None };
-    let route_native = (message != MCI_OPEN_VALUE && native_id != MCI_ALL_DEVICE_ID).then_some(native_id);
+    let device = if message != MCI_OPEN_VALUE {
+        target_device(parameters, native_id, context)
+    } else {
+        None
+    };
+    let route_native =
+        (message != MCI_OPEN_VALUE && native_id != MCI_ALL_DEVICE_ID).then_some(native_id);
     let source_id = match (message == MCI_OPEN_VALUE, device) {
         (true, _) => open_source_id,
         (false, Some(device)) => Some(context.state.notification_source_id(device)?),
@@ -21,5 +26,12 @@ pub(super) fn reserve_command_notification(
             ));
         }
     };
-    reserve_notification(context, route_native, device, notification_window, message == MCI_OPEN_VALUE, source_id)
+    reserve_notification(
+        context,
+        route_native,
+        device,
+        notification_window,
+        message == MCI_OPEN_VALUE,
+        source_id,
+    )
 }

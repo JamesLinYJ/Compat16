@@ -26,8 +26,10 @@ pub(super) fn write(
     data_size: u16,
 ) -> Result<bool, RuntimeError> {
     if data.is_some_and(|bytes| bytes.len() != usize::from(data_size)) {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "profile-struct input length differs from its Win16 size"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "profile-struct input length differs from its Win16 size",
+        ));
     }
     if matches!(path, Win16ProfilePath::Invalid) {
         return Ok(false);
@@ -108,8 +110,13 @@ fn load(
     let key = wide_name(codec, key)?;
     let mut data = Vec::new();
     let allocation = usize::from(capacity).max(1);
-    data.try_reserve_exact(allocation).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "allocate Win16 profile-struct output", error))?;
+    data.try_reserve_exact(allocation).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "allocate Win16 profile-struct output",
+            error,
+        )
+    })?;
     data.resize(allocation, 0);
     let file_pointer = file.map_or(ptr::null(), <[u16]>::as_ptr);
     // SAFETY: `data` owns at least one writable byte, and the requested size
@@ -131,9 +138,15 @@ fn load(
 }
 
 fn names_fit(values: &[Option<&[u8]>]) -> bool {
-    values.iter().flatten().all(|value| !value.contains(&0) && value.len() < (1 << 16))
+    values
+        .iter()
+        .flatten()
+        .all(|value| !value.contains(&0) && value.len() < (1 << 16))
 }
 
-fn wide_name(codec: GuestTextCodec, value: Option<&[u8]>) -> Result<Option<Vec<u16>>, RuntimeError> {
+fn wide_name(
+    codec: GuestTextCodec,
+    value: Option<&[u8]>,
+) -> Result<Option<Vec<u16>>, RuntimeError> {
     value.map(|bytes| codec.to_wide_z(bytes)).transpose()
 }

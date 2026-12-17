@@ -29,7 +29,12 @@ pub(super) fn dispatch(
             }
             _ => fail_int15(regs),
         },
-        _ => return Err(DeviceError::UnsupportedInterrupt { interrupt, function: u16::from(regs.ah()) }),
+        _ => {
+            return Err(DeviceError::UnsupportedInterrupt {
+                interrupt,
+                function: u16::from(regs.ah()),
+            });
+        }
     }
     Ok(())
 }

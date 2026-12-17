@@ -620,12 +620,10 @@ impl Win16WaveHost {
             let state = unsafe { callback::header_state(native_header) };
             let submission = buffer.active_submission;
             let had_submission = submission.is_some();
-            if result == MMSYSERR_NOERROR && had_submission {
-                if state.flags & WHDR_DONE == 0 {
-                    return Err(wave_invariant(
-                        "native unprepare succeeded before its header was done",
-                    ));
-                }
+            if result == MMSYSERR_NOERROR && had_submission && state.flags & WHDR_DONE == 0 {
+                return Err(wave_invariant(
+                    "native unprepare succeeded before its header was done",
+                ));
             }
             // Unprepare releases WinMM's prepared/queued ownership, but it
             // does not consume the exact-generation completion notification.

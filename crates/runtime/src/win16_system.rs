@@ -8,7 +8,8 @@ impl Win16State {
     /// USER.GetTickCount; the guest receives only the documented 32-bit tick
     /// value, never a host handle or pointer.
     pub(super) fn system_msec_count(
-        &mut self, host: &mut impl RuntimeHost,
+        &mut self,
+        host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         host.win16_get_tick_count()
     }

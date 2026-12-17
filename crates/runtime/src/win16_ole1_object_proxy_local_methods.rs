@@ -201,10 +201,7 @@ fn release_query_state(
                 ..
             } => (
                 awaiting_release
-                    && state
-                        .ole1_client_documents
-                        .canonical_object(object_far)
-                        == canonical,
+                    && state.ole1_client_documents.canonical_object(object_far) == canonical,
                 Some(expected_release_method),
             ),
         };

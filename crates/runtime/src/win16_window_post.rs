@@ -4,9 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     DiagnosticKind as Kind, RuntimeError, Win16NativeWindowOperationKind,
-    Win16NativeWindowOperationState, Win16WindowAbortReceipt,
-    Win16WindowOperationStartedFailure, Win16WindowResult, Win16WindowStep,
-    Win16WindowTerminalAck, Win16WindowTerminalSourceTop,
+    Win16NativeWindowOperationState, Win16WindowAbortReceipt, Win16WindowOperationStartedFailure,
+    Win16WindowResult, Win16WindowStep, Win16WindowTerminalAck, Win16WindowTerminalSourceTop,
 };
 
 use super::Win16State;
@@ -57,8 +56,7 @@ pub(super) fn resolve_window_post_step(
         Win16WindowStep::StartedFailure(failure) => {
             if failure.operation.operation_id.0 == 0
                 || failure.worker_generation == 0
-                || failure.operation.kind
-                    != Win16NativeWindowOperationKind::PostGuestNotification
+                || failure.operation.kind != Win16NativeWindowOperationKind::PostGuestNotification
             {
                 let first_cause = Arc::new(window_post_invariant(
                     "USER POST StartedFailure has no exact operation identity",
@@ -80,8 +78,7 @@ pub(super) fn resolve_window_post_step(
             };
             let carrier_failure = if proof.operation.operation_id.0 == 0
                 || proof.worker_generation == 0
-                || proof.operation.kind
-                    != Win16NativeWindowOperationKind::PostGuestNotification
+                || proof.operation.kind != Win16NativeWindowOperationKind::PostGuestNotification
                 || proof.state != Win16NativeWindowOperationState::Returned
                 || posted.is_none()
             {
@@ -120,11 +117,13 @@ pub(super) fn window_post_attempt_result(attempt: &WindowPostAttempt) -> Option<
 }
 
 pub(super) fn window_post_attempt_consumed(attempt: &WindowPostAttempt) -> bool {
-    matches!(attempt,
+    matches!(
+        attempt,
         WindowPostAttempt::SourceRetired(WindowPostRetirement {
             phase: WindowPostRetirementPhase::Consumed,
             ..
-        }))
+        })
+    )
 }
 
 fn window_step_kind(step: &Win16WindowStep) -> &'static str {
@@ -159,7 +158,10 @@ pub(super) fn consume_window_post_attempt(
 ) -> Result<bool, RuntimeError> {
     let receipt = match attempt {
         WindowPostAttempt::SourceRetired(receipt) => receipt,
-        WindowPostAttempt::Unproven { result, first_cause } => {
+        WindowPostAttempt::Unproven {
+            result,
+            first_cause,
+        } => {
             return Err(RuntimeError::with_source(
                 first_cause.kind(),
                 format!(
@@ -179,9 +181,8 @@ pub(super) fn consume_window_post_attempt(
             _ => None,
         }
     {
-        let error = window_post_invariant(
-            "cached USER POST result changed from its exact returned step",
-        );
+        let error =
+            window_post_invariant("cached USER POST result changed from its exact returned step");
         if receipt.first_cause.is_none() {
             receipt.first_cause = Some(Arc::new(error));
         }
@@ -189,13 +190,11 @@ pub(super) fn consume_window_post_attempt(
 
     if receipt.phase == WindowPostRetirementPhase::NeedsReadback {
         let proof = receipt.proof.as_ref();
-        let readback = match host.win16_window_source_retirement(
-            proof.operation.clone(),
-            proof.worker_generation,
-        ) {
-            Ok(readback) => readback,
-            Err(error) => return Err(retain_post_cause(receipt, error)),
-        };
+        let readback =
+            match host.win16_window_source_retirement(proof.operation, proof.worker_generation) {
+                Ok(readback) => readback,
+                Err(error) => return Err(retain_post_cause(receipt, error)),
+            };
         let Some(readback) = readback else {
             return Err(retain_post_cause(
                 receipt,
@@ -231,10 +230,7 @@ pub(super) fn consume_window_post_attempt(
     })
 }
 
-fn retain_post_cause(
-    receipt: &mut WindowPostRetirement,
-    error: RuntimeError,
-) -> RuntimeError {
+fn retain_post_cause(receipt: &mut WindowPostRetirement, error: RuntimeError) -> RuntimeError {
     let cause = match receipt.first_cause.as_ref() {
         Some(cause) => Arc::clone(cause),
         None => {
@@ -258,8 +254,7 @@ pub(super) fn started_failure_error(
         failure.cause.kind(),
         format!(
             "{context}; retained USER POST operation {}:{}",
-            failure.operation.operation_id.0,
-            failure.worker_generation,
+            failure.operation.operation_id.0, failure.worker_generation,
         ),
         Arc::clone(&failure.cause),
     )
@@ -281,8 +276,7 @@ impl Win16State {
             || receipt.worker_generation == 0
             || failure.worker_generation != receipt.worker_generation
             || failure.operation.operation_id.0 == 0
-            || failure.operation.kind
-                != Win16NativeWindowOperationKind::PostGuestNotification
+            || failure.operation.kind != Win16NativeWindowOperationKind::PostGuestNotification
         {
             return Err(window_post_invariant(
                 "USER POST retirement does not use the exact cached abort generation",
@@ -304,11 +298,15 @@ impl Win16State {
                 ));
             }
         }
-        if receipt.cancelled_callbacks.iter().any(|cancelled| {
-            cancelled.operation_id == failure.operation.operation_id
-        }) || receipt.cancelled_modals.iter().any(|cancelled| {
-            cancelled.operation_id == failure.operation.operation_id.0
-        }) {
+        if receipt
+            .cancelled_callbacks
+            .iter()
+            .any(|cancelled| cancelled.operation_id == failure.operation.operation_id)
+            || receipt
+                .cancelled_modals
+                .iter()
+                .any(|cancelled| cancelled.operation_id == failure.operation.operation_id.0)
+        {
             return Err(window_post_invariant(
                 "USER POST abort receipt unexpectedly includes callback or modal children",
             ));
@@ -329,7 +327,7 @@ impl Win16State {
         }
         Ok(Win16WindowTerminalAck {
             worker_generation: failure.worker_generation,
-            operation: failure.operation.clone(),
+            operation: failure.operation,
             state: failure.state,
             callbacks: Vec::new(),
             modals: Vec::new(),

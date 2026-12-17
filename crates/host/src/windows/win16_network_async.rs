@@ -5,6 +5,13 @@
 //! safe points. Both event kinds remain in this owner until an exact source
 //! ACK; native callbacks never enter guest code.
 
+pub(super) struct AsyncRecipient {
+    pub owner: Win16NetworkTaskIdentity,
+    pub window: runtime::Win16HostWindow,
+    pub guest_hwnd: u16,
+    pub message: u16,
+}
+
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
@@ -310,14 +317,17 @@ impl NetworkAsyncState {
         identity_source: &Arc<AtomicU64>,
         sockets: &BTreeMap<Win16HostSocket, SOCKET>,
         socket: Win16HostSocket,
-        owner: Win16NetworkTaskIdentity,
-        window: runtime::Win16HostWindow,
-        guest_hwnd: u16,
-        message: u16,
+        recipient: AsyncRecipient,
         events: u32,
-        generation: u64,
-        expected_source_id: Option<u64>,
+        (generation, expected_source_id): (u64, Option<u64>),
     ) -> runtime::Win16HostNetworkResult {
+        let AsyncRecipient {
+            owner,
+            window,
+            guest_hwnd,
+            message,
+        } = recipient;
+
         let Some(raw) = sockets.get(&socket).copied() else {
             return fail(WSAENOTSOCK, signed_error());
         };
@@ -636,15 +646,14 @@ impl NetworkAsyncState {
         {
             state.receive_eof = true;
         }
-        if let Some(route) = self.registrations.get_mut(&socket) {
-            if !self
+        if let Some(route) = self.registrations.get_mut(&socket)
+            && !self
                 .sockets
                 .get(&socket)
                 .is_some_and(|state| state.receive_eof || state.local_receive_shutdown)
-            {
-                route.armed |= route.events & FD_READ_16;
-                route.armed |= route.events & FD_OOB_16;
-            }
+        {
+            route.armed |= route.events & FD_READ_16;
+            route.armed |= route.events & FD_OOB_16;
         }
         self.sync_poll_demand();
     }
@@ -657,24 +666,22 @@ impl NetworkAsyncState {
     }
 
     pub(super) fn note_send(&mut self, socket: Win16HostSocket, result: i32, error: Option<i32>) {
-        if result >= 0 {
-            if let Some(state) = self.sockets.get_mut(&socket)
-                && state.socket_type == SOCK_DGRAM
-            {
-                // A successful sendto implicitly binds an unbound datagram
-                // socket, making later FD_READ polling meaningful.
-                state.bound = true;
-            }
+        if result >= 0
+            && let Some(state) = self.sockets.get_mut(&socket)
+            && state.socket_type == SOCK_DGRAM
+        {
+            // A successful sendto implicitly binds an unbound datagram
+            // socket, making later FD_READ polling meaningful.
+            state.bound = true;
         }
-        if error == Some(WSAEWOULDBLOCK) {
-            if !self
+        if error == Some(WSAEWOULDBLOCK)
+            && !self
                 .sockets
                 .get(&socket)
                 .is_some_and(|state| state.local_send_shutdown)
-                && let Some(route) = self.registrations.get_mut(&socket)
-            {
-                route.armed |= route.events & FD_WRITE_16;
-            }
+            && let Some(route) = self.registrations.get_mut(&socket)
+        {
+            route.armed |= route.events & FD_WRITE_16;
         }
         let _ = result;
         self.sync_poll_demand();
@@ -718,10 +725,10 @@ impl NetworkAsyncState {
                 state.connect_notice = None;
             }
         }
-        if result == 0 {
-            if let Some(route) = self.registrations.get_mut(&socket) {
-                route.armed |= route.events & FD_WRITE_16;
-            }
+        if result == 0
+            && let Some(route) = self.registrations.get_mut(&socket)
+        {
+            route.armed |= route.events & FD_WRITE_16;
         }
         self.sync_poll_demand();
     }
@@ -744,10 +751,8 @@ impl NetworkAsyncState {
         if let Some(state) = self.sockets.get_mut(&socket) {
             state.listening = listening;
         }
-        if listening {
-            if let Some(route) = self.registrations.get_mut(&socket) {
-                route.armed |= route.events & FD_ACCEPT_16;
-            }
+        if listening && let Some(route) = self.registrations.get_mut(&socket) {
+            route.armed |= route.events & FD_ACCEPT_16;
         }
         self.sync_poll_demand();
     }

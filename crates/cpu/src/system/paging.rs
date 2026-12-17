@@ -39,6 +39,33 @@ struct EntryUpdate {
 }
 
 impl CpuSystem {
+    /// Inspect code without setting the paging accessed bits, raising a guest
+    /// fault, updating CR2, or sampling a device during diagnostic lookahead.
+    pub(crate) fn inspect_code_address(
+        &self,
+        memory: &impl GuestMemory,
+        linear: u32,
+    ) -> Option<PhysAddr> {
+        if self.cr0 & CR0_PG == 0 {
+            return Some(PhysAddr(linear));
+        }
+        let frame = |base: u32, index: u32| {
+            let address = PhysAddr((base & PAGE_FRAME_MASK) | (index * 4));
+            let mut bytes = [0; 4];
+            if !memory.read_plain_code(address, &mut bytes).ok()? {
+                return None;
+            }
+            let entry = u32::from_le_bytes(bytes);
+            if entry & ENTRY_PRESENT == 0 || (self.cpl == 3 && entry & ENTRY_USER == 0) {
+                return None;
+            }
+            Some(entry & PAGE_FRAME_MASK)
+        };
+        let table = frame(self.cr3, linear >> 22)?;
+        let page = frame(table, (linear >> 12) & 0x3ff)?;
+        Some(PhysAddr(page | (linear & PAGE_OFFSET_MASK)))
+    }
+
     /// Translate one linear address through the Intel486 two-level 4-KiB
     /// paging format. The directory and table indices are 10 bits each and
     /// the low 12 bits select the byte within the resulting frame.
@@ -168,7 +195,7 @@ impl CpuSystem {
         Ok(())
     }
 
-    fn page_fault(
+    pub(crate) fn page_fault(
         &mut self,
         linear: LinearAddr,
         access: PageAccess,

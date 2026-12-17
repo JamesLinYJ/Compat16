@@ -149,19 +149,31 @@ pub fn detect_program_ansi_code_page(
     explicit: Option<u32>,
 ) -> TextEncodingSelection {
     let mut version = detect_ansi_code_page(
-        version_code_pages, version_language_code_pages, &[], &[], fallback, None,
+        version_code_pages,
+        version_language_code_pages,
+        &[],
+        &[],
+        fallback,
+        None,
     );
-    let strings = detect_ansi_code_page(
-        &[], &[], &[], string_samples, version.code_page, None,
-    );
+    let strings = detect_ansi_code_page(&[], &[], &[], string_samples, version.code_page, None);
     let mut ui = detect_ansi_code_page(
-        &[], &[], ui_charset_code_pages, menu_samples, strings.code_page, explicit,
+        &[],
+        &[],
+        ui_charset_code_pages,
+        menu_samples,
+        strings.code_page,
+        explicit,
     );
     let mut conflicts = core::mem::take(&mut version.conflicts);
     conflicts.append(&mut ui.conflicts);
-    let mut selection = if ui.evidence != TextEncodingEvidence::LocaleFallback { ui }
-        else if strings.evidence != TextEncodingEvidence::LocaleFallback { strings }
-        else { version };
+    let mut selection = if ui.evidence != TextEncodingEvidence::LocaleFallback {
+        ui
+    } else if strings.evidence != TextEncodingEvidence::LocaleFallback {
+        strings
+    } else {
+        version
+    };
     selection.conflicts = conflicts;
     selection
 }

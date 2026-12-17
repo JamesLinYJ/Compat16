@@ -16,9 +16,21 @@ pub const WINMEM32_INSUFFICIENT_MEMORY: u16 = 5;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16Winmem32Request {
     GetVersion,
-    Global32Alloc { size: u32, selector_output: u32, max_size: u32, flags: u16 },
-    Global32Realloc { selector: u16, new_size: u32, flags: u16 },
-    Global32Free { selector: u16, flags: u16 },
+    Global32Alloc {
+        size: u32,
+        selector_output: u32,
+        max_size: u32,
+        flags: u16,
+    },
+    Global32Realloc {
+        selector: u16,
+        new_size: u32,
+        flags: u16,
+    },
+    Global32Free {
+        selector: u16,
+        flags: u16,
+    },
     Global16PointerAlloc {
         selector: u16,
         offset: u32,
@@ -26,9 +38,21 @@ pub enum Win16Winmem32Request {
         size: u32,
         flags: u16,
     },
-    Global16PointerFree { selector: u16, alias: u32, flags: u16 },
-    Global32CodeAlias { selector: u16, alias_output: u32, flags: u16 },
-    Global32CodeAliasFree { selector: u16, alias: u16, flags: u16 },
+    Global16PointerFree {
+        selector: u16,
+        alias: u32,
+        flags: u16,
+    },
+    Global32CodeAlias {
+        selector: u16,
+        alias_output: u32,
+        flags: u16,
+    },
+    Global32CodeAliasFree {
+        selector: u16,
+        alias: u16,
+        flags: u16,
+    },
 }
 
 pub fn decode_winmem32(
@@ -51,31 +75,40 @@ pub fn decode_winmem32(
     let request = match ordinal {
         1 => Win16Winmem32Request::GetVersion,
         2 => Win16Winmem32Request::Global32Alloc {
-            size: dword(arguments, 0)?, selector_output: dword(arguments, 1)?,
-            max_size: dword(arguments, 2)?, flags: word(arguments, 3)?,
+            size: dword(arguments, 0)?,
+            selector_output: dword(arguments, 1)?,
+            max_size: dword(arguments, 2)?,
+            flags: word(arguments, 3)?,
         },
         3 => Win16Winmem32Request::Global32Realloc {
-            selector: word(arguments, 0)?, new_size: dword(arguments, 1)?,
+            selector: word(arguments, 0)?,
+            new_size: dword(arguments, 1)?,
             flags: word(arguments, 2)?,
         },
         4 => Win16Winmem32Request::Global32Free {
-            selector: word(arguments, 0)?, flags: word(arguments, 1)?,
+            selector: word(arguments, 0)?,
+            flags: word(arguments, 1)?,
         },
         5 => Win16Winmem32Request::Global16PointerAlloc {
-            selector: word(arguments, 0)?, offset: dword(arguments, 1)?,
-            alias_output: dword(arguments, 2)?, size: dword(arguments, 3)?,
+            selector: word(arguments, 0)?,
+            offset: dword(arguments, 1)?,
+            alias_output: dword(arguments, 2)?,
+            size: dword(arguments, 3)?,
             flags: word(arguments, 4)?,
         },
         6 => Win16Winmem32Request::Global16PointerFree {
-            selector: word(arguments, 0)?, alias: dword(arguments, 1)?,
+            selector: word(arguments, 0)?,
+            alias: dword(arguments, 1)?,
             flags: word(arguments, 2)?,
         },
         7 => Win16Winmem32Request::Global32CodeAlias {
-            selector: word(arguments, 0)?, alias_output: dword(arguments, 1)?,
+            selector: word(arguments, 0)?,
+            alias_output: dword(arguments, 1)?,
             flags: word(arguments, 2)?,
         },
         8 => Win16Winmem32Request::Global32CodeAliasFree {
-            selector: word(arguments, 0)?, alias: word(arguments, 1)?,
+            selector: word(arguments, 0)?,
+            alias: word(arguments, 1)?,
             flags: word(arguments, 2)?,
         },
         _ => unreachable!("recognized WINMEM32 ordinal was checked above"),

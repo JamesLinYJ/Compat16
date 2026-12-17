@@ -3,17 +3,13 @@
 use guest_core::Registers;
 use x86_decoder::Mnemonic;
 
-use super::super::x86_decode::{NormalizedInstruction, Operand, memory_offset};
-use super::super::{
-    CF, CpuError, OF, PF, SF, ZF, apply_flags, read_segment,
-};
-use super::super::memory_access::{
-    AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan,
-};
+use super::super::memory_access::{AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan};
 use super::super::memory_values::{read_prepared_width, write_prepared_width};
+use super::super::x86_decode::{NormalizedInstruction, Operand, memory_offset};
+use super::super::{CF, CpuError, OF, PF, SF, ZF, apply_flags, read_segment};
 use super::operand::{
-    error_at, operand_width, prepare_operand, read_operand, read_prepared_operand,
-    write_operand, write_prepared_operand,
+    error_at, operand_width, prepare_operand, read_operand, read_prepared_operand, write_operand,
+    write_prepared_operand,
 };
 
 const SZP: u32 = SF | ZF | PF;
@@ -101,7 +97,11 @@ pub(super) fn execute_bit(
                     len: usize::from(width),
                     address32: reference.address32,
                 },
-                if modifies { AccessKind::DataReadWrite } else { AccessKind::DataRead },
+                if modifies {
+                    AccessKind::DataReadWrite
+                } else {
+                    AccessKind::DataRead
+                },
                 DataAlignment::Natural(width),
             ))?;
             let selected = read_prepared_width(bus, &access, width)?;
@@ -159,13 +159,7 @@ pub(super) fn execute_bit_scan(
         Mnemonic::Bsr => 31 - source.leading_zeros(),
         _ => return Err(error_at(instruction)),
     };
-    write_operand(
-        regs,
-        bus,
-        instruction.operand(0),
-        width,
-        bit_index,
-    )?;
+    write_operand(regs, bus, instruction.operand(0), width, bit_index)?;
     apply_flags(regs, ZF, 0);
     Ok(())
 }
@@ -180,7 +174,13 @@ pub(super) fn execute_double_shift(
         return Err(error_at(instruction));
     }
     let destination_operand = instruction.operand(0);
-    let prepared = prepare_operand(regs, bus, destination_operand, width, AccessKind::DataReadWrite)?;
+    let prepared = prepare_operand(
+        regs,
+        bus,
+        destination_operand,
+        width,
+        AccessKind::DataReadWrite,
+    )?;
     let destination = read_prepared_operand(regs, bus, &prepared)?;
     let source = read_operand(regs, bus, instruction.operand(1), width)?;
     let count = read_operand(regs, bus, instruction.operand(2), 1)? & 0x1f;

@@ -1,3 +1,18 @@
+pub(super) struct ChooseRequest {
+    pub kind: Win16HostAcmChooseKind,
+    pub owner: Option<runtime::Win16HostWindow>,
+    pub style: u32,
+    pub data: Vec<u8>,
+    pub data_capacity: u32,
+    pub title: Option<Vec<u8>>,
+    pub tag_name: [u8; 48],
+    pub item_name: [u8; 128],
+    pub saved_name: Option<Vec<u8>>,
+    pub saved_name_capacity: u32,
+    pub enum_flags: u32,
+    pub enum_data: Vec<u8>,
+}
+
 use std::ptr;
 
 use runtime::{
@@ -23,19 +38,23 @@ const PCMWAVEFORMAT_BYTES: usize = 16;
 
 pub(super) fn choose(
     codec: GuestTextCodec,
-    kind: Win16HostAcmChooseKind,
-    owner: Option<runtime::Win16HostWindow>,
-    style: u32,
-    mut data: Vec<u8>,
-    data_capacity: u32,
-    title: Option<Vec<u8>>,
-    tag_name: [u8; 48],
-    item_name: [u8; 128],
-    saved_name: Option<Vec<u8>>,
-    saved_name_capacity: u32,
-    enum_flags: u32,
-    mut enum_data: Vec<u8>,
+    request: ChooseRequest,
 ) -> Result<ResultValue, RuntimeError> {
+    let ChooseRequest {
+        kind,
+        owner,
+        style,
+        mut data,
+        data_capacity,
+        title,
+        tag_name,
+        item_name,
+        saved_name,
+        saved_name_capacity,
+        enum_flags,
+        mut enum_data,
+    } = request;
+
     let (minimum, initialize) = match kind {
         Win16HostAcmChooseKind::Format => (
             PCMWAVEFORMAT_BYTES,

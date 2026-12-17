@@ -1,6 +1,6 @@
 use core::cmp::Ordering;
 
-use rustc_apfloat::{ieee::Quad, Float, Round};
+use rustc_apfloat::{Float, Round, ieee::Quad};
 
 use crate::x87_state::Ext80;
 
@@ -59,7 +59,10 @@ pub(crate) fn round_quad_extended_bits(
     if exponent_field == 0x7fff || exponent_field == 0 && fraction == 0 {
         // The format converter handles infinities and NaNs separately. This
         // branch only preserves the zero sign for an exact finite zero.
-        let result = Ext80 { significand: 0, sign_exponent: sign };
+        let result = Ext80 {
+            significand: 0,
+            sign_exponent: sign,
+        };
         return (
             RoundedValue {
                 value: result,
@@ -171,11 +174,7 @@ fn round_quad_significand(
     negative: bool,
     sticky: bool,
 ) -> (u128, i32, bool, bool) {
-    let quotient = if drop >= 128 {
-        0
-    } else {
-        significand >> drop
-    };
+    let quotient = if drop >= 128 { 0 } else { significand >> drop };
     let inexact = low_bits_nonzero_u128(significand, drop) || sticky;
     let half = compare_quad_remainder_to_half(significand, drop, sticky);
     let increment = match mode {
@@ -185,7 +184,12 @@ fn round_quad_significand(
         Round::TowardNegative => negative && inexact,
         Round::TowardZero => false,
     };
-    (quotient + u128::from(increment), exponent, inexact, increment)
+    (
+        quotient + u128::from(increment),
+        exponent,
+        inexact,
+        increment,
+    )
 }
 
 fn low_bits_nonzero_u128(value: u128, count: u32) -> bool {
@@ -407,9 +411,7 @@ pub(crate) fn round_unbounded_extended_bits(
     let precision_lost = discarded || sticky;
     let half_cmp = compare_remainder_to_half(significand, precision_drop, sticky);
     let increment = match mode {
-        Round::NearestTiesToEven => {
-            half_cmp.is_gt() || (half_cmp.is_eq() && quotient & 1 != 0)
-        }
+        Round::NearestTiesToEven => half_cmp.is_gt() || (half_cmp.is_eq() && quotient & 1 != 0),
         Round::TowardPositive => !negative && precision_lost,
         Round::TowardNegative => negative && precision_lost,
         Round::TowardZero | Round::NearestTiesToAway => false,

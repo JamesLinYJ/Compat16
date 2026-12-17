@@ -33,18 +33,21 @@ struct NativeBacking {
     replace_text: Option<Box<[UnsafeCell<u16>]>>,
 }
 
-/// Opaque ownership handoff for backing storage. The receiver must retain the
-/// guard until the owning Windows thread has joined; it has no API to inspect
-/// or mutate the bytes.
-pub(in crate::windows::win16_windows) struct ShutdownStorageGuard(Arc<NativeBacking>);
+/// Only the owning USER worker can use the pointers. The shutdown pool holds
+/// an opaque pin so that Windows can finish destroying the modeless dialog.
+#[derive(Clone)]
+pub(in crate::windows::win16_windows) struct ShutdownStorageGuard(Arc<Mutex<DialogAllocation>>);
 
-// SAFETY: This wrapper only moves an Arc ownership reference between threads.
-// No reference to NativeBacking is exposed through the wrapper. USER and all
-// raw-pointer access are confined to the HWND-owning worker; the receiver may
-// only retain/drop the guard after that worker has joined. NativeBacking has
-// no destructor with USER effects, only owned Rust allocations and the POD
-// FINDREPLACEW record.
-unsafe impl Send for ShutdownStorageGuard {}
+/// All fields stay at a fixed address inside the allocation until its last
+/// owner goes away. No lock may be held across a USER call or a reentrant
+/// callback. The other thread can only retain or drop its pin.
+struct DialogAllocation(NativeBacking);
+
+// SAFETY: This private owner can transfer the allocation for destruction
+// after the worker joins. The raw HWND and text pointers are never used on
+// the receiving thread. Destruction frees only Rust storage and never calls
+// USER. NativeBacking is not Sync and is not exposed by the shutdown pool.
+unsafe impl Send for DialogAllocation {}
 
 pub(in crate::windows::win16_windows) type ShutdownStoragePool =
     Arc<Mutex<Vec<ShutdownStorageGuard>>>;
@@ -62,12 +65,23 @@ pub(in crate::windows::win16_windows) struct LiveFindReplaceDialog {
     route_active: Cell<bool>,
     find_guest_capacity: usize,
     replace_guest_capacity: Option<usize>,
-    backing: Arc<NativeBacking>,
+    backing: ShutdownStorageGuard,
 }
 
 impl LiveFindReplaceDialog {
+    fn with_backing<T>(&self, read: impl FnOnce(&NativeBacking) -> T) -> T {
+        // This lock protects ownership alone. Read-only projections cannot
+        // change the backing even if an earlier projection unwound.
+        let allocation = self
+            .backing
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(&allocation.0)
+    }
+
     fn native_ptr(&self) -> *mut FINDREPLACEW {
-        self.backing.native.get()
+        self.with_backing(|backing| backing.native.get())
     }
 
     fn native_address(&self) -> isize {
@@ -77,25 +91,27 @@ impl LiveFindReplaceDialog {
     fn find_text_ptr(&self) -> *mut u16 {
         // SAFETY: UnsafeCell is repr(transparent), and this owned boxed slice
         // remains at a stable address until the native dialog is destroyed.
-        self.backing.find_text.as_ptr().cast_mut().cast::<u16>()
+        self.with_backing(|backing| backing.find_text.as_ptr().cast_mut().cast::<u16>())
     }
 
     fn replace_text_ptr(&self) -> *mut u16 {
-        self.backing
-            .replace_text
-            .as_ref()
-            .map_or(ptr::null_mut(), |text| {
-                // SAFETY: UnsafeCell is repr(transparent); native writes are
-                // observed only through raw pointers into these owned cells.
-                text.as_ptr().cast_mut().cast::<u16>()
-            })
+        self.with_backing(|backing| {
+            backing
+                .replace_text
+                .as_ref()
+                .map_or(ptr::null_mut(), |text| {
+                    text.as_ptr().cast_mut().cast::<u16>()
+                })
+        })
     }
 
     fn flags(&self) -> u32 {
-        // SAFETY: Native callbacks run synchronously on this UI thread. The
-        // FINDREPLACEW lives in UnsafeCell, so this raw read does not create a
-        // Rust reference that aliases USER's native writes.
-        unsafe { ptr::addr_of!((*self.native_ptr()).Flags).read() }
+        let native = self.native_ptr();
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `Flags` on this UI thread and does not create a Rust
+        // reference that aliases USER's native writes. The record stays live
+        // for this read and is not a guest address.
+        unsafe { ptr::addr_of!((*native).Flags).read() }
     }
 
     fn snapshot(
@@ -103,16 +119,26 @@ impl LiveFindReplaceDialog {
         state: &Rc<RefCell<WorkerState>>,
     ) -> Result<Win16HostFindReplaceNotification, RuntimeError> {
         let native = self.native_ptr();
-        // SAFETY: These fields are read through raw pointers while the native
-        // API is suspended in its same-thread owner-window callback.
-        let (find_pointer, replace_pointer, find_len, replace_len) = unsafe {
-            (
-                ptr::addr_of!((*native).lpstrFindWhat).read(),
-                ptr::addr_of!((*native).lpstrReplaceWith).read(),
-                usize::from(ptr::addr_of!((*native).wFindWhatLen).read()),
-                usize::from(ptr::addr_of!((*native).wReplaceWithLen).read()),
-            )
-        };
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `lpstrFindWhat` while COMMDLG is suspended in its
+        // same-thread owner-window callback. The record stays live for this
+        // read and is not a guest address.
+        let find_pointer = unsafe { ptr::addr_of!((*native).lpstrFindWhat).read() };
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `lpstrReplaceWith` while COMMDLG is suspended in its
+        // same-thread owner-window callback. The record stays live for this
+        // read and is not a guest address.
+        let replace_pointer = unsafe { ptr::addr_of!((*native).lpstrReplaceWith).read() };
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `wFindWhatLen` while COMMDLG is suspended in its
+        // same-thread owner-window callback. The record stays live for this
+        // read and is not a guest address.
+        let find_len = usize::from(unsafe { ptr::addr_of!((*native).wFindWhatLen).read() });
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `wReplaceWithLen` while COMMDLG is suspended in its
+        // same-thread owner-window callback. The record stays live for this
+        // read and is not a guest address.
+        let replace_len = usize::from(unsafe { ptr::addr_of!((*native).wReplaceWithLen).read() });
         let expected_find_len = native_field_capacity(self.find_guest_capacity)?;
         let expected_replace_len = self
             .replace_guest_capacity
@@ -127,11 +153,16 @@ impl LiveFindReplaceDialog {
                 "native FINDREPLACE find buffer no longer matches its owned record",
             ));
         }
-        match (
-            &self.backing.replace_text,
-            replace_pointer.is_null(),
-            replace_len,
-        ) {
+        let (find, replacement) = self.with_backing(|backing| {
+            (
+                (backing.find_text.as_ptr(), backing.find_text.len()),
+                backing
+                    .replace_text
+                    .as_ref()
+                    .map(|text| (text.as_ptr(), text.len())),
+            )
+        });
+        match (replacement, replace_pointer.is_null(), replace_len) {
             (Some(_text), false, length)
                 if replace_pointer == self.replace_text_ptr()
                     && expected_replace_len.map(usize::from) == Some(length) => {}
@@ -151,20 +182,17 @@ impl LiveFindReplaceDialog {
             flags: self.flags(),
             find_text: copy_native_text(
                 state,
-                self.backing.find_text.as_ptr(),
-                self.backing.find_text.len(),
+                find.0,
+                find.1,
                 self.find_guest_capacity,
                 "copy native FINDREPLACEW find buffer",
             )?,
-            replace_text: self
-                .backing
-                .replace_text
-                .as_ref()
-                .map(|text| {
+            replace_text: replacement
+                .map(|(pointer, length)| {
                     copy_native_text(
                         state,
-                        text.as_ptr(),
-                        text.len(),
+                        pointer,
+                        length,
                         self.replace_guest_capacity.unwrap_or_default(),
                         "copy native FINDREPLACEW replacement buffer",
                     )
@@ -188,7 +216,13 @@ impl LiveFindReplaceDialog {
                 "guest FINDREPLACE update does not match its registered buffer",
             ));
         }
-        match (&self.backing.replace_text, update.replace_text.as_ref()) {
+        let (find_capacity, replace_capacity) = self.with_backing(|backing| {
+            (
+                backing.find_text.len(),
+                backing.replace_text.as_ref().map(|text| text.len()),
+            )
+        });
+        match (replace_capacity, update.replace_text.as_ref()) {
             (Some(_buffer), Some(bytes))
                 if self.replace_guest_capacity == Some(bytes.len()) && bytes.contains(&0) => {}
             (None, None) => {}
@@ -200,14 +234,16 @@ impl LiveFindReplaceDialog {
             }
         }
         let native = self.native_ptr();
-        // SAFETY: No native message is being dispatched while the synchronous
-        // host-to-guest callback completion applies this owned update.
-        let (find_pointer, replace_pointer) = unsafe {
-            (
-                ptr::addr_of!((*native).lpstrFindWhat).read(),
-                ptr::addr_of!((*native).lpstrReplaceWith).read(),
-            )
-        };
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `lpstrFindWhat` while no native message is being
+        // dispatched for this synchronous update. The record stays live for
+        // this read and is not a guest address.
+        let find_pointer = unsafe { ptr::addr_of!((*native).lpstrFindWhat).read() };
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The read copies `lpstrReplaceWith` while no native message is being
+        // dispatched for this synchronous update. The record stays live for
+        // this read and is not a guest address.
+        let replace_pointer = unsafe { ptr::addr_of!((*native).lpstrReplaceWith).read() };
         if find_pointer != self.find_text_ptr() || replace_pointer != self.replace_text_ptr() {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -217,7 +253,7 @@ impl LiveFindReplaceDialog {
         let find_wide = match guest_text_for_native(
             state,
             &update.find_text,
-            self.backing.find_text.len(),
+            find_capacity,
             usize::from(native_field_capacity(self.find_guest_capacity)?) / 2,
             "Win16 FINDREPLACE find update exceeds W buffer",
         ) {
@@ -236,10 +272,7 @@ impl LiveFindReplaceDialog {
             Some(bytes) => match guest_text_for_native(
                 state,
                 bytes,
-                self.backing
-                    .replace_text
-                    .as_ref()
-                    .map_or(0, |value| value.len()),
+                replace_capacity.unwrap_or_default(),
                 usize::from(native_field_capacity(
                     self.replace_guest_capacity.unwrap_or_default(),
                 )?) / 2,
@@ -258,31 +291,55 @@ impl LiveFindReplaceDialog {
             },
             None => None,
         };
-        // SAFETY: The destination pointers refer to stable UnsafeCell UTF-16
-        // arrays owned by this live record; guest byte capacities and W-unit
-        // lengths were checked above.
-        unsafe {
-            ptr::copy_nonoverlapping(find_wide.as_ptr(), self.find_text_ptr(), find_wide.len());
-            ptr::write_bytes(
-                self.find_text_ptr().add(find_wide.len()),
-                0,
-                self.backing.find_text.len() - find_wide.len(),
-            );
-            if let Some(wide) = replace_wide.as_ref() {
-                ptr::copy_nonoverlapping(wide.as_ptr(), self.replace_text_ptr(), wide.len());
-                let capacity = self
-                    .backing
-                    .replace_text
-                    .as_ref()
-                    .map_or(0, |value| value.len());
-                ptr::write_bytes(
-                    self.replace_text_ptr().add(wide.len()),
-                    0,
-                    capacity - wide.len(),
-                );
-            }
-            ptr::addr_of_mut!((*native).Flags).write(update.flags);
+        let find_source = find_wide.as_ptr();
+        let find_destination = self.find_text_ptr();
+        let find_units = find_wide.len();
+        // SAFETY: `find_source` addresses `find_units` UTF-16 units in the owned
+        // `find_wide` buffer. `find_destination` addresses this record's
+        // find-text UnsafeCell array, which the checks above proved can hold
+        // those units. The copy writes that many units. Both regions stay live,
+        // do not overlap, and neither pointer is a guest address.
+        unsafe { ptr::copy_nonoverlapping(find_source, find_destination, find_units) };
+        let find_padding = find_capacity - find_units;
+        // SAFETY: `find_destination` addresses this record's find-text
+        // UnsafeCell array. `find_units` is the copied prefix, which the checks
+        // above proved fits in that array, so this offset stays in range. The
+        // pointer is not a guest address.
+        let find_tail = unsafe { find_destination.add(find_units) };
+        // SAFETY: `find_tail` addresses the unused tail of this record's
+        // find-text UnsafeCell array. `find_padding` is the remaining unit
+        // count. The write zeros that tail. The array stays live for this
+        // write and is not a guest address.
+        unsafe { ptr::write_bytes(find_tail, 0, find_padding) };
+        if let Some(wide) = replace_wide.as_ref() {
+            let replace_source = wide.as_ptr();
+            let replace_destination = self.replace_text_ptr();
+            let replace_units = wide.len();
+            // SAFETY: `replace_source` addresses `replace_units` UTF-16 units in
+            // the owned replacement buffer. `replace_destination` addresses this
+            // record's replacement UnsafeCell array, which the checks above
+            // proved can hold those units. The copy writes that many units.
+            // Both regions stay live, do not overlap, and neither pointer is a
+            // guest address.
+            unsafe { ptr::copy_nonoverlapping(replace_source, replace_destination, replace_units) };
+            let capacity = replace_capacity.unwrap_or_default();
+            let replace_padding = capacity - replace_units;
+            // SAFETY: `replace_destination` addresses this record's replacement
+            // UnsafeCell array. `replace_units` is the copied prefix, which the
+            // checks above proved fits in that array, so this offset stays in
+            // range. The pointer is not a guest address.
+            let replace_tail = unsafe { replace_destination.add(replace_units) };
+            // SAFETY: `replace_tail` addresses the unused tail of this record's
+            // replacement UnsafeCell array. `replace_padding` is the remaining
+            // unit count. The write zeros that tail. The array stays live for
+            // this write and is not a guest address.
+            unsafe { ptr::write_bytes(replace_tail, 0, replace_padding) };
         }
+        let flags = update.flags;
+        // SAFETY: `native` points at this record's FINDREPLACEW in UnsafeCell.
+        // The write stores `Flags` only. The record stays live for this
+        // synchronous update and is not a guest address.
+        unsafe { ptr::addr_of_mut!((*native).Flags).write(flags) };
         Ok(())
     }
 }
@@ -381,7 +438,7 @@ pub(super) fn create(
                 "Find/Replace shutdown storage pool is poisoned",
             )
         })?
-        .push(ShutdownStorageGuard(Arc::clone(&record.backing)));
+        .push(record.backing.clone());
     {
         let mut state = state.borrow_mut();
         if state.live_find_replace.contains_key(&request_id) {
@@ -399,13 +456,17 @@ pub(super) fn create(
     // The request record is visible to registered-message callbacks before
     // entering COMMDLG. The native API and any nested WndProc use raw pointers
     // into this Rc-owned UnsafeCell record; no Rust borrow crosses that call.
-    // SAFETY: ReplaceTextW reads a caller-owned FINDREPLACE that stays live for the dialog. FindTextW reads a caller-owned FINDREPLACE that stays live for the dialog.
-    let dialog = unsafe {
-        if record.replace {
-            ReplaceTextW(record.native_ptr())
-        } else {
-            FindTextW(record.native_ptr())
-        }
+    let native_record = record.native_ptr();
+    let dialog = if record.replace {
+        // SAFETY: `native_record` points at the caller-owned FINDREPLACEW.
+        // ReplaceTextW retains that pointer for the modeless dialog. The
+        // record stays live until the dialog ends and is not a guest address.
+        unsafe { ReplaceTextW(native_record) }
+    } else {
+        // SAFETY: `native_record` points at the caller-owned FINDREPLACEW.
+        // FindTextW retains that pointer for the modeless dialog. The record
+        // stays live until the dialog ends and is not a guest address.
+        unsafe { FindTextW(native_record) }
     };
     // Read immediately on the same worker thread as the native dialog call.
     let extended_error = super::commdlg_extended_error();
@@ -703,23 +764,24 @@ fn make_live_record(
     } else {
         None
     };
-    let mut native = FINDREPLACEW::default();
-    native.lStructSize = std::mem::size_of::<FINDREPLACEW>() as u32;
-    native.hwndOwner = owner;
-    native.hInstance = ptr::null_mut();
-    native.Flags = request.flags;
-    native.lpstrFindWhat = find_text.as_ptr().cast_mut().cast::<u16>();
-    native.lpstrReplaceWith = replace_text.as_ref().map_or(ptr::null_mut(), |text| {
-        text.as_ptr().cast_mut().cast::<u16>()
-    });
-    native.wFindWhatLen = native_field_capacity(find_guest_capacity)?;
-    native.wReplaceWithLen = replace_guest_capacity
-        .map(native_field_capacity)
-        .transpose()?
-        .unwrap_or(0);
-    native.lCustData = 0;
-    native.lpfnHook = None;
-    native.lpTemplateName = ptr::null();
+    let native = FINDREPLACEW {
+        lStructSize: std::mem::size_of::<FINDREPLACEW>() as u32,
+        hwndOwner: owner,
+        hInstance: ptr::null_mut(),
+        Flags: request.flags,
+        lpstrFindWhat: find_text.as_ptr().cast_mut().cast::<u16>(),
+        lpstrReplaceWith: replace_text.as_ref().map_or(ptr::null_mut(), |text| {
+            text.as_ptr().cast_mut().cast::<u16>()
+        }),
+        wFindWhatLen: native_field_capacity(find_guest_capacity)?,
+        wReplaceWithLen: replace_guest_capacity
+            .map(native_field_capacity)
+            .transpose()?
+            .unwrap_or(0),
+        lCustData: 0,
+        lpfnHook: None,
+        lpTemplateName: ptr::null(),
+    };
     Ok(LiveFindReplaceDialog {
         request_id: request.request_id,
         owner_token: request.owner.ok_or_else(|| {
@@ -735,11 +797,11 @@ fn make_live_record(
         route_active: Cell::new(true),
         find_guest_capacity,
         replace_guest_capacity,
-        backing: Arc::new(NativeBacking {
+        backing: ShutdownStorageGuard(Arc::new(Mutex::new(DialogAllocation(NativeBacking {
             native: UnsafeCell::new(native),
             find_text,
             replace_text,
-        }),
+        })))),
     })
 }
 
@@ -773,7 +835,7 @@ fn remove_request_if_same(
 
 fn release_shutdown_storage(pool: &ShutdownStoragePool, record: &LiveFindReplaceDialog) {
     if let Ok(mut guards) = pool.lock() {
-        guards.retain(|guard| !Arc::ptr_eq(&guard.0, &record.backing));
+        guards.retain(|guard| !Arc::ptr_eq(&guard.0, &record.backing.0));
     }
     // A poisoned pool conservatively retains the backing until WindowWorker
     // clears it after join.

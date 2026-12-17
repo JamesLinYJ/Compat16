@@ -1,5 +1,7 @@
 //! Bitmap transfer return codes and source-free raster operations.
 
+use crate::invocation::{BlitRegion, DibSource};
+
 use super::super::drawing::stretch_dibits;
 use super::super::test_support::{NoHost, tiny_ne_executable};
 use super::{prepare_bitmap_transfer, raster_operation_uses_source};
@@ -489,18 +491,24 @@ fn stretch(
         &runtime.memory,
         host,
         dc,
-        0,
-        0,
-        1,
-        1,
-        0,
-        0,
-        1,
-        1,
-        info,
-        bits,
-        usage,
-        SRCCOPY,
+        BlitRegion {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        BlitRegion {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        DibSource {
+            info_far: info,
+            bits_far: bits,
+            usage,
+            rop: SRCCOPY,
+        },
     )
 }
 

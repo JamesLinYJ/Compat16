@@ -5,7 +5,9 @@ use win16_abi::Win16Error;
 
 use crate::RuntimeError;
 
-pub(super) fn canonical_selector(selector: u16) -> u16 { selector & !0x0007 }
+pub(super) fn canonical_selector(selector: u16) -> u16 {
+    selector & !0x0007
+}
 
 pub(super) fn selector_allocation_failure(error: Win16Error) -> Result<u16, RuntimeError> {
     match error {

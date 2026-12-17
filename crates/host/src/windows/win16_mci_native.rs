@@ -16,7 +16,6 @@ use windows_sys::Win32::Media::Multimedia::*;
 use super::{MciNativeContext, WorkerThreadState, worker_loop::mci_yield_proc};
 use crate::windows::guest_text::GuestTextCodec;
 
-const MCIERR_NO_WINDOW_VALUE: u32 = 346;
 const MCIERR_UNSUPPORTED_FUNCTION_VALUE: u32 = 274;
 const MCIERR_DUPLICATE_ALIAS_VALUE: u32 = MCIERR_DUPLICATE_ALIAS;
 
@@ -59,7 +58,14 @@ pub(super) fn execute(
             command,
             output_capacity,
             callback_target,
-        } => send_string(&context, &command, output_capacity, callback_target)?,
+            resolved_device,
+        } => send_string(
+            &context,
+            &command,
+            output_capacity,
+            callback_target,
+            resolved_device,
+        )?,
         Win16HostMciCall::GetDeviceId { name } => {
             let name = wide_terminated(context.state.text_codec, &name)?;
             // SAFETY: `name` is owned and UTF-16 NUL-terminated for this call.
@@ -153,9 +159,9 @@ pub(super) fn execute(
                         _ => unreachable!("MCI yield disable returns source-phase evidence"),
                     }
                 } else {
-                    let mut current_data = 0_u32;
+                    let current_data = 0_u32;
                     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-                    match unsafe { mciGetYieldProc(native, &mut current_data) } {
+                    match unsafe { mciGetYieldProc(native, &current_data) } {
                         Some(proc) if proc as usize == mci_yield_proc as *const () as usize => {
                             return Err(RuntimeError::new(
                                 Kind::CompatibilityGap,
@@ -183,9 +189,9 @@ pub(super) fn execute(
         }
         Win16HostMciCall::GetYieldProc { device } => {
             let (native, _) = context.state.native_id(device)?;
-            let mut data = 0_u32;
+            let data = 0_u32;
             // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
-            let proc = unsafe { mciGetYieldProc(native, &mut data) };
+            let proc = unsafe { mciGetYieldProc(native, &data) };
             let registration = context.state.current_yield_registration(device);
             let installed = proc.map(|value| value as usize)
                 == Some(mci_yield_proc as *const () as usize)
@@ -220,8 +226,22 @@ fn send_string(
     command: &[u8],
     capacity: Option<u32>,
     target: Option<runtime::Win16HostWindow>,
+    resolved_device: Option<runtime::Win16HostMciDevice>,
 ) -> Result<Win16HostMciResult, RuntimeError> {
-    let action = analyze_string_action(context, command)?;
+    // The guest command names the id string OPEN published. WinMM still
+    // addresses the device by its native id.
+    let (command, resolved) = match resolved_device {
+        Some(device) => {
+            let (native_id, _) = context.state.native_id(device)?;
+            (
+                rewrite_guest_device_token(command, native_id)?,
+                Some((native_id, device)),
+            )
+        }
+        None => (owned_bytes(command)?, None),
+    };
+    let command = command.as_slice();
+    let action = analyze_string_action(context, command, resolved)?;
     let open_alias_z = match &action {
         MciStringAction::Open(Some(alias)) => {
             // Allocate and validate the exact alias lookup string before OPEN
@@ -246,19 +266,7 @@ fn send_string(
         }
         _ => None,
     };
-    if matches!(&action, MciStringAction::Open(None)) {
-        return Ok(Win16HostMciResult {
-            return_value: MCIERR_UNSUPPORTED_FUNCTION_VALUE,
-            output: Win16HostMciOutput::StringCommand {
-                bytes: zeroed_buffer(capacity)?,
-                opened: None,
-                closed: None,
-                closed_all: false,
-                unsupported_owner: true,
-            },
-        });
-    }
-    let open_source_id = if matches!(&action, MciStringAction::Open(Some(_))) {
+    let open_source_id = if matches!(&action, MciStringAction::Open(_)) {
         Some(context.state.reserve_device_slot()?)
     } else {
         None
@@ -269,27 +277,29 @@ fn send_string(
         // Do not forward it with a guessed callback route.
         return Ok(unsupported(MCIERR_UNSUPPORTED_FUNCTION_VALUE));
     };
-    if requests_notify && target.is_none() {
-        return Ok(unsupported(MCIERR_NO_WINDOW_VALUE));
-    }
+    // A notify token with a null callback window still runs. Windows returns
+    // success for "pause <device> notify" when hwndCallback is null.
     let notify = requests_notify;
     let (native_for_route, device_for_route, allow_new_device) = match &action {
-        MciStringAction::Open(Some(_)) => (None, None, true),
+        MciStringAction::Open(_) => (None, None, true),
         MciStringAction::Close { native, device } => (*native, *device, false),
         MciStringAction::CloseAll => (None, None, false),
         MciStringAction::Other => {
-            let native = if notify {
-                string_device_id(command, context.state.text_codec)?
+            if let Some((native, device)) = resolved.filter(|_| notify) {
+                (Some(native), Some(device), false)
             } else {
-                None
-            };
-            let device = native.and_then(|native| context.state.existing_identity(native));
-            (native, device, false)
+                let native = if notify {
+                    string_device_id(command, context.state.text_codec)?
+                } else {
+                    None
+                };
+                let device = native.and_then(|native| context.state.existing_identity(native));
+                (native, device, false)
+            }
         }
-        MciStringAction::Open(None) => unreachable!("handled before native dispatch"),
     };
     let notification_source_id = retirement::string_notification_source_id(
-        &context,
+        context,
         notify,
         allow_new_device,
         open_source_id,
@@ -300,7 +310,15 @@ fn send_string(
         .find(|token| !token.is_empty())
         .is_some_and(|token| token.eq_ignore_ascii_case(b"sysinfo"));
     let command = wide_terminated(context.state.text_codec, command)?;
-    let mut output = zeroed_wide_buffer(wide_capacity(capacity)?)?;
+    let guest_units = wide_capacity(capacity)?;
+    // OPEN with no alias returns its device id in the string. Keep a private
+    // buffer large enough to read that id when the guest buffer is null.
+    let capture_units = if matches!(action, MciStringAction::Open(None)) {
+        guest_units.max(16)
+    } else {
+        guest_units
+    };
+    let mut output = zeroed_wide_buffer(capture_units)?;
     let native_output_capacity = u32::try_from(output.len()).map_err(|error| {
         RuntimeError::with_source(
             Kind::ResourceExhausted,
@@ -308,12 +326,10 @@ fn send_string(
             error,
         )
     })?;
-    let callback: HWND = if notify {
-        context.state.sink
-    } else {
-        ptr::null_mut()
-    };
-    let notification = if let (true, Some(target)) = (notify, target) {
+    let notification = if let (true, Some(target)) = (
+        notify && (allow_new_device || notification_source_id.is_some()),
+        target,
+    ) {
         Some(reserve_notification(
             context,
             native_for_route,
@@ -324,6 +340,11 @@ fn send_string(
         )?)
     } else {
         None
+    };
+    let callback: HWND = if notification.is_some() {
+        context.state.sink
+    } else {
+        ptr::null_mut()
     };
     let close_preflight = match &action {
         MciStringAction::Close {
@@ -354,6 +375,22 @@ fn send_string(
             callback,
         )
     };
+    let unaliased_native_id = if code == 0 && matches!(action, MciStringAction::Open(None)) {
+        match decimal_device_id(&output) {
+            Some(native_id) => Some(native_id),
+            None => {
+                if let Some(id) = notification {
+                    quarantine_unbound_open_notification(context, id);
+                }
+                return Err(RuntimeError::new(
+                    Kind::HostFailure,
+                    "MCI string OPEN succeeded without a decimal device id in its return string",
+                ));
+            }
+        }
+    } else {
+        None
+    };
     let output = guest_output_projection(context.state.text_codec, &output, capacity).map(
         |(bytes, truncated)| {
             if code == 0 && sysinfo && truncated {
@@ -362,25 +399,29 @@ fn send_string(
             bytes
         },
     );
-    if code != 0 {
-        if let Some(id) = notification {
-            cancel_notification(context, id);
-        }
+    if code != 0
+        && let Some(id) = notification
+    {
+        cancel_notification(context, id);
     }
     let mut opened = None;
     let mut closed = None;
     let mut closed_all = false;
     if code == 0 {
         match action {
-            MciStringAction::Open(Some(alias)) => {
-                let alias_z = open_alias_z.as_deref().ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "MCI string OPEN lost its preallocated alias lookup string",
-                    )
-                })?;
-                // SAFETY: mciGetDeviceIDW reads a caller-owned device name.
-                let native_id = unsafe { mciGetDeviceIDW(alias_z.as_ptr()) };
+            MciStringAction::Open(alias) => {
+                let native_id = if let Some(native_id) = unaliased_native_id {
+                    native_id
+                } else {
+                    let alias_z = open_alias_z.as_deref().ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "MCI string OPEN lost its preallocated alias lookup string",
+                        )
+                    })?;
+                    // SAFETY: mciGetDeviceIDW reads a caller-owned device name.
+                    unsafe { mciGetDeviceIDW(alias_z.as_ptr()) }
+                };
                 if native_id == 0 || native_id == u32::MAX {
                     let primary = RuntimeError::new(
                         Kind::HostFailure,
@@ -389,24 +430,7 @@ fn send_string(
                     if let Some(id) = notification {
                         quarantine_unbound_open_notification(context, id);
                     }
-                    let cleanup = match close_string_alias(&alias, context.state.text_codec) {
-                        Ok(code) => {
-                            if code != 0 {
-                                context.state.retain_orphan_alias(alias);
-                            }
-                            MciStringCloseOutcome {
-                                result: Some(code),
-                                failure: None,
-                            }
-                        }
-                        Err(error) => {
-                            context.state.retain_orphan_alias(alias);
-                            MciStringCloseOutcome {
-                                result: None,
-                                failure: Some(error),
-                            }
-                        }
-                    };
+                    let cleanup = rollback_string_open(context, alias.as_deref(), native_id);
                     if cleanup.result == Some(0) && cleanup.failure.is_none() {
                         if let Some(id) = notification {
                             retire_failed_open_notification(context, id);
@@ -429,7 +453,7 @@ fn send_string(
                     Ok(device) => {
                         if let Some(notification_id) = notification {
                             let binding = retirement::bind_open_notification(
-                                &context,
+                                context,
                                 notification_id,
                                 native_id,
                                 device,
@@ -475,24 +499,7 @@ fn send_string(
                         if let Some(id) = notification {
                             quarantine_open_notification(context, id, native_id, None);
                         }
-                        let cleanup = match close_string_alias(&alias, context.state.text_codec) {
-                            Ok(code) => {
-                                if code != 0 {
-                                    context.state.retain_orphan_alias(alias);
-                                }
-                                MciStringCloseOutcome {
-                                    result: Some(code),
-                                    failure: None,
-                                }
-                            }
-                            Err(error) => {
-                                context.state.retain_orphan_alias(alias);
-                                MciStringCloseOutcome {
-                                    result: None,
-                                    failure: Some(error),
-                                }
-                            }
-                        };
+                        let cleanup = rollback_string_open(context, alias.as_deref(), native_id);
                         if cleanup.result == Some(0) && cleanup.failure.is_none() {
                             if let Some(id) = notification {
                                 retire_failed_open_notification(context, id);
@@ -510,18 +517,18 @@ fn send_string(
                 }
             }
             MciStringAction::Close { device, .. } => {
-                if code == 0 {
-                    if let Some(device) = device {
-                        context.state.retire_device(device)?;
-                        closed = Some(device);
-                    }
+                if code == 0
+                    && let Some(device) = device
+                {
+                    context.state.retire_device(device)?;
+                    closed = Some(device);
                 }
             }
             MciStringAction::CloseAll => {
                 context.state.retire_all_devices()?;
                 closed_all = true;
             }
-            MciStringAction::Other | MciStringAction::Open(None) => {}
+            MciStringAction::Other => {}
         }
     }
     Ok(Win16HostMciResult {
@@ -579,6 +586,7 @@ enum MciStringAction {
 fn analyze_string_action(
     context: &MciNativeContext,
     command: &[u8],
+    resolved: Option<(u32, runtime::Win16HostMciDevice)>,
 ) -> Result<MciStringAction, RuntimeError> {
     let tokens = match parse_win16_mci_command(command)? {
         Ok(tokens) => tokens,
@@ -612,11 +620,187 @@ fn analyze_string_action(
         if keyword(name, b"all") {
             return Ok(MciStringAction::CloseAll);
         }
+        if let Some((native, device)) = resolved {
+            return Ok(MciStringAction::Close {
+                native: Some(native),
+                device: Some(device),
+            });
+        }
         let native = string_device_id_by_name(&name.bytes, context.state.text_codec)?;
         let device = native.and_then(|native| context.state.existing_identity(native));
         return Ok(MciStringAction::Close { native, device });
     }
     Ok(MciStringAction::Other)
+}
+
+fn rewrite_guest_device_token(command: &[u8], native_id: u32) -> Result<Vec<u8>, RuntimeError> {
+    let Some((start, end)) = second_unquoted_token_span(command) else {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "MCI string device token was not in the command",
+        ));
+    };
+    let mut rewritten = Vec::new();
+    let digits = decimal_len(native_id);
+    rewritten
+        .try_reserve_exact(command.len() - (end - start) + digits)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "rewrite the MCI string device token",
+                error,
+            )
+        })?;
+    rewritten.extend_from_slice(&command[..start]);
+    append_decimal(&mut rewritten, native_id);
+    rewritten.extend_from_slice(&command[end..]);
+    Ok(rewritten)
+}
+
+fn decimal_len(value: u32) -> usize {
+    if value == 0 {
+        1
+    } else {
+        let mut length = 0;
+        let mut value = value;
+        while value > 0 {
+            value /= 10;
+            length += 1;
+        }
+        length
+    }
+}
+
+fn append_decimal(out: &mut Vec<u8>, value: u32) {
+    let start = out.len();
+    let mut value = value;
+    if value == 0 {
+        out.push(b'0');
+        return;
+    }
+    while value > 0 {
+        out.push(b'0' + (value % 10) as u8);
+        value /= 10;
+    }
+    out[start..].reverse();
+}
+
+fn second_unquoted_token_span(command: &[u8]) -> Option<(usize, usize)> {
+    let mut cursor = skip_ascii_space(command, 0);
+    cursor = skip_command_token(command, cursor)?;
+    cursor = skip_ascii_space(command, cursor);
+    if cursor >= command.len() || command[cursor] == b'"' {
+        return None;
+    }
+    let start = cursor;
+    while cursor < command.len() && !command[cursor].is_ascii_whitespace() {
+        cursor += 1;
+    }
+    Some((start, cursor))
+}
+
+fn skip_ascii_space(command: &[u8], mut cursor: usize) -> usize {
+    while command.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+        cursor += 1;
+    }
+    cursor
+}
+
+fn skip_command_token(command: &[u8], mut cursor: usize) -> Option<usize> {
+    if cursor >= command.len() {
+        return None;
+    }
+    if command[cursor] == b'"' {
+        cursor += 1;
+        while cursor < command.len() {
+            if command[cursor] == b'"' {
+                if command.get(cursor + 1) == Some(&b'"') {
+                    cursor += 2;
+                } else {
+                    return Some(cursor + 1);
+                }
+            } else {
+                cursor += 1;
+            }
+        }
+        return None;
+    }
+    while command
+        .get(cursor)
+        .is_some_and(|byte| !byte.is_ascii_whitespace())
+    {
+        cursor += 1;
+    }
+    Some(cursor)
+}
+
+fn decimal_device_id(wide: &[u16]) -> Option<u32> {
+    let end = wide
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(wide.len());
+    let text = &wide[..end];
+    if text.is_empty() {
+        return None;
+    }
+    let mut value = 0_u32;
+    for unit in text {
+        let digit = u32::from(unit.checked_sub(u16::from(b'0'))?);
+        if digit > 9 {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(digit)?;
+    }
+    (value != 0 && value != u32::MAX).then_some(value)
+}
+
+fn rollback_string_open(
+    context: &MciNativeContext,
+    alias: Option<&[u8]>,
+    native_id: u32,
+) -> MciStringCloseOutcome {
+    let Some(alias) = alias else {
+        let code = close_native_device(native_id, context.state.sink);
+        if code != 0 {
+            context.state.retain_orphan_native_id(native_id);
+        }
+        return MciStringCloseOutcome {
+            result: Some(code),
+            failure: None,
+        };
+    };
+    let retain = |bytes: &[u8]| -> Result<(), RuntimeError> {
+        context.state.retain_orphan_alias(owned_bytes(bytes)?);
+        Ok(())
+    };
+    match close_string_alias(alias, context.state.text_codec) {
+        Ok(code) => {
+            if code != 0
+                && let Err(error) = retain(alias)
+            {
+                return MciStringCloseOutcome {
+                    result: Some(code),
+                    failure: Some(error),
+                };
+            }
+            MciStringCloseOutcome {
+                result: Some(code),
+                failure: None,
+            }
+        }
+        Err(error) => {
+            if let Err(retain_error) = retain(alias) {
+                return MciStringCloseOutcome {
+                    result: None,
+                    failure: Some(retain_error),
+                };
+            }
+            MciStringCloseOutcome {
+                result: None,
+                failure: Some(error),
+            }
+        }
+    }
 }
 
 pub(super) fn close_string_alias(alias: &[u8], codec: GuestTextCodec) -> Result<u32, RuntimeError> {
@@ -804,5 +988,18 @@ fn unsupported(code: u32) -> Win16HostMciResult {
     Win16HostMciResult {
         return_value: code,
         output: Win16HostMciOutput::None,
+    }
+}
+
+#[cfg(test)]
+mod guest_device_token_tests {
+    use super::rewrite_guest_device_token;
+
+    #[test]
+    fn substitutes_the_native_id_for_the_published_guest_token() {
+        let rewritten = rewrite_guest_device_token(b"play 1 notify", 15).unwrap();
+        assert_eq!(rewritten, b"play 15 notify");
+        let rewritten = rewrite_guest_device_token(b"status 10 mode", 3).unwrap();
+        assert_eq!(rewritten, b"status 3 mode");
     }
 }

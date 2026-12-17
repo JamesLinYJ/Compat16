@@ -186,12 +186,15 @@ impl Win16State {
                         "initialized DLL disappeared before caller return",
                     )
                 })?;
-                let explicit_refs = record.explicit_refs.checked_add(u16::from(!frame.startup)).ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::ResourceExhausted,
-                        "Win16 module reference count overflow",
-                    )
-                })?;
+                let explicit_refs = record
+                    .explicit_refs
+                    .checked_add(u16::from(!frame.startup))
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::ResourceExhausted,
+                            "Win16 module reference count overflow",
+                        )
+                    })?;
                 Ok(ModuleCompletionPlan::Load {
                     root: *root,
                     previous_refs: record.explicit_refs,
@@ -304,11 +307,21 @@ impl Win16State {
                 (false, u32::from(*code), Win16ReturnKind::Word)
             }
             ModuleCompletionPlan::TaskExit { modules, scope } => {
-                let callback = self.module_callbacks.last().expect("DLL completion source").callback_id;
-                self.toolhelp_task_exit.validate_module_cleanup_return(*scope, callback)?;
-                if modules.iter().any(|handle| !self.modules.records.contains_key(handle)) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "task-exit DLL completion lost a retained module"));
+                let callback = self
+                    .module_callbacks
+                    .last()
+                    .expect("DLL completion source")
+                    .callback_id;
+                self.toolhelp_task_exit
+                    .validate_module_cleanup_return(*scope, callback)?;
+                if modules
+                    .iter()
+                    .any(|handle| !self.modules.records.contains_key(handle))
+                {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "task-exit DLL completion lost a retained module",
+                    ));
                 }
                 (true, 0, Win16ReturnKind::Void)
             }
@@ -349,10 +362,13 @@ impl Win16State {
                 self.module_reap_pending = self.has_reapable_unreachable_modules()?;
                 (
                     *resume,
-                    if *failed_load { 0 } else { unload_result.unwrap_or(0) }.into(),
                     if *failed_load {
-                        Win16ReturnKind::Word
-                    } else if unload_result.is_some() {
+                        0
+                    } else {
+                        unload_result.unwrap_or(0)
+                    }
+                    .into(),
+                    if *failed_load || unload_result.is_some() {
                         Win16ReturnKind::Word
                     } else {
                         Win16ReturnKind::Void
@@ -360,18 +376,34 @@ impl Win16State {
                 )
             }
         };
-        let startup = self.module_callbacks.last().expect("DLL completion source").startup;
+        let startup = self
+            .module_callbacks
+            .last()
+            .expect("DLL completion source")
+            .startup;
         let startup_result = if startup {
             Some(match plan {
                 ModuleCompletionPlan::Load { .. } => ModuleStartupState::Ready,
                 ModuleCompletionPlan::LoadFailure { code, .. } => ModuleStartupState::Failed(*code),
-                ModuleCompletionPlan::Unload { failed_load: true, .. } => ModuleStartupState::Failed(0),
-                ModuleCompletionPlan::Unload { .. } => return Err(RuntimeError::new(
-                    Kind::InternalInvariant, "startup completed with an unrelated unload action")),
-                ModuleCompletionPlan::TaskExit { .. } => return Err(RuntimeError::new(
-                    Kind::InternalInvariant, "startup completed with a task-exit DLL action")),
+                ModuleCompletionPlan::Unload {
+                    failed_load: true, ..
+                } => ModuleStartupState::Failed(0),
+                ModuleCompletionPlan::Unload { .. } => {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "startup completed with an unrelated unload action",
+                    ));
+                }
+                ModuleCompletionPlan::TaskExit { .. } => {
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "startup completed with a task-exit DLL action",
+                    ));
+                }
             })
-        } else { None };
+        } else {
+            None
+        };
         if startup {
             // An executable entry has no API caller or callee-pop stack frame.
             resume = true;
@@ -392,18 +424,29 @@ impl Win16State {
                 .expect("validated DLL completion record remains")
                 .explicit_refs = *explicit_refs;
         }
-        if let Some(result) = startup_result { self.module_startup = result; }
+        if let Some(result) = startup_result {
+            self.module_startup = result;
+        }
         if let ModuleCompletionPlan::TaskExit { modules, scope } = plan {
             // WEP has returned, but older window/CPU/native callback roots
             // can still refer to these segments. Leave physical ownership
             // with ordinary process teardown after guest execution ends.
             for handle in modules {
-                let record = self.modules.records.get_mut(handle).expect("retained exit DLL");
+                let record = self
+                    .modules
+                    .records
+                    .get_mut(handle)
+                    .expect("retained exit DLL");
                 record.state = ModuleState::Retired;
                 record.wep_called = true;
             }
-            let callback = self.module_callbacks.last().expect("DLL completion source").callback_id;
-            self.toolhelp_task_exit.module_cleanup_returned(*scope, callback)?;
+            let callback = self
+                .module_callbacks
+                .last()
+                .expect("DLL completion source")
+                .callback_id;
+            self.toolhelp_task_exit
+                .module_cleanup_returned(*scope, callback)?;
         }
         self.module_callbacks
             .last_mut()

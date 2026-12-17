@@ -139,15 +139,14 @@ fn dispatch_dos3call(
             )
         })?;
         match runtime.cpu.regs.ah() {
-            0x0e | 0x19 | 0x25 | 0x35 | 0x3a | 0x3b | 0x3e | 0x3f | 0x40 | 0x42 | 0x44 | 0x47 | 0x57 | 0x68 => {
-                super::dos_interrupts::dispatch_int21(
-                    state,
-                    &mut runtime.dos,
-                    &mut runtime.cpu.regs,
-                    &mut runtime.memory,
-                    host,
-                )?
-            }
+            0x0e | 0x19 | 0x25 | 0x35 | 0x3a | 0x3b | 0x3e | 0x3f | 0x40 | 0x42 | 0x44 | 0x47
+            | 0x57 | 0x68 => super::dos_interrupts::dispatch_int21(
+                state,
+                &mut runtime.dos,
+                &mut runtime.cpu.regs,
+                &mut runtime.memory,
+                host,
+            )?,
             0x52 => {
                 return Err(RuntimeError::new(
                     Kind::CompatibilityGap,
@@ -172,7 +171,6 @@ fn dispatch_dos3call(
                         host,
                     )
                     .map_err(runtime_error)?;
-                drop(address_space);
                 state.finish_file_cdr_dos_operation(file_cdr_notice, &runtime.cpu.regs, &action)?;
                 action
             }
@@ -220,7 +218,9 @@ fn dispatch_dos3call(
                 return_to,
             )? {
                 Some(code) => {
-                    runtime.dos.complete_exec_failure(&mut runtime.cpu.regs, code);
+                    runtime
+                        .dos
+                        .complete_exec_failure(&mut runtime.cpu.regs, code);
                     complete_register_return(runtime, return_to)?;
                     Ok(None)
                 }

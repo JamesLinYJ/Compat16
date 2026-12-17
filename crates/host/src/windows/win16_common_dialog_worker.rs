@@ -219,10 +219,10 @@ fn open_file(
             )
         })
         .transpose()?;
-    if let Some(filter) = filter.as_mut() {
-        if filter.is_empty() {
-            filter.extend_from_slice(&[0, 0]);
-        }
+    if let Some(filter) = filter.as_mut()
+        && filter.is_empty()
+    {
+        filter.extend_from_slice(&[0, 0]);
     }
     let initial_dir = text::optional_guest_z_to_wide(
         state,
@@ -638,7 +638,10 @@ fn get_file_title(
                 "GetFileTitleW succeeded without terminating its output string",
             )
         })?;
-    let encoded = state.borrow().text_codec.from_wide(&native_title[..end])?;
+    let encoded = state
+        .borrow()
+        .text_codec
+        .encode_from_utf16(&native_title[..end])?;
     if encoded.used_default_char == Some(true) {
         super::win16_window_position::report_diagnostic(
             state,
@@ -821,7 +824,7 @@ fn choose_font(
         let encoded = state
             .borrow()
             .text_codec
-            .from_wide_bounded(&log_font.lfFaceName[..end], 31)?;
+            .encode_from_utf16_bounded(&log_font.lfFaceName[..end], 31)?;
         (
             encoded.bytes,
             encoded.truncated,
@@ -894,7 +897,7 @@ fn choose_font(
             let encoded = state
                 .borrow()
                 .text_codec
-                .from_wide_bounded(&native_style[..end], 31)?;
+                .encode_from_utf16_bounded(&native_style[..end], 31)?;
             let projection = text::TextProjection {
                 bytes: encoded.bytes,
                 truncated: encoded.truncated || end == native_style.len(),

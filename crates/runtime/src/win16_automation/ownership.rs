@@ -1,3 +1,5 @@
+use crate::invocation::{AutomationStorage, ReleaseVisits};
+
 use super::*;
 
 impl Win16AutomationState {
@@ -102,18 +104,21 @@ impl Win16AutomationState {
                 }
                 if let Err(error) = guest_ops::release_owner_array_contents(
                     self,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     far,
-                    &mut visited_arrays,
-                    &mut visited_bstrs,
+                    ReleaseVisits {
+                        arrays: &mut visited_arrays,
+                        bstrs: &mut visited_bstrs,
+                    },
                     &mut reject_interface,
-                ) {
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
+                ) && first_error.is_none()
+                {
+                    first_error = Some(error);
                 }
             }
         }
@@ -126,11 +131,18 @@ impl Win16AutomationState {
         owner: OwnerId,
     ) -> Result<Vec<(u32, GlobalHandle)>, RuntimeError> {
         let mut allocations = Vec::new();
-        allocations.try_reserve_exact(self.allocations.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve Win16 Automation owner teardown snapshot", error))?;
-        allocations.extend(self.allocations.iter().filter_map(|(&far, allocation)|
-            (allocation.owner == owner).then_some((far, allocation.handle))));
+        allocations
+            .try_reserve_exact(self.allocations.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 Automation owner teardown snapshot",
+                    error,
+                )
+            })?;
+        allocations.extend(self.allocations.iter().filter_map(|(&far, allocation)| {
+            (allocation.owner == owner).then_some((far, allocation.handle))
+        }));
         Ok(allocations)
     }
 
@@ -144,10 +156,14 @@ impl Win16AutomationState {
                 self.allocations.remove(&far);
                 Ok(())
             }
-            Some(_) => Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 Automation teardown allocation identity changed")),
-            None => Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 Automation teardown allocation disappeared before retirement")),
+            Some(_) => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 Automation teardown allocation identity changed",
+            )),
+            None => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 Automation teardown allocation disappeared before retirement",
+            )),
         }
     }
 
@@ -185,19 +201,24 @@ impl Win16AutomationState {
         expected: GlobalHandle,
         error: RuntimeError,
     ) -> RuntimeError {
-        let Some(allocation) = self.allocations.get_mut(&far)
+        let Some(allocation) = self
+            .allocations
+            .get_mut(&far)
             .filter(|allocation| allocation.handle == expected)
         else {
-            return RuntimeError::new(Kind::InternalInvariant,
-                "Win16 Automation cleanup lost its exact allocation owner")
-                .with_cleanup("preserving failed Automation allocation retirement", error);
+            return RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 Automation cleanup lost its exact allocation owner",
+            )
+            .with_cleanup("preserving failed Automation allocation retirement", error);
         };
         if let Some(cause) = &allocation.retirement_cause {
             return RuntimeError::with_source(
                 cause.kind().with_cleanup(error.kind()),
                 "Win16 Automation owner retry retained its first typed cleanup cause",
                 std::sync::Arc::clone(cause),
-            ).with_cleanup("retrying Win16 Automation allocation retirement", error);
+            )
+            .with_cleanup("retrying Win16 Automation allocation retirement", error);
         }
         let cause = std::sync::Arc::new(error);
         let report = RuntimeError::with_source(

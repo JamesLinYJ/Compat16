@@ -106,7 +106,7 @@ fn to_fixed_guest<const N: usize>(
     let length = wide.iter().position(|unit| *unit == 0).unwrap_or(N);
     // Fixed legacy byte capacities differ from UTF-16 capacities. Reuse the
     // shared codec's complete-character truncation instead of cutting DBCS bytes.
-    let encoded = codec.from_wide_bounded(&wide[..length], N - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(&wide[..length], N - 1)?;
     let mut result = [0; N];
     result[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(result)

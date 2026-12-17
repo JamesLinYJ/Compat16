@@ -43,16 +43,15 @@ pub(super) enum WaveCallbackRoute {
 impl Win16State {
     pub(super) fn wave_task_identity_is_live(&self, task: WaveTaskIdentity) -> bool {
         self.tasks.info(task.owner).is_ok_and(|info| {
-            !matches!(info.state,
-                win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited)
-        })
-            && self.task_handles.get(&task.owner) == Some(&task.guest_htask)
+            !matches!(
+                info.state,
+                win16_abi::TaskState::Terminating | win16_abi::TaskState::Exited
+            )
+        }) && self.task_handles.get(&task.owner) == Some(&task.guest_htask)
             && self
                 .selectors
                 .reference(guest_core::Selector(task.guest_htask))
-                .is_ok_and(|selector| {
-                    selector.generation() == task.task_selector_generation
-                })
+                .is_ok_and(|selector| selector.generation() == task.task_selector_generation)
     }
 
     pub(super) fn wave_task_queue_is_current(

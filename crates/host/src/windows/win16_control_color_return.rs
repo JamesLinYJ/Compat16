@@ -59,18 +59,25 @@ pub(super) fn control_color_result_from_native(
     // provenance check; small pointer integers are never treated as colors.
     for index in 0..=WIN16_COLOR_ENDCOLORS {
         // SAFETY: the index is one of the Windows 3.1 SDK COLOR_* values.
-        let system_brush = unsafe {
-            windows_sys::Win32::Graphics::Gdi::GetSysColorBrush(i32::from(index))
-        };
+        let system_brush =
+            unsafe { windows_sys::Win32::Graphics::Gdi::GetSysColorBrush(i32::from(index)) };
         if !system_brush.is_null() && system_brush as usize == bits {
-            return Ok(Win16HostControlColorBrush::Brush(Win16HostBrush::SystemColor(index)));
+            return Ok(Win16HostControlColorBrush::Brush(
+                Win16HostBrush::SystemColor(index),
+            ));
         }
     }
-    let object = objects.intern_borrowed_brush(native_brush)?.ok_or_else(|| {
-        RuntimeError::new(Kind::InvalidInput,
-            "native control-color result is neither NULL nor a live HBRUSH")
-    })?;
-    Ok(Win16HostControlColorBrush::Brush(Win16HostBrush::Object(object)))
+    let object = objects
+        .intern_borrowed_brush(native_brush)?
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "native control-color result is neither NULL nor a live HBRUSH",
+            )
+        })?;
+    Ok(Win16HostControlColorBrush::Brush(Win16HostBrush::Object(
+        object,
+    )))
 }
 
 pub(super) fn native_control_color_result(
@@ -91,33 +98,41 @@ pub(super) fn native_control_color_brush_result(
 ) -> Result<HostNativeBrushResult, RuntimeError> {
     match brush {
         Win16HostControlColorBrush::Null => Ok(HostNativeBrushResult::Null),
-        Win16HostControlColorBrush::Brush(Win16HostBrush::Object(object)) => {
-            objects.native_brush(object)
-                .map(|brush| HostNativeBrushResult::from_handle_bits(brush as usize))
-                .ok_or_else(|| RuntimeError::new(Kind::InvalidInput,
-                    "Win16 control-color HBRUSH alias is stale or is not a native brush"))
-        }
+        Win16HostControlColorBrush::Brush(Win16HostBrush::Object(object)) => objects
+            .native_brush(object)
+            .map(|brush| HostNativeBrushResult::from_handle_bits(brush as usize))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 control-color HBRUSH alias is stale or is not a native brush",
+                )
+            }),
         Win16HostControlColorBrush::Brush(Win16HostBrush::SystemColor(index)) => {
             // The guest callback contract encodes system brushes as COLOR_*+1.
             // Native Win32 WM_CTLCOLOR* instead requires a real HBRUSH, so
             // resolve the logical index at this host boundary.
             if index > WIN16_COLOR_ENDCOLORS {
-                return Err(RuntimeError::new(Kind::InvalidInput,
-                    "Win16 control-color pseudo brush exceeds COLOR_ENDCOLORS"));
+                return Err(RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 control-color pseudo brush exceeds COLOR_ENDCOLORS",
+                ));
             }
             // SAFETY: the validated SDK color index contains no pointer.
-            let brush = unsafe {
-                windows_sys::Win32::Graphics::Gdi::GetSysColorBrush(i32::from(index))
-            };
+            let brush =
+                unsafe { windows_sys::Win32::Graphics::Gdi::GetSysColorBrush(i32::from(index)) };
             if brush.is_null() {
-                Err(RuntimeError::new(Kind::HostFailure,
-                    "Windows could not resolve the control-color system brush"))
+                Err(RuntimeError::new(
+                    Kind::HostFailure,
+                    "Windows could not resolve the control-color system brush",
+                ))
             } else {
                 Ok(HostNativeBrushResult::from_handle_bits(brush as usize))
             }
         }
-        Win16HostControlColorBrush::Invalid(handle) => Err(RuntimeError::new(Kind::InvalidInput,
-            format!("Win16 control-color callback returned invalid HBRUSH16 0x{handle:04X}"))),
+        Win16HostControlColorBrush::Invalid(handle) => Err(RuntimeError::new(
+            Kind::InvalidInput,
+            format!("Win16 control-color callback returned invalid HBRUSH16 0x{handle:04X}"),
+        )),
     }
 }
 
@@ -127,23 +142,29 @@ impl ControlColorReturnSlot {
     }
 
     pub(super) fn store(&self, value: isize) -> Result<(), RuntimeError> {
-        let mut slot = self.0.lock().map_err(|_| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 control-color result slot mutex is poisoned",
-        ))?;
+        let mut slot = self.0.lock().map_err(|_| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 control-color result slot mutex is poisoned",
+            )
+        })?;
         if slot.is_some() {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 control-color native call returned more than once"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 control-color native call returned more than once",
+            ));
         }
         *slot = Some(HostNativeBrushResult::from_lresult(value));
         Ok(())
     }
 
     pub(super) fn load(&self) -> Result<Option<HostNativeBrushResult>, RuntimeError> {
-        self.0.lock().map(|slot| *slot).map_err(|_| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 control-color result slot mutex is poisoned",
-        ))
+        self.0.lock().map(|slot| *slot).map_err(|_| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 control-color result slot mutex is poisoned",
+            )
+        })
     }
 }
 
@@ -156,7 +177,7 @@ pub(super) fn operation_control_color_message(operation: &Win16WindowOperation) 
         | Win16WindowOperation::CallProcedure { message, .. } => Some(message),
         Win16WindowOperation::UserService(runtime::Win16HostUserServiceOperation::Dialog(
             runtime::Win16HostDialogOperation::DefaultProcedure { message, .. },
-        )) => Some(message),
+        )) => Some(message.as_ref()),
         _ => None,
     };
     matches!(message, Some(runtime::Win16HostMessage::ControlColor(_)))

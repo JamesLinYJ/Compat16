@@ -9,6 +9,11 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
+pub(super) enum Frame {
+    Bitmap(OwnedDib),
+    Text(super::TextFrame),
+}
+
 pub(super) struct OwnedDib {
     pub(super) width: i32,
     pub(super) height: i32,
@@ -34,18 +39,6 @@ impl OwnedDib {
         Ok(Self {
             width,
             height,
-            bgra,
-        })
-    }
-
-    fn try_clone(&self) -> Result<Self, WindowingError> {
-        let mut bgra = Vec::new();
-        bgra.try_reserve_exact(self.bgra.len())
-            .map_err(|_| WindowingError::AllocationFailed)?;
-        bgra.extend_from_slice(&self.bgra);
-        Ok(Self {
-            width: self.width,
-            height: self.height,
             bgra,
         })
     }
@@ -100,24 +93,19 @@ pub(super) fn paint_window(hwnd: HWND, context: &WindowContext) {
         return;
     };
 
-    let dib = match context.surface.lock() {
-        Ok(surface) => match surface.as_ref() {
-            Some(surface) => match surface.try_clone() {
-                Ok(dib) => Some(dib),
-                Err(error) => {
-                    context.report_failure(error);
-                    None
-                }
-            },
-            None => None,
-        },
+    // A frame is immutable after publication. Retain it across GDI callbacks
+    // without retaining a borrow or copying every pixel during WM_PAINT.
+    let frame = match context.surface.try_borrow() {
+        Ok(surface) => surface.clone(),
         Err(_) => {
             context.report_failure(WindowingError::SurfaceStatePoisoned);
             None
         }
     };
 
-    let draw_ok = if let Some(dib) = dib {
+    let draw_ok = if let Some(Frame::Text(text)) = frame.as_deref() {
+        text.paint(session.hdc, client_width, client_height)
+    } else if let Some(Frame::Bitmap(dib)) = frame.as_deref() {
         if client_width == 0 || client_height == 0 {
             true
         } else {
@@ -158,10 +146,23 @@ pub(super) fn paint_window(hwnd: HWND, context: &WindowContext) {
         }
     };
     if !draw_ok {
-        context.report_native_failure("StretchDIBits/FillRect");
+        context.report_native_failure("DOS window paint");
     }
     if !session.finish() {
         context.report_native_failure("EndPaint");
+    } else if draw_ok
+        && client_width > 0
+        && client_height > 0
+        && let Some(painted) = frame
+    {
+        // Reentrant drawing must never acknowledge a replacement frame.
+        if let Ok(current) = context.surface.try_borrow()
+            && current
+                .as_ref()
+                .is_some_and(|f| std::rc::Rc::ptr_eq(f, &painted))
+        {
+            context.painted.set(true);
+        }
     }
 }
 
@@ -172,7 +173,7 @@ pub(super) fn invalidate(hwnd: HWND, rect: Option<&RECT>) -> i32 {
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(
             hwnd,
             rect.map_or(std::ptr::null(), |rect| rect),
-            1,
+            0,
         )
     }
 }

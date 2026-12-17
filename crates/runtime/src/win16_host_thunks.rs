@@ -7,7 +7,10 @@
 use crate::Diagnostic;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16ThunkConvention { Stdcall, Cdecl }
+pub enum Win16ThunkConvention {
+    Stdcall,
+    Cdecl,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16ThunkArgument {
@@ -20,10 +23,21 @@ pub enum Win16ThunkArgument {
 
 #[derive(Debug)]
 pub enum Win16ThunkOperation {
-    LoadLibrary { name: Vec<u8>, reserved_hfile: u32, flags: u32 },
-    FreeLibrary { module: u32 },
-    GetProcAddress { module: u32, name: Vec<u8> },
-    GetLinearAddress { guest_offset: u32 },
+    LoadLibrary {
+        name: Vec<u8>,
+        reserved_hfile: u32,
+        flags: u32,
+    },
+    FreeLibrary {
+        module: u32,
+    },
+    GetProcAddress {
+        module: u32,
+        name: Vec<u8>,
+    },
+    GetLinearAddress {
+        guest_offset: u32,
+    },
     Call {
         procedure: u32,
         convention: Win16ThunkConvention,

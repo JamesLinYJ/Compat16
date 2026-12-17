@@ -44,8 +44,7 @@ impl Win16State {
                     })
                 }
                 ImportBinding::Unavailable { module, target } if available => {
-                    native_thunk_descriptor_for_import(module, target)
-                        .map(ImportBinding::Supported)
+                    native_thunk_descriptor_for_import(module, target).map(ImportBinding::Supported)
                 }
                 _ => None,
             };

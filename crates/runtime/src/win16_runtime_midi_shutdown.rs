@@ -4,10 +4,11 @@ use guest_core::memory::Memory;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostMidiCancellationReason, Win16HostMidiDirection,
-    Win16HostMidiNotificationDisposition as Disposition,
-    Win16HostMidiProducerOwner as ProducerOwner};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMidiCancellationReason,
+    Win16HostMidiDirection, Win16HostMidiNotificationDisposition as Disposition,
+    Win16HostMidiProducerOwner as ProducerOwner,
+};
 
 use super::{MidiHeaderRecord, Win16State};
 
@@ -30,7 +31,10 @@ impl Win16State {
             return Ok(());
         }
         let snapshot = host.win16_midi_quiesce_all()?;
-        let reported = snapshot.devices.len().checked_add(snapshot.failures.len())
+        let reported = snapshot
+            .devices
+            .len()
+            .checked_add(snapshot.failures.len())
             .ok_or_else(|| midi_invariant("MIDI producer owner count overflowed"))?;
         if snapshot.observed_owner_count != reported {
             return Err(midi_invariant(
@@ -48,49 +52,72 @@ impl Win16State {
                 ));
             }
             match receipt.owner {
-                ProducerOwner::GuestPublished { direction, callback_instance } => {
-                    let matches = self.midi.devices.iter().filter(|record| {
-                        record.host == device && record.direction == direction
-                            && record.instance == callback_instance
-                    }).count();
+                ProducerOwner::GuestPublished {
+                    direction,
+                    callback_instance,
+                } => {
+                    let matches = self
+                        .midi
+                        .devices
+                        .iter()
+                        .filter(|record| {
+                            record.host == device
+                                && record.direction == direction
+                                && record.instance == callback_instance
+                        })
+                        .count();
                     if matches != 1 {
                         return Err(midi_invariant(
                             "published MIDI producer receipt has no unique runtime owner",
                         ));
                     }
-                    let record = self.midi.devices.iter_mut().find(|record| record.host == device)
-                        .ok_or_else(|| midi_invariant(
-                            "published MIDI producer owner disappeared after exact match",
-                        ))?;
+                    let record = self
+                        .midi
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.host == device)
+                        .ok_or_else(|| {
+                            midi_invariant(
+                                "published MIDI producer owner disappeared after exact match",
+                            )
+                        })?;
                     match (receipt.reset_result, receipt.close_result) {
                         (Some(0), None) if !record.closing && record.close_result.is_none() => {
                             record.reset_result = Some(0);
                         }
-                        (Some(0), Some(0))
-                            if record.closing && record.close_result == Some(0) =>
-                        {
+                        (Some(0), Some(0)) if record.closing && record.close_result == Some(0) => {
                             record.reset_result = Some(0);
                         }
                         (None, Some(0)) if record.closing && record.close_result == Some(0) => {}
-                        _ => return Err(midi_invariant(
-                            "MIDI producer receipt lacks exact successful Reset or Close stages",
-                        )),
+                        _ => {
+                            return Err(midi_invariant(
+                                "MIDI producer receipt lacks exact successful Reset or Close stages",
+                            ));
+                        }
                     }
                 }
-                ProducerOwner::Unpublished { direction: _, callback_instance: _ } => {
+                ProducerOwner::Unpublished {
+                    direction: _,
+                    callback_instance: _,
+                } => {
                     if self.midi.devices.iter().any(|record| record.host == device)
-                        || self.midi.headers.iter().any(|header| header.host_device == device)
-                        || self.midi.dispatching.as_ref().is_some_and(|dispatch|
-                            dispatch.identity.device == device)
+                        || self
+                            .midi
+                            .headers
+                            .iter()
+                            .any(|header| header.host_device == device)
+                        || self
+                            .midi
+                            .dispatching
+                            .as_ref()
+                            .is_some_and(|dispatch| dispatch.identity.device == device)
                         || self.midi.pending_cleanup.contains(&device)
                     {
                         return Err(midi_invariant(
                             "unpublished MIDI producer identity collides with a guest runtime owner",
                         ));
                     }
-                    if !matches!(receipt.reset_result, Some(0))
-                        && receipt.close_result != Some(0)
-                    {
+                    if !matches!(receipt.reset_result, Some(0)) && receipt.close_result != Some(0) {
                         return Err(midi_invariant(
                             "unpublished MIDI owner has no successful producer barrier",
                         ));
@@ -101,7 +128,9 @@ impl Win16State {
 
         for failure in &snapshot.failures {
             let device = failure.device;
-            if device.token == 0 || device.generation == 0 || !owners.insert(device)
+            if device.token == 0
+                || device.generation == 0
+                || !owners.insert(device)
                 || failure.reset_result == 0
             {
                 return Err(midi_invariant(
@@ -109,28 +138,48 @@ impl Win16State {
                 ));
             }
             match failure.owner {
-                ProducerOwner::GuestPublished { direction, callback_instance } => {
-                    let matches = self.midi.devices.iter().filter(|record| {
-                        record.host == device && record.direction == direction
-                            && record.instance == callback_instance
-                    }).count();
+                ProducerOwner::GuestPublished {
+                    direction,
+                    callback_instance,
+                } => {
+                    let matches = self
+                        .midi
+                        .devices
+                        .iter()
+                        .filter(|record| {
+                            record.host == device
+                                && record.direction == direction
+                                && record.instance == callback_instance
+                        })
+                        .count();
                     if matches != 1 {
                         return Err(midi_invariant(
                             "failed published MIDI Reset has no unique runtime owner",
                         ));
                     }
-                    if let Some(record) = self.midi.devices.iter_mut()
+                    if let Some(record) = self
+                        .midi
+                        .devices
+                        .iter_mut()
                         .find(|record| record.host == device)
                     {
-                        let _ = record.reset_failure_result
+                        let _ = record
+                            .reset_failure_result
                             .get_or_insert(failure.reset_result);
                     }
                 }
                 ProducerOwner::Unpublished { .. } => {
                     if self.midi.devices.iter().any(|record| record.host == device)
-                        || self.midi.headers.iter().any(|header| header.host_device == device)
-                        || self.midi.dispatching.as_ref().is_some_and(|dispatch|
-                            dispatch.identity.device == device)
+                        || self
+                            .midi
+                            .headers
+                            .iter()
+                            .any(|header| header.host_device == device)
+                        || self
+                            .midi
+                            .dispatching
+                            .as_ref()
+                            .is_some_and(|dispatch| dispatch.identity.device == device)
                         || self.midi.pending_cleanup.contains(&device)
                     {
                         return Err(midi_invariant(
@@ -142,22 +191,32 @@ impl Win16State {
             remember_failure(&mut failures, midi_producer_reset_failure(failure));
         }
 
-        if self.midi.devices.iter().any(|record| !owners.contains(&record.host)) {
+        if self
+            .midi
+            .devices
+            .iter()
+            .any(|record| !owners.contains(&record.host))
+        {
             return Err(midi_invariant(
                 "MIDI host producer snapshot omitted a published runtime device",
             ));
         }
         if self.midi.dispatching.as_ref().is_some_and(|dispatch| {
             !owners.contains(&dispatch.identity.device)
-                || !self.midi.devices.iter().any(|device|
-                    device.host == dispatch.identity.device
-                        && device.guest == dispatch.guest_device)
+                || !self.midi.devices.iter().any(|device| {
+                    device.host == dispatch.identity.device && device.guest == dispatch.guest_device
+                })
         }) || self.midi.headers.iter().any(|header| {
             !owners.contains(&header.host_device)
-                || !self.midi.devices.iter().any(|device|
-                    device.host == header.host_device
-                        && device.guest == header.guest_device)
-        }) || self.midi.pending_cleanup.iter().any(|device| !owners.contains(device)) {
+                || !self.midi.devices.iter().any(|device| {
+                    device.host == header.host_device && device.guest == header.guest_device
+                })
+        }) || self
+            .midi
+            .pending_cleanup
+            .iter()
+            .any(|device| !owners.contains(device))
+        {
             return Err(midi_invariant(
                 "MIDI producer snapshot omitted a retained dispatch, header, or close owner",
             ));
@@ -166,9 +225,12 @@ impl Win16State {
             self.midi.producers_quiesced = false;
             return Err(error);
         }
-        if self.midi.devices.iter().any(|record| {
-            record.close_result != Some(0) && record.reset_result != Some(0)
-        }) {
+        if self
+            .midi
+            .devices
+            .iter()
+            .any(|record| record.close_result != Some(0) && record.reset_result != Some(0))
+        {
             return Err(midi_invariant(
                 "MIDI task producer barrier lacks a cached successful native stage",
             ));
@@ -200,8 +262,10 @@ impl Win16State {
         self.retry_pending_midi_close_projections(memory, host)?;
         self.retry_midi_callback_start_cleanup()?;
         if self.callback_scheduler.has_active_midi_frame() {
-            return Err(RuntimeError::new(Kind::HostFailure,
-                "MIDI owner teardown is waiting for an active guest callback frame"));
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "MIDI owner teardown is waiting for an active guest callback frame",
+            ));
         }
         if let Some(pending) = self.midi.dispatching.clone() {
             if pending.post_accepted {
@@ -214,29 +278,49 @@ impl Win16State {
                 // receipt before considering terminal owner cancellation.
                 self.resume_midi_user_post(host, pending.identity)?;
             } else {
-                self.cancel_midi_notification_source(host, pending.identity,
-                    Win16HostMidiCancellationReason::OwnerTerminated)?;
+                self.cancel_midi_notification_source(
+                    host,
+                    pending.identity,
+                    Win16HostMidiCancellationReason::OwnerTerminated,
+                )?;
             }
         }
 
         let mut receipts = Vec::new();
-        receipts.try_reserve_exact(self.midi.devices.len()).map_err(|error| {
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve exact MIDI close receipts before native shutdown", error)
-        })?;
+        receipts
+            .try_reserve_exact(self.midi.devices.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact MIDI close receipts before native shutdown",
+                    error,
+                )
+            })?;
         let mut closed = host.win16_midi_close_all()?;
         let mut failures = None;
         let mut failure_devices = BTreeSet::new();
         for failure in &mut closed.failures {
-            if failure.device.token == 0 || failure.device.generation == 0
+            if failure.device.token == 0
+                || failure.device.generation == 0
                 || !failure_devices.insert(failure.device)
             {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close failure duplicated or zeroed an exact device generation"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close failure duplicated or zeroed an exact device generation",
+                    ),
+                );
                 continue;
             }
-            let known = self.midi.devices.iter().any(|device| device.host == failure.device);
-            if let Some(record) = self.midi.devices.iter_mut()
+            let known = self
+                .midi
+                .devices
+                .iter()
+                .any(|device| device.host == failure.device);
+            if let Some(record) = self
+                .midi
+                .devices
+                .iter_mut()
                 .find(|device| device.host == failure.device)
             {
                 if let Some(result) = failure.reset_result {
@@ -252,8 +336,12 @@ impl Win16State {
                 }
             }
             if known == failure.unpublished_owner {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close failure origin did not match its exact runtime owner"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close failure origin did not match its exact runtime owner",
+                    ),
+                );
             }
             let has_native_failure = failure.reset_result.is_some_and(|result| result != 0)
                 || failure.unprepare_result.is_some_and(|result| result != 0)
@@ -280,13 +368,19 @@ impl Win16State {
                     && stage_sequence;
                 (stage_valid, failure.unprepared_headers.is_empty())
             } else if known {
-                let subset = prepared_headers_match(&failure.unprepared_headers,
-                    &self.midi.headers, failure.device);
-                let failed_header = failure.unprepare_header.is_none_or(|header|
+                let subset = prepared_headers_match(
+                    &failure.unprepared_headers,
+                    &self.midi.headers,
+                    failure.device,
+                );
+                let failed_header = failure.unprepare_header.is_none_or(|header| {
                     !failure.unprepared_headers.contains(&header)
-                        && self.midi.headers.iter().any(|record|
+                        && self.midi.headers.iter().any(|record| {
                             record.host_device == failure.device
-                                && record.host_header == header && record.prepared));
+                                && record.host_header == header
+                                && record.prepared
+                        })
+                });
                 let reset_failed = failure.reset_result.is_some_and(|result| result != 0);
                 let unprepare_failed = failure.unprepare_result.is_some_and(|result| result != 0);
                 let close_failed = failure.close_result.is_some_and(|result| result != 0);
@@ -304,10 +398,14 @@ impl Win16State {
                     failure.reset_result == Some(0)
                         && failure.unprepare_header.is_none()
                         && failure.unprepare_result.is_none()
-                        && prepared_headers_exact(&failure.unprepared_headers,
-                            &self.midi.headers, failure.device)
+                        && prepared_headers_exact(
+                            &failure.unprepared_headers,
+                            &self.midi.headers,
+                            failure.device,
+                        )
                 } else {
-                    !has_native_failure && failure.reset_result.is_none()
+                    !has_native_failure
+                        && failure.reset_result.is_none()
                         && failure.close_result.is_none()
                         && failure.unprepare_header.is_none()
                         && failure.unprepare_result.is_none()
@@ -319,71 +417,121 @@ impl Win16State {
                 (false, false)
             };
             if !header_pair_valid || !stage_valid || !receipts_valid {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close failure carried inconsistent native stages or header receipts"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close failure carried inconsistent native stages or header receipts",
+                    ),
+                );
             } else if !failure.unpublished_owner {
-                mark_unprepared_headers(&mut self.midi.headers,
-                    &failure.unprepared_headers, failure.device);
+                mark_unprepared_headers(
+                    &mut self.midi.headers,
+                    &failure.unprepared_headers,
+                    failure.device,
+                );
             }
             if has_native_failure {
                 remember_failure(&mut failures, native_close_failure(failure));
             }
             if let Some(error) = failure.unpublished_owner_error.take() {
                 if !failure.unpublished_owner {
-                    remember_failure(&mut failures, midi_invariant(
-                        "guest MIDI owner returned an unpublished-owner cleanup error"));
+                    remember_failure(
+                        &mut failures,
+                        midi_invariant(
+                            "guest MIDI owner returned an unpublished-owner cleanup error",
+                        ),
+                    );
                 }
                 remember_failure(&mut failures, error);
             }
             if !has_native_failure && !has_unpublished_cause {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close failure omitted its typed cause"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant("MIDI close failure omitted its typed cause"),
+                );
             }
         }
         for receipt in closed.devices {
-            if receipt.device.token == 0 || receipt.device.generation == 0
+            if receipt.device.token == 0
+                || receipt.device.generation == 0
                 || receipts.contains(&receipt.device)
             {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close owner returned a duplicate or zeroed device receipt"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close owner returned a duplicate or zeroed device receipt",
+                    ),
+                );
                 continue;
             }
             if receipt.close_result != Some(0)
                 || receipt.reset_result.is_some_and(|result| result != 0)
             {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close receipt omitted its actual successful native stages"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close receipt omitted its actual successful native stages",
+                    ),
+                );
                 continue;
             }
-            let Some(device_index) = self.midi.devices.iter().position(|record|
-                record.host == receipt.device) else {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close receipt referenced an unknown host generation"));
+            let Some(device_index) = self
+                .midi
+                .devices
+                .iter()
+                .position(|record| record.host == receipt.device)
+            else {
+                remember_failure(
+                    &mut failures,
+                    midi_invariant("MIDI close receipt referenced an unknown host generation"),
+                );
                 continue;
             };
-            if closed.failures.iter().any(|failure| failure.device == receipt.device) {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close owner returned both success and failure for one generation"));
+            if closed
+                .failures
+                .iter()
+                .any(|failure| failure.device == receipt.device)
+            {
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close owner returned both success and failure for one generation",
+                    ),
+                );
                 continue;
             }
-            if !prepared_headers_exact(&receipt.unprepared_headers,
-                &self.midi.headers, receipt.device)
-            {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close receipt did not name every actually prepared header"));
+            if !prepared_headers_exact(
+                &receipt.unprepared_headers,
+                &self.midi.headers,
+                receipt.device,
+            ) {
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close receipt did not name every actually prepared header",
+                    ),
+                );
                 continue;
             }
             if let Some(reset_result) = receipt.reset_result {
                 self.midi.devices[device_index].reset_result = Some(reset_result);
             }
             self.midi.devices[device_index].close_result = Some(0);
-            mark_unprepared_headers(&mut self.midi.headers,
-                &receipt.unprepared_headers, receipt.device);
-            if self.midi.headers.iter().any(|header|
-                header.host_device == receipt.device && header.prepared)
+            mark_unprepared_headers(
+                &mut self.midi.headers,
+                &receipt.unprepared_headers,
+                receipt.device,
+            );
+            if self
+                .midi
+                .headers
+                .iter()
+                .any(|header| header.host_device == receipt.device && header.prepared)
             {
-                remember_failure(&mut failures, midi_invariant(
-                    "successful MIDI close left a prepared runtime header"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant("successful MIDI close left a prepared runtime header"),
+                );
                 continue;
             }
             self.midi.devices[device_index].closing = true;
@@ -391,10 +539,17 @@ impl Win16State {
         }
         for device in &self.midi.devices {
             if !receipts.contains(&device.host)
-                && !closed.failures.iter().any(|failure| failure.device == device.host)
+                && !closed
+                    .failures
+                    .iter()
+                    .any(|failure| failure.device == device.host)
             {
-                remember_failure(&mut failures, midi_invariant(
-                    "MIDI close owner omitted an open device without a failure receipt"));
+                remember_failure(
+                    &mut failures,
+                    midi_invariant(
+                        "MIDI close owner omitted an open device without a failure receipt",
+                    ),
+                );
             }
         }
 
@@ -405,16 +560,28 @@ impl Win16State {
                     Ok(notification) => notification,
                     Err(error) => return Err(with_prior_failures(failures, error)),
                 };
-                let Some(notification) = notification else { break; };
-                let Some(device_index) = self.midi.devices.iter().position(|record|
-                    record.host == notification.device) else {
-                    return Err(with_prior_failures(failures, midi_invariant(
-                        "MIDI close drain found a callback for an unknown owner generation")));
+                let Some(notification) = notification else {
+                    break;
+                };
+                let Some(device_index) = self
+                    .midi
+                    .devices
+                    .iter()
+                    .position(|record| record.host == notification.device)
+                else {
+                    return Err(with_prior_failures(
+                        failures,
+                        midi_invariant(
+                            "MIDI close drain found a callback for an unknown owner generation",
+                        ),
+                    ));
                 };
                 let device = self.midi.devices[device_index];
                 if notification.callback_instance != device.instance {
-                    return Err(with_prior_failures(failures, midi_invariant(
-                        "MIDI close drain callback instance changed after open")));
+                    return Err(with_prior_failures(
+                        failures,
+                        midi_invariant("MIDI close drain callback instance changed after open"),
+                    ));
                 }
                 let header_update = match validate_completion(&notification, &self.midi.headers) {
                     Ok(update) => update,
@@ -444,15 +611,29 @@ impl Win16State {
 
             let mut blocked_by_header = false;
             for token in receipts.iter().copied() {
-                let Some(index) = self.midi.devices.iter().position(|device|
-                    device.host == token) else { continue; };
+                let Some(index) = self
+                    .midi
+                    .devices
+                    .iter()
+                    .position(|device| device.host == token)
+                else {
+                    continue;
+                };
                 let device = self.midi.devices[index];
-                if !device.close_seen { continue; }
-                if self.midi.headers.iter().any(|header| header.host_device == token
-                    && (header.submission.is_some() || header.completed_pending.is_some()))
-                {
-                    remember_failure(&mut failures, RuntimeError::new(Kind::HostFailure,
-                        "MIDI close drain still owns an unacknowledged header submission"));
+                if !device.close_seen {
+                    continue;
+                }
+                if self.midi.headers.iter().any(|header| {
+                    header.host_device == token
+                        && (header.submission.is_some() || header.completed_pending.is_some())
+                }) {
+                    remember_failure(
+                        &mut failures,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "MIDI close drain still owns an unacknowledged header submission",
+                        ),
+                    );
                     blocked_by_header = true;
                     continue;
                 }
@@ -463,10 +644,15 @@ impl Win16State {
                 }
             }
 
-            let pending_close = receipts.iter().any(|token|
-                self.midi.devices.iter().any(|device| device.host == *token));
-            if !pending_close { break; }
-            if blocked_by_header { break; }
+            let pending_close = receipts
+                .iter()
+                .any(|token| self.midi.devices.iter().any(|device| device.host == *token));
+            if !pending_close {
+                break;
+            }
+            if blocked_by_header {
+                break;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 remember_failure(&mut failures, pending_close_error());
@@ -508,10 +694,16 @@ fn prepared_headers_match(
     records: &[MidiHeaderRecord],
     device: crate::Win16HostMidiDevice,
 ) -> bool {
-    receipt.iter().enumerate().all(|(index, header)|
-        records.iter().filter(|record| record.host_device == device
-            && record.host_header == *header && record.prepared).count() == 1
-            && !receipt[index + 1..].contains(header))
+    receipt.iter().enumerate().all(|(index, header)| {
+        records
+            .iter()
+            .filter(|record| {
+                record.host_device == device && record.host_header == *header && record.prepared
+            })
+            .count()
+            == 1
+            && !receipt[index + 1..].contains(header)
+    })
 }
 
 fn prepared_headers_exact(
@@ -519,8 +711,11 @@ fn prepared_headers_exact(
     records: &[MidiHeaderRecord],
     device: crate::Win16HostMidiDevice,
 ) -> bool {
-    receipt.len() == records.iter().filter(|record|
-        record.host_device == device && record.prepared).count()
+    receipt.len()
+        == records
+            .iter()
+            .filter(|record| record.host_device == device && record.prepared)
+            .count()
         && prepared_headers_match(receipt, records, device)
 }
 
@@ -529,8 +724,9 @@ fn mark_unprepared_headers(
     receipt: &[crate::Win16HostMidiHeader],
     device: crate::Win16HostMidiDevice,
 ) {
-    for record in records.iter_mut().filter(|record|
-        record.host_device == device && receipt.contains(&record.host_header))
+    for record in records
+        .iter_mut()
+        .filter(|record| record.host_device == device && receipt.contains(&record.host_header))
     {
         record.prepared = false;
         record.retired = true;
@@ -541,43 +737,59 @@ fn validate_completion(
     notification: &crate::Win16HostMidiNotification,
     headers: &[MidiHeaderRecord],
 ) -> Result<Option<(usize, crate::Win16HostMidiSubmission, u32)>, RuntimeError> {
-    let header_message = matches!(notification.message,
-        MM_MOM_DONE | MM_MIM_LONGDATA | MM_MIM_LONGERROR);
+    let header_message = matches!(
+        notification.message,
+        MM_MOM_DONE | MM_MIM_LONGDATA | MM_MIM_LONGERROR
+    );
     let Some(state) = notification.header.as_ref() else {
         if header_message {
-            return Err(midi_invariant("MIDI completion callback omitted its header snapshot"));
+            return Err(midi_invariant(
+                "MIDI completion callback omitted its header snapshot",
+            ));
         }
         return Ok(None);
     };
-    if !header_message || state.submission.is_some() || state.callback_pending
+    if !header_message
+        || state.submission.is_some()
+        || state.callback_pending
         || state.bytes_recorded > state.capacity
     {
-        return Err(midi_invariant("MIDI shutdown callback carried an invalid header snapshot"));
+        return Err(midi_invariant(
+            "MIDI shutdown callback carried an invalid header snapshot",
+        ));
     }
-    let completion = state.completed_submission.ok_or_else(|| midi_invariant(
-        "MIDI shutdown header callback omitted its submission generation"))?;
-    let Some(index) = headers.iter().position(|record|
-        record.host_device == notification.device && record.host_header == state.header)
-    else {
-        return Err(midi_invariant("MIDI shutdown callback named an unknown guest header"));
+    let completion = state.completed_submission.ok_or_else(|| {
+        midi_invariant("MIDI shutdown header callback omitted its submission generation")
+    })?;
+    let Some(index) = headers.iter().position(|record| {
+        record.host_device == notification.device && record.host_header == state.header
+    }) else {
+        return Err(midi_invariant(
+            "MIDI shutdown callback named an unknown guest header",
+        ));
     };
     let record = &headers[index];
-    if record.submission != Some(completion)
-        && record.completed_pending != Some(completion)
-    {
-        return Err(midi_invariant("MIDI shutdown callback changed its submission identity"));
+    if record.submission != Some(completion) && record.completed_pending != Some(completion) {
+        return Err(midi_invariant(
+            "MIDI shutdown callback changed its submission identity",
+        ));
     }
     match (record.direction, state.input_data.as_deref()) {
         (Win16HostMidiDirection::Input, Some(bytes))
             if bytes.len() == state.bytes_recorded as usize => {}
         (Win16HostMidiDirection::Output, None) => {}
-        _ => return Err(midi_invariant("MIDI shutdown callback data did not match device direction")),
+        _ => {
+            return Err(midi_invariant(
+                "MIDI shutdown callback data did not match device direction",
+            ));
+        }
     }
     Ok(Some((index, completion, state.flags)))
 }
 
 fn native_close_failure(failure: &crate::Win16HostMidiCloseFailure) -> RuntimeError {
-    RuntimeError::with_source(Kind::HostFailure,
+    RuntimeError::with_source(
+        Kind::HostFailure,
         "WinMM MIDI close-all returned native failure codes",
         MidiNativeCloseCodes {
             device: failure.device,
@@ -586,7 +798,8 @@ fn native_close_failure(failure: &crate::Win16HostMidiCloseFailure) -> RuntimeEr
             unprepare_header: failure.unprepare_header,
             unprepare_result: failure.unprepare_result,
             close_result: failure.close_result,
-        })
+        },
+    )
 }
 
 #[derive(Debug)]
@@ -601,20 +814,32 @@ struct MidiNativeCloseCodes {
 
 impl std::fmt::Display for MidiNativeCloseCodes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "MIDI owner {}:{}",
-            self.device.token, self.device.generation)?;
+        write!(
+            formatter,
+            "MIDI owner {}:{}",
+            self.device.token, self.device.generation
+        )?;
         write_native_stage(formatter, "reset", self.reset_result)?;
         match self.unprepare_header {
             Some(header) => {
-                write!(formatter, " unprepare_failed_header={}:{}",
-                    header.token, header.generation)?;
+                write!(
+                    formatter,
+                    " unprepare_failed_header={}:{}",
+                    header.token, header.generation
+                )?;
                 if self.unprepared_headers != 0 {
-                    write!(formatter, " prior_unprepare_successes={}",
-                        self.unprepared_headers)?;
+                    write!(
+                        formatter,
+                        " prior_unprepare_successes={}",
+                        self.unprepared_headers
+                    )?;
                 }
             }
-            None if self.unprepared_headers != 0 => write!(formatter,
-                " unprepare=MMRESULT 0 for {} native header(s)", self.unprepared_headers)?,
+            None if self.unprepared_headers != 0 => write!(
+                formatter,
+                " unprepare=MMRESULT 0 for {} native header(s)",
+                self.unprepared_headers
+            )?,
             None => formatter.write_str(" unprepare=not attempted")?,
         }
         if let Some(code) = self.unprepare_result {
@@ -639,8 +864,10 @@ fn write_native_stage(
 impl std::error::Error for MidiNativeCloseCodes {}
 
 fn pending_close_error() -> RuntimeError {
-    RuntimeError::new(Kind::HostFailure,
-        "MIDI native close awaits its exact callback receipt; owner mappings remain retryable")
+    RuntimeError::new(
+        Kind::HostFailure,
+        "MIDI native close awaits its exact callback receipt; owner mappings remain retryable",
+    )
 }
 
 fn remember_failure(slot: &mut Option<RuntimeError>, error: RuntimeError) {
@@ -653,15 +880,11 @@ fn remember_failure(slot: &mut Option<RuntimeError>, error: RuntimeError) {
     });
 }
 
-fn with_prior_failures(
-    failures: Option<RuntimeError>,
-    error: RuntimeError,
-) -> RuntimeError {
+fn with_prior_failures(failures: Option<RuntimeError>, error: RuntimeError) -> RuntimeError {
     match failures {
-        Some(primary) => primary.with_cleanup(
-            "MIDI close failed before callback drain completed",
-            error,
-        ),
+        Some(primary) => {
+            primary.with_cleanup("MIDI close failed before callback drain completed", error)
+        }
         None => error,
     }
 }
@@ -670,9 +893,7 @@ fn midi_invariant(message: &'static str) -> RuntimeError {
     RuntimeError::new(Kind::InternalInvariant, message)
 }
 
-fn midi_producer_reset_failure(
-    failure: &crate::Win16HostMidiProducerFailure,
-) -> RuntimeError {
+fn midi_producer_reset_failure(failure: &crate::Win16HostMidiProducerFailure) -> RuntimeError {
     RuntimeError::with_source(
         Kind::HostFailure,
         "native MIDI producer Reset did not succeed; owner and headers remain retained",
@@ -694,19 +915,30 @@ struct MidiProducerResetResult {
 impl std::fmt::Display for MidiProducerResetResult {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (owner, direction, instance) = match self.owner {
-            ProducerOwner::GuestPublished { direction, callback_instance } =>
-                ("published", direction, callback_instance),
-            ProducerOwner::Unpublished { direction, callback_instance } =>
-                ("unpublished", direction, callback_instance),
+            ProducerOwner::GuestPublished {
+                direction,
+                callback_instance,
+            } => ("published", direction, callback_instance),
+            ProducerOwner::Unpublished {
+                direction,
+                callback_instance,
+            } => ("unpublished", direction, callback_instance),
         };
         let direction = match direction {
             Win16HostMidiDirection::Input => "input",
             Win16HostMidiDirection::Output => "output",
         };
-        write!(formatter,
+        write!(
+            formatter,
             "device {}:{} {} {} owner, callback instance {}, Reset MMRESULT {} (0x{:08X})",
-            self.device.token, self.device.generation, owner, direction, instance,
-            self.result, self.result)
+            self.device.token,
+            self.device.generation,
+            owner,
+            direction,
+            instance,
+            self.result,
+            self.result
+        )
     }
 }
 

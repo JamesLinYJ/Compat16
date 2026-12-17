@@ -69,8 +69,13 @@ struct ResponseEnvelope {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 enum ResponseBody {
-    Result { value: u32, output: Option<CapabilityDataWire> },
-    Error { error: WireError },
+    Result {
+        value: u32,
+        output: Option<CapabilityDataWire>,
+    },
+    Error {
+        error: WireError,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -162,20 +167,28 @@ pub(super) fn read_request(
 ) -> Result<(Win16PrinterCapabilities, u32), RuntimeError> {
     let payload = read_frame(reader, Kind::InvalidInput, "printer worker request")?;
     let envelope: RequestEnvelope = serde_json::from_slice(&payload).map_err(|error| {
-        RuntimeError::with_source(Kind::InvalidInput,
-            "decode printer worker request schema", error)
+        RuntimeError::with_source(
+            Kind::InvalidInput,
+            "decode printer worker request schema",
+            error,
+        )
     })?;
     if envelope.version != PROTOCOL_VERSION || envelope.operation != OP_DEVICE_CAPABILITIES {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "printer worker request uses an unsupported version or operation"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "printer worker request uses an unsupported version or operation",
+        ));
     }
-    Ok((Win16PrinterCapabilities {
-        device: envelope.request.device,
-        port: envelope.request.port,
-        index: envelope.index,
-        collect_output: envelope.request.collect_output,
-        devmode: envelope.request.devmode.map(devmode_from_wire),
-    }, envelope.code_page))
+    Ok((
+        Win16PrinterCapabilities {
+            device: envelope.request.device,
+            port: envelope.request.port,
+            index: envelope.index,
+            collect_output: envelope.request.collect_output,
+            devmode: envelope.request.devmode.map(devmode_from_wire),
+        },
+        envelope.code_page,
+    ))
 }
 
 pub(super) fn write_response(
@@ -194,7 +207,10 @@ pub(super) fn write_response(
             },
         },
         Err(error) => ResponseBody::Error {
-            error: WireError { kind: error.kind().into(), message: error.to_string() },
+            error: WireError {
+                kind: error.kind().into(),
+                message: error.to_string(),
+            },
         },
     };
     let envelope = ResponseEnvelope {
@@ -234,19 +250,25 @@ pub(super) fn read_response(
 ) -> Result<Win16PrinterCapabilitiesResult, RuntimeError> {
     let payload = read_frame(reader, Kind::HostFailure, "printer worker response")?;
     let envelope: ResponseEnvelope = serde_json::from_slice(&payload).map_err(|error| {
-        RuntimeError::with_source(Kind::HostFailure,
-            "decode printer worker response schema", error)
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "decode printer worker response schema",
+            error,
+        )
     })?;
     if envelope.version != PROTOCOL_VERSION
         || envelope.operation != OP_DEVICE_CAPABILITIES
         || envelope.index != expected_index
     {
-        return Err(RuntimeError::new(Kind::HostFailure,
-            "printer worker response version, operation, or index does not match the request"));
+        return Err(RuntimeError::new(
+            Kind::HostFailure,
+            "printer worker response version, operation, or index does not match the request",
+        ));
     }
     match envelope.response {
         ResponseBody::Error { error } => Err(RuntimeError::new(
-            error.kind.into(), format!("printer worker reported: {}", error.message),
+            error.kind.into(),
+            format!("printer worker reported: {}", error.message),
         )),
         ResponseBody::Result { value, output } => {
             let result = Win16PrinterCapabilitiesResult {
@@ -290,16 +312,29 @@ fn data_to_wire(value: Win16PrinterCapabilityData) -> Result<CapabilityDataWire,
         Win16PrinterCapabilityData::Words(values) => CapabilityDataWire::Words { values },
         Win16PrinterCapabilityData::Points(values) => {
             let mut points = Vec::new();
-            points.try_reserve_exact(values.len()).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "allocate printer worker POINT response", error,
-            ))?;
-            points.extend(values.into_iter().map(|point| PointWire { x: point.x, y: point.y }));
+            points.try_reserve_exact(values.len()).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "allocate printer worker POINT response",
+                    error,
+                )
+            })?;
+            points.extend(values.into_iter().map(|point| PointWire {
+                x: point.x,
+                y: point.y,
+            }));
             CapabilityDataWire::Points { values: points }
         }
-        Win16PrinterCapabilityData::ResolutionPairs(values) =>
-            CapabilityDataWire::ResolutionPairs { values },
-        Win16PrinterCapabilityData::Names { record_bytes, bytes } =>
-            CapabilityDataWire::Names { record_bytes, bytes },
+        Win16PrinterCapabilityData::ResolutionPairs(values) => {
+            CapabilityDataWire::ResolutionPairs { values }
+        }
+        Win16PrinterCapabilityData::Names {
+            record_bytes,
+            bytes,
+        } => CapabilityDataWire::Names {
+            record_bytes,
+            bytes,
+        },
     })
 }
 
@@ -308,16 +343,29 @@ fn data_from_wire(value: CapabilityDataWire) -> Result<Win16PrinterCapabilityDat
         CapabilityDataWire::Words { values } => Win16PrinterCapabilityData::Words(values),
         CapabilityDataWire::Points { values } => {
             let mut points = Vec::new();
-            points.try_reserve_exact(values.len()).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "allocate printer worker POINT result", error,
-            ))?;
-            points.extend(values.into_iter().map(|point| Win16DrawingPoint { x: point.x, y: point.y }));
+            points.try_reserve_exact(values.len()).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "allocate printer worker POINT result",
+                    error,
+                )
+            })?;
+            points.extend(values.into_iter().map(|point| Win16DrawingPoint {
+                x: point.x,
+                y: point.y,
+            }));
             Win16PrinterCapabilityData::Points(points)
         }
-        CapabilityDataWire::ResolutionPairs { values } =>
-            Win16PrinterCapabilityData::ResolutionPairs(values),
-        CapabilityDataWire::Names { record_bytes, bytes } =>
-            Win16PrinterCapabilityData::Names { record_bytes, bytes },
+        CapabilityDataWire::ResolutionPairs { values } => {
+            Win16PrinterCapabilityData::ResolutionPairs(values)
+        }
+        CapabilityDataWire::Names {
+            record_bytes,
+            bytes,
+        } => Win16PrinterCapabilityData::Names {
+            record_bytes,
+            bytes,
+        },
     })
 }
 
@@ -331,7 +379,10 @@ fn write_response_error(
         operation: OP_DEVICE_CAPABILITIES,
         index,
         response: ResponseBody::Error {
-            error: WireError { kind: error.kind().into(), message: error.to_string() },
+            error: WireError {
+                kind: error.kind().into(),
+                message: error.to_string(),
+            },
         },
     };
     let payload = serialize_bounded(&envelope, "serialize printer worker response error")?;
@@ -356,28 +407,47 @@ fn validate_result(
         13 => Some(OutputShape::ResolutionPairs),
         14 | 16 => Some(OutputShape::Names { record_bytes: 64 }),
         1 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 15 | 17 | 18 => None,
-        _ => return Err(RuntimeError::new(Kind::HostFailure,
-            "printer worker returned data for an index without a verified output shape")),
+        _ => {
+            return Err(RuntimeError::new(
+                Kind::HostFailure,
+                "printer worker returned data for an index without a verified output shape",
+            ));
+        }
     };
     let Some(shape) = output else {
-        if result.output.is_some() { return Err(worker_shape_error()); }
+        if result.output.is_some() {
+            return Err(worker_shape_error());
+        }
         return Ok(());
     };
     let data = result.output.as_ref().ok_or_else(worker_shape_error)?;
     let count = match (shape, data) {
         (OutputShape::Words, Win16PrinterCapabilityData::Words(values)) => values.len(),
         (OutputShape::Points, Win16PrinterCapabilityData::Points(values)) => values.len(),
-        (OutputShape::ResolutionPairs, Win16PrinterCapabilityData::ResolutionPairs(values)) => values.len(),
-        (OutputShape::Names { record_bytes }, Win16PrinterCapabilityData::Names { record_bytes: actual, bytes })
-            if *actual == record_bytes && *actual != 0 && bytes.len() % usize::from(*actual) == 0 =>
-        {
+        (OutputShape::ResolutionPairs, Win16PrinterCapabilityData::ResolutionPairs(values)) => {
+            values.len()
+        }
+        (
+            OutputShape::Names { record_bytes },
+            Win16PrinterCapabilityData::Names {
+                record_bytes: actual,
+                bytes,
+            },
+        ) if *actual == record_bytes && *actual != 0 && bytes.len() % usize::from(*actual) == 0 => {
             bytes.len() / usize::from(*actual)
         }
         _ => return Err(worker_shape_error()),
     };
-    let count = u32::try_from(count).map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "printer worker output count exceeds DWORD", error))?;
-    if count != result.value { return Err(worker_shape_error()); }
+    let count = u32::try_from(count).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "printer worker output count exceeds DWORD",
+            error,
+        )
+    })?;
+    if count != result.value {
+        return Err(worker_shape_error());
+    }
     Ok(())
 }
 
@@ -390,29 +460,49 @@ enum OutputShape {
 }
 
 fn worker_shape_error() -> RuntimeError {
-    RuntimeError::new(Kind::HostFailure,
-        "printer worker returned an invalid output variant or item count")
+    RuntimeError::new(
+        Kind::HostFailure,
+        "printer worker returned an invalid output variant or item count",
+    )
 }
 
 fn write_frame(writer: &mut impl Write, payload: &[u8]) -> Result<(), RuntimeError> {
     if payload.len() > MAX_FRAME_BYTES {
-        return Err(RuntimeError::new(Kind::ResourceExhausted,
-            "printer worker frame exceeds the 8 MiB channel budget"));
+        return Err(RuntimeError::new(
+            Kind::ResourceExhausted,
+            "printer worker frame exceeds the 8 MiB channel budget",
+        ));
     }
-    let payload_len = u32::try_from(payload.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "printer worker frame length exceeds protocol width", error))?;
+    let payload_len = u32::try_from(payload.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "printer worker frame length exceeds protocol width",
+            error,
+        )
+    })?;
     let header = FrameHeader {
         magic: FRAME_MAGIC,
         version: U16::new(PROTOCOL_VERSION),
         payload_len: U32::new(payload_len),
     };
     let header_bytes: [u8; FRAME_HEADER_BYTES] = zerocopy::transmute!(header);
-    writer.write_all(&header_bytes).map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "write printer worker frame header", error))?;
-    writer.write_all(payload).map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "write printer worker frame payload", error))?;
-    writer.flush().map_err(|error| RuntimeError::with_source(
-        Kind::HostFailure, "flush printer worker frame", error))
+    writer.write_all(&header_bytes).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "write printer worker frame header",
+            error,
+        )
+    })?;
+    writer.write_all(payload).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::HostFailure,
+            "write printer worker frame payload",
+            error,
+        )
+    })?;
+    writer.flush().map_err(|error| {
+        RuntimeError::with_source(Kind::HostFailure, "flush printer worker frame", error)
+    })
 }
 
 fn serialize_bounded<T: Serialize>(
@@ -427,7 +517,9 @@ fn serialize_bounded<T: Serialize>(
             return Err(failure.into_runtime_error(context));
         }
         return Err(RuntimeError::with_source(
-            Kind::InternalInvariant, context, error,
+            Kind::InternalInvariant,
+            context,
+            error,
         ));
     }
     Ok(writer.bytes)
@@ -440,7 +532,10 @@ struct BoundedJsonBuffer {
 
 impl BoundedJsonBuffer {
     fn new() -> Self {
-        Self { bytes: Vec::new(), failure: None }
+        Self {
+            bytes: Vec::new(),
+            failure: None,
+        }
     }
 }
 
@@ -448,20 +543,20 @@ impl Write for BoundedJsonBuffer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let Some(next_len) = self.bytes.len().checked_add(bytes.len()) else {
             self.failure = Some(BoundedWriteFailure::Limit);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other, "printer worker frame length overflow",
+            return Err(std::io::Error::other(
+                "printer worker frame length overflow",
             ));
         };
         if next_len > MAX_FRAME_BYTES {
             self.failure = Some(BoundedWriteFailure::Limit);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other, "printer worker frame exceeds channel budget",
+            return Err(std::io::Error::other(
+                "printer worker frame exceeds channel budget",
             ));
         }
         if let Err(error) = self.bytes.try_reserve(bytes.len()) {
             self.failure = Some(BoundedWriteFailure::Allocation(error));
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other, "printer worker frame buffer allocation failed",
+            return Err(std::io::Error::other(
+                "printer worker frame buffer allocation failed",
             ));
         }
         self.bytes.extend_from_slice(bytes);
@@ -486,7 +581,9 @@ impl BoundedWriteFailure {
                 format!("{context} exceeds the 8 MiB channel resource budget"),
             ),
             Self::Allocation(error) => RuntimeError::with_source(
-                Kind::ResourceExhausted, format!("allocate {context} buffer"), error,
+                Kind::ResourceExhausted,
+                format!("allocate {context} buffer"),
+                error,
             ),
         }
     }
@@ -498,25 +595,49 @@ fn read_frame(
     context: &'static str,
 ) -> Result<Vec<u8>, RuntimeError> {
     let mut header_bytes = [0_u8; FRAME_HEADER_BYTES];
-    reader.read_exact(&mut header_bytes).map_err(|error| RuntimeError::with_source(
-        malformed_kind, format!("read {context} frame header"), error))?;
+    reader.read_exact(&mut header_bytes).map_err(|error| {
+        RuntimeError::with_source(
+            malformed_kind,
+            format!("read {context} frame header"),
+            error,
+        )
+    })?;
     let header: FrameHeader = zerocopy::transmute!(header_bytes);
     if header.magic != FRAME_MAGIC || header.version.get() != PROTOCOL_VERSION {
-        return Err(RuntimeError::new(malformed_kind,
-            format!("{context} frame has an invalid magic or version")));
+        return Err(RuntimeError::new(
+            malformed_kind,
+            format!("{context} frame has an invalid magic or version"),
+        ));
     }
-    let length = usize::try_from(header.payload_len.get()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, format!("{context} payload length does not fit host usize"), error))?;
+    let length = usize::try_from(header.payload_len.get()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            format!("{context} payload length does not fit host usize"),
+            error,
+        )
+    })?;
     if length > MAX_FRAME_BYTES {
-        return Err(RuntimeError::new(Kind::ResourceExhausted,
-            format!("{context} frame exceeds the 8 MiB channel budget")));
+        return Err(RuntimeError::new(
+            Kind::ResourceExhausted,
+            format!("{context} frame exceeds the 8 MiB channel budget"),
+        ));
     }
     let mut payload = Vec::new();
-    payload.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, format!("allocate {context} frame"), error))?;
+    payload.try_reserve_exact(length).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            format!("allocate {context} frame"),
+            error,
+        )
+    })?;
     payload.resize(length, 0);
-    reader.read_exact(&mut payload).map_err(|error| RuntimeError::with_source(
-        malformed_kind, format!("read {context} frame payload"), error))?;
+    reader.read_exact(&mut payload).map_err(|error| {
+        RuntimeError::with_source(
+            malformed_kind,
+            format!("read {context} frame payload"),
+            error,
+        )
+    })?;
     ensure_eof(reader, malformed_kind, context)?;
     Ok(payload)
 }
@@ -530,11 +651,20 @@ fn ensure_eof(
     loop {
         match reader.read(&mut extra) {
             Ok(0) => return Ok(()),
-            Ok(_) => return Err(RuntimeError::new(malformed_kind,
-                format!("{context} contains bytes after its single frame"))),
+            Ok(_) => {
+                return Err(RuntimeError::new(
+                    malformed_kind,
+                    format!("{context} contains bytes after its single frame"),
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(RuntimeError::with_source(
-                malformed_kind, format!("check {context} frame end"), error)),
+            Err(error) => {
+                return Err(RuntimeError::with_source(
+                    malformed_kind,
+                    format!("check {context} frame end"),
+                    error,
+                ));
+            }
         }
     }
 }
@@ -554,13 +684,21 @@ mod tests {
     #[test]
     fn wow_devmode_worker_frame_retains_original_public_size_and_private_bytes() {
         let value = Win16HostDevMode {
-            public_size: 64, device_name: [0; 32], spec_version: 0x030a,
-            driver_version: 17, fields: 0x0010, settings: [7; 12],
-            public_extension: vec![], driver_extra: vec![0, 0xff, 9],
+            public_size: 64,
+            device_name: [0; 32],
+            spec_version: 0x030a,
+            driver_version: 17,
+            fields: 0x0010,
+            settings: [7; 12],
+            public_extension: vec![],
+            driver_extra: vec![0, 0xff, 9],
         };
         let request = Win16PrinterCapabilities {
-            device: Some(b"Printer".to_vec()), port: None, index: 1,
-            collect_output: false, devmode: Some(value.clone()),
+            device: Some(b"Printer".to_vec()),
+            port: None,
+            index: 1,
+            collect_output: false,
+            devmode: Some(value.clone()),
         };
         let mut bytes = Vec::new();
         write_request(&mut bytes, &request, 936).unwrap();

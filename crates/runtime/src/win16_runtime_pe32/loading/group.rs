@@ -1,7 +1,8 @@
 //! Iterative PE32 dependency discovery and load-group transactions.
 
+use crate::invocation::Pe32Execution;
+
 use guest_core::{PhysAddr, memory::Memory};
-use x86_cpu::Cpu;
 
 use crate::{
     DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ModuleImage, Win32HostImportCall,
@@ -65,14 +66,18 @@ struct LinkEdges {
 
 pub(super) fn load_parsed_file(
     dispatcher: &mut Pe32ThunkDispatcher,
-    cpu: &mut Cpu,
-    memory: &mut Memory,
-    imports: &mut Win32ImportState,
-    host: &mut impl RuntimeHost,
+    execution: Pe32Execution<'_, impl crate::RuntimeHost>,
     file: Win16ModuleImage,
     basename: Vec<u8>,
     step_limit: u64,
 ) -> Result<u32, RuntimeError> {
+    let Pe32Execution {
+        cpu,
+        memory,
+        imports,
+        host,
+    } = execution;
+
     if let Some(index) = dispatcher.find_resolved_path(&file.path) {
         return dispatcher.retain_loaded(index);
     }
@@ -124,7 +129,16 @@ pub(super) fn load_parsed_file(
             .ok_or_else(|| helpers::invariant("PE32 active group disappeared before attach"))?
             .phase = LoadGroupPhase::Attaching;
         attach::attach_members(
-            dispatcher, cpu, memory, imports, host, group, &order, step_limit,
+            dispatcher,
+            Pe32Execution {
+                cpu,
+                memory,
+                imports,
+                host,
+            },
+            group,
+            &order,
+            step_limit,
         )?;
         let root_handle = nodes[0].handle;
         if owns_group {
@@ -141,10 +155,12 @@ pub(super) fn load_parsed_file(
         Err(primary) => {
             let cleanup = attach::rollback_group_operation(
                 dispatcher,
-                cpu,
-                memory,
-                imports,
-                host,
+                Pe32Execution {
+                    cpu,
+                    memory,
+                    imports,
+                    host,
+                },
                 group,
                 owns_group,
                 member_checkpoint,

@@ -8,24 +8,42 @@ pub(super) fn build_entry_points(
     allocation_sizes: &[u32],
 ) -> Result<Vec<Option<NeImportValue>>, FormatError> {
     let mut points = Vec::new();
-    points.try_reserve_exact(module.entries.len()).map_err(|_| FormatError::AllocationFailed)?;
+    points
+        .try_reserve_exact(module.entries.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     points.resize(module.entries.len(), None);
     for (entry_index, entry) in module.entries.iter().enumerate() {
-        let expected_ordinal = u16::try_from(entry_index.checked_add(1).ok_or(FormatError::ArithmeticOverflow)?)
-            .map_err(|_| FormatError::InvalidNeLoad("entry table exceeds the ordinal limit"))?;
+        let expected_ordinal = u16::try_from(
+            entry_index
+                .checked_add(1)
+                .ok_or(FormatError::ArithmeticOverflow)?,
+        )
+        .map_err(|_| FormatError::InvalidNeLoad("entry table exceeds the ordinal limit"))?;
         if entry.ordinal != expected_ordinal {
-            return Err(FormatError::InvalidNeLoad("entry ordinals are not unique and contiguous"));
+            return Err(FormatError::InvalidNeLoad(
+                "entry ordinals are not unique and contiguous",
+            ));
         }
-        let ordinal_index = usize::from(entry.ordinal.checked_sub(1)
-            .ok_or(FormatError::InvalidNeLoad("entry ordinal zero is invalid"))?);
-        let slot = points.get_mut(ordinal_index)
-            .ok_or(FormatError::InvalidNeLoad("entry ordinal is outside the parsed entry table"))?;
+        let ordinal_index = usize::from(
+            entry
+                .ordinal
+                .checked_sub(1)
+                .ok_or(FormatError::InvalidNeLoad("entry ordinal zero is invalid"))?,
+        );
+        let slot = points
+            .get_mut(ordinal_index)
+            .ok_or(FormatError::InvalidNeLoad(
+                "entry ordinal is outside the parsed entry table",
+            ))?;
         let value = match entry.kind {
             NeEntryKind::Unused => None,
             NeEntryKind::Fixed { segment, offset } | NeEntryKind::Movable { segment, offset } => {
-                let (selector, allocation_size) = segment_allocation(selectors, allocation_sizes, segment)?;
+                let (selector, allocation_size) =
+                    segment_allocation(selectors, allocation_sizes, segment)?;
                 if u32::from(offset) >= allocation_size {
-                    return Err(FormatError::InvalidNeLoad("entry offset is outside its allocated segment"));
+                    return Err(FormatError::InvalidNeLoad(
+                        "entry offset is outside its allocated segment",
+                    ));
                 }
                 Some(NeImportValue::Address(FarAddress { selector, offset }))
             }
@@ -41,11 +59,14 @@ pub(super) fn segment_allocation(
     sizes: &[u32],
     segment_number: u16,
 ) -> Result<(Selector, u32), FormatError> {
-    let zero_based = usize::from(segment_number.checked_sub(1)
-        .ok_or(FormatError::InvalidNeLoad("segment reference zero is invalid"))?);
-    let selector = *selectors.get(zero_based)
-        .ok_or(FormatError::InvalidNeLoad("segment reference is outside the module"))?;
-    let size = *sizes.get(zero_based)
+    let zero_based = usize::from(segment_number.checked_sub(1).ok_or(
+        FormatError::InvalidNeLoad("segment reference zero is invalid"),
+    )?);
+    let selector = *selectors.get(zero_based).ok_or(FormatError::InvalidNeLoad(
+        "segment reference is outside the module",
+    ))?;
+    let size = *sizes
+        .get(zero_based)
         .ok_or(FormatError::InvalidNeLoad("segment allocation is missing"))?;
     Ok((selector, size))
 }
@@ -57,24 +78,38 @@ pub(super) fn build_loaded_module(
     entry_points: Vec<Option<NeImportValue>>,
 ) -> Result<NeLoadedModule, FormatError> {
     let mut segments = Vec::new();
-    segments.try_reserve_exact(module.segments.len()).map_err(|_| FormatError::AllocationFailed)?;
+    segments
+        .try_reserve_exact(module.segments.len())
+        .map_err(|_| FormatError::AllocationFailed)?;
     for segment in &module.segments {
-        let (selector, memory_size) = segment_allocation(selectors, allocation_sizes, segment.number)?;
-        segments.push(NeLoadedSegment { number: segment.number, selector, memory_size });
+        let (selector, required) = segment_allocation(selectors, allocation_sizes, segment.number)?;
+        let memory_size = crate::ne_segments::reservation_size(module, segment, required);
+        segments.push(NeLoadedSegment {
+            number: segment.number,
+            selector,
+            memory_size,
+        });
     }
     let code_entry = if module.header.initial_cs == 0 {
         None
     } else {
-        let (selector, size) = segment_allocation(selectors, allocation_sizes, module.header.initial_cs)?;
+        let (selector, size) =
+            segment_allocation(selectors, allocation_sizes, module.header.initial_cs)?;
         if u32::from(module.header.initial_ip) >= size {
-            return Err(FormatError::InvalidNeLoad("initial IP is outside its allocated segment"));
+            return Err(FormatError::InvalidNeLoad(
+                "initial IP is outside its allocated segment",
+            ));
         }
-        Some(FarAddress { selector, offset: module.header.initial_ip })
+        Some(FarAddress {
+            selector,
+            offset: module.header.initial_ip,
+        })
     };
     let stack = if module.header.initial_ss == 0 {
         None
     } else {
-        let (selector, size) = segment_allocation(selectors, allocation_sizes, module.header.initial_ss)?;
+        let (selector, size) =
+            segment_allocation(selectors, allocation_sizes, module.header.initial_ss)?;
         let stack_offset = if module.header.initial_sp == 0
             && module.header.initial_ss == module.header.automatic_data_segment
         {
@@ -114,5 +149,10 @@ pub(super) fn build_loaded_module(
         };
         Some(FarAddress { selector, offset })
     };
-    Ok(NeLoadedModule { segments, entry_points, code_entry, stack })
+    Ok(NeLoadedModule {
+        segments,
+        entry_points,
+        code_entry,
+        stack,
+    })
 }

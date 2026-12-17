@@ -74,25 +74,33 @@ impl DosKernel {
         entries.resize(usize::from(count), 0xff);
         for (handle, index) in self.file_table.live_handles() {
             let Some(slot) = entries.get_mut(usize::from(handle)) else {
-                return Err(DosError::HostContractViolation("owned JFT mapping exceeds requested capacity"));
+                return Err(DosError::HostContractViolation(
+                    "owned JFT mapping exceeds requested capacity",
+                ));
             };
             if !self.handles.contains_key(&handle) {
-                return Err(DosError::HostContractViolation("JFT mapping has no live DOS handle"));
+                return Err(DosError::HostContractViolation(
+                    "JFT mapping has no live DOS handle",
+                ));
             }
             *slot = index;
         }
         if self.handles.len() != self.file_table.live_handles().len() {
-            return Err(DosError::HostContractViolation("DOS handle has no SFT mapping"));
+            return Err(DosError::HostContractViolation(
+                "DOS handle has no SFT mapping",
+            ));
         }
         let header_address = real_address(self.jft_owner_psp, PSP_JFT_COUNT_OFFSET);
         memory.validate_write(header_address, 6)?;
         let prepared = count > DEFAULT_JFT_LEN;
         let (segment, offset) = if prepared {
             // Widen before adding fifteen: FFFEh requires 4096 paragraphs.
-            let paragraphs = ((u32::from(count) + 15) / 16) as u16;
+            let paragraphs = u32::from(count).div_ceil(16) as u16;
             let lease = match self.allocate_pinned_block(memory, self.jft_owner_psp, paragraphs) {
                 Ok(lease) => lease,
-                Err(DosError::HostOperation(error)) if error.code == DosErrorCode::InsufficientMemory => {
+                Err(DosError::HostOperation(error))
+                    if error.code == DosErrorCode::InsufficientMemory =>
+                {
                     self.failure(regs, error);
                     return Ok(DosAction::Continue);
                 }
@@ -122,7 +130,11 @@ impl DosKernel {
             self.block_leases.poison_on_storage_failure(&error)?;
             return Err(error);
         }
-        let replacement = if prepared { self.retired_jft_storage.pop() } else { None };
+        let replacement = if prepared {
+            self.retired_jft_storage.pop()
+        } else {
+            None
+        };
         if let Some(previous) = std::mem::replace(&mut self.jft_storage, replacement) {
             self.retired_jft_storage.push(previous);
         }
@@ -132,7 +144,10 @@ impl DosKernel {
         Ok(DosAction::Continue)
     }
 
-    fn release_retired_jft_storage(&mut self, memory: &mut impl GuestMemory) -> Result<(), DosError> {
+    fn release_retired_jft_storage(
+        &mut self,
+        memory: &mut impl GuestMemory,
+    ) -> Result<(), DosError> {
         self.block_leases.check_storage_state()?;
         while let Some(lease) = self.retired_jft_storage.pop() {
             if let Err(error) = self.release_block_lease(memory, &lease, true) {
@@ -150,11 +165,11 @@ impl DosKernel {
     pub fn release_jft_storage(&mut self, memory: &mut impl GuestMemory) -> Result<(), DosError> {
         self.block_leases.check_storage_state()?;
         self.release_retired_jft_storage(memory)?;
-        if let Some(lease) = self.jft_storage.take() {
-            if let Err(error) = self.release_block_lease(memory, &lease, true) {
-                self.jft_storage = Some(lease);
-                return Err(error);
-            }
+        if let Some(lease) = self.jft_storage.take()
+            && let Err(error) = self.release_block_lease(memory, &lease, true)
+        {
+            self.jft_storage = Some(lease);
+            return Err(error);
         }
         Ok(())
     }

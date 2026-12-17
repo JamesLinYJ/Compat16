@@ -1,0 +1,16 @@
+[package]
+name = "compat16-properties"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "LGPL-2.1-or-later"
+
+# Keep the test engine and its lockfile out of production builds.
+[workspace]
+
+[dev-dependencies]
+guest-core = { path = "../../crates/guest" }
+x86-cpu = { path = "../../crates/cpu" }
+runtime = { path = "../../crates/runtime" }
+dos-kernel = { path = "../../crates/dos" }
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "49ae6e0ffd53700ff568c8b1d5ebf82318f3e148" }

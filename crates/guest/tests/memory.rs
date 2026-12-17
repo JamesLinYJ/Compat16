@@ -1,4 +1,4 @@
-use guest_core::memory::{Memory, DEFAULT_MEMORY_SIZE, ROM_END, ROM_START};
+use guest_core::memory::{DEFAULT_MEMORY_SIZE, Memory, ROM_END, ROM_START};
 use guest_core::{GuestMemory, MemoryError, PhysAddr};
 
 #[test]
@@ -80,7 +80,7 @@ fn guest_memory_trait_is_raw_while_bus_view_applies_a20() {
         .expect("initialize final ROM byte");
     memory.write(PhysAddr(0), &[0xb2]).unwrap();
     memory.write(PhysAddr(ROM_END), &[0xc3]).unwrap();
-    memory.set_a20_enabled(false);
+    memory.set_a20_enabled(false).unwrap();
 
     // The raw memory owner never folds A20, which keeps XMS/DPMI backing
     // accesses independent from the CPU gate state.
@@ -96,7 +96,7 @@ fn guest_memory_trait_is_raw_while_bus_view_applies_a20() {
 #[test]
 fn validation_follows_the_same_raw_or_a20_decoded_path_as_access() {
     let mut memory = Memory::with_size(ROM_END).expect("allocate 1 MiB test memory");
-    memory.set_a20_enabled(false);
+    memory.set_a20_enabled(false).unwrap();
 
     assert!(matches!(
         memory.validate_read(PhysAddr(ROM_END), 1),
@@ -118,7 +118,7 @@ fn validation_follows_the_same_raw_or_a20_decoded_path_as_access() {
 fn a20_bus_write_preflights_rom_crossing_before_mutating_ram() {
     let mut memory = Memory::with_size(2 * 1024 * 1024).expect("allocate test memory");
     memory.write(PhysAddr(ROM_START - 1), &[0x6d]).unwrap();
-    memory.set_a20_enabled(false);
+    memory.set_a20_enabled(false).unwrap();
 
     let mut bus = memory.bus();
     assert_eq!(
@@ -128,7 +128,6 @@ fn a20_bus_write_preflights_rom_crossing_before_mutating_ram() {
             length: 2,
         })
     );
-    drop(bus);
 
     assert_eq!(memory.read_u8(PhysAddr(ROM_START - 1)).unwrap(), 0x6d);
 }
@@ -152,4 +151,49 @@ fn memory_size_must_cover_the_fixed_rom_window() {
         Memory::with_size(ROM_END - 1).err(),
         Some(MemoryError::InvalidMapping)
     );
+}
+
+#[test]
+fn bulk_operations_preserve_overlap_and_preflight_rom_on_both_storage_types() {
+    struct External(Vec<u8>);
+    impl guest_core::memory::MemoryStorage for External {
+        fn len(&self) -> u32 {
+            self.0.len() as u32
+        }
+        fn read(&self, offset: u32, out: &mut [u8]) -> Result<(), MemoryError> {
+            let i = offset as usize;
+            out.copy_from_slice(&self.0[i..i + out.len()]);
+            Ok(())
+        }
+        fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), MemoryError> {
+            let i = offset as usize;
+            self.0[i..i + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+    }
+    let mut memories = [
+        Memory::with_size(ROM_END).unwrap(),
+        Memory::with_storage(Box::new(External(vec![0; ROM_END as usize]))).unwrap(),
+    ];
+    for m in &mut memories {
+        let mut expected = (0..12000).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        m.write(PhysAddr(0), &expected).unwrap();
+        for (src, dst) in [(0, 131), (257, 0)] {
+            m.copy_ram(PhysAddr(src), PhysAddr(dst), 10001).unwrap();
+            expected.copy_within(src as usize..src as usize + 10001, dst as usize);
+            let mut result = vec![0; expected.len()];
+            m.read(PhysAddr(0), &mut result).unwrap();
+            assert_eq!(result, expected);
+        }
+        m.zero_ram(PhysAddr(91), 8193).unwrap();
+        expected[91..91 + 8193].fill(0);
+        let mut result = vec![0; expected.len()];
+        m.read(PhysAddr(0), &mut result).unwrap();
+        assert_eq!(result, expected);
+        let edge = PhysAddr(ROM_START - 2);
+        m.write_u16(edge, 0xaabb).unwrap();
+        assert!(m.copy_ram(PhysAddr(0), edge, 3).is_err());
+        assert!(m.zero_ram(edge, 3).is_err());
+        assert_eq!(m.read_u16(edge).unwrap(), 0xaabb);
+    }
 }

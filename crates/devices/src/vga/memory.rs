@@ -8,7 +8,7 @@
 //! the VGA latch/plane memory controller, so its framebuffer shortcuts are
 //! not used here.
 
-use super::modes::{mode_info, ModeInfo, ModeKind};
+use super::modes::{ModeInfo, ModeKind, mode_info};
 use super::{SVGA_BANK_BYTES, VGA_VRAM_BYTES, VgaState};
 
 const APERTURE_BYTES: u32 = 0x2_0000;
@@ -73,11 +73,11 @@ impl VgaState {
                 .checked_mul(SVGA_BANK_BYTES)
                 .and_then(|base| base.checked_add(offset as usize));
             let mut changed = false;
-            if let Some(destination) = index.and_then(|index| self.vram.get_mut(index)) {
-                if *destination != value {
-                    *destination = value;
-                    changed = true;
-                }
+            if let Some(destination) = index.and_then(|index| self.vram.get_mut(index))
+                && *destination != value
+            {
+                *destination = value;
+                changed = true;
             }
             if changed {
                 self.mark_changed();
@@ -92,7 +92,10 @@ impl VgaState {
         let Some(base) = address.byte_address.checked_mul(4) else {
             return;
         };
-        if !base.checked_add(3).is_some_and(|last| last < self.vram.len()) {
+        if !base
+            .checked_add(3)
+            .is_some_and(|last| last < self.vram.len())
+        {
             return;
         }
         // VGA write modes consume the latches loaded by the most recent CPU
@@ -108,18 +111,20 @@ impl VgaState {
         let enable_set_reset = self.graphics[1];
         let mut changed = false;
 
-        for plane in 0..4 {
+        for (plane, &latch) in latches.iter().enumerate() {
             if address.write_planes & (1 << plane) == 0 {
                 continue;
             }
-
-            let latch = latches[plane];
             let output = match mode {
                 // Write mode 0: rotate CPU data, optionally substitute the
                 // plane's set/reset value, then apply logic and bit masking.
                 0 => {
                     let source = if enable_set_reset & (1 << plane) != 0 {
-                        if set_reset & (1 << plane) != 0 { 0xff } else { 0x00 }
+                        if set_reset & (1 << plane) != 0 {
+                            0xff
+                        } else {
+                            0x00
+                        }
                     } else {
                         rotated
                     };
@@ -132,14 +137,22 @@ impl VgaState {
                 // Write mode 2 expands the corresponding CPU-data bit to a
                 // whole byte, then uses the ordinary logic/mask path.
                 2 => {
-                    let source = if value & (1 << plane) != 0 { 0xff } else { 0x00 };
+                    let source = if value & (1 << plane) != 0 {
+                        0xff
+                    } else {
+                        0x00
+                    };
                     let operated = apply_logic(source, latch, logic);
                     (operated & bit_mask) | (latch & !bit_mask)
                 }
                 // Write mode 3 uses set/reset unconditionally. Rotated CPU
                 // data only gates the bit mask.
                 _ => {
-                    let source = if set_reset & (1 << plane) != 0 { 0xff } else { 0x00 };
+                    let source = if set_reset & (1 << plane) != 0 {
+                        0xff
+                    } else {
+                        0x00
+                    };
                     let operated = apply_logic(source, latch, logic);
                     let effective_mask = rotated & bit_mask;
                     (operated & effective_mask) | (latch & !effective_mask)
@@ -147,11 +160,11 @@ impl VgaState {
             };
 
             let index = address.byte_address * 4 + plane;
-            if let Some(destination) = self.vram.get_mut(index) {
-                if *destination != output {
-                    *destination = output;
-                    changed = true;
-                }
+            if let Some(destination) = self.vram.get_mut(index)
+                && *destination != output
+            {
+                *destination = output;
+                changed = true;
             }
         }
 
@@ -200,8 +213,8 @@ impl VgaState {
             }
             ModeKind::Cga1 | ModeKind::Cga2 => {
                 let pixels_per_byte = if mode.kind == ModeKind::Cga1 { 8 } else { 4 };
-                let row_bytes = usize::from(mode.width).checked_add(pixels_per_byte - 1)?
-                    / pixels_per_byte;
+                let row_bytes =
+                    usize::from(mode.width).checked_add(pixels_per_byte - 1)? / pixels_per_byte;
                 let bank_offset = cga_cpu_offset(page_base, y, row_bytes, x / pixels_per_byte)?;
                 let index = cga_vram_index(mode.kind, bank_offset)?;
                 let packed = *self.vram.get(index)?;
@@ -219,17 +232,16 @@ impl VgaState {
     /// Returns false without changing state when the mode, page, or coordinate
     /// is not backed by this adapter's VRAM.
     pub(crate) fn write_pixel(&mut self, x: u16, y: u16, page: u8, color: u8) -> bool {
-        let Some(mode) = mode_info(self.bios_mode) else { return false };
+        let Some(mode) = mode_info(self.bios_mode) else {
+            return false;
+        };
         if !pixel_in_bounds(mode, x, y) {
             return false;
         }
         let x = usize::from(x);
         let y = usize::from(y);
-        let Some(page_base) = pixel_page_base(
-            mode,
-            page,
-            self.vram.len().min(VGA_VRAM_BYTES),
-        ) else {
+        let Some(page_base) = pixel_page_base(mode, page, self.vram.len().min(VGA_VRAM_BYTES))
+        else {
             return false;
         };
         let mut changed = false;
@@ -241,7 +253,10 @@ impl VgaState {
                 let Some(plane_address) = y
                     .checked_mul(row_bytes)
                     .and_then(|offset| page_base.checked_add(offset))
-                    .and_then(|offset| offset.checked_add(x / 8)) else { return false };
+                    .and_then(|offset| offset.checked_add(x / 8))
+                else {
+                    return false;
+                };
                 if plane_address > PLANE_ADDRESS_MASK as usize {
                     return false;
                 }
@@ -271,8 +286,13 @@ impl VgaState {
                 let Some(linear) = y
                     .checked_mul(usize::from(mode.width))
                     .and_then(|offset| page_base.checked_add(offset))
-                    .and_then(|offset| offset.checked_add(x)) else { return false };
-                let Some(destination) = self.vram.get_mut(linear) else { return false };
+                    .and_then(|offset| offset.checked_add(x))
+                else {
+                    return false;
+                };
+                let Some(destination) = self.vram.get_mut(linear) else {
+                    return false;
+                };
                 if *destination != color {
                     *destination = color;
                     changed = true;
@@ -282,10 +302,13 @@ impl VgaState {
                 let cga1 = mode.kind == ModeKind::Cga1;
                 let pixels_per_byte = if cga1 { 8 } else { 4 };
                 let row_bytes = usize::from(mode.width).div_ceil(pixels_per_byte);
-                let Some(cpu_offset) = cga_cpu_offset(page_base, y, row_bytes, x / pixels_per_byte) else {
+                let Some(cpu_offset) = cga_cpu_offset(page_base, y, row_bytes, x / pixels_per_byte)
+                else {
                     return false;
                 };
-                let Some(index) = cga_vram_index(mode.kind, cpu_offset) else { return false };
+                let Some(index) = cga_vram_index(mode.kind, cpu_offset) else {
+                    return false;
+                };
                 let (shift, pixel_mask) = if cga1 {
                     (7 - (x & 7), 0x01)
                 } else {
@@ -346,7 +369,11 @@ impl VgaState {
             usize::from(self.graphics[4] & 0x03)
         };
 
-        CpuAddress { byte_address: byte_address as usize, read_plane, write_planes }
+        CpuAddress {
+            byte_address: byte_address as usize,
+            read_plane,
+            write_planes,
+        }
     }
 
     fn read_latches(&mut self, byte_address: usize) -> Option<[u8; 4]> {
@@ -387,7 +414,11 @@ fn read_mode_1(latches: [u8; 4], color_compare: u8, color_dont_care: u8) -> u8 {
         }
         // Each bit survives only if every cared-about plane matches. Compare
         // all eight pixels at once using the latch or its bitwise complement.
-        result &= if color_compare & (1 << plane) != 0 { latch } else { !latch };
+        result &= if color_compare & (1 << plane) != 0 {
+            latch
+        } else {
+            !latch
+        };
     }
     result
 }
@@ -449,7 +480,11 @@ fn cga_vram_index(kind: ModeKind, cpu_offset: usize) -> Option<usize> {
         ModeKind::Cga2 => cpu_offset >> 1,
         _ => return None,
     };
-    let plane = if kind == ModeKind::Cga2 { cpu_offset & 1 } else { 0 };
+    let plane = if kind == ModeKind::Cga2 {
+        cpu_offset & 1
+    } else {
+        0
+    };
     plane_bytes.checked_mul(4)?.checked_add(plane)
 }
 

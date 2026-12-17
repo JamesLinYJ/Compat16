@@ -1,5 +1,10 @@
 //! Provider validation and checked publication of PE32 Win32 service gates.
 
+type ServiceGateResolution = (
+    Option<(Win32ImportDescriptor, Win32ServiceGate)>,
+    Option<u32>,
+);
+
 use guest_core::{PhysAddr, memory::Memory};
 
 use crate::{DiagnosticKind as Kind, RuntimeError};
@@ -25,13 +30,7 @@ pub(crate) fn resolve_service_gate<F>(
     symbol: Win32ImportSymbol,
     memory: &mut Memory,
     mut host: F,
-) -> Result<
-    (
-        Option<(Win32ImportDescriptor, Win32ServiceGate)>,
-        Option<u32>,
-    ),
-    RuntimeError,
->
+) -> Result<ServiceGateResolution, RuntimeError>
 where
     F: FnMut(Win32HostImportCall) -> Result<Win32HostImportResult, RuntimeError>,
 {
@@ -44,7 +43,7 @@ where
         return Ok((None, Some(ERROR_PROC_NOT_FOUND)));
     };
 
-    let resolved = match host(Win32HostImportCall::ResolveSystemExport {
+    let resolved = host(Win32HostImportCall::ResolveSystemExport {
         module: host_module,
         symbol,
         service: Win32HostServiceIdentity::from_catalog(
@@ -52,10 +51,7 @@ where
             descriptor.service.family(),
             descriptor.export,
         ),
-    }) {
-        Ok(result) => result,
-        Err(primary) => return Err(primary),
-    };
+    })?;
     let last_error = resolved.last_error;
     let export = match resolved.value {
         crate::Win32HostImportValue::ResolvedExport(value) => value,
@@ -69,7 +65,11 @@ where
     let Some(export) = export else {
         return Ok((
             None,
-            Some(last_error.filter(|code| *code != 0).unwrap_or(ERROR_PROC_NOT_FOUND)),
+            Some(
+                last_error
+                    .filter(|code| *code != 0)
+                    .unwrap_or(ERROR_PROC_NOT_FOUND),
+            ),
         ));
     };
     let reservation = match state.reserve_service_gate(provider, descriptor.service, export)? {

@@ -176,12 +176,11 @@ pub(super) fn retire_worker_after_join(
         if let Err(error) = release_worker_retention_slot() {
             remember(&mut failure, error);
         }
-    } else if !empty {
-        if let Err(error) =
+    } else if !empty
+        && let Err(error) =
             retain_joined_worker_pool(worker_id, storage, retention_slot_reserved, retained_cause)
-        {
-            remember(&mut failure, error);
-        }
+    {
+        remember(&mut failure, error);
     }
     failure.map_or(Ok(()), Err)
 }
@@ -231,33 +230,33 @@ fn retain_joined_worker_pool(
         }
         return Ok(());
     }
-    if retained.pools.len() == retained.pools.capacity() {
-        if let Err(error) = retained.pools.try_reserve(1) {
-            let allocation = RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "grow process-owned toolbar bitmap retention",
-                error,
-            );
-            return Err(match cleanup_cause {
-                Some(cause) => {
-                    let primary = RuntimeError::with_source(
-                        cause.kind(),
-                        "toolbar bitmap cleanup failed before retention",
-                        SharedBitmapFailure(cause),
-                    );
-                    let kind = primary.kind().with_cleanup(allocation.kind());
-                    RuntimeError::with_source(
-                        kind,
-                        "toolbar bitmap cleanup and owner retention both failed",
-                        ToolbarBitmapCleanupFailure {
-                            primary,
-                            cleanup: allocation,
-                        },
-                    )
-                }
-                None => allocation,
-            });
-        }
+    if retained.pools.len() == retained.pools.capacity()
+        && let Err(error) = retained.pools.try_reserve(1)
+    {
+        let allocation = RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "grow process-owned toolbar bitmap retention",
+            error,
+        );
+        return Err(match cleanup_cause {
+            Some(cause) => {
+                let primary = RuntimeError::with_source(
+                    cause.kind(),
+                    "toolbar bitmap cleanup failed before retention",
+                    SharedBitmapFailure(cause),
+                );
+                let kind = primary.kind().with_cleanup(allocation.kind());
+                RuntimeError::with_source(
+                    kind,
+                    "toolbar bitmap cleanup and owner retention both failed",
+                    ToolbarBitmapCleanupFailure {
+                        primary,
+                        cleanup: allocation,
+                    },
+                )
+            }
+            None => allocation,
+        });
     }
     let mut cause = cleanup_cause;
     let mut failure = None;
@@ -391,21 +390,21 @@ fn pool_is_empty(storage: &Arc<Mutex<ToolbarBitmapRetention>>) -> bool {
         && retained
             .emergency_sidecars
             .as_ref()
-            .map_or(true, Vec::is_empty)
+            .is_none_or(Vec::is_empty)
         && retained
             .overflow_sidecars
             .as_ref()
-            .map_or(true, Vec::is_empty)
+            .is_none_or(Vec::is_empty)
         && retained.reserved_slots == 0
         && retained.dc_release_owners.is_empty()
         && retained
             .emergency_dc_release_owners
             .as_ref()
-            .map_or(true, Vec::is_empty)
+            .is_none_or(Vec::is_empty)
         && retained
             .overflow_dc_release_owners
             .as_ref()
-            .map_or(true, Vec::is_empty)
+            .is_none_or(Vec::is_empty)
         && retained.reserved_dc_release_slots == 0
         && !retained.deferred_owner_failure
 }
@@ -660,13 +659,13 @@ pub(super) fn bind_and_install(
             "CreateToolbarEx result no longer identifies its requested toolbar child",
         ));
     }
-    if let Some(window) = window {
-        if super::win16_window_identity::resolve(state, window) != Some(hwnd) {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "toolbar bitmap owner does not match its registered window identity",
-            ));
-        }
+    if let Some(window) = window
+        && super::win16_window_identity::resolve(state, window) != Some(hwnd)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "toolbar bitmap owner does not match its registered window identity",
+        ));
     }
     {
         let mut worker = state.try_borrow_mut().map_err(|_| {

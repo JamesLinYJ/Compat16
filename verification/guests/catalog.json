@@ -1,0 +1,209 @@
+[
+  {
+    "id": "3dlife10",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/3dlife/3dlife10.zip",
+    "size": 38682,
+    "sha256": "5fc2bba40ba484f38262d76f3f7e6eeda972246ea16cf3b26fece18bdb805301",
+    "files": [
+      {
+        "path": "3DLIFE.EXE",
+        "size": 67840,
+        "sha256": "8475721dded8913fafa3b0ccbd94a71ac8093ce9fb70593559ebb96e7caa72ce"
+      }
+    ]
+  },
+  {
+    "id": "backgam",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/backgam/backgam.zip",
+    "size": 13261,
+    "sha256": "f59b2037663bf1007db828e761b7522e99fe23a447a4ed01feace88547f86918",
+    "files": [
+      {
+        "path": "BACKGAM.EXE",
+        "size": 22768,
+        "sha256": "88e924ac17cdcd33342fe1be1c783e3c548e64e67434733920fbeb2ecd4c697a"
+      }
+    ],
+    "implode": true
+  },
+  {
+    "id": "cbrk",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/cbreak/cbrk.zip",
+    "size": 19501,
+    "sha256": "7d358626d998ce9ab586c15d79c12783d72e95aefc26950b7765b015b1c61217",
+    "files": [
+      {
+        "path": "CBREAK.EXE",
+        "size": 16896,
+        "sha256": "ef047008f59e5318ac3da4ff980f7ffcc5caa1f8ae9eee07e7bf38ea3d85ad2a"
+      }
+    ],
+    "implode": true
+  },
+  {
+    "id": "checkers",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/checkers/checkers.zip",
+    "size": 16047,
+    "sha256": "48e7a6360565629e090c30a37de3776bd1c65e7dc3a17a2b9fd9a224a7b1ac7f",
+    "files": [
+      {
+        "path": "CHECKE.EXE",
+        "size": 33280,
+        "sha256": "0ab82eebb972fde30c2f77694b621194798aca1de7f279811b3a3dfd37c7276c"
+      }
+    ]
+  },
+  {
+    "id": "connect4",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/connect4/connect4.zip",
+    "size": 24931,
+    "sha256": "bc555be0ffc67641c9d2bcbbae1c7fef5aa9195bb5527d8e82486be102097b94",
+    "files": [
+      {
+        "path": "CONNECT4.EXE",
+        "size": 57571,
+        "sha256": "abb167d1af977eb9e778e57f6cf1c32ef890f39dc2227ffb2ec86bea7012862d"
+      }
+    ],
+    "implode": true
+  },
+  {
+    "id": "life",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/life3/life.zip",
+    "size": 12455,
+    "sha256": "c1ec98aab688787f69cdc16d8fd3f7bd351b0f9d4b4a4d6f10e3ea4f53fa72ae",
+    "files": [
+      {
+        "path": "LIFE.EXE",
+        "size": 57113,
+        "sha256": "2748258c60af7ac02492bf544082b7bbd03c8fc688eeb5995124fdcf18d605d3"
+      }
+    ],
+    "implode": true
+  },
+  {
+    "id": "amaze232",
+    "format": "ne",
+    "url": "https://win16.page/dl/games/amazeing/amaze232.zip",
+    "size": 33469,
+    "sha256": "552d5ffbf1d17ffbbaba0daf799b7ee09e09e776fb578515e06402c53d5054d3",
+    "files": [
+      {
+        "path": "amazeing.exe",
+        "size": 67840,
+        "sha256": "337e4ff43c95c186182f60fc1ff25c451fa7baf9256d3aec213ff08509fd73f3"
+      }
+    ]
+  },
+  {
+    "id": "pfe101",
+    "format": "ne",
+    "url": "https://www.lancaster.ac.uk/~steveb/cpaap/pfe/pfe101.zip",
+    "size": 558157,
+    "sha256": "75156260f361e3dc88dbbf340edc36369d8f80bac658482b5c680e1da8985288",
+    "files": [
+      {
+        "path": "PFE.EXE",
+        "size": 555520,
+        "sha256": "2affadbd7ad74f63311c72b099a73ca536c0980f07b064432e980cfea3a9388f"
+      }
+    ]
+  },
+  {
+    "id": "row4",
+    "display": "text 80x25",
+    "format": "com",
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/row4.zip",
+    "size": 74346,
+    "sha256": "411d561041aef49b981f77ed4afc615c27a8511a8e50fe196ef6e1f4216ad0ca",
+    "files": [
+      {
+        "path": "GAMES/ROW4/ROW4T.COM",
+        "size": 13408,
+        "sha256": "e6e24e5635c9e509a122c9b4494ed4a4275a21d32d90654c5bdbdf452cc037ed"
+      }
+    ]
+  },
+  {
+    "id": "sudoku86",
+    "display": "vga 320x200",
+    "format": "mz",
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/sudoku86.zip",
+    "size": 241845,
+    "sha256": "e710f954b4b26b0ba6ab6e2b328c9cade7b9b188bbd85e972cbd006d27c42b5a",
+    "files": [
+      {
+        "path": "GAMES/SUDOKU86/SUDOKU86.EXE",
+        "size": 12652,
+        "sha256": "13717fcd2d1b955db412ecf807ad345ec5ea5df685c2c722644c5a20489a5b50"
+      },
+      {
+        "path": "GAMES/SUDOKU86/SUDOKU86.DAT",
+        "size": 36729,
+        "sha256": "baf297892ad6c479469fd16075b7258991d81a3e8b403d77aea2876743c19c7b"
+      },
+      {
+        "path": "GAMES/SUDOKU86/SUDOKU86.LEV",
+        "size": 2050,
+        "sha256": "6dadaa621af1b56c0e23a91efcac506593ea70e9349eb250f276edecefea69e9"
+      }
+    ]
+  },
+  {
+    "id": "vitetris",
+    "display": "text 80x25",
+    "format": "mz",
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/vitetris.zip",
+    "size": 355185,
+    "sha256": "3302d9a5096156e30bf58c8a16fc5d9189acb3c48d1126941f7327c330afe76b",
+    "files": [
+      {
+        "path": "GAMES/VITETRIS/TETRIS16.EXE",
+        "size": 73930,
+        "sha256": "db7b3c473e60e0d20d2d073cf00299628dd559db7106ba197e1c63cc85e54ece"
+      },
+      {
+        "path": "GAMES/VITETRIS/VITETRIS.CFG",
+        "size": 58,
+        "sha256": "bf235409e0dac6e621a54b569052d00c2f84582dc29c4679a1f6d1390f530efc"
+      }
+    ]
+  },
+  {
+    "id": "blkdrop",
+    "display": "vga 320x200",
+    "format": "mz",
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/blkdrop.zip",
+    "size": 170597,
+    "sha256": "af4670b67866db841292a8c52ba61334ea7745262e921f13ff814152d8387fcc",
+    "files": [
+      {
+        "path": "GAMES/BLKDROP/BLKDROP.EXE",
+        "size": 192636,
+        "sha256": "8c1bbff7d6b8b0b1431cffc8c1e6f7df900e72e5b57ef8fbda3efc534a776dae"
+      }
+    ]
+  },
+  {
+    "id": "ewsnake",
+    "display": "vga 640x480",
+    "format": "mz",
+    "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/ewsnake.zip",
+    "size": 202972,
+    "sha256": "f5d0a9c6127d08527cee75a2392c909115f5644544d35f54bfcac5e45e0acb7a",
+    "builtinDpmi": true,
+    "files": [
+      {
+        "path": "GAMES/EWSNAKE/EWSNAKE.EXE",
+        "size": 318976,
+        "sha256": "4ba43be954666d2580cb0d5be88ae898c0a6d3a2f43e16966fe8c25d6152f897"
+      }
+    ]
+  }
+]

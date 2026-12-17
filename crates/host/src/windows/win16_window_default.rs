@@ -29,6 +29,32 @@ pub(super) mod mdi;
 #[path = "win16_window_dialog_default_init.rs"]
 mod dialog_init;
 
+/// A child window's `hMenu` is its control id. `IDC_STATIC` is -1 and is
+/// stored in a dialog template as the word `0xFFFF`. Other ids stay
+/// zero-extended.
+pub(super) fn native_child_menu(id: u16) -> *mut c_void {
+    let native = if id == 0xFFFF {
+        usize::MAX
+    } else {
+        usize::from(id)
+    };
+    native as *mut c_void
+}
+
+#[cfg(test)]
+mod child_menu_tests {
+    use super::native_child_menu;
+
+    #[test]
+    fn static_child_id_is_idc_static() {
+        assert_eq!(native_child_menu(0xFFFF) as usize, usize::MAX);
+        assert_eq!(native_child_menu(0) as usize, 0);
+        assert_eq!(native_child_menu(1) as usize, 1);
+        assert_eq!(native_child_menu(0x8000) as usize, 0x8000);
+        assert_eq!(native_child_menu(0xFFFE) as usize, 0xFFFE);
+    }
+}
+
 /// Apply DefWindowProcW using either a validated live native callback frame or
 /// entirely host-owned buffers reconstructed from the typed operation.
 pub(super) fn default_message(
@@ -453,20 +479,37 @@ fn message_with_invocation(
         Win16HostMessage::DdeTerminate { peer } => {
             let Some(frame) = live else { return Ok(None) };
             if frame.native_message_context != Some(NativeCallbackContext::DdeTerminate { peer })
-                || frame.l_param != 0 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND) {
-                return Ok(None);
-            }
-            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
-        }
-        Win16HostMessage::DdeInitiate { client: peer, atoms }
-        | Win16HostMessage::DdeInitiateAck { server: peer, atoms } => {
-            let Some(frame) = live else { return Ok(None); };
-            if frame.native_message_context != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || frame.l_param != 0
                 || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
             {
                 return Ok(None);
             }
-            invoke_message(invocation, hwnd, frame.message, frame.w_param, frame.l_param)
+            invoke_message(invocation, hwnd, frame.message, frame.w_param, 0)
+        }
+        Win16HostMessage::DdeInitiate {
+            client: peer,
+            atoms,
+        }
+        | Win16HostMessage::DdeInitiateAck {
+            server: peer,
+            atoms,
+        } => {
+            let Some(frame) = live else {
+                return Ok(None);
+            };
+            if frame.native_message_context
+                != Some(NativeCallbackContext::PublicDde { peer, atoms })
+                || super::win16_public_dde::live_window(state, peer) != Some(frame.w_param as HWND)
+            {
+                return Ok(None);
+            }
+            invoke_message(
+                invocation,
+                hwnd,
+                frame.message,
+                frame.w_param,
+                frame.l_param,
+            )
         }
         Win16HostMessage::DragListNotification(notification) => {
             let Some(frame) = live else {
@@ -761,13 +804,13 @@ fn message_with_invocation(
             invoke_message(invocation, hwnd, message, native_dc as usize, 0)
         }
         Win16HostMessage::Creation { non_client, data } => {
-            if let Some(live) = live {
-                if Some(data.class) != live.identity.class {
-                    return Err(RuntimeError::new(
-                        Kind::InvalidInput,
-                        "Win16 creation default class differs from its native callback",
-                    ));
-                }
+            if let Some(live) = live
+                && Some(data.class) != live.identity.class
+            {
+                return Err(RuntimeError::new(
+                    Kind::InvalidInput,
+                    "Win16 creation default class differs from its native callback",
+                ));
             }
             let Some(result) =
                 default_creation(state, hwnd, live, non_client, data, invocation, None)?
@@ -781,7 +824,12 @@ fn message_with_invocation(
             // a system WM_SETTINGCHANGE can retain the original SPI action.
             let native_w = live.map_or(0, |frame| frame.w_param);
             super::win16_setting_messages::invoke(
-                state, invocation, hwnd, kind, native_w, name.as_deref(),
+                state,
+                invocation,
+                hwnd,
+                kind,
+                native_w,
+                name.as_deref(),
             )?
         }
         Win16HostMessage::SetText(text) => {
@@ -1062,7 +1110,7 @@ fn message_with_invocation(
             data,
         } => {
             let sizing = if changing
-                && u32::from(data.flags) & SWP_NOSIZE == 0
+                && data.flags & SWP_NOSIZE == 0
                 && matches!(
                     invocation,
                     MessageInvocation::Default
@@ -1202,13 +1250,14 @@ fn default_creation(
         },
         None => std::ptr::null_mut(),
     };
-    let title = super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
+    let title =
+        super::win16_window_text_context::wide_creation_title(state, data.title.as_deref())?;
     let class_name = state
         .borrow()
         .text_codec
         .to_wide_z(&class.name[..class.name.len().saturating_sub(1)])?;
     let menu = if let Some(child_id) = data.child_id {
-        usize::from(child_id) as *mut c_void
+        native_child_menu(child_id)
     } else {
         match data.menu {
             Some(menu) => match state.borrow().menus.get(&menu).copied() {
@@ -1230,7 +1279,9 @@ fn default_creation(
         y: i32::from(data.y),
         x: i32::from(data.x),
         style: data.style as i32,
-        lpszName: title.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+        lpszName: title
+            .as_ref()
+            .map_or(std::ptr::null(), |text| text.as_ptr()),
         lpszClass: class_name.as_ptr(),
         dwExStyle: data.ex_style,
     };

@@ -1,12 +1,13 @@
 //! Win16 StretchDIBits translation over checked, owned DIB input.
 
+use crate::invocation::{BlitRegion, DibSource};
+
 use guest_core::memory::Memory;
 
 use super::Win16State;
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16DrawingOperation as Operation, Win16DrawingResult as HostResult,
-    Win16HostDib,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16DrawingOperation as Operation,
+    Win16DrawingResult as HostResult, Win16HostDib,
 };
 
 pub(super) fn stretch_dibits(
@@ -14,19 +15,29 @@ pub(super) fn stretch_dibits(
     memory: &Memory,
     host: &mut impl RuntimeHost,
     guest_dc: u16,
-    destination_x: i16,
-    destination_y: i16,
-    destination_width: i16,
-    destination_height: i16,
-    source_x: i16,
-    source_y: i16,
-    source_width: i16,
-    source_height: i16,
-    info_far: u32,
-    bits_far: u32,
-    usage: u16,
-    rop: u32,
+    destination_region: BlitRegion,
+    source_region: BlitRegion,
+    dib_source: DibSource,
 ) -> Result<u32, RuntimeError> {
+    let BlitRegion {
+        x: destination_x,
+        y: destination_y,
+        width: destination_width,
+        height: destination_height,
+    } = destination_region;
+    let BlitRegion {
+        x: source_x,
+        y: source_y,
+        width: source_width,
+        height: source_height,
+    } = source_region;
+    let DibSource {
+        info_far,
+        bits_far,
+        usage,
+        rop,
+    } = dib_source;
+
     // An unknown DC, a missing DIB, or an unusable color table is an ordinary
     // failure. GDI_ERROR (-1) is only the native result when a driver cannot
     // handle a JPEG or PNG image, and guest_stretch_lines keeps that pattern.
@@ -40,7 +51,10 @@ pub(super) fn stretch_dibits(
     let Some(bits) = state.copy_dib_bits(memory, bits_far, info.layout.bits_bytes)? else {
         return Ok(0);
     };
-    let dib = Win16HostDib { info: info.bytes, bits };
+    let dib = Win16HostDib {
+        info: info.bytes,
+        bits,
+    };
 
     match host.win16_gdi(Operation::StretchDibits {
         dc,

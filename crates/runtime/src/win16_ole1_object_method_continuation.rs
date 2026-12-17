@@ -1,10 +1,10 @@
 //! Checked caller continuation and return for typed OLE1 object methods.
 
+use super::Win16State;
+use crate::{DiagnosticKind as Kind, RuntimeError};
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
-use x86_cpu::{Cpu, CallEffectPolicy, CallResumeBoundary};
-use crate::{DiagnosticKind as Kind, RuntimeError};
-use super::Win16State;
+use x86_cpu::{CallEffectPolicy, CallResumeBoundary, Cpu};
 
 impl Win16State {
     pub(super) fn retire_acknowledged_object_method_step(
@@ -32,8 +32,7 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
         let (saved, return_to, return_kind, frame) = {
-            let continuation =
-                self.checked_object_method_com_continuation(index, current)?;
+            let continuation = self.checked_object_method_com_continuation(index, current)?;
             (
                 continuation.saved_registers.clone(),
                 continuation.return_to,
@@ -58,7 +57,9 @@ impl Win16State {
         self.mark_com_guest_returned(current)?;
         self.release_legacy_cpu_frame(frame, dos, memory)?;
         self.retire_returned_com_guest_call(current, frame)?;
-        self.ole1_client_documents.pending_object_methods.remove(index);
+        self.ole1_client_documents
+            .pending_object_methods
+            .remove(index);
         Ok(())
     }
 

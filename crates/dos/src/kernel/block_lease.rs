@@ -140,9 +140,14 @@ impl DosBlockLeases {
         let registry = self.inner.try_borrow().map_err(|_| {
             DosError::HostContractViolation("DOS block lease registry is already borrowed")
         })?;
-        let recorded = registry.leases.get(&lease.token).copied().ok_or(
-            DosError::HostContractViolation("DOS block lease token is no longer active"),
-        )?;
+        let recorded =
+            registry
+                .leases
+                .get(&lease.token)
+                .copied()
+                .ok_or(DosError::HostContractViolation(
+                    "DOS block lease token is no longer active",
+                ))?;
         if recorded != lease.record {
             return Err(DosError::HostContractViolation(
                 "DOS block lease range does not match its registry record",
@@ -158,9 +163,13 @@ impl DosBlockLeases {
         })?;
         for record in registry.leases.values() {
             let extent = record.extent;
-            let header_segment = extent.data_segment().checked_sub(1).ok_or(
-                DosError::MalformedGuestInput("pinned DOS data segment has no MCB header"),
-            )?;
+            let header_segment =
+                extent
+                    .data_segment()
+                    .checked_sub(1)
+                    .ok_or(DosError::MalformedGuestInput(
+                        "pinned DOS data segment has no MCB header",
+                    ))?;
             let Some(mcb) = chain.iter().find(|mcb| mcb.segment == header_segment) else {
                 return Err(DosError::MalformedGuestInput(
                     "pinned DOS allocation is missing from the MCB chain",
@@ -169,8 +178,7 @@ impl DosBlockLeases {
             let range_is_live = match record.range {
                 LeaseRange::Exact => mcb.size() == extent.paragraphs(),
                 LeaseRange::Prefix { minimum_paragraphs } => {
-                    mcb.size() >= minimum_paragraphs
-                        && minimum_paragraphs <= extent.paragraphs()
+                    mcb.size() >= minimum_paragraphs && minimum_paragraphs <= extent.paragraphs()
                 }
             };
             if mcb.segment.checked_add(1) != Some(extent.data_segment())
@@ -287,7 +295,9 @@ struct LeaseMutationMemory<'a, M> {
 }
 
 impl<M: GuestMemory> GuestMemory for LeaseMutationMemory<'_, M> {
-    fn len(&self) -> u32 { self.memory.len() }
+    fn len(&self) -> u32 {
+        self.memory.len()
+    }
     fn validate_read(&self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
         self.memory.validate_read(address, length)
     }
@@ -305,10 +315,14 @@ impl<M: GuestMemory> GuestMemory for LeaseMutationMemory<'_, M> {
 }
 
 fn uncertain_storage_failure(error: &DosError) -> bool {
-    matches!(error,
+    matches!(
+        error,
         DosError::Memory(MemoryError::StorageAccess { .. })
-        | DosError::HostMemoryContractViolation { source: MemoryError::StorageAccess { .. }, .. }
-        | DosError::RollbackFailure { .. }
+            | DosError::HostMemoryContractViolation {
+                source: MemoryError::StorageAccess { .. },
+                ..
+            }
+            | DosError::RollbackFailure { .. }
     )
 }
 
@@ -392,7 +406,8 @@ impl DosKernel {
                 other.extent.data_segment() == record.extent.data_segment()
                     && other.extent.owner_psp_segment() == record.extent.owner_psp_segment()
             })
-            .count() == 1)
+            .count()
+            == 1)
     }
 
     /// Pin a matching live DOS allocation, returning `None` if it is absent.
@@ -535,11 +550,16 @@ impl DosKernel {
                 DosError::HostContractViolation("DOS block lease registry is already borrowed")
             })?;
             if registry.allocation_intent.is_some() {
-                return Err(DosError::HostContractViolation("DOS allocation already has a pending intent"));
+                return Err(DosError::HostContractViolation(
+                    "DOS allocation already has a pending intent",
+                ));
             }
             registry.allocation_intent = Some((owner_psp_segment, paragraphs));
         }
-        let mut mutation = LeaseMutationMemory { memory, changed: false };
+        let mut mutation = LeaseMutationMemory {
+            memory,
+            changed: false,
+        };
         let allocation = (|| {
             let chain = coalesce_free_mcb_chain(&mut mutation, original_chain.clone())?;
             let data_segment = allocate_block_for_owner(
@@ -573,7 +593,10 @@ impl DosKernel {
             Ok(lease) => Ok(lease),
             Err(error) if !mutation.changed => Err(error),
             Err(error) => Err(rollback_mcb_chain(
-                &mut mutation, &original_chain, "pinned DOS block allocation", error,
+                &mut mutation,
+                &original_chain,
+                "pinned DOS block allocation",
+                error,
             )),
         };
         let mut registry = self.block_leases.inner.try_borrow_mut().map_err(|_| {
@@ -611,8 +634,7 @@ impl DosKernel {
                 .values()
                 .filter(|other| {
                     other.extent.data_segment() == recorded.extent.data_segment()
-                        && other.extent.owner_psp_segment()
-                            == recorded.extent.owner_psp_segment()
+                        && other.extent.owner_psp_segment() == recorded.extent.owner_psp_segment()
                 })
                 .count();
             if pin_count != 1 {

@@ -12,6 +12,7 @@ compat-services = { path = "../compat" }
 guest-core = { path = "../guest" }
 x86-cpu = { path = "../cpu" }
 dos-kernel = { path = "../dos" }
+dpmi = { path = "../dpmi" }
 devices = { path = "../devices" }
 formats = { path = "../formats" }
 graphics = { path = "../graphics" }

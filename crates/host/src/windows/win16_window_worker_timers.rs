@@ -1,5 +1,25 @@
 //! USER worker timer bookkeeping and guest WM_TIMER queue provenance.
 
+pub(super) struct WindowWorkerConfig {
+    pub receiver: Receiver<WorkerCommand>,
+    pub wake_event: Arc<OwnedHandle>,
+    pub multimedia_generation: Arc<AtomicU64>,
+    pub worker_alive: Arc<AtomicBool>,
+    pub dcs: Win16Dcs,
+    pub images: Win16Images,
+    pub oem_text_codec: crate::windows::guest_text::GuestTextCodec,
+    pub shutdown_storage:
+        Arc<Mutex<Vec<super::super::win16_common_dialog_worker::ShutdownStorageGuard>>>,
+    pub worker_retirement_id: u64,
+    pub toolbar_bitmap_retention:
+        Arc<Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>>,
+    pub identity_source: Arc<AtomicU64>,
+    pub modal_control: Arc<ModalWorkerControl>,
+    pub native_drop_retirements: super::NativeDropRetirementQueueHandle,
+    pub registered_messages: Arc<crate::windows::win16_registered_names::RegisteredMessages>,
+    pub ready: SyncSender<Result<Win16ComWorkerClient, RuntimeError>>,
+}
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::windows::io::OwnedHandle;
@@ -23,27 +43,25 @@ use super::{
     receive_command, shutdown_all,
 };
 
-pub(super) fn worker_main(
-    receiver: Receiver<WorkerCommand>,
-    wake_event: Arc<OwnedHandle>,
-    multimedia_generation: Arc<AtomicU64>,
-    worker_alive: Arc<AtomicBool>,
-    dcs: Win16Dcs,
-    images: Win16Images,
-    oem_text_codec: crate::windows::guest_text::GuestTextCodec,
-    shutdown_storage: Arc<
-        Mutex<Vec<super::super::win16_common_dialog_worker::ShutdownStorageGuard>>,
-    >,
-    worker_retirement_id: u64,
-    toolbar_bitmap_retention: Arc<
-        Mutex<super::super::win16_common_controls_bitmap_pins::ToolbarBitmapRetention>,
-    >,
-    identity_source: Arc<AtomicU64>,
-    modal_control: Arc<ModalWorkerControl>,
-    native_drop_retirements: super::NativeDropRetirementQueueHandle,
-    registered_messages: Arc<crate::windows::win16_registered_names::RegisteredMessages>,
-    ready: SyncSender<Result<Win16ComWorkerClient, RuntimeError>>,
-) {
+pub(super) fn worker_main(config: WindowWorkerConfig) {
+    let WindowWorkerConfig {
+        receiver,
+        wake_event,
+        multimedia_generation,
+        worker_alive,
+        dcs,
+        images,
+        oem_text_codec,
+        shutdown_storage,
+        worker_retirement_id,
+        toolbar_bitmap_retention,
+        identity_source,
+        modal_control,
+        native_drop_retirements,
+        registered_messages,
+        ready,
+    } = config;
+
     struct MarkWorkerExited(Arc<AtomicBool>);
     impl Drop for MarkWorkerExited {
         fn drop(&mut self) {
@@ -318,10 +336,10 @@ fn finish_abort_or_shutdown(
     // ReleaseDC retries can fail while the worker remains live. Do them only
     // after terminal readiness is known, but before taking timers or marking
     // their records inactive, so a retry failure preserves the native timer set.
-    if terminal_cleanup_ready_for_retry(state) {
-        if let Err(error) = super::super::win16_common_controls_dc_retention::retry(state) {
-            return fail_terminal_dc_retry(state, error);
-        }
+    if terminal_cleanup_ready_for_retry(state)
+        && let Err(error) = super::super::win16_common_controls_dc_retention::retry(state)
+    {
+        return fail_terminal_dc_retry(state, error);
     }
     let (
         ready,
@@ -521,10 +539,10 @@ fn finish_abort_or_shutdown(
         for (hwnd, id) in timers {
             (crate::windows::win32_safe::kill_timer(hwnd as HWND, id));
         }
-        if let Some(hooks) = modal_hooks.take() {
-            if let Err(error) = hooks.finish() {
-                errors.push(Arc::new(error));
-            }
+        if let Some(hooks) = modal_hooks.take()
+            && let Err(error) = hooks.finish()
+        {
+            errors.push(Arc::new(error));
         }
         if let Some(error) = state.borrow().modal_control.take_callback_failure() {
             errors.push(Arc::new(error));
@@ -720,7 +738,10 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
         .get(&(removed_hwnd as usize))
         .is_some_and(|identity| identity.window == token)
         && previous == Some(removed_hwnd);
-    if exact_native_owner && let Err(error) = super::super::win16_public_dde_advise_retirement::retire(state, token, removed_hwnd) {
+    if exact_native_owner
+        && let Err(error) =
+            super::super::win16_public_dde_advise_retirement::retire(state, token, removed_hwnd)
+    {
         super::super::win16_menu_attachment::latch_retirement_failure(state, error);
     }
     let drop_file_ledger_retired = if exact_native_owner {
@@ -767,7 +788,9 @@ pub(in crate::windows::win16_windows) fn remove_window_maps(
     state.deferred_native_messages.retire_window(token);
     state.windows.remove(&token);
     state.public_dde_advise_acks.retire_window(token);
-    state.public_dde_terminations.retire_window(token, removed_hwnd as usize);
+    state
+        .public_dde_terminations
+        .retire_window(token, removed_hwnd as usize);
     state.public_dde_advise.retire_window(token);
     state.public_dde_data.retire_window(token);
     state.public_dde_poke.retire_window(token);

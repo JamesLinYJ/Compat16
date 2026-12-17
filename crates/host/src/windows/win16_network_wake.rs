@@ -47,7 +47,9 @@ struct WakeControl {
 
 impl fmt::Debug for NetworkWakeHub {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("NetworkWakeHub").finish_non_exhaustive()
+        formatter
+            .debug_struct("NetworkWakeHub")
+            .finish_non_exhaustive()
     }
 }
 
@@ -69,26 +71,34 @@ impl NetworkWakeHub {
     /// operation. Thread creation failure is reported before that effect.
     pub(super) fn ensure_started(&self) -> Result<(), RuntimeError> {
         let mut worker = self.shared.worker.lock().map_err(|_| {
-            RuntimeError::new(DiagnosticKind::InternalInvariant,
-                "WinSock wake-worker owner mutex was poisoned")
+            RuntimeError::new(
+                DiagnosticKind::InternalInvariant,
+                "WinSock wake-worker owner mutex was poisoned",
+            )
         })?;
         if worker.is_some() {
             return Ok(());
         }
         if lock_control(&self.shared.state).stopped {
-            return Err(RuntimeError::new(DiagnosticKind::HostFailure,
-                "WinSock wake owner is shutting down"));
+            return Err(RuntimeError::new(
+                DiagnosticKind::HostFailure,
+                "WinSock wake owner is shutting down",
+            ));
         }
         let state = Arc::clone(&self.shared.state);
         let sender = self.shared.sender.clone();
-        *worker = Some(std::thread::Builder::new()
-            .name("win16-winsock-wake".to_owned())
-            .spawn(move || wake_worker(state, sender))
-            .map_err(|error| RuntimeError::with_source(
-                DiagnosticKind::ResourceExhausted,
-                "start the WinSock safe-point wake worker",
-                error,
-            ))?);
+        *worker = Some(
+            std::thread::Builder::new()
+                .name("win16-winsock-wake".to_owned())
+                .spawn(move || wake_worker(state, sender))
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        DiagnosticKind::ResourceExhausted,
+                        "start the WinSock safe-point wake worker",
+                        error,
+                    )
+                })?,
+        );
         Ok(())
     }
 
@@ -140,7 +150,10 @@ impl NetworkWakeHub {
             control.poll_demands = 0;
             self.shared.state.changed.notify_all();
         }
-        let worker = self.shared.worker.lock()
+        let worker = self
+            .shared
+            .worker
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if let Some(worker) = worker {
@@ -153,7 +166,9 @@ fn wake_worker(state: Arc<WakeState>, sender: MultimediaWakeSender) {
     loop {
         let mut control = lock_control(&state);
         while !control.stopped && !has_demand(&control) {
-            control = state.changed.wait(control)
+            control = state
+                .changed
+                .wait(control)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         if control.stopped {
@@ -161,11 +176,17 @@ fn wake_worker(state: Arc<WakeState>, sender: MultimediaWakeSender) {
         }
 
         let throttled = control.consecutive_failures >= FAILURES_PER_COOLDOWN;
-        let delay = if throttled { RETRY_COOLDOWN } else { POLL_CADENCE };
+        let delay = if throttled {
+            RETRY_COOLDOWN
+        } else {
+            POLL_CADENCE
+        };
         let deadline = Instant::now() + delay;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let (next, result) = state.changed.wait_timeout(control, remaining)
+            let (next, result) = state
+                .changed
+                .wait_timeout(control, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             control = next;
             if control.stopped {
@@ -215,5 +236,8 @@ fn has_demand(control: &WakeControl) -> bool {
 }
 
 fn lock_control(state: &WakeState) -> std::sync::MutexGuard<'_, WakeControl> {
-    state.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    state
+        .control
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

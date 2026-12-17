@@ -1,17 +1,15 @@
 //! Branch, call, return, interrupt-return, and loop semantics.
 
-use x86_decoder::{Code, InstructionInfoFactory, Mnemonic, Register};
 use guest_core::Registers;
+use x86_decoder::{Code, InstructionInfoFactory, Mnemonic, Register};
 
-use super::super::{CpuError, CpuExecutionMode, CpuModel, ZF};
-use super::super::memory_access::{
-    AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan,
-};
+use super::super::memory_access::{AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan};
 use super::super::memory_values::{read_bytes, read_prepared_width};
 use super::super::registers::SegmentRegister;
 use super::super::x86_decode::{NormalizedInstruction, Operand};
+use super::super::{CpuError, CpuExecutionMode, CpuModel, ZF};
 use super::flags_transfer::{
-    check_v86_iopl, check_v86_stack_span, flag_context, merge_iret_flag_image, FlagContext,
+    FlagContext, check_v86_iopl, check_v86_stack_span, flag_context, merge_iret_flag_image,
 };
 use super::operand::{branch_target, error_at, logical_span, read_immediate, read_operand};
 use super::segment_load::{commit_code_transfer, validate_code_transfer};
@@ -29,27 +27,21 @@ pub(super) fn execute_call(
         Operand::NearBranch { target, width } => {
             target_ip = target as u32;
             bus.validate_near_code_target(regs.cs, target_ip)?;
-            push_slots(&mut next, bus, &[u32::from(*next_ip)], width)?;
+            push_slots(&mut next, bus, &[(*next_ip)], width)?;
         }
-        Operand::FarBranch { offset, segment, width } => {
-            push_slots(
-                &mut next,
-                bus,
-                &[u32::from(regs.cs), *next_ip],
-                width,
-            )?;
+        Operand::FarBranch {
+            offset,
+            segment,
+            width,
+        } => {
+            push_slots(&mut next, bus, &[u32::from(regs.cs), *next_ip], width)?;
             next.cs = segment;
             target_ip = offset;
         }
         operand if is_far_indirect(instruction) => {
             let width = far_pointer_width(instruction);
             let (target, selector) = read_far_pointer(regs, bus, operand, width, instruction)?;
-            push_slots(
-                &mut next,
-                bus,
-                &[u32::from(regs.cs), *next_ip],
-                width,
-            )?;
+            push_slots(&mut next, bus, &[u32::from(regs.cs), *next_ip], width)?;
             next.cs = selector;
             target_ip = target;
         }
@@ -57,7 +49,7 @@ pub(super) fn execute_call(
             let width = instruction.data_width();
             target_ip = read_operand(regs, bus, operand, width)?;
             bus.validate_near_code_target(regs.cs, target_ip)?;
-            push_slots(&mut next, bus, &[u32::from(*next_ip)], width)?;
+            push_slots(&mut next, bus, &[(*next_ip)], width)?;
         }
     }
     *regs = next;
@@ -78,13 +70,20 @@ pub(super) fn execute_jump(
             bus.validate_near_code_target(regs.cs, target)?;
             target
         }
-        Operand::FarBranch { offset, segment, .. } => {
+        Operand::FarBranch {
+            offset, segment, ..
+        } => {
             next.cs = segment;
             offset
         }
         operand if is_far_indirect(instruction) => {
-            let (target, selector) =
-                read_far_pointer(regs, bus, operand, far_pointer_width(instruction), instruction)?;
+            let (target, selector) = read_far_pointer(
+                regs,
+                bus,
+                operand,
+                far_pointer_width(instruction),
+                instruction,
+            )?;
             next.cs = selector;
             target
         }
@@ -137,8 +136,12 @@ fn read_far_pointer(
 pub(super) fn is_far_indirect(instruction: &NormalizedInstruction) -> bool {
     matches!(
         instruction.decoded.instruction.code(),
-        Code::Call_m1616 | Code::Call_m1632 | Code::Call_m1664 |
-        Code::Jmp_m1616 | Code::Jmp_m1632 | Code::Jmp_m1664
+        Code::Call_m1616
+            | Code::Call_m1632
+            | Code::Call_m1664
+            | Code::Jmp_m1616
+            | Code::Jmp_m1632
+            | Code::Jmp_m1664
     )
 }
 
@@ -195,8 +198,7 @@ pub(super) fn execute_iret(
         return super::protected_iret::execute(
             regs,
             bus,
-            instruction,
-            next_ip,
+            (instruction, next_ip),
             width,
             context,
             pending_task_debug,
@@ -374,20 +376,28 @@ pub(super) fn execute_loop(
     next_ip: &mut u32,
 ) -> Result<(), CpuError> {
     let is_32 = instruction.mnemonic == Mnemonic::Jecxz || instruction_uses_ecx(instruction);
-    let count = if is_32 { regs.ecx } else { u32::from(regs.cx()) };
-    let count_result = if instruction.mnemonic == Mnemonic::Jcxz || instruction.mnemonic == Mnemonic::Jecxz {
-        None
+    let count = if is_32 {
+        regs.ecx
     } else {
-        let next_count = count.wrapping_sub(1);
-        Some(next_count)
+        u32::from(regs.cx())
     };
+    let count_result =
+        if instruction.mnemonic == Mnemonic::Jcxz || instruction.mnemonic == Mnemonic::Jecxz {
+            None
+        } else {
+            let next_count = count.wrapping_sub(1);
+            Some(next_count)
+        };
     let should_jump = match count_result {
         None => count == 0,
-        Some(next_count) => next_count != 0 && match instruction.mnemonic {
-            Mnemonic::Loope => regs.eflags & ZF != 0,
-            Mnemonic::Loopne => regs.eflags & ZF == 0,
-            _ => true,
-        },
+        Some(next_count) => {
+            next_count != 0
+                && match instruction.mnemonic {
+                    Mnemonic::Loope => regs.eflags & ZF != 0,
+                    Mnemonic::Loopne => regs.eflags & ZF == 0,
+                    _ => true,
+                }
+        }
     };
     let target = if should_jump {
         let target = branch_target(instruction, 0)?;

@@ -154,7 +154,7 @@ pub(in crate::windows) fn retain_unbound_owner(
         .retention
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err((error, sidecar)) = retained.push_reserved(ToolbarBitmapSidecar {
+    retained.push_reserved(ToolbarBitmapSidecar {
         worker_retirement_id: slot.worker_retirement_id,
         operation: slot.operation,
         window: None,
@@ -164,9 +164,7 @@ pub(in crate::windows) fn retain_unbound_owner(
         subclass_id: slot.subclass_id,
         installed: false,
         owner,
-    }) {
-        return Err((error, sidecar.owner));
-    }
+    })?;
     slot.reserved_slots = 0;
     Ok(())
 }

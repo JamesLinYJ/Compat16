@@ -92,9 +92,15 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         let mut first_error = None;
         let mut owners = Vec::new();
-        owners.try_reserve_exact(self.task_handles.len()).map_err(|error|
-            RuntimeError::with_source(Kind::ResourceExhausted,
-                "reserve Win16 Automation task-owner teardown snapshot", error))?;
+        owners
+            .try_reserve_exact(self.task_handles.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 Automation task-owner teardown snapshot",
+                    error,
+                )
+            })?;
         owners.extend(self.task_handles.keys().copied());
         for owner in owners {
             if let Err(error) = self.automation.release_owner_contents(
@@ -121,14 +127,23 @@ impl Win16State {
                         }
                     }
                     Ok(retained @ super::global_memory::GlobalTeardownResult::Retained { .. }) => {
-                        let error = retained.retained_error("Automation allocation").unwrap_or_else(||
-                            RuntimeError::new(Kind::InternalInvariant,
-                                "Retained Automation teardown result lost its cause"));
-                        let error = self.automation.remember_retirement_failure(far, allocation, error);
+                        let error = retained
+                            .retained_error("Automation allocation")
+                            .unwrap_or_else(|| {
+                                RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "Retained Automation teardown result lost its cause",
+                                )
+                            });
+                        let error = self
+                            .automation
+                            .remember_retirement_failure(far, allocation, error);
                         remember_automation_error(&mut first_error, error);
                     }
                     Err(error) => {
-                        let error = self.automation.remember_retirement_failure(far, allocation, error);
+                        let error = self
+                            .automation
+                            .remember_retirement_failure(far, allocation, error);
                         remember_automation_error(&mut first_error, error);
                     }
                 }

@@ -1,3 +1,5 @@
+use crate::invocation::GuestMessage;
+
 use super::{SendMessagePreparation, prepare_send_message};
 use crate::win16_runtime::messages::MessageOutput;
 use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
@@ -42,17 +44,16 @@ fn send_post_and_default_procedure_translate_both_scroll_directions() {
                     &mut NoHost,
                 )
                 .unwrap();
-                let SendMessagePreparation::Prepared {
-                    operation:
-                        Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
-                            window,
-                            message: id,
-                            w_param,
-                            l_param: parameter,
-                            ..
-                        }),
+                let SendMessagePreparation::Prepared(prepared_message) = send else {
+                    panic!("expected a prepared message")
+                };
+                let Win16WindowOperation::MessageCall(Win16MessageCall::SendMessage {
+                    window,
+                    message: id,
+                    w_param,
+                    l_param: parameter,
                     ..
-                } = send
+                }) = prepared_message.operation
                 else {
                     panic!("expected a typed SendMessage operation")
                 };
@@ -71,9 +72,11 @@ fn send_post_and_default_procedure_translate_both_scroll_directions() {
                 let (default_message, output) = state
                     .translate_window_message(
                         target,
-                        message,
-                        request,
-                        l_param,
+                        GuestMessage {
+                            message,
+                            w_param: request,
+                            l_param,
+                        },
                         &mut runtime.memory,
                         &mut NoHost,
                         false,
@@ -123,9 +126,11 @@ fn an_unmapped_scroll_control_is_rejected_before_send_or_post() {
             state
                 .translate_window_message(
                     target,
-                    message,
-                    5,
-                    l_param,
+                    crate::invocation::GuestMessage {
+                        message,
+                        w_param: 5,
+                        l_param
+                    },
                     &mut runtime.memory,
                     &mut NoHost,
                     false,
@@ -264,10 +269,14 @@ fn scroll_broadcast_resolves_control_handles_for_send_and_post() {
                         )
                         .unwrap()
                         {
-                            SendMessagePreparation::Prepared {
-                                operation: Win16WindowOperation::MessageCall(call),
-                                ..
-                            } => Some(call),
+                            SendMessagePreparation::Prepared(prepared_message) => {
+                                let Win16WindowOperation::MessageCall(call) =
+                                    prepared_message.operation
+                                else {
+                                    panic!("expected a message call")
+                                };
+                                Some(call)
+                            }
                             SendMessagePreparation::Immediate { value: 0, .. } => None,
                             _ => panic!("unexpected SendMessage broadcast preparation"),
                         }

@@ -362,10 +362,7 @@ impl ModalScope {
             let Some(frame) = frames.iter_mut().find(|frame| frame.token == self.token) else {
                 return Ok(false);
             };
-            if frame.kind != ModalKind::DialogProcedure || frame.hwnd != Some(dialog) {
-                return Ok(false);
-            }
-            Ok(true)
+            Ok(!(frame.kind != ModalKind::DialogProcedure || frame.hwnd != Some(dialog)))
         })?;
         if !matched {
             return Ok(false);

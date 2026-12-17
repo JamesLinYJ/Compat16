@@ -1,7 +1,9 @@
 //! Native ScrollDC with an HDC lease and independent update-region storage.
 
-use super::{Operation, ResultValue, RuntimeError, Win16HostGdiObject, Win16RegionLease,
-    failure_result, host_rect, native_rect, native_region};
+use super::{
+    Operation, ResultValue, RuntimeError, Win16HostGdiObject, Win16RegionLease, failure_result,
+    host_rect, native_rect, native_region,
+};
 use crate::windows::win16_gdi::Win16Dcs;
 use std::collections::BTreeMap;
 use windows_sys::Win32::Foundation::RECT;
@@ -12,18 +14,32 @@ pub(super) fn execute(
     operation: &Operation,
     regions: &BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
 ) -> Result<ResultValue, RuntimeError> {
-    let Operation::ScrollDC { dc, dx, dy, scroll_rect, clip_rect,
-        update_region, update_rect_is_null } = operation else {
-        return Err(RuntimeError::new(runtime::DiagnosticKind::InternalInvariant,
-            "ScrollDC adapter received a different USER operation"));
+    let Operation::ScrollDC {
+        dc,
+        dx,
+        dy,
+        scroll_rect,
+        clip_rect,
+        update_region,
+        update_rect_is_null,
+    } = operation
+    else {
+        return Err(RuntimeError::new(
+            runtime::DiagnosticKind::InternalInvariant,
+            "ScrollDC adapter received a different USER operation",
+        ));
     };
     let Some(dc) = dcs.lease_dc(*dc)? else {
         return Ok(failure_result(operation));
     };
     let scroll_rect = (*scroll_rect).map(native_rect);
     let clip_rect = (*clip_rect).map(native_rect);
-    let scroll_ptr = scroll_rect.as_ref().map_or(std::ptr::null(), |rect| rect as *const RECT);
-    let clip_ptr = clip_rect.as_ref().map_or(std::ptr::null(), |rect| rect as *const RECT);
+    let scroll_ptr = scroll_rect
+        .as_ref()
+        .map_or(std::ptr::null(), |rect| rect as *const RECT);
+    let clip_ptr = clip_rect
+        .as_ref()
+        .map_or(std::ptr::null(), |rect| rect as *const RECT);
     let region = match update_region {
         Some(token) => match native_region(regions, *token) {
             Some(region) => region,
@@ -45,8 +61,13 @@ pub(super) fn execute(
     // through the call, with no shared table lock or worker borrow held.
     let native_value = unsafe {
         ScrollDC(
-            dc.native(), i32::from(*dx), i32::from(*dy), scroll_ptr, clip_ptr,
-            region, update_ptr,
+            dc.native(),
+            i32::from(*dx),
+            i32::from(*dy),
+            scroll_ptr,
+            clip_ptr,
+            region,
+            update_ptr,
         )
     };
     // Neither SDK defines failure output. Do not publish initialized
@@ -54,8 +75,7 @@ pub(super) fn execute(
     let value = (native_value != 0) as u16;
     Ok(ResultValue::Rect {
         value,
-        rect: (!*update_rect_is_null && native_value != 0)
-            .then(|| host_rect(update_rect)),
+        rect: (!*update_rect_is_null && native_value != 0).then(|| host_rect(update_rect)),
     })
 }
 

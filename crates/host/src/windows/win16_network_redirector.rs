@@ -3,6 +3,8 @@
 //! The Win16 side supplies owned guest bytes. This adapter uses W APIs and the
 //! configured guest codec so host ANSI settings never define guest strings.
 
+type ExtendedNetworkError = (u32, Vec<u8>);
+
 use super::guest_text::GuestTextCodec;
 use runtime::{
     RuntimeError, Win16HostNetworkRedirectorCall as Call,
@@ -162,14 +164,14 @@ fn query_text(
                     "Windows WNet returned unterminated text",
                 ));
             };
-            return Ok((status, Some(codec.from_wide(&buffer[..end])?.bytes)));
+            return Ok((status, Some(codec.encode_from_utf16(&buffer[..end])?.bytes)));
         }
         if status != ERROR_MORE_DATA {
             return Ok((status, None));
         }
 
         let requested = usize::try_from(length).unwrap_or(usize::MAX);
-        let doubled = buffer.len().checked_mul(2).unwrap_or(usize::MAX);
+        let doubled = buffer.len().saturating_mul(2);
         let next_length = requested
             .saturating_add(1)
             .max(doubled)
@@ -181,7 +183,9 @@ fn query_text(
     }
 }
 
-fn get_last_error(codec: &GuestTextCodec) -> Result<(u32, Option<(u32, Vec<u8>)>), RuntimeError> {
+fn get_last_error(
+    codec: &GuestTextCodec,
+) -> Result<(u32, Option<ExtendedNetworkError>), RuntimeError> {
     let mut message = allocated_wide(INITIAL_TEXT_CAPACITY, "allocate WNet error text")?;
     let mut provider = allocated_wide(INITIAL_TEXT_CAPACITY, "allocate WNet provider name")?;
     loop {
@@ -213,15 +217,14 @@ fn get_last_error(codec: &GuestTextCodec) -> Result<(u32, Option<(u32, Vec<u8>)>
             if end + 1 < message.len() {
                 return Ok((
                     NO_ERROR,
-                    Some((code, codec.from_wide(&message[..end])?.bytes)),
+                    Some((code, codec.encode_from_utf16(&message[..end])?.bytes)),
                 ));
             }
         }
 
         let next_length = message
             .len()
-            .checked_mul(2)
-            .unwrap_or(usize::MAX)
+            .saturating_mul(2)
             .min(MAX_LAST_ERROR_TEXT_UNITS);
         if next_length <= message.len() {
             return Ok((ERROR_MORE_DATA, None));

@@ -100,7 +100,7 @@ pub(super) fn tag_details(
             // host address, not a guest address.
             let result = unsafe { acmFormatTagDetailsW(native_driver, &mut native, query_flags) };
             let details = { format_tag_from_native(codec, &native)? };
-            return Ok(ResultValue::TagDetails { result, details });
+            Ok(ResultValue::TagDetails { result, details })
         }
         Win16HostAcmTagKind::Filter => {
             let mut native = ACMFILTERTAGDETAILSW::default();
@@ -130,7 +130,7 @@ pub(super) fn tag_details(
             // host address, not a guest address.
             let result = unsafe { acmFilterTagDetailsW(native_driver, &mut native, query_flags) };
             let details = { filter_tag_from_native(codec, &native)? };
-            return Ok(ResultValue::TagDetails { result, details });
+            Ok(ResultValue::TagDetails { result, details })
         }
     }
 }
@@ -414,7 +414,8 @@ pub(super) fn tag_enum(
             // escape the call. `acmFormatTagEnumW` returns a non-zero
             // `MMRESULT` on failure and retains no pointer. Every pointer is a
             // host address, not a guest address.
-            let result = unsafe {
+
+            unsafe {
                 acmFormatTagEnumW(
                     native_driver,
                     &mut details,
@@ -422,8 +423,7 @@ pub(super) fn tag_enum(
                     instance,
                     flags,
                 )
-            };
-            result
+            }
         }
         Win16HostAcmTagKind::Filter => {
             let mut details = ACMFILTERTAGDETAILSW::default();
@@ -456,7 +456,8 @@ pub(super) fn tag_enum(
             // escape the call. `acmFilterTagEnumW` returns a non-zero
             // `MMRESULT` on failure and retains no pointer. Every pointer is a
             // host address, not a guest address.
-            let result = unsafe {
+
+            unsafe {
                 acmFilterTagEnumW(
                     native_driver,
                     &mut details,
@@ -464,8 +465,7 @@ pub(super) fn tag_enum(
                     instance,
                     flags,
                 )
-            };
-            result
+            }
         }
     };
     let operation = tag_enum_operation(kind);

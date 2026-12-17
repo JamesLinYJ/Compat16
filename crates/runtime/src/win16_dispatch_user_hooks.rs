@@ -1,23 +1,22 @@
 //! USER hook entrypoints, including checked guest callback continuations.
 
+use crate::invocation::GuestExecution;
+
 use super::Win16State;
 use crate::{RuntimeError, RuntimeHost};
-use dos_kernel::DosKernel;
-use guest_core::memory::Memory;
 use win16_abi::{Win16ExportDescriptor, Win16UserHooksRequest as Request};
-use x86_cpu::Cpu;
 
 impl Win16State {
     pub(super) fn dispatch_user_hooks(
         &mut self,
         request: Request,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         descriptor: &Win16ExportDescriptor,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let value = match request {
             Request::SetWindowsHook {
                 hook_type,
@@ -37,7 +36,12 @@ impl Win16State {
                 hook_slot,
             } => {
                 return self.begin_def_hook_proc(
-                    cpu, dos, memory, host, code, w_param, l_param, hook_slot, return_to,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                    code,
+                    (w_param, l_param),
+                    hook_slot,
+                    return_to,
                 );
             }
             Request::SetWindowsHookEx {
@@ -56,7 +60,12 @@ impl Win16State {
                 l_param,
             } => {
                 return self.begin_call_next_hook_ex(
-                    cpu, dos, memory, host, hook, code, w_param, l_param, return_to,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                    hook,
+                    code,
+                    (w_param, l_param),
+                    return_to,
                 );
             }
         };

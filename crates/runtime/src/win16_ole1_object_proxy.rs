@@ -19,8 +19,8 @@ use x86_cpu::Cpu;
 
 use super::{
     OLE1_ERROR_ADDRESS, OLE1_ERROR_HANDLE, OLE1_ERROR_MEMORY, OLE1_ERROR_OBJECT,
-    Win16Ole1ClientDocHandle, Win16Ole1ClientProxyId, Win16Ole1OperationId, Win16Ole1Status,
-    Win16State, Win16Ole1ClientDocuments,
+    Win16Ole1ClientDocHandle, Win16Ole1ClientDocuments, Win16Ole1ClientProxyId,
+    Win16Ole1OperationId, Win16Ole1Status, Win16State,
 };
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
@@ -276,7 +276,6 @@ impl Win16State {
     /// native setup. On error the caller retains every COM reference and must
     /// release it through the owning STA; this method owns only its guest
     /// allocation. The method never treats a COM object ID as a FAR pointer.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_ole1_native_object_proxy(
         &mut self,
         document: Win16Ole1ClientDocHandle,

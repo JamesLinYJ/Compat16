@@ -1,5 +1,7 @@
 //! Checked runtime continuations for the public Win16 SHELL API family.
 
+use crate::invocation::Win16Call;
+
 use std::sync::Arc;
 
 use guest_core::{Registers, memory::Memory};
@@ -24,9 +26,7 @@ pub(in crate::win16_runtime) struct Win16ShellExecutionContinuation {
 }
 
 impl Win16ShellExecutionContinuation {
-    pub(super) fn terminal_external_application(
-        &self,
-    ) -> Option<(u16, ExternalApplicationKind)> {
+    pub(super) fn terminal_external_application(&self) -> Option<(u16, ExternalApplicationKind)> {
         match self.kind {
             Win16ShellExecutionContinuationKind::WinExec { identity }
             | Win16ShellExecutionContinuationKind::LoadModule { identity } => {
@@ -47,10 +47,20 @@ impl Win16ShellExecutionContinuation {
 }
 
 pub(super) enum Win16ShellExecutionContinuationKind {
-    GetModuleUsage { identity: u16, process: crate::Win16HostProcess },
-    WinExec { identity: u16 },
-    LoadModule { identity: u16 },
-    FreeModule { identity: u16, process: Option<crate::Win16HostProcess> },
+    GetModuleUsage {
+        identity: u16,
+        process: crate::Win16HostProcess,
+    },
+    WinExec {
+        identity: u16,
+    },
+    LoadModule {
+        identity: u16,
+    },
+    FreeModule {
+        identity: u16,
+        process: Option<crate::Win16HostProcess>,
+    },
     DragAcceptFiles,
     Execute {
         identity: u16,
@@ -78,12 +88,17 @@ enum ShellExecutionProjectionState {
     Ready,
     Attempted,
     Failed(std::sync::Arc<RuntimeError>),
-    Complete { value: u32, return_kind: Win16ReturnKind },
+    Complete {
+        value: u32,
+        return_kind: Win16ReturnKind,
+    },
 }
 
 impl ShellExecutionProjection {
     pub(in crate::win16_runtime) fn new() -> Self {
-        Self { state: ShellExecutionProjectionState::Ready }
+        Self {
+            state: ShellExecutionProjectionState::Ready,
+        }
     }
 }
 
@@ -100,7 +115,9 @@ pub(in crate::win16_runtime) fn finish_shell_execution_projection(
             return Ok((*value, *return_kind));
         }
         ShellExecutionProjectionState::Failed(cause) => {
-            return Err(super::callback_lifo::shared_runtime_error(Arc::clone(cause)));
+            return Err(super::callback_lifo::shared_runtime_error(Arc::clone(
+                cause,
+            )));
         }
         ShellExecutionProjectionState::Attempted => {
             return Err(RuntimeError::new(
@@ -139,21 +156,24 @@ fn project_shell_execution_result(
     let reserved_identity = continuation.terminal_external_application();
     let return_kind = continuation.return_kind;
     let value = match (&continuation.kind, result) {
-        (Win16ShellExecutionContinuationKind::GetModuleUsage { identity, process },
-            Win16HostShellExecutionResult::ProcessRunning(running)) => {
-            u32::from(state.external_module_usage(*identity, *process, *running))
-        }
-        (Win16ShellExecutionContinuationKind::FreeModule { identity, process },
-            Win16HostShellExecutionResult::ProcessReleased(released)) => {
-            u32::from(state.finish_external_module_release(*identity, *process, *released)?)
-        }
+        (
+            Win16ShellExecutionContinuationKind::GetModuleUsage { identity, process },
+            Win16HostShellExecutionResult::ProcessRunning(running),
+        ) => u32::from(state.external_module_usage(*identity, *process, *running)),
+        (
+            Win16ShellExecutionContinuationKind::FreeModule { identity, process },
+            Win16HostShellExecutionResult::ProcessReleased(released),
+        ) => u32::from(state.finish_external_module_release(*identity, *process, *released)?),
         (
             Win16ShellExecutionContinuationKind::WinExec { identity }
-                | Win16ShellExecutionContinuationKind::LoadModule { identity },
+            | Win16ShellExecutionContinuationKind::LoadModule { identity },
             Win16HostShellExecutionResult::WinExec(Ok(activation)),
         ) => {
             let (application_state, program_path) = match activation {
-                Win16HostShellActivation::ProcessStarted { process, program_path } => (
+                Win16HostShellActivation::ProcessStarted {
+                    process,
+                    program_path,
+                } => (
                     ExternalApplicationState::ProcessStarted { process: *process },
                     program_path.clone(),
                 ),
@@ -170,7 +190,10 @@ fn project_shell_execution_result(
             // LoadModule already stored its image path. WinExec fills the
             // name only when preparation produced a representable path.
             if let Some(path) = program_path.filter(|path| !path.is_empty()) {
-                let external = state.modules.records.get_mut(identity)
+                let external = state
+                    .modules
+                    .records
+                    .get_mut(identity)
                     .and_then(|record| record.external_application.as_mut());
                 if let Some(external) = external
                     && external.program_path.is_none()
@@ -182,11 +205,15 @@ fn project_shell_execution_result(
         }
         (
             Win16ShellExecutionContinuationKind::WinExec { identity }
-                | Win16ShellExecutionContinuationKind::LoadModule { identity },
+            | Win16ShellExecutionContinuationKind::LoadModule { identity },
             Win16HostShellExecutionResult::WinExec(Err(failure)),
         ) => {
-            rollback_expected_api_failure(state, *identity, ExternalApplicationKind::Activation,
-                RuntimeError::new(Kind::HostFailure, "native WinExec process creation failed"))?;
+            rollback_expected_api_failure(
+                state,
+                *identity,
+                ExternalApplicationKind::Activation,
+                RuntimeError::new(Kind::HostFailure, "native WinExec process creation failed"),
+            )?;
             u32::from(failure.code)
         }
         (
@@ -293,7 +320,10 @@ fn project_shell_execution_result(
                     primary,
                 ));
             }
-            if matches!(error, Win16HostShellFailure::ExecutableInputNotRepresentable(_)) {
+            if matches!(
+                error,
+                Win16HostShellFailure::ExecutableInputNotRepresentable(_)
+            ) {
                 let primary = shell_failure_runtime_error_ref(
                     "Win16 FindExecutable input cannot be represented by the host code page",
                     error,
@@ -305,7 +335,10 @@ fn project_shell_execution_result(
                     primary,
                 ));
             }
-            if matches!(error, Win16HostShellFailure::ExecutablePathNotRepresentable(_)) {
+            if matches!(
+                error,
+                Win16HostShellFailure::ExecutablePathNotRepresentable(_)
+            ) {
                 let primary = shell_failure_runtime_error_ref(
                     "Win16 FindExecutable path cannot be represented in its guest contract",
                     error,
@@ -470,9 +503,15 @@ fn project_shell_execution_result(
             ));
         }
     };
-    if matches!(continuation.kind, Win16ShellExecutionContinuationKind::Execute { .. }) {
+    if matches!(
+        continuation.kind,
+        Win16ShellExecutionContinuationKind::Execute { .. }
+    ) {
         host.observe_win16_io(&crate::Win16IoEvent::ShellExecuteResult { value });
-    } else if matches!(continuation.kind, Win16ShellExecutionContinuationKind::WinExec { .. }) {
+    } else if matches!(
+        continuation.kind,
+        Win16ShellExecutionContinuationKind::WinExec { .. }
+    ) {
         let native_error = match result {
             Win16HostShellExecutionResult::WinExec(Err(failure)) => failure.native_error,
             _ => None,
@@ -487,59 +526,111 @@ fn project_shell_execution_result(
 
 impl Win16State {
     pub(in crate::win16_runtime) fn begin_external_module_usage(
-        &mut self, identity: u16, process: crate::Win16HostProcess,
-        registers: &mut Registers, memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        identity: u16,
+        process: crate::Win16HostProcess,
+        registers: &mut Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        self.begin_window_operation(registers, memory, host,
-            Win16WindowOperation::ShellExecution(Win16HostShellExecutionOperation::QueryProcess { process }),
+        self.begin_window_operation(
+            registers,
+            memory,
+            host,
+            Win16WindowOperation::ShellExecution(Win16HostShellExecutionOperation::QueryProcess {
+                process,
+            }),
             WindowReturn::ShellExecution(Win16ShellExecutionContinuation {
                 kind: Win16ShellExecutionContinuationKind::GetModuleUsage { identity, process },
                 return_kind: Win16ReturnKind::Word,
-            }), return_to)
+            }),
+            return_to,
+        )
     }
 
     pub(in crate::win16_runtime) fn begin_external_module_release(
-        &mut self, identity: u16, process: Option<crate::Win16HostProcess>,
-        registers: &mut Registers, memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        identity: u16,
+        process: Option<crate::Win16HostProcess>,
+        registers: &mut Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        self.modules.records.get_mut(&identity).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "FreeModule program identity disappeared before begin"))?
+        self.modules
+            .records
+            .get_mut(&identity)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "FreeModule program identity disappeared before begin",
+                )
+            })?
             .state = super::module_registry::ModuleState::Unloading;
-        self.begin_window_operation(registers, memory, host,
-            Win16WindowOperation::ShellExecution(Win16HostShellExecutionOperation::ReleaseProcess { process }),
+        self.begin_window_operation(
+            registers,
+            memory,
+            host,
+            Win16WindowOperation::ShellExecution(
+                Win16HostShellExecutionOperation::ReleaseProcess { process },
+            ),
             WindowReturn::ShellExecution(Win16ShellExecutionContinuation {
                 kind: Win16ShellExecutionContinuationKind::FreeModule { identity, process },
                 return_kind: Win16ReturnKind::Word,
-            }), return_to)
+            }),
+            return_to,
+        )
     }
 
     pub(in crate::win16_runtime) fn begin_module_program(
-        &mut self, operation: Win16HostShellExecutionOperation,
-        registers: &mut Registers, memory: &mut Memory, host: &mut impl RuntimeHost,
+        &mut self,
+        operation: Win16HostShellExecutionOperation,
+        registers: &mut Registers,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        let identity = match self.reserve_external_application(ExternalApplicationKind::Activation) {
+        let identity = match self.reserve_external_application(ExternalApplicationKind::Activation)
+        {
             Ok(identity) => identity,
             Err(error) if error.kind() == Kind::ResourceExhausted => {
-                return self.complete_return(registers, return_to.0, return_to.1,
-                    return_to.2, 8, Win16ReturnKind::Word);
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    8,
+                    Win16ReturnKind::Word,
+                );
             }
             Err(error) => return Err(error),
         };
         if let Win16HostShellExecutionOperation::LoadModule { image, .. } = &operation {
-            self.modules.records.get_mut(&identity).expect("reserved program module")
-                .external_application.as_mut().expect("reserved external program module")
+            self.modules
+                .records
+                .get_mut(&identity)
+                .expect("reserved program module")
+                .external_application
+                .as_mut()
+                .expect("reserved external program module")
                 .program_path = Some(image.path.clone());
         }
-        self.begin_reserved_shell_operation(registers, memory, host,
+        self.begin_reserved_shell_operation(
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             Win16WindowOperation::ShellExecution(operation),
-            identity, ExternalApplicationKind::Activation,
+            identity,
+            ExternalApplicationKind::Activation,
             WindowReturn::ShellExecution(Win16ShellExecutionContinuation {
                 kind: Win16ShellExecutionContinuationKind::LoadModule { identity },
                 return_kind: Win16ReturnKind::Word,
-            }), return_to)
+            }),
+            return_to,
+        )
     }
 
     pub(in crate::win16_runtime) fn begin_shell_execution_request(
@@ -560,23 +651,46 @@ impl Win16State {
                     directory: &directory,
                     show,
                 });
-                let directory = self.kernel_file_system.current_directory_canonical(owner)?.clone();
-                let environment = self.compat.environment_list_bytes(&self.selectors, memory)?;
-                let identity = match self.reserve_external_application(ExternalApplicationKind::Activation) {
-                    Ok(identity) => identity,
-                    Err(error) if error.kind() == Kind::ResourceExhausted => {
-                        return self.complete_return(registers, return_to.0, return_to.1,
-                            return_to.2, 8, return_kind);
-                    }
-                    Err(error) => return Err(error),
-                };
+                let directory = self
+                    .kernel_file_system
+                    .current_directory_canonical(owner)?
+                    .clone();
+                let environment = self
+                    .compat
+                    .environment_list_bytes(&self.selectors, memory)?;
+                let identity =
+                    match self.reserve_external_application(ExternalApplicationKind::Activation) {
+                        Ok(identity) => identity,
+                        Err(error) if error.kind() == Kind::ResourceExhausted => {
+                            return self.complete_return(
+                                registers,
+                                return_to.0,
+                                return_to.1,
+                                return_to.2,
+                                8,
+                                return_kind,
+                            );
+                        }
+                        Err(error) => return Err(error),
+                    };
                 self.begin_reserved_shell_operation(
-                    registers, memory, host,
-                    Win16WindowOperation::ShellExecution(Win16HostShellExecutionOperation::WinExec {
-                        command_line, directory, application_path: self.module_path.clone(),
-                        environment, owner, show,
-                    }),
-                    identity, ExternalApplicationKind::Activation,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
+                    Win16WindowOperation::ShellExecution(
+                        Win16HostShellExecutionOperation::WinExec {
+                            command_line,
+                            directory,
+                            application_path: self.module_path.clone(),
+                            environment,
+                            owner,
+                            show,
+                        },
+                    ),
+                    identity,
+                    ExternalApplicationKind::Activation,
                     WindowReturn::ShellExecution(Win16ShellExecutionContinuation {
                         kind: Win16ShellExecutionContinuationKind::WinExec { identity },
                         return_kind,
@@ -593,7 +707,9 @@ impl Win16State {
                 show,
             } => {
                 host.observe_win16_io(&crate::Win16IoEvent::ShellExecuteRequest {
-                    file: &file, parameters: parameters.as_deref(), directory: directory.as_deref(),
+                    file: &file,
+                    parameters: parameters.as_deref(),
+                    directory: directory.as_deref(),
                 });
                 let identity =
                     match self.reserve_external_application(ExternalApplicationKind::Activation) {
@@ -619,9 +735,11 @@ impl Win16State {
                     show,
                 };
                 self.begin_reserved_shell_operation(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowOperation::ShellExecution(operation),
                     identity,
                     ExternalApplicationKind::Activation,
@@ -657,9 +775,11 @@ impl Win16State {
                 let operation =
                     Win16HostShellExecutionOperation::FindExecutable { file, directory };
                 self.begin_reserved_shell_operation(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowOperation::ShellExecution(operation),
                     identity,
                     ExternalApplicationKind::Association,
@@ -732,29 +852,40 @@ impl Win16State {
 
     fn begin_reserved_shell_operation(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         operation: Win16WindowOperation,
         identity: u16,
         kind: ExternalApplicationKind,
         continuation: WindowReturn,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let source = operation.native_operation_kind();
         if let Err(error) = self.push_window_operation(registers.clone(), return_to, continuation) {
             return Err(rollback_preserving_primary(self, identity, kind, error));
         }
-        self.window_operations.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "Win16 Shell operation disappeared before native begin",
-        ))?.native_source = Some(source);
+        self.window_operations
+            .last_mut()
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 Shell operation disappeared before native begin",
+                )
+            })?
+            .native_source = Some(source);
         self.mark_window_begin_pending(source)?;
         let step = match host.win16_window_begin(operation) {
             Ok(step) => step,
             Err(error) => {
                 if !matches!(
-                    self.window_operations.last().and_then(|frame| frame.continuation()),
+                    self.window_operations
+                        .last()
+                        .and_then(|frame| frame.continuation()),
                     Some(WindowReturn::ShellExecution(_))
                 ) {
                     return Err(RuntimeError::new(

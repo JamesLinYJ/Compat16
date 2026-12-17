@@ -311,15 +311,12 @@ fn sparse_and_tag_only_blocks_preserve_unwritten_extended_payloads() {
             assert_eq!(state.values, before);
             assert_eq!((state.status >> 11) & 7, (top + budget as u16) & 7);
             assert_eq!(state.tags, if budget == 1 { 0xfff3 } else { 0xffff });
-            for i in 0..budget as usize {
+            for (i, value) in values[..budget as usize].iter().enumerate() {
                 let offset = 1 + i * 20;
-                assert_eq!(
-                    &bytes[offset..offset + 8],
-                    &values[i].significand.to_le_bytes()
-                );
+                assert_eq!(&bytes[offset..offset + 8], &value.significand.to_le_bytes());
                 assert_eq!(
                     &bytes[offset + 8..offset + 10],
-                    &values[i].sign_exponent.to_le_bytes()
+                    &value.sign_exponent.to_le_bytes()
                 );
                 bytes[offset..offset + 10].fill(0xa5);
             }

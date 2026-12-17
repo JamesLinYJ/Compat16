@@ -131,9 +131,10 @@ fn validate_call_proc_ex<'a>(
     })
 }
 
-fn validate_prepared_pointers(frame: &Win16GenericThunkFrame, prepared_arguments: &[u32])
-    -> Result<(), RuntimeError>
-{
+fn validate_prepared_pointers(
+    frame: &Win16GenericThunkFrame,
+    prepared_arguments: &[u32],
+) -> Result<(), RuntimeError> {
     let valid_pointer_bits = match frame.parameter_count {
         32 => u32::MAX,
         count => (1_u32 << count) - 1,
@@ -146,8 +147,9 @@ fn validate_prepared_pointers(frame: &Win16GenericThunkFrame, prepared_arguments
     }
     for (index, (decoded, prepared)) in frame.parameters.iter().zip(prepared_arguments).enumerate()
     {
-        let pointer_bit = frame.parameter_pointer_bit(index).ok_or_else(||
-            invariant("generic-thunk parameter has no valid source-order mask bit"))?;
+        let pointer_bit = frame.parameter_pointer_bit(index).ok_or_else(|| {
+            invariant("generic-thunk parameter has no valid source-order mask bit")
+        })?;
         let converted = frame.pointer_mask & pointer_bit != 0;
         if (!converted && decoded != prepared) || (*decoded == 0 && *prepared != 0) {
             return Err(invariant(

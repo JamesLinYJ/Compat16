@@ -2,9 +2,7 @@
 
 use super::*;
 
-pub(super) fn poll(
-    host: &mut Win16WaveHost,
-) -> Result<Option<Win16HostWaveEvent>, RuntimeError> {
+pub(super) fn poll(host: &mut Win16WaveHost) -> Result<Option<Win16HostWaveEvent>, RuntimeError> {
     loop {
         if let Some(event) = host.pending_wave_events.pop_front() {
             match sound::consume_wave_event(host, &event) {

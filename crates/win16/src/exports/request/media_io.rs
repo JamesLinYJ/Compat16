@@ -1,7 +1,7 @@
 //! Synchronous Win16 MMIO requests and fixed MMCKINFO16 conversion.
 
-use zerocopy::byteorder::little_endian::U32;
 use zerocopy::byteorder::little_endian::U16;
+use zerocopy::byteorder::little_endian::U32;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 pub const MMCKINFO16_SIZE: usize = 20;
@@ -10,23 +10,92 @@ pub const MMIOINFO16_ERROR_OFFSET: usize = 12;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16MediaIoRequest {
-    Open { path_far: u32, info: u32, flags: u32 },
-    Close { handle: u16, flags: u16 },
-    Read { handle: u16, buffer: u32, count: i32 },
-    Write { handle: u16, buffer: u32, count: i32 },
-    Seek { handle: u16, offset: i32, origin: i16 },
-    Flush { handle: u16, flags: u16 },
-    StringToFourCc { text: Option<Vec<u8>>, flags: u16 },
-    Descend { handle: u16, chunk: u32, parent: u32, flags: u16 },
-    Ascend { handle: u16, chunk: u32, flags: u16 },
-    CreateChunk { handle: u16, chunk: u32, flags: u16 },
-    Rename { old_path: Vec<u8>, new_path: Vec<u8>, info: u32, flags: u32 },
-    GetInfo { handle: u16, info: u32, flags: u16 },
-    SetInfo { handle: u16, info: u32, flags: u16 },
-    SetBuffer { handle: u16, buffer: u32, size: i32, flags: u16 },
-    Advance { handle: u16, info: u32, flags: u16 },
-    InstallIoProc { fourcc: u32, procedure: u32, flags: u32 },
-    SendMessage { handle: u16, message: u16, param1: i32, param2: i32 },
+    Open {
+        path_far: u32,
+        info: u32,
+        flags: u32,
+    },
+    Close {
+        handle: u16,
+        flags: u16,
+    },
+    Read {
+        handle: u16,
+        buffer: u32,
+        count: i32,
+    },
+    Write {
+        handle: u16,
+        buffer: u32,
+        count: i32,
+    },
+    Seek {
+        handle: u16,
+        offset: i32,
+        origin: i16,
+    },
+    Flush {
+        handle: u16,
+        flags: u16,
+    },
+    StringToFourCc {
+        text: Option<Vec<u8>>,
+        flags: u16,
+    },
+    Descend {
+        handle: u16,
+        chunk: u32,
+        parent: u32,
+        flags: u16,
+    },
+    Ascend {
+        handle: u16,
+        chunk: u32,
+        flags: u16,
+    },
+    CreateChunk {
+        handle: u16,
+        chunk: u32,
+        flags: u16,
+    },
+    Rename {
+        old_path: Vec<u8>,
+        new_path: Vec<u8>,
+        info: u32,
+        flags: u32,
+    },
+    GetInfo {
+        handle: u16,
+        info: u32,
+        flags: u16,
+    },
+    SetInfo {
+        handle: u16,
+        info: u32,
+        flags: u16,
+    },
+    SetBuffer {
+        handle: u16,
+        buffer: u32,
+        size: i32,
+        flags: u16,
+    },
+    Advance {
+        handle: u16,
+        info: u32,
+        flags: u16,
+    },
+    InstallIoProc {
+        fourcc: u32,
+        procedure: u32,
+        flags: u32,
+    },
+    SendMessage {
+        handle: u16,
+        message: u16,
+        param1: i32,
+        param2: i32,
+    },
 }
 
 /// SDK 3.1 `MMIOINFO` as a 66-byte packed guest record.
@@ -132,7 +201,11 @@ impl Win16MmioInfo16 {
             end_write: U32::new(self.end_write),
             buffer_offset: U32::new(self.buffer_offset as u32),
             disk_offset: U32::new(self.disk_offset as u32),
-            info: [U32::new(self.info[0]), U32::new(self.info[1]), U32::new(self.info[2])],
+            info: [
+                U32::new(self.info[0]),
+                U32::new(self.info[1]),
+                U32::new(self.info[2])
+            ],
             reserved_1: U32::new(self.reserved_1),
             reserved_2: U32::new(self.reserved_2),
             handle: U16::new(self.handle),

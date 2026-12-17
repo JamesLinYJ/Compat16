@@ -107,8 +107,7 @@ impl NativeState {
     pub(super) fn begin_data_transfer(
         &mut self,
         operation: Win16HostDdeOperation,
-        token: Win16HostDdeData,
-        instance: Win16HostDdeInstance,
+        (token, instance): (Win16HostDdeData, Win16HostDdeInstance),
         native: HDDEDATA,
         origin: DataOrigin,
         format: u16,

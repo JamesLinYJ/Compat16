@@ -1,9 +1,9 @@
-use rustc_apfloat::{ieee::Quad, Round};
+use rustc_apfloat::{Round, ieee::Quad};
 
 use crate::x87_math::{self, MathResult};
-use crate::x87_state::{Ext80, X87State, X87_C1, X87_C2};
+use crate::x87_state::{Ext80, X87_C1, X87_C2, X87State};
 
-use super::value::{decode, raw_infinity, Decoded, IE, Number, OE, PE};
+use super::value::{Decoded, IE, Number, OE, PE, decode, raw_infinity};
 
 pub(crate) fn input(state: &mut X87State, raw: Ext80) -> Option<Decoded> {
     let decoded = decode(raw);
@@ -17,8 +17,7 @@ pub(crate) fn inputs(
 ) -> Option<(Decoded, Decoded)> {
     let left = decode(first);
     let right = decode(second);
-    crate::x87::raise_flags(state, prioritized_input_flags(&[left, right]))
-        .then_some((left, right))
+    crate::x87::raise_flags(state, prioritized_input_flags(&[left, right])).then_some((left, right))
 }
 
 /// Intel's exception precedence puts unsupported/SNaN invalid and QNaN
@@ -39,11 +38,7 @@ pub(crate) fn prioritized_input_flags(inputs: &[Decoded]) -> u16 {
 
 /// Convert one Quad approximation to the architectural 64-bit x87 precision.
 /// Transcendental instructions ignore the x87 PC field; RC still applies.
-pub(crate) fn round_quad(
-    state: &X87State,
-    value: Quad,
-    known_inexact: bool,
-) -> MathResult {
+pub(crate) fn round_quad(state: &X87State, value: Quad, known_inexact: bool) -> MathResult {
     round_quad_scaled(state, value, 0, known_inexact)
 }
 

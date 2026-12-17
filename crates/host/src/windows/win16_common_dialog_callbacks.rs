@@ -3,8 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime::{DiagnosticKind as Kind, RuntimeError, Win16HostFindReplaceNotification,
-    Win16HostMessageOutput, Win16HostWindow};
+use runtime::{
+    DiagnosticKind as Kind, RuntimeError, Win16HostFindReplaceNotification, Win16HostMessageOutput,
+    Win16HostWindow,
+};
 use windows_sys::Win32::Foundation::HWND;
 
 use super::win16_common_dialog_worker::{self as dialogs, RegisteredCommonDialogMessage};
@@ -23,16 +25,18 @@ pub(super) fn terminal_guard(
 ) -> TerminalNotificationGuard {
     TerminalNotificationGuard {
         state: Rc::clone(state),
-        notification: notification.filter(|value| value.dialog_terminated).cloned(),
+        notification: notification
+            .filter(|value| value.dialog_terminated)
+            .cloned(),
     }
 }
 
 impl Drop for TerminalNotificationGuard {
     fn drop(&mut self) {
-        if let Some(notification) = self.notification.as_ref() {
-            if let Err(error) = dialogs::finish_terminal(&self.state, notification) {
-                super::win16_window_callbacks::fail_worker(&self.state, error);
-            }
+        if let Some(notification) = self.notification.as_ref()
+            && let Err(error) = dialogs::finish_terminal(&self.state, notification)
+        {
+            super::win16_window_callbacks::fail_worker(&self.state, error);
         }
     }
 }
@@ -64,25 +68,28 @@ pub(super) fn write_output(
     let exact_source = {
         let state = state.borrow();
         state.live_callbacks.last().is_some_and(|frame| {
-            frame.identity.is_some_and(|identity| {
-                receiver == Some((identity.window, frame.hwnd))
-            })
+            frame
+                .identity
+                .is_some_and(|identity| receiver == Some((identity.window, frame.hwnd)))
                 && frame.message == Some(message)
-                && frame.native_message_context == Some(NativeCallbackContext::FindReplace {
-                    request_id: *request_id, native_l_param,
-                })
+                && frame.native_message_context
+                    == Some(NativeCallbackContext::FindReplace {
+                        request_id: *request_id,
+                        native_l_param,
+                    })
         })
     };
     if !exact_source {
         return false;
     }
-    match dialogs::apply_find_replace_update(
-        state, *request_id, native_l_param, update.as_ref(),
-    ) {
+    match dialogs::apply_find_replace_update(state, *request_id, native_l_param, update.as_ref()) {
         Ok(true) => true,
         Ok(false) => {
-            super::win16_window_position::report_diagnostic(state, Kind::CompatibilityGap,
-                "Find/Replace callback output belongs to a retired dialog; output omitted");
+            super::win16_window_position::report_diagnostic(
+                state,
+                Kind::CompatibilityGap,
+                "Find/Replace callback output belongs to a retired dialog; output omitted",
+            );
             true
         }
         Err(error) => {

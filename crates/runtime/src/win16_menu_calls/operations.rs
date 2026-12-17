@@ -1,5 +1,7 @@
 //! USER menu state, item, tracking, and output-buffer operations.
 
+use crate::invocation::Win16Call;
+
 use win16_abi::Access;
 
 use super::*;
@@ -22,9 +24,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::Destroy { menu },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -49,9 +53,11 @@ impl Win16State {
                     );
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::CheckItem { menu, item, flags },
                     MenuCallKind::ItemFlags,
                     return_kind,
@@ -69,9 +75,11 @@ impl Win16State {
                     );
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::EnableItem { menu, item, flags },
                     MenuCallKind::ItemFlags,
                     return_kind,
@@ -84,9 +92,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetSystemMenu {
                         window,
                         revert: revert != 0,
@@ -102,9 +112,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenu { window },
                     MenuCallKind::Handle,
                     return_kind,
@@ -125,9 +137,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::HiliteItem {
                         window,
                         menu,
@@ -141,9 +155,11 @@ impl Win16State {
                 )
             }
             Request::EndMenu => self.submit_menu_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16MenuOperation::EndMenu,
                 MenuCallKind::Boolean,
                 return_kind,
@@ -155,9 +171,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::IsMenu { menu },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -185,9 +203,11 @@ impl Win16State {
                     );
                 }
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuItemId { menu, position },
                     MenuCallKind::ItemId,
                     return_kind,
@@ -208,9 +228,11 @@ impl Win16State {
                     Some(menu)
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::SetSystemMenu { window, menu },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -223,9 +245,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::SetMenuContextHelpId { menu, help_id },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -238,9 +262,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuContextHelpId { menu },
                     MenuCallKind::ContextHelpId,
                     return_kind,
@@ -249,9 +275,11 @@ impl Win16State {
                 )
             }
             Request::GetMenuCheckMarkDimensions => self.submit_menu_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16MenuOperation::GetMenuCheckMarkDimensions,
                 MenuCallKind::CheckMarkDimensions,
                 return_kind,
@@ -263,9 +291,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::MakeMenuRToL {
                         menu,
                         right_to_left: flags != 0,
@@ -300,7 +330,10 @@ impl Win16State {
                     .translate(output_pointer, Access::Write, 8, memory)
                     .map_err(crate::runtime_error)?;
                 let output = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, output_pointer, 8,
+                    self,
+                    memory,
+                    output_pointer,
+                    8,
                 )?;
                 let window = if window == 0 {
                     None
@@ -311,9 +344,11 @@ impl Win16State {
                     Some(window)
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuItemRect { window, menu, item },
                     MenuCallKind::MenuRect,
                     return_kind,
@@ -332,9 +367,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::CheckRadioItem {
                         menu,
                         first,
@@ -370,9 +407,11 @@ impl Win16State {
                         return self.menu_immediate(registers, return_to, 0, return_kind);
                     };
                     self.submit_menu_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16MenuOperation::AppendMenu {
                             menu,
                             flags: action_flags & !flags::MF_APPEND,
@@ -385,9 +424,11 @@ impl Win16State {
                     )
                 } else if action_flags & flags::MF_DELETE != 0 {
                     self.submit_menu_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16MenuOperation::DeleteMenu {
                             menu,
                             item: position,
@@ -406,9 +447,11 @@ impl Win16State {
                         return self.menu_immediate(registers, return_to, 0, return_kind);
                     };
                     self.submit_menu_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16MenuOperation::ModifyMenu {
                             menu,
                             position,
@@ -427,9 +470,11 @@ impl Win16State {
                         item_id
                     };
                     self.submit_menu_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16MenuOperation::RemoveMenu {
                             menu,
                             item,
@@ -447,9 +492,11 @@ impl Win16State {
                         return self.menu_immediate(registers, return_to, 0, return_kind);
                     };
                     self.submit_menu_call(
-                        registers,
-                        memory,
-                        host,
+                        Win16Call {
+                            registers,
+                            memory,
+                            host,
+                        },
                         Win16MenuOperation::InsertMenu {
                             menu,
                             position: flags::insert_menu_native_position(position, action_flags),
@@ -473,9 +520,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 }
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetSubMenu { menu, position },
                     MenuCallKind::Handle,
                     return_kind,
@@ -496,9 +545,11 @@ impl Win16State {
                     Some(menu)
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::SetMenu { window, menu },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -511,9 +562,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::DrawMenuBar { window },
                     MenuCallKind::Void,
                     return_kind,
@@ -532,9 +585,12 @@ impl Win16State {
                     // USER.161 terminates a supplied buffer even on a failed
                     // menu lookup. Only the first byte is written.
                     if capacity > 0 && output != 0 {
-                        let start = self.selectors.pointer_from_far(output)
+                        let start = self
+                            .selectors
+                            .pointer_from_far(output)
                             .map_err(crate::runtime_error)?;
-                        self.selectors.write(memory, start, &[0])
+                        self.selectors
+                            .write(memory, start, &[0])
                             .map_err(crate::runtime_error)?;
                     }
                     return self.menu_immediate(registers, return_to, 0, return_kind);
@@ -561,9 +617,11 @@ impl Win16State {
                     (0, None)
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuString {
                         menu,
                         item,
@@ -586,9 +644,11 @@ impl Win16State {
                     );
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuState { menu, item, flags },
                     MenuCallKind::ItemFlags,
                     return_kind,
@@ -606,9 +666,11 @@ impl Win16State {
                     );
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::GetMenuItemCount { menu },
                     MenuCallKind::ItemCount,
                     return_kind,
@@ -631,9 +693,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::InsertMenu {
                         menu,
                         position: flags::insert_menu_native_position(position, flags),
@@ -660,9 +724,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::AppendMenu { menu, flags, item },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -685,9 +751,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::ModifyMenu {
                         menu,
                         position,
@@ -719,9 +787,11 @@ impl Win16State {
                     None => return self.menu_immediate(registers, return_to, 0, return_kind),
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::SetMenuItemBitmaps {
                         menu,
                         position,
@@ -740,9 +810,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::RemoveMenu { menu, item, flags },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -755,9 +827,11 @@ impl Win16State {
                     return self.menu_immediate(registers, return_to, 0, return_kind);
                 };
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::DeleteMenu { menu, item, flags },
                     MenuCallKind::Boolean,
                     return_kind,
@@ -787,9 +861,11 @@ impl Win16State {
                 };
                 let rect = self.read_menu_rect(rect, memory)?;
                 self.submit_menu_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16MenuOperation::TrackPopupMenu {
                         menu,
                         flags,

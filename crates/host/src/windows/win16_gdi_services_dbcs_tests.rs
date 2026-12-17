@@ -47,7 +47,11 @@ fn kerning_numeric_dbcs_codes_pack_lead_byte_high() {
     ] {
         let codec = GuestTextCodec::new(page).unwrap();
         let actual = guest_character_from_wide(codec, character);
-        assert_eq!(actual, Some(code), "code page {page}, Unicode {character:#06x}");
+        assert_eq!(
+            actual,
+            Some(code),
+            "code page {page}, Unicode {character:#06x}"
+        );
         assert_eq!(
             guest_character_range(codec, actual.unwrap(), actual.unwrap()),
             Some(vec![character]),
@@ -58,8 +62,17 @@ fn kerning_numeric_dbcs_codes_pack_lead_byte_high() {
 #[test]
 fn numeric_sbcs_codes_keep_existing_mappings() {
     let western = GuestTextCodec::new(1252).unwrap();
-    for (code, character) in [(0, 0), (0x41, 0x41), (0x80, 0x20ac), (0x81, 0x81), (0xff, 0xff)] {
-        assert_eq!(guest_character_range(western, code, code), Some(vec![character]));
+    for (code, character) in [
+        (0, 0),
+        (0x41, 0x41),
+        (0x80, 0x20ac),
+        (0x81, 0x81),
+        (0xff, 0xff),
+    ] {
+        assert_eq!(
+            guest_character_range(western, code, code),
+            Some(vec![character])
+        );
         assert_eq!(guest_character_from_wide(western, character), Some(code));
     }
     assert_eq!(
@@ -67,7 +80,10 @@ fn numeric_sbcs_codes_keep_existing_mappings() {
         Some(vec![0x41, 0x42, 0x43]),
     );
     let japanese = GuestTextCodec::new(932).unwrap();
-    assert_eq!(guest_character_range(japanese, 0xa6, 0xa6), Some(vec![0xff66]));
+    assert_eq!(
+        guest_character_range(japanese, 0xa6, 0xa6),
+        Some(vec![0xff66])
+    );
     assert_eq!(guest_character_from_wide(japanese, 0xff66), Some(0xa6));
 }
 
@@ -76,7 +92,10 @@ fn numeric_conversion_retains_existing_replacement_policy() {
     let japanese = GuestTextCodec::new(932).unwrap();
     // ABC decoding retains the general text codec's replacement policy;
     // changing numeric byte order must not adopt GetCharWidth's strict decoder.
-    let expected = japanese.to_wide(&[0x81]).ok().filter(|wide| wide.len() == 1);
+    let expected = japanese
+        .to_wide(&[0x81])
+        .ok()
+        .filter(|wide| wide.len() == 1);
     assert_eq!(guest_character_range(japanese, 0x81, 0x81), expected);
     // Kerning projection continues to omit characters requiring substitution.
     let western = GuestTextCodec::new(1252).unwrap();

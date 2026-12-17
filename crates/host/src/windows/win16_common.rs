@@ -263,13 +263,7 @@ fn read_profile_key_text(
 fn profile_integer_bytes(units: &[u16]) -> Vec<u8> {
     units
         .iter()
-        .map(|unit| {
-            if *unit <= 0x7f {
-                *unit as u8
-            } else {
-                0xff
-            }
-        })
+        .map(|unit| if *unit <= 0x7f { *unit as u8 } else { 0xff })
         .collect()
 }
 
@@ -548,7 +542,8 @@ fn encode_profile_string(
     {
         source_length = source_length.saturating_sub(1);
     }
-    let encoded = codec.from_wide_bounded(&wide[..source_length], capacity.saturating_sub(1))?;
+    let encoded =
+        codec.encode_from_utf16_bounded(&wide[..source_length], capacity.saturating_sub(1))?;
     let byte_count = encoded.bytes.len();
     buffer[..byte_count].copy_from_slice(&encoded.bytes);
     let truncated = native_truncated || encoded.truncated;

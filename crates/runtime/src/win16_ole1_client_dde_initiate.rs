@@ -179,14 +179,8 @@ pub(in crate::win16_runtime) fn embedded_document_topic(
 /// State for the process-wide embedded-topic suffix used by NTVDM's OLE1
 /// client. The first allocated suffix is `#001`; after `#999`, it wraps to
 /// `#000`. This counter is isolated from DDE transaction/generation IDs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub(in crate::win16_runtime) struct Win16Ole1EmbeddedTopicSerial(u16);
-
-impl Default for Win16Ole1EmbeddedTopicSerial {
-    fn default() -> Self {
-        Self(0)
-    }
-}
 
 impl Win16Ole1EmbeddedTopicSerial {
     pub(in crate::win16_runtime) fn take_next(&mut self) -> u16 {

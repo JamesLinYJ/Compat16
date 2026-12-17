@@ -174,7 +174,9 @@ pub(crate) fn validate_runtime_code_transfer(
             let resulting_cpl = if is_return {
                 record.descriptor.validate_code_return(selector, cpl)
             } else {
-                record.descriptor.validate_direct_code_transfer(selector, cpl)
+                record
+                    .descriptor
+                    .validate_direct_code_transfer(selector, cpl)
             }
             .map_err(|fault| map_fault(fault, bus))?;
             if u32::from(target) > record.descriptor.limit {

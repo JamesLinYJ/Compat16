@@ -190,13 +190,11 @@ fn child_dialog(state: &Rc<RefCell<WorkerState>>, with_icon: bool) {
     let (operation, creation) = push_operation(state);
     let result = super::super::win16_user_services_dialog::create(
         state,
-        operation,
-        creation,
+        (operation, creation),
         1,
         Some(parent_token),
         template,
-        false,
-        0,
+        (false, 0),
         Some(dialog_proc),
     );
     state.borrow_mut().active_operations.pop();

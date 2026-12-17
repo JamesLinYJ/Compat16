@@ -15,7 +15,10 @@ pub enum Win16CharacterClassification {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16UserAnsiRequest {
     /// USER.433–436 consume only the low byte of the Pascal WORD argument.
-    ClassifyCharacter { value: u8, classification: Win16CharacterClassification },
+    ClassifyCharacter {
+        value: u8,
+        classification: Win16CharacterClassification,
+    },
 
     /// Lowercase a Win16 ANSI string in place or convert the encoded
     /// single-character form. The string form retains its guest FAR pointer

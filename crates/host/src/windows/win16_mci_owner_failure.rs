@@ -1,7 +1,7 @@
 use super::*;
+use runtime::DiagnosticKind as Kind;
 use std::collections::TryReserveError;
 use std::{error::Error, fmt};
-use runtime::DiagnosticKind as Kind;
 
 pub(super) struct MciCallbackFailureCause {
     pub(super) native_device: u32,
@@ -81,10 +81,19 @@ impl fmt::Display for MciNotificationFailureCause {
             wrote_cause = true;
         }
         for (label, failure) in [
-            ("native MCI wait wake failure", &self.worker_wait_wake_failure),
-            ("entered native MCI YIELD failure", &self.entered_yield_failure),
+            (
+                "native MCI wait wake failure",
+                &self.worker_wait_wake_failure,
+            ),
+            (
+                "entered native MCI YIELD failure",
+                &self.entered_yield_failure,
+            ),
             ("entered MCI wake failure", &self.entered_yield_wake_failure),
-            ("entered MCI client delivery failure", &self.entered_yield_client_failure),
+            (
+                "entered MCI client delivery failure",
+                &self.entered_yield_client_failure,
+            ),
         ] {
             if let Some(failure) = failure {
                 if wrote_cause {
@@ -144,10 +153,26 @@ impl Error for MciNotificationFailureCause {
                     .as_ref()
                     .map(|failure| failure.as_ref() as &(dyn Error + 'static))
             })
-            .or_else(|| self.entered_yield_failure.as_ref().map(|v| v.as_ref() as &(dyn Error + 'static)))
-            .or_else(|| self.worker_wait_wake_failure.as_ref().map(|v| v.as_ref() as &(dyn Error + 'static)))
-            .or_else(|| self.entered_yield_wake_failure.as_ref().map(|v| v.as_ref() as &(dyn Error + 'static)))
-            .or_else(|| self.entered_yield_client_failure.as_ref().map(|v| v.as_ref() as &(dyn Error + 'static)))
+            .or_else(|| {
+                self.entered_yield_failure
+                    .as_ref()
+                    .map(|v| v.as_ref() as &(dyn Error + 'static))
+            })
+            .or_else(|| {
+                self.worker_wait_wake_failure
+                    .as_ref()
+                    .map(|v| v.as_ref() as &(dyn Error + 'static))
+            })
+            .or_else(|| {
+                self.entered_yield_wake_failure
+                    .as_ref()
+                    .map(|v| v.as_ref() as &(dyn Error + 'static))
+            })
+            .or_else(|| {
+                self.entered_yield_client_failure
+                    .as_ref()
+                    .map(|v| v.as_ref() as &(dyn Error + 'static))
+            })
     }
 }
 
@@ -252,11 +277,31 @@ impl MciNotificationLedger {
             .iter()
             .map(|failure| failure.cause.kind())
             .chain(self.wake_failures.iter().map(|failure| failure.kind()))
-            .chain(self.worker_wait_failure.iter().map(|failure| failure.kind()))
-            .chain(self.worker_wait_wake_failure.iter().map(|failure| failure.kind()))
-            .chain(self.entered_yield_failure.iter().map(|failure| failure.kind()))
-            .chain(self.entered_yield_wake_failure.iter().map(|failure| failure.kind()))
-            .chain(self.entered_yield_client_failure.iter().map(|failure| failure.kind()))
+            .chain(
+                self.worker_wait_failure
+                    .iter()
+                    .map(|failure| failure.kind()),
+            )
+            .chain(
+                self.worker_wait_wake_failure
+                    .iter()
+                    .map(|failure| failure.kind()),
+            )
+            .chain(
+                self.entered_yield_failure
+                    .iter()
+                    .map(|failure| failure.kind()),
+            )
+            .chain(
+                self.entered_yield_wake_failure
+                    .iter()
+                    .map(|failure| failure.kind()),
+            )
+            .chain(
+                self.entered_yield_client_failure
+                    .iter()
+                    .map(|failure| failure.kind()),
+            )
             .reduce(super::combine_failure_kind)
     }
 

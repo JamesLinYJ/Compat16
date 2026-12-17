@@ -12,7 +12,8 @@ impl Win16State {
         receipt: crate::Win16ComHostShutdownReceipt,
     ) -> Result<(), RuntimeError> {
         let owner = receipt.owner;
-        if !owner.is_valid() || !receipt.callback_ingress_closed || !receipt.native_objects_shutdown {
+        if !owner.is_valid() || !receipt.callback_ingress_closed || !receipt.native_objects_shutdown
+        {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "native OLE1 proxy retirement lacks an exact complete COM-owner receipt",
@@ -47,7 +48,8 @@ impl Win16State {
                     "reserve both exact COM object/client allocation retirements before detaching membership",
                     error,
                 ))?;
-            self.ole1_client_documents.finish_operation(record.operation_id);
+            self.ole1_client_documents
+                .finish_operation(record.operation_id);
             self.ole1_client_documents.remove_native_object_membership(
                 record.document,
                 record.object_far,
@@ -60,13 +62,7 @@ impl Win16State {
                 record.client_proxy_allocation,
                 record.operation_id,
             )?;
-            self.queue_owner_proxy_allocation(
-                owner,
-                record.allocation,
-                Some(record.id),
-                None,
-                0,
-            )?;
+            self.queue_owner_proxy_allocation(owner, record.allocation, Some(record.id), None, 0)?;
             self.ole1_client_documents
                 .native_object_proxies
                 .retain(|candidate| candidate.id != record.id);
@@ -303,8 +299,6 @@ impl Win16State {
             });
         Ok(())
     }
-
-
 }
 
 impl Win16Ole1ClientDocuments {
@@ -338,7 +332,11 @@ impl Win16Ole1ClientDocuments {
                 "native OLE1 object lost its exact client document before owner retirement",
             ));
         };
-        let object_count = document_state.objects.iter().filter(|object| **object == object_far).count();
+        let object_count = document_state
+            .objects
+            .iter()
+            .filter(|object| **object == object_far)
+            .count();
         let client_identity = (object_far, client_far);
         let client_count = document_state
             .object_clients
@@ -376,10 +374,19 @@ impl Win16Ole1ClientDocuments {
         // This helper owns only native COM membership. All labels above were
         // checked before mutation; allocation ownership is transferred by the
         // caller to its exact owner queue after the native shutdown receipt.
-        let document_state = self.documents.get_mut(&document).expect("native document checked");
-        document_state.objects.retain(|object| *object != object_far);
-        document_state.object_clients.retain(|entry| *entry != client_identity);
-        document_state.object_proxy_bindings.retain(|entry| *entry != proxy_identity);
+        let document_state = self
+            .documents
+            .get_mut(&document)
+            .expect("native document checked");
+        document_state
+            .objects
+            .retain(|object| *object != object_far);
+        document_state
+            .object_clients
+            .retain(|entry| *entry != client_identity);
+        document_state
+            .object_proxy_bindings
+            .retain(|entry| *entry != proxy_identity);
         self.client_proxies[binding_index].object = None;
         self.protocol_aliases.retain(|alias| {
             alias.document != Some(document) || alias.canonical_object != object_far
@@ -398,9 +405,11 @@ fn validate_native_object_record_owner(
         Some(record.client_site),
         Some(record.advise_sink),
     ];
-    if interfaces.into_iter().flatten().all(|interface| {
-        interface.owner == owner && interface.object.0 != 0
-    }) {
+    if interfaces
+        .into_iter()
+        .flatten()
+        .all(|interface| interface.owner == owner && interface.object.0 != 0)
+    {
         Ok(())
     } else {
         Err(RuntimeError::new(

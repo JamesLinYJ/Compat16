@@ -25,7 +25,9 @@ pub(super) fn expose_or_dispatch(
 ) -> Result<Option<Win16HostQueuedDelivery>, RuntimeError> {
     let removed = peek_flags & PM_REMOVE != 0;
     if !filter_is_alive(state, filter) {
-        if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+        if removed {
+            super::super::win16_public_dde_advise_retirement::discard(state, &native);
+        }
         super::drop_files::retire_if_native_drop(state, &native, removed)?;
         return Ok(None);
     }
@@ -116,21 +118,31 @@ pub(super) fn expose_or_dispatch(
         return Ok(None);
     };
 
-    if matches!(u16::try_from(native.message),Ok(runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE)) {
+    if matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE)
+    ) {
         match super::super::win16_public_dde_request::queued(state, &native, removed) {
             Ok(Some(message)) => return Ok(Some(Win16HostQueuedDelivery::message(message))),
             Err(error) => {
-                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                if removed {
+                    super::super::win16_public_dde_advise_retirement::discard(state, &native);
+                }
                 return Err(error);
             }
             Ok(None) => return dispatch_native(state, native, filter, peek_flags, from_deferred),
         }
     }
-    if matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)) {
+    if matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA)
+    ) {
         match super::super::win16_public_dde_advise::queued(state, &native, removed) {
             Ok(Some(delivery)) => return Ok(Some(delivery)),
             Err(error) => {
-                if removed { super::super::win16_public_dde_advise_retirement::discard(state, &native); }
+                if removed {
+                    super::super::win16_public_dde_advise_retirement::discard(state, &native);
+                }
                 return Err(error);
             }
             Ok(None) => {}
@@ -138,13 +150,17 @@ pub(super) fn expose_or_dispatch(
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
     }
     if native.message == u32::from(runtime::WM_DDE_ACK) {
-        if let Some(message) = super::super::win16_public_dde_advise_ack::queued(state, &native, removed)? {
+        if let Some(message) =
+            super::super::win16_public_dde_advise_ack::queued(state, &native, removed)?
+        {
             return Ok(Some(Win16HostQueuedDelivery::message(message)));
         }
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
     }
     if native.message == super::super::win16_public_dde::TERMINATE {
-        if let Some(message) = super::super::win16_public_dde::queued_terminate(state, &native, removed)? {
+        if let Some(message) =
+            super::super::win16_public_dde::queued_terminate(state, &native, removed)?
+        {
             return Ok(Some(Win16HostQueuedDelivery::message(message)));
         }
         return dispatch_native(state, native, filter, peek_flags, from_deferred);
@@ -153,35 +169,34 @@ pub(super) fn expose_or_dispatch(
         return Ok(Some(Win16HostQueuedDelivery::message(message)));
     }
 
-    if native.message == 0x001c {
-        if let Some(input) =
+    if native.message == 0x001c
+        && let Some(input) =
             super::super::win16_window_input::decode_activation_app(native.wParam, native.lParam)
-        {
-            let window = if native.hwnd.is_null() {
-                Some(None)
-            } else {
-                state
-                    .borrow()
-                    .windows_by_native
-                    .get(&(native.hwnd as usize))
-                    .map(|identity| Some(identity.window))
-            };
-            if let Some(window) = window {
-                return Ok(Some(Win16HostQueuedDelivery::message(
-                    Win16HostQueuedMessage {
-                        source: Win16MessageSource::NativeQueue,
-                        window,
-                        message: message_id,
-                        w_param: 0,
-                        l_param: Win16MessageParam::ActivationApp(input),
-                        time: native.time,
-                        point: runtime::Win16HostPoint {
-                            x: native.pt.x,
-                            y: native.pt.y,
-                        },
+    {
+        let window = if native.hwnd.is_null() {
+            Some(None)
+        } else {
+            state
+                .borrow()
+                .windows_by_native
+                .get(&(native.hwnd as usize))
+                .map(|identity| Some(identity.window))
+        };
+        if let Some(window) = window {
+            return Ok(Some(Win16HostQueuedDelivery::message(
+                Win16HostQueuedMessage {
+                    source: Win16MessageSource::NativeQueue,
+                    window,
+                    message: message_id,
+                    w_param: 0,
+                    l_param: Win16MessageParam::ActivationApp(input),
+                    time: native.time,
+                    point: runtime::Win16HostPoint {
+                        x: native.pt.x,
+                        y: native.pt.y,
                     },
-                )));
-            }
+                },
+            )));
         }
     }
 
@@ -193,27 +208,27 @@ pub(super) fn expose_or_dispatch(
                 .get(&(native.hwnd as usize))
                 .map(|identity| identity.window)
         };
-        if let Some(window) = parent_window {
-            if let Some(input) = super::super::win16_window_input::decode_parent_notification(
+        if let Some(window) = parent_window
+            && let Some(input) = super::super::win16_window_input::decode_parent_notification(
                 state,
                 native.wParam,
                 native.lParam,
-            )? {
-                return Ok(Some(Win16HostQueuedDelivery::message(
-                    Win16HostQueuedMessage {
-                        source: Win16MessageSource::NativeQueue,
-                        window: Some(window),
-                        message: message_id,
-                        w_param: 0,
-                        l_param: Win16MessageParam::ParentNotification(input),
-                        time: native.time,
-                        point: runtime::Win16HostPoint {
-                            x: native.pt.x,
-                            y: native.pt.y,
-                        },
+            )?
+        {
+            return Ok(Some(Win16HostQueuedDelivery::message(
+                Win16HostQueuedMessage {
+                    source: Win16MessageSource::NativeQueue,
+                    window: Some(window),
+                    message: message_id,
+                    w_param: 0,
+                    l_param: Win16MessageParam::ParentNotification(input),
+                    time: native.time,
+                    point: runtime::Win16HostPoint {
+                        x: native.pt.x,
+                        y: native.pt.y,
                     },
-                )));
-            }
+                },
+            )));
         }
     }
 
@@ -672,27 +687,25 @@ pub(super) fn expose_or_dispatch(
             .get(&(native.hwnd as usize))
             .map(|identity| Some(identity.window))
     };
-    if pointer_free {
-        if let Some(window) = token {
-            return Ok(Some(Win16HostQueuedDelivery::message(
-                Win16HostQueuedMessage {
-                    source: Win16MessageSource::NativeQueue,
-                    window,
-                    message: message_id,
-                    w_param: native.wParam as u16,
-                    l_param: if timer_without_native_callback {
-                        Win16MessageParam::Scalar(0)
-                    } else {
-                        Win16MessageParam::Scalar(native.lParam as u32)
-                    },
-                    time: native.time,
-                    point: runtime::Win16HostPoint {
-                        x: native.pt.x,
-                        y: native.pt.y,
-                    },
+    if pointer_free && let Some(window) = token {
+        return Ok(Some(Win16HostQueuedDelivery::message(
+            Win16HostQueuedMessage {
+                source: Win16MessageSource::NativeQueue,
+                window,
+                message: message_id,
+                w_param: native.wParam as u16,
+                l_param: if timer_without_native_callback {
+                    Win16MessageParam::Scalar(0)
+                } else {
+                    Win16MessageParam::Scalar(native.lParam as u32)
                 },
-            )));
-        }
+                time: native.time,
+                point: runtime::Win16HostPoint {
+                    x: native.pt.x,
+                    y: native.pt.y,
+                },
+            },
+        )));
     }
 
     // A message whose LPARAM has not been explicitly classified never crosses
@@ -725,16 +738,38 @@ fn dispatch_native(
         }
         native = actual;
     }
-    let public_dde = matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE));
-    let rejected_public = public_dde && (crate::windows::win32_safe::is_window(native.hwnd) == 0
-        || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(|window| {
-            native.message == u32::from(runtime::WM_DDE_ADVISE)
-                || super::super::win16_public_dde_data::has_guest_receiver(state, window, native.hwnd)
-        }));
+    let public_dde = matches!(
+        u16::try_from(native.message),
+        Ok(runtime::WM_DDE_ADVISE
+            | runtime::WM_DDE_POKE
+            | runtime::WM_DDE_DATA
+            | runtime::WM_DDE_REQUEST
+            | runtime::WM_DDE_UNADVISE)
+    );
+    let rejected_public = public_dde
+        && (crate::windows::win32_safe::is_window(native.hwnd) == 0
+            || super::super::win16_public_dde::public_receiver(state, &native).is_some_and(
+                |window| {
+                    native.message == u32::from(runtime::WM_DDE_ADVISE)
+                        || super::super::win16_public_dde_data::has_guest_receiver(
+                            state,
+                            window,
+                            native.hwnd,
+                        )
+                },
+            ));
     if !filter_is_alive(state, filter) || rejected_public {
-        if rejected_public && matches!(u16::try_from(native.message), Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)) {
-            super::super::win16_window_position::report_diagnostic(state, Kind::CompatibilityGap,
-                "public DDE data could not be projected for this Win16 window");
+        if rejected_public
+            && matches!(
+                u16::try_from(native.message),
+                Ok(runtime::WM_DDE_DATA | runtime::WM_DDE_POKE)
+            )
+        {
+            super::super::win16_window_position::report_diagnostic(
+                state,
+                Kind::CompatibilityGap,
+                "public DDE data could not be projected for this Win16 window",
+            );
         }
         super::super::win16_public_dde_advise_retirement::discard(state, &native);
         return Ok(None);

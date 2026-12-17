@@ -5,16 +5,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use devices::{
+    BDA_BASE, BDA_SIZE,
+    vga::{VGA_APERTURE_SIZE, VGA_APERTURE_START},
+};
 use formats::{FarAddress, FormatError, NeDataImportIssue, NeImportTarget, NeImportValue};
-use guest_core::{GuestMemory, PhysAddr, memory::{ROM_END, ROM_START}};
-use devices::{BDA_BASE, BDA_SIZE, vga::{VGA_APERTURE_SIZE, VGA_APERTURE_START}};
-use win16_abi::{AccessRights, SelectorRef, SelectorTable};
+use guest_core::{
+    GuestMemory, PhysAddr,
+    memory::{ROM_END, ROM_START},
+};
 use win16_abi::exports::{
     ExportArchitecture, ExportEntryKind, ExportMetadata, WIN16_EXPORTS, Win16DataExportSource,
     Win16EquateValueSource, Win16RuntimeSelectorEquate, Win16VariableRuntimeState,
     lookup_data_export_source,
 };
 use win16_abi::version::{WIN16_MACHINE_FEATURES, WINDOWS_COMPATIBILITY_PROFILE};
+use win16_abi::{AccessRights, SelectorRef, SelectorTable};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BuiltinDataExport {
@@ -87,8 +93,9 @@ impl RuntimeSelectorAliasCatalog {
                     // The BIOS ROM spellings identify the same physical
                     // segment and rights, so they deliberately share one
                     // descriptor identity rather than consuming two slots.
-                    let existing = allocated.iter()
-                        .find_map(|(candidate, reference)| (*candidate == spec).then_some(*reference));
+                    let existing = allocated.iter().find_map(|(candidate, reference)| {
+                        (*candidate == spec).then_some(*reference)
+                    });
                     let reference = match existing {
                         Some(reference) => reference,
                         None => {
@@ -98,9 +105,9 @@ impl RuntimeSelectorAliasCatalog {
                                     "KERNEL selector alias catalog allocation failed",
                                 )
                             })?;
-                            let reference = selectors.alloc_block(
-                                spec.base, spec.size, spec.rights, memory,
-                            ).map_err(crate::runtime_error)?;
+                            let reference = selectors
+                                .alloc_block(spec.base, spec.size, spec.rights, memory)
+                                .map_err(crate::runtime_error)?;
                             allocated.push((spec, reference));
                             reference
                         }
@@ -124,16 +131,21 @@ impl RuntimeSelectorAliasCatalog {
                 if let Some(selectors) = selectors {
                     let spec = selector_alias_spec(equate)
                         .ok_or("the KERNEL selector alias has no live backing contract")?;
-                    let descriptor = selectors.describe(*reference)
+                    let descriptor = selectors
+                        .describe(*reference)
                         .map_err(|_| "the KERNEL selector alias identity is stale")?;
-                    let expected_limit = spec.size.checked_sub(1)
+                    let expected_limit = spec
+                        .size
+                        .checked_sub(1)
                         .ok_or("the KERNEL selector alias has an empty backing contract")?;
                     if !descriptor.present
                         || descriptor.base != spec.base
                         || descriptor.limit != expected_limit
                         || descriptor.rights != spec.rights
                     {
-                        return Err("the KERNEL selector alias descriptor was changed after bootstrap");
+                        return Err(
+                            "the KERNEL selector alias descriptor was changed after bootstrap",
+                        );
                     }
                 }
                 Ok(*reference)
@@ -143,7 +155,10 @@ impl RuntimeSelectorAliasCatalog {
         }
     }
 
-    pub(crate) fn bios_rom(&self, selectors: &SelectorTable) -> Result<SelectorRef, crate::RuntimeError> {
+    pub(crate) fn bios_rom(
+        &self,
+        selectors: &SelectorTable,
+    ) -> Result<SelectorRef, crate::RuntimeError> {
         self.resolve(Win16RuntimeSelectorEquate::BiosRomF000, Some(selectors))
             .map_err(|detail| crate::RuntimeError::new(crate::DiagnosticKind::GuestFault, detail))
     }
@@ -167,16 +182,15 @@ impl RuntimeSelectorAliasCatalog {
 /// candidate bindings therefore expose only the live guest backing range and
 /// only the access that backing permits; they do not assert historical Windows
 /// descriptor geometry.
-fn selector_alias_spec(
-    equate: Win16RuntimeSelectorEquate,
-) -> Option<SelectorAliasSpec> {
+fn selector_alias_spec(equate: Win16RuntimeSelectorEquate) -> Option<SelectorAliasSpec> {
     let spec = match equate {
-        Win16RuntimeSelectorEquate::RomBios
-        | Win16RuntimeSelectorEquate::BiosRomF000 => SelectorAliasSpec {
-            base: PhysAddr(ROM_START),
-            size: ROM_END.checked_sub(ROM_START)?,
-            rights: AccessRights::read_only(),
-        },
+        Win16RuntimeSelectorEquate::RomBios | Win16RuntimeSelectorEquate::BiosRomF000 => {
+            SelectorAliasSpec {
+                base: PhysAddr(ROM_START),
+                size: ROM_END.checked_sub(ROM_START)?,
+                rights: AccessRights::read_only(),
+            }
+        }
         Win16RuntimeSelectorEquate::VideoA000 => SelectorAliasSpec {
             base: PhysAddr(VGA_APERTURE_START),
             size: 0x1_0000,
@@ -218,10 +232,12 @@ fn selector_alias_gap(equate: Win16RuntimeSelectorEquate) -> &'static str {
     match equate {
         Win16RuntimeSelectorEquate::OptionRomC000
         | Win16RuntimeSelectorEquate::OptionRomD000
-        | Win16RuntimeSelectorEquate::OptionRomE000 =>
-            "the guest bus has no ROM or mapped-device backing for this option-ROM window; exposing ordinary RAM would misstate its source",
-        Win16RuntimeSelectorEquate::FlatCode | Win16RuntimeSelectorEquate::FlatData =>
-            "the Win16 path has no USE32 descriptor attribute and narrows segment offsets to 16 bits",
+        | Win16RuntimeSelectorEquate::OptionRomE000 => {
+            "the guest bus has no ROM or mapped-device backing for this option-ROM window; exposing ordinary RAM would misstate its source"
+        }
+        Win16RuntimeSelectorEquate::FlatCode | Win16RuntimeSelectorEquate::FlatData => {
+            "the Win16 path has no USE32 descriptor attribute and narrows segment offsets to 16 bits"
+        }
         _ => "this equate has no selector alias specification",
     }
 }
@@ -233,11 +249,14 @@ pub(crate) fn bootstrap_builtin_data_exports(
     memory: &mut guest_core::memory::Memory,
     arena_base: u32,
     arena_end: u32,
-) -> Result<(
-    BTreeMap<&'static str, BootstrappedBuiltinData>,
-    u32,
-    RuntimeSelectorAliasCatalog,
-), crate::RuntimeError> {
+) -> Result<
+    (
+        BTreeMap<&'static str, BootstrappedBuiltinData>,
+        u32,
+        RuntimeSelectorAliasCatalog,
+    ),
+    crate::RuntimeError,
+> {
     let aliases = RuntimeSelectorAliasCatalog::bootstrap(selectors, memory)?;
     let mut modules = BTreeSet::new();
     for declaration in WIN16_EXPORTS.iter().flat_map(|chunk| chunk.iter()) {
@@ -252,30 +271,44 @@ pub(crate) fn bootstrap_builtin_data_exports(
         let Some(image) = build_builtin_data_image(
             module.as_bytes(),
             WIN16_EXPORTS.iter().flat_map(|chunk| chunk.iter()),
-        ).map_err(crate::runtime_error)? else {
+        )
+        .map_err(crate::runtime_error)?
+        else {
             continue;
         };
         let selector = if image.bytes.is_empty() {
             None
         } else {
-            let base = next_base.checked_add(15).map(|value| value & !15)
-                .ok_or_else(|| crate::RuntimeError::new(
+            let base = next_base
+                .checked_add(15)
+                .map(|value| value & !15)
+                .ok_or_else(|| {
+                    crate::RuntimeError::new(
+                        crate::DiagnosticKind::ResourceExhausted,
+                        "builtin Win16 data segment base overflowed",
+                    )
+                })?;
+            let size = u32::try_from(image.bytes.len()).map_err(|_| {
+                crate::RuntimeError::new(
                     crate::DiagnosticKind::ResourceExhausted,
-                    "builtin Win16 data segment base overflowed",
-                ))?;
-            let size = u32::try_from(image.bytes.len()).map_err(|_| crate::RuntimeError::new(
-                crate::DiagnosticKind::ResourceExhausted,
-                "builtin Win16 data segment exceeds the address range",
-            ))?;
-            let end = base.checked_add(size).filter(|end| *end <= arena_end)
-                .ok_or_else(|| crate::RuntimeError::new(
-                    crate::DiagnosticKind::ResourceExhausted,
-                    "builtin Win16 data exports exceed the guest arena",
-                ))?;
-            let reference = selectors.alloc_block(
-                PhysAddr(base), size, AccessRights::read_write(), memory,
-            ).map_err(crate::runtime_error)?;
-            memory.write(PhysAddr(base), &image.bytes).map_err(crate::runtime_error)?;
+                    "builtin Win16 data segment exceeds the address range",
+                )
+            })?;
+            let end = base
+                .checked_add(size)
+                .filter(|end| *end <= arena_end)
+                .ok_or_else(|| {
+                    crate::RuntimeError::new(
+                        crate::DiagnosticKind::ResourceExhausted,
+                        "builtin Win16 data exports exceed the guest arena",
+                    )
+                })?;
+            let reference = selectors
+                .alloc_block(PhysAddr(base), size, AccessRights::read_write(), memory)
+                .map_err(crate::runtime_error)?;
+            memory
+                .write(PhysAddr(base), &image.bytes)
+                .map_err(crate::runtime_error)?;
             next_base = end;
             Some(reference)
         };
@@ -299,8 +332,9 @@ pub(crate) fn lookup_builtin_data_export(
         Some(Win16DataExportSource::Equate(source)) => {
             let value = match source {
                 Win16EquateValueSource::Literal(value) => value as u32,
-                Win16EquateValueSource::CurrentWinFlags =>
-                    WINDOWS_COMPATIBILITY_PROFILE.win_flags(WIN16_MACHINE_FEATURES),
+                Win16EquateValueSource::CurrentWinFlags => {
+                    WINDOWS_COMPATIBILITY_PROFILE.win_flags(WIN16_MACHINE_FEATURES)
+                }
                 Win16EquateValueSource::RuntimeSelector(equate) => {
                     let selector = aliases.resolve(equate, selectors).map_err(|detail| {
                         data_import_failure(
@@ -333,7 +367,10 @@ pub(crate) fn lookup_builtin_data_export(
             let binding = binding.ok_or(FormatError::InvalidNeLoad(
                 "builtin variable export has no pinned data image",
             ))?;
-            let export = binding.image.exports.iter()
+            let export = binding
+                .image
+                .exports
+                .iter()
                 .find(|export| export.ordinal == declaration.ordinal)
                 .ok_or(FormatError::InvalidNeLoad(
                     "builtin variable export is missing from its data image",
@@ -346,8 +383,10 @@ pub(crate) fn lookup_builtin_data_export(
                 offset: export.offset,
             })))
         }
-        None if matches!(declaration.kind,
-            ExportEntryKind::Extern | ExportEntryKind::Forward | ExportEntryKind::Unknown) =>
+        None if matches!(
+            declaration.kind,
+            ExportEntryKind::Extern | ExportEntryKind::Forward | ExportEntryKind::Unknown
+        ) =>
         {
             Err(data_import_failure(
                 declaration,

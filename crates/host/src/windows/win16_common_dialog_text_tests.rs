@@ -24,11 +24,11 @@ fn native_multisz_uses_exact_terminators_at_capacity() {
 fn dbcs_multisz_keeps_utf16_separators_and_final_empty_string() {
     let codec = gbk();
     let first = codec
-        .from_wide(&"中文".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"中文".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let second = codec
-        .from_wide(&"文本".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"文本".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let mut guest = first.clone();
@@ -36,12 +36,9 @@ fn dbcs_multisz_keeps_utf16_separators_and_final_empty_string() {
     guest.extend_from_slice(&second);
     guest.extend_from_slice(&[0, 0]);
 
-    let wide = guest_multisz_to_wide_with_codec(
-        codec,
-        &guest,
-        "test MULTI_SZ must be double terminated",
-    )
-    .unwrap();
+    let wide =
+        guest_multisz_to_wide_with_codec(codec, &guest, "test MULTI_SZ must be double terminated")
+            .unwrap();
     let expected = "中文"
         .encode_utf16()
         .chain([0])
@@ -49,12 +46,10 @@ fn dbcs_multisz_keeps_utf16_separators_and_final_empty_string() {
         .chain([0, 0])
         .collect::<Vec<_>>();
     assert_eq!(wide, expected);
-    assert!(guest_multisz_to_wide_with_codec(
-        codec,
-        &[0],
-        "test MULTI_SZ must be double terminated"
-    )
-    .is_err());
+    assert!(
+        guest_multisz_to_wide_with_codec(codec, &[0], "test MULTI_SZ must be double terminated")
+            .is_err()
+    );
 }
 
 #[test]
@@ -74,12 +69,14 @@ fn custom_filter_pair_uses_double_nul_prefix_and_bounded_gbk_output() {
         .chain([0, 0])
         .collect::<Vec<_>>();
     assert_eq!(wide, expected_wide);
-    assert!(guest_custom_filter_to_wide_with_codec(
-        codec,
-        b"Custom\0*.txt\0uninitialized tail",
-        "test custom filter must have a double-NUL prefix",
-    )
-    .is_err());
+    assert!(
+        guest_custom_filter_to_wide_with_codec(
+            codec,
+            b"Custom\0*.txt\0uninitialized tail",
+            "test custom filter must have a double-NUL prefix",
+        )
+        .is_err()
+    );
     assert_eq!(
         guest_custom_filter_to_wide_with_codec(
             codec,
@@ -91,14 +88,13 @@ fn custom_filter_pair_uses_double_nul_prefix_and_bounded_gbk_output() {
     );
 
     let native = "中文\0*.txt\0".encode_utf16().collect::<Vec<_>>();
-    let full = native_custom_filter_to_guest_with_codec(codec, &native, 12, "test custom filter")
-        .unwrap();
+    let full =
+        native_custom_filter_to_guest_with_codec(codec, &native, 12, "test custom filter").unwrap();
     assert_eq!(full.bytes, b"\xD6\xD0\xCE\xC4\0*.txt\0\0");
     assert!(!full.truncated);
 
     let bounded =
-        native_custom_filter_to_guest_with_codec(codec, &native, 5, "test custom filter")
-            .unwrap();
+        native_custom_filter_to_guest_with_codec(codec, &native, 5, "test custom filter").unwrap();
     assert_eq!(bounded.bytes, b"\xD6\xD0\0\0");
     assert!(bounded.truncated);
 }
@@ -123,11 +119,11 @@ fn dbcs_wide_offsets_project_to_guest_byte_offsets() {
 fn devnames_roundtrip_translates_byte_offsets_to_utf16_units() {
     let codec = gbk();
     let driver = codec
-        .from_wide(&"驱动".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"驱动".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let device = codec
-        .from_wide(&"打印机".encode_utf16().collect::<Vec<_>>())
+        .encode_from_utf16(&"打印机".encode_utf16().collect::<Vec<_>>())
         .unwrap()
         .bytes;
     let output = b"LPT1:";

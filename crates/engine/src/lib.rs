@@ -12,7 +12,9 @@ mod system_launch;
 const ABI_VERSION: u32 = 1;
 
 #[unsafe(no_mangle)]
-pub extern "system" fn compat16_abi_version() -> u32 { ABI_VERSION }
+pub extern "system" fn compat16_abi_version() -> u32 {
+    ABI_VERSION
+}
 
 /// Runtime, host services and their workers are dropped before this returns.
 #[unsafe(no_mangle)]
@@ -21,8 +23,10 @@ pub extern "system" fn compat16_entry_v1() -> i32 {
         Ok(status) => status,
         Err(_) => {
             use std::io::Write;
-            let _ = writeln!(std::io::stderr().lock(),
-                "runtime: the execution module encountered an internal panic");
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "runtime: the execution module encountered an internal panic"
+            );
             125
         }
     }

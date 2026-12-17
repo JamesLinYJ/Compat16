@@ -103,7 +103,7 @@ pub(super) fn set_system_menu(
             .filter(|binding| binding.hwnd == hwnd as usize)
             .map(|binding| binding.value)
             == identity_cookie;
-    let same_menu = menu.map_or(true, |menu| {
+    let same_menu = menu.is_none_or(|menu| {
         attachment::menu_token_matches(state, menu, hmenu)
             && (crate::windows::win32_safe::is_menu(hmenu) != 0)
     });

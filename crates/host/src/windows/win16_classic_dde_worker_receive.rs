@@ -1,3 +1,17 @@
+type IncomingDdePacket = (
+    Win16ClassicDdeMessage,
+    Vec<wire::NativeGlobalAtomLease>,
+    Vec<HGLOBAL>,
+    Vec<HGLOBAL>,
+    Option<(u16, LPARAM)>,
+);
+
+struct PackedMessageLeases<'a> {
+    atom_leases: &'a mut Vec<wire::NativeGlobalAtomLease>,
+    globals_to_free: &'a mut Vec<HGLOBAL>,
+    globals_after_positive_ack: &'a mut Vec<HGLOBAL>,
+}
+
 use super::*;
 
 pub(super) fn receive_message(
@@ -114,7 +128,7 @@ pub(super) fn receive_message(
         // EventId transaction that would then have no runtime terminal.
         // SAFETY: DefWindowProcW receives the window-procedure arguments for this message. Pointer parameters stay live for the call.
         let result = unsafe { DefWindowProcW(hwnd, u32::from(message_id), w_param, l_param) };
-        if let Err(cleanup) = discard_unpublished_borrowed_execute(&state, &ingress.event) {
+        if let Err(cleanup) = discard_unpublished_borrowed_execute(state, &ingress.event) {
             return Err(RuntimeError::new(
                 Kind::HostFailure,
                 "classic DDE default processing completed but borrowed EXECUTE retirement failed",
@@ -190,7 +204,7 @@ pub(super) fn receive_message(
         Ok::<(), RuntimeError>(())
     })();
     if let Err(mut error) = reserve_publication {
-        if let Err(cleanup) = discard_unpublished_borrowed_execute(&state, &ingress.event) {
+        if let Err(cleanup) = discard_unpublished_borrowed_execute(state, &ingress.event) {
             error = error.with_cleanup(
                 "retire borrowed EXECUTE after publication reservation failure",
                 cleanup,
@@ -217,11 +231,13 @@ pub(super) fn receive_message(
     );
     let bound_transaction = bind_incoming_event_transaction(
         state,
-        owner,
-        worker_generation,
-        endpoint,
-        peer,
-        conversation,
+        super::transactions::IncomingConversation {
+            owner,
+            worker_generation,
+            endpoint,
+            peer,
+            conversation,
+        },
         message_id,
         &ingress.event.message,
         event_id,
@@ -230,7 +246,7 @@ pub(super) fn receive_message(
     ingress.event.transaction = match bound_transaction {
         Ok(transaction) => transaction,
         Err(mut error) => {
-            if let Err(cleanup) = discard_unpublished_borrowed_execute(&state, &ingress.event) {
+            if let Err(cleanup) = discard_unpublished_borrowed_execute(state, &ingress.event) {
                 error = error.with_cleanup(
                     "retire borrowed EXECUTE transfer after event-bind failure",
                     cleanup,
@@ -278,8 +294,7 @@ pub(super) fn receive_message(
             Ok::<(), RuntimeError>(())
         })();
         if let Err(mut error) = publish {
-            if let Err(cleanup) = discard_unpublished_borrowed_execute(&state, &event_for_rollback)
-            {
+            if let Err(cleanup) = discard_unpublished_borrowed_execute(state, &event_for_rollback) {
                 error = error.with_cleanup(
                     "retire borrowed EXECUTE after queued-event publication failure",
                     cleanup,
@@ -305,15 +320,14 @@ pub(super) fn receive_message(
         let step = match publish_host_callback(state, identity, ingress) {
             Ok(step) => step,
             Err(mut error) => {
-                if !has_retained_synchronous_source(state, endpoint, identity, frame, event_id) {
-                    if let Err(cleanup) =
-                        discard_unpublished_borrowed_execute(&state, &event_for_rollback)
-                    {
-                        error = error.with_cleanup(
-                            "retire borrowed EXECUTE after pre-publication callback failure",
-                            cleanup,
-                        );
-                    }
+                if !has_retained_synchronous_source(state, endpoint, identity, frame, event_id)
+                    && let Err(cleanup) =
+                        discard_unpublished_borrowed_execute(state, &event_for_rollback)
+                {
+                    error = error.with_cleanup(
+                        "retire borrowed EXECUTE after pre-publication callback failure",
+                        cleanup,
+                    );
                 }
                 return Err(error);
             }
@@ -518,16 +532,7 @@ pub(super) fn decode_incoming_message(
     message: u16,
     l_param: LPARAM,
     synchronous: bool,
-) -> Result<
-    (
-        Win16ClassicDdeMessage,
-        Vec<wire::NativeGlobalAtomLease>,
-        Vec<HGLOBAL>,
-        Vec<HGLOBAL>,
-        Option<(u16, LPARAM)>,
-    ),
-    RuntimeError,
-> {
+) -> Result<IncomingDdePacket, RuntimeError> {
     let mut atom_leases = Vec::new();
     let mut globals_to_free = Vec::new();
     let mut globals_after_positive_ack = Vec::new();
@@ -609,11 +614,12 @@ pub(super) fn decode_incoming_message(
                     peer,
                     conversation,
                     message,
-                    low,
-                    high,
-                    &mut atom_leases,
-                    &mut globals_to_free,
-                    &mut globals_after_positive_ack,
+                    (low, high),
+                    PackedMessageLeases {
+                        atom_leases: &mut atom_leases,
+                        globals_to_free: &mut globals_to_free,
+                        globals_after_positive_ack: &mut globals_after_positive_ack,
+                    },
                 )?
             }
             _ => {
@@ -735,18 +741,21 @@ pub(super) fn is_initiate(
         })
 }
 
-pub(super) fn decode_packed_message(
+fn decode_packed_message(
     state: &Rc<RefCell<WorkerState>>,
     endpoint: Win16HostClassicDdeEndpoint,
     peer: Win16HostClassicDdePeer,
     conversation: Option<Win16ClassicDdeConversationId>,
     message: u16,
-    low: usize,
-    high: usize,
-    atom_leases: &mut Vec<wire::NativeGlobalAtomLease>,
-    globals_to_free: &mut Vec<HGLOBAL>,
-    globals_after_positive_ack: &mut Vec<HGLOBAL>,
+    (low, high): (usize, usize),
+    leases: PackedMessageLeases<'_>,
 ) -> Result<Win16ClassicDdeMessage, RuntimeError> {
+    let PackedMessageLeases {
+        atom_leases,
+        globals_to_free,
+        globals_after_positive_ack,
+    } = leases;
+
     match message {
         runtime::WM_DDE_ACK => {
             let raw = low as u16;
@@ -781,7 +790,8 @@ pub(super) fn decode_packed_message(
                 atom_leases.push(lease);
             }
             let bytes = wire::snapshot_global_block(handle)?;
-            let (options, wire_format) = runtime::Win16ClassicDdeAdviseOptions::decode_block(&bytes)?;
+            let (options, wire_format) =
+                runtime::Win16ClassicDdeAdviseOptions::decode_block(&bytes)?;
             globals_after_positive_ack.push(handle);
             Ok(Win16ClassicDdeMessage::Advise {
                 item,

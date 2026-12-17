@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr;
-use std::sync::Arc;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use compat_services::com::{ComObjectId, Guid};
@@ -18,7 +18,7 @@ use runtime::{Win16ComHostOwnedMediumId, Win16ComHostOwnerIdentity};
 use windows_core::{GUID as NativeGuid, HRESULT, IUnknown, Interface};
 use windows_sys::Win32::System::Com::{APTTYPE, APTTYPE_MAINSTA, APTTYPE_STA, CoGetApartmentType};
 
-use super::com_bindings::generated::{ReleaseStgMedium, STGMEDIUM};
+use super::com_bindings::generated::{ReleaseStgMedium, StorageMedium};
 
 // Host object keys and medium tokens are process-wide monotonic identities.
 // A replacement STA therefore cannot accidentally reuse a stale token from
@@ -29,7 +29,7 @@ static NEXT_NATIVE_COM_MEDIUM_ID: AtomicU64 = AtomicU64::new(1);
 struct NativeComEntry {
     /// One stable canonical identity for lookups and temporary QI operations.
     /// It owns an additional native reference independently of the guest refs.
-    canonical: Arc<IUnknown>,
+    canonical: Rc<IUnknown>,
     /// One windows-core owned IUnknown for each bridge-owned reference.
     references: Vec<IUnknown>,
 }
@@ -119,7 +119,7 @@ impl std::error::Error for NativeComError {}
 struct Win16ComObjectState {
     by_id: BTreeMap<ComObjectId, NativeComEntry>,
     by_unknown: BTreeMap<usize, ComObjectId>,
-    media: BTreeMap<Win16ComHostOwnedMediumId, STGMEDIUM>,
+    media: BTreeMap<Win16ComHostOwnedMediumId, StorageMedium>,
 }
 
 impl Win16ComObjectState {
@@ -198,7 +198,7 @@ impl Win16ComObjects {
 
         // Hold an independent canonical reference so lookups can pin identity
         // without invoking AddRef while the RefCell table is borrowed.
-        let canonical_pin = Arc::new(canonical.clone());
+        let canonical_pin = Rc::new(canonical.clone());
         let mut state = self.state.borrow_mut();
         if let Some(object) = state.by_unknown.get(&address).copied() {
             let can_add = state
@@ -350,7 +350,7 @@ impl Win16ComObjects {
     /// it and must release it normally if this operation returns an error.
     pub(super) fn store_medium(
         &self,
-        medium: &mut STGMEDIUM,
+        medium: &mut StorageMedium,
     ) -> Result<Win16ComHostOwnedMediumId, NativeComError> {
         self.check_thread()?;
         let id = Win16ComHostOwnedMediumId {
@@ -358,7 +358,7 @@ impl Win16ComObjects {
             id: allocate_identity(&NEXT_NATIVE_COM_MEDIUM_ID)?,
         };
         let mut state = self.state.borrow_mut();
-        let owned = std::mem::replace(medium, STGMEDIUM::default());
+        let owned = std::mem::take(medium);
         state.media.insert(id, owned);
         Ok(id)
     }
@@ -374,7 +374,7 @@ impl Win16ComObjects {
         if !medium.is_valid() || medium.owner != self.owner_identity {
             return Err(NativeComError::InvalidOwnerIdentity);
         }
-        let native = {
+        let mut native = {
             let mut state = self.state.borrow_mut();
             state
                 .media
@@ -384,16 +384,16 @@ impl Win16ComObjects {
         // SAFETY: the table owns this complete SDK STGMEDIUM exactly once, and
         // ReleaseStgMedium is the documented cleanup for all union arms and
         // optional pUnkForRelease ownership.
-        unsafe { ReleaseStgMedium(&native) };
+        unsafe { ReleaseStgMedium(&mut native) };
         Ok(())
     }
 
-    fn pin_canonical(&self, object: ComObjectId) -> Result<Arc<IUnknown>, NativeComError> {
+    fn pin_canonical(&self, object: ComObjectId) -> Result<Rc<IUnknown>, NativeComError> {
         self.state
             .borrow()
             .by_id
             .get(&object)
-            .map(|entry| Arc::clone(&entry.canonical))
+            .map(|entry| Rc::clone(&entry.canonical))
             .ok_or(NativeComError::UnknownObject(object))
     }
 
@@ -432,10 +432,10 @@ impl Win16ComObjects {
         state.by_unknown.clear();
         // RefCell state is already empty before invoking native Release, so a
         // reentrant callback cannot alias the object/media table borrow.
-        for (_, medium) in media {
+        for (_, mut medium) in media {
             // SAFETY: each table entry is one complete, owner-thread-owned
             // STGMEDIUM and shutdown is running on the initialized STA.
-            unsafe { ReleaseStgMedium(&medium) };
+            unsafe { ReleaseStgMedium(&mut medium) };
         }
         drop(state);
         Ok(())

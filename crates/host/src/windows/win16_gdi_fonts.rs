@@ -74,7 +74,7 @@ fn guest_font_name<const N: usize>(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(source.len());
-    let converted = codec.from_wide_bounded(&source[..end], N - 1)?;
+    let converted = codec.encode_from_utf16_bounded(&source[..end], N - 1)?;
     let mut face_name = [0_u8; N];
     face_name[..converted.bytes.len()].copy_from_slice(&converted.bytes);
     Ok(face_name)
@@ -120,7 +120,7 @@ fn metric_character_marker_w_to_guest(
     codec: GuestTextCodec,
     value: u16,
 ) -> Result<Option<u8>, RuntimeError> {
-    match codec.from_wide_bounded(&[value], 1) {
+    match codec.encode_from_utf16_bounded(&[value], 1) {
         Ok(encoded) if encoded.bytes.len() == 1 => Ok(Some(encoded.bytes[0])),
         Ok(_) => Ok(default_guest_marker(codec)),
         Err(error) if error.kind() == Kind::ResourceExhausted => Err(error),
@@ -433,7 +433,7 @@ impl Win16Dcs {
         let codec = self.text_codec();
         if count > 0 && has_output {
             let capacity = count as usize;
-            let converted = codec.from_wide_bounded(&face, capacity - 1)?;
+            let converted = codec.encode_from_utf16_bounded(&face, capacity - 1)?;
             let copied = converted.bytes.len();
             bytes[..copied].copy_from_slice(&converted.bytes);
             bytes[copied] = 0;
@@ -453,7 +453,7 @@ impl Win16Dcs {
         // NULL output is the documented size query. ANSI/Win16 reports bytes,
         // including the terminator; a W API's UTF-16 unit count is not the
         // guest-visible return value.
-        let converted = codec.from_wide(&face)?;
+        let converted = codec.encode_from_utf16(&face)?;
         let result = i32::try_from(converted.bytes.len() + 1).map_err(|_| {
             RuntimeError::new(
                 Kind::ResourceExhausted,
@@ -498,9 +498,11 @@ impl Win16Dcs {
         let Some(wide) = create_face_name_wide(self.text_codec(), face)? else {
             return Ok(Some(Vec::new()));
         };
-        let mut description = LOGFONTW::default();
-        description.lfCharSet = charset;
-        description.lfPitchAndFamily = pitch_and_family;
+        let mut description = LOGFONTW {
+            lfCharSet: charset,
+            lfPitchAndFamily: pitch_and_family,
+            ..Default::default()
+        };
         description.lfFaceName[..wide.len()].copy_from_slice(&wide);
         let mut enumeration = FontEnumeration {
             mode: FontEnumerationMode::FamiliesEx,
@@ -774,8 +776,10 @@ mod tests {
 
     #[test]
     fn textmetric_ranges_keep_symbol_and_true_type_byte_metadata() {
-        let mut metric = TEXTMETRICW::default();
-        metric.tmCharSet = SYMBOL_CHARSET;
+        let mut metric = TEXTMETRICW {
+            tmCharSet: SYMBOL_CHARSET,
+            ..Default::default()
+        };
         assert_eq!(range_markers_w_to_guest(&metric), (0x1e, 0xff));
 
         metric.tmCharSet = 0;
@@ -790,11 +794,13 @@ mod tests {
     #[test]
     fn textmetric_default_and_break_markers_use_guest_page_projection() {
         let codec = cp936();
-        let mut metric = TEXTMETRICW::default();
-        metric.tmFirstChar = 0x20;
-        metric.tmLastChar = 0xffff;
-        metric.tmDefaultChar = b'A' as u16;
-        metric.tmBreakChar = b' ' as u16;
+        let mut metric = TEXTMETRICW {
+            tmFirstChar: 0x20,
+            tmLastChar: 0xffff,
+            tmDefaultChar: b'A' as u16,
+            tmBreakChar: b' ' as u16,
+            ..Default::default()
+        };
         assert_eq!(
             metric_markers_w_to_guest(codec, &metric).unwrap(),
             Some([0x20, 0xff, b'A', b' ']),

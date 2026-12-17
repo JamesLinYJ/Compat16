@@ -98,10 +98,33 @@ impl Win16State {
             if !self.is_live_global(existing.data, existing.identity) {
                 self.resources.loaded.remove(&key);
             } else if existing.data != data || existing.identity != identity {
-                // Two live HGLOBALs cannot simultaneously represent the same
-                // resource cache slot. A normal load reaches this method only
-                // after a cache miss; reloads use commit_reloaded_resource.
-                return Ok(0);
+                // LoadResource returns the handler's HGLOBAL. A discarded slot
+                // may be replaced by that new block; a second live block is
+                // rejected so the caller's existing handle stays the resource.
+                // LockResource keeps its caller's handle in
+                // commit_reloaded_resource.
+                if !self.discarded_handles.contains(&existing.data) {
+                    return Ok(0);
+                }
+                self.set_resource_discardability(key, identity, 1)?;
+                if !self
+                    .heap
+                    .info(identity)
+                    .map_err(crate::runtime_error)?
+                    .discarded
+                {
+                    self.discarded_handles.remove(&data);
+                }
+                self.resources.loaded.insert(
+                    key,
+                    LoadedResource {
+                        data,
+                        identity,
+                        references: 1,
+                        retirement_cause: None,
+                    },
+                );
+                return Ok(data);
             } else {
                 let references = existing.references.checked_add(1).ok_or_else(|| {
                     RuntimeError::new(
@@ -188,17 +211,19 @@ impl Win16State {
             return Ok(ResourceRelease::Return(data));
         };
 
-        if let Some(entry) = self.resources.loaded.get(&key) {
-            if entry.data == data && entry.identity == identity && entry.references > 1 {
-                let references = entry.references - 1;
-                self.set_resource_discardability(key, identity, references)?;
-                self.resources
-                    .loaded
-                    .get_mut(&key)
-                    .expect("validated resource release owner")
-                    .references = references;
-                return Ok(ResourceRelease::Return(0));
-            }
+        if let Some(entry) = self.resources.loaded.get(&key)
+            && entry.data == data
+            && entry.identity == identity
+            && entry.references > 1
+        {
+            let references = entry.references - 1;
+            self.set_resource_discardability(key, identity, references)?;
+            self.resources
+                .loaded
+                .get_mut(&key)
+                .expect("validated resource release owner")
+                .references = references;
+            return Ok(ResourceRelease::Return(0));
         }
 
         let info = self.heap.info(identity).map_err(crate::runtime_error)?;
@@ -210,10 +235,11 @@ impl Win16State {
             // Reference release and guest locking have independent lifetimes.
             // GlobalHeap pins keep backing live until the last lock is released.
             self.set_resource_discardability(key, identity, 0)?;
-            if let Some(entry) = self.resources.loaded.get_mut(&key) {
-                if entry.data == data && entry.identity == identity {
-                    entry.references = 0;
-                }
+            if let Some(entry) = self.resources.loaded.get_mut(&key)
+                && entry.data == data
+                && entry.identity == identity
+            {
+                entry.references = 0;
             }
             return Ok(ResourceRelease::Return(0));
         }

@@ -52,6 +52,23 @@ Test-Case 'visible-frame-and-two-exact-guest-round-trips' {
     Assert-That $e.accepted 'Completed owned/native/guest evidence was rejected.'
     Assert-That ($e.guestNullRoundTrips -eq 2) 'Both guest callback returns are required.'
 }
+Test-Case 'peek-loop-needs-a-completed-peek-before-wait-and-explicit-opt-in' {
+    $peek = '@3 service-boundary stage=dispatch-return module=USER name=PeekMessage ordinal=109 instruction=55 guest=0008:0110'
+    $wait = '@4 service-boundary stage=dispatch-enter module=USER name=WaitMessage ordinal=112 instruction=60 guest=0008:0168'
+    $text = $baseServices.Replace('@3 service-boundary stage=dispatch-enter module=USER name=GetMessage ordinal=108 instruction=60 guest=0008:0168', "$peek`n$wait")
+    Assert-That (-not (Get-Evidence $text).accepted) 'Strict PFE evidence accepted an alternate loop.'
+    Assert-That (-not (Get-GuestMessageLoop "$wait`n$peek`n")) 'Out-of-order message calls passed.'
+    Assert-That (-not (Get-GuestMessageLoop "$peek`n$wait")) 'A truncated WaitMessage record passed.'
+    $result = Get-PfeStartupEvidence -SourceVerified $true -Run (New-RunFacts) -WindowProbe (New-ProbeFacts) `
+        -Services $text -Stderr '' -FailureTrace '' -OutputBytes 2048 -AllowPeekWait
+    Assert-That ($result.accepted -and -not $result.getMessageSeen) 'The optional loop changed the GetMessage evidence.'
+}
+Test-Case 'local-launch-has-no-unrestricted-fallback' {
+    Assert-Throws { [Compat16.PfeProbe.ContainedProcess]::RunOnDesktop(
+        '',@(),'',@(),@(),6,$null,'demo',[IntPtr]::Zero) } 'An empty restricted SID was accepted.'
+    Assert-Throws { [Compat16.PfeProbe.ContainedProcess]::RunOnDesktop(
+        '',@(),'',@(),@(),6,$null,'',[IntPtr]1) } 'An empty private desktop name was accepted.'
+}
 Test-Case 'optional-monotonic-timing-preserves-exact-complete-row-evidence' {
     $timed = [regex]::Replace($baseServices, '\r?\n', " elapsed-us=123`n")
     Assert-That (Get-Evidence $timed).accepted 'Timed complete events lost their identities.'

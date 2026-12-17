@@ -1,6 +1,6 @@
 //! DDE abort event reconciliation for exact native owner receipts.
 
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 use runtime::Win16HostDdeValue;
 
@@ -13,7 +13,10 @@ impl Win16DdeHost {
             if pending.reply_sent {
                 continue;
             }
-            match pending.reply.send(Win16DdeCallbackReply::CancelledByOwnerShutdown) {
+            match pending
+                .reply
+                .send(Win16DdeCallbackReply::CancelledByOwnerShutdown)
+            {
                 Ok(()) => {
                     pending.reply_sent = true;
                     pending.abort_reply_sent = true;
@@ -67,21 +70,27 @@ impl Win16DdeHost {
         let callback_completions = std::mem::take(&mut self.pending_callback_completions);
         for (frame, (parent, result)) in callback_completions {
             self.handle_abort_event(
-                WorkerEvent::CallbackFrameComplete { frame, parent, result },
+                WorkerEvent::CallbackFrameComplete {
+                    frame,
+                    parent,
+                    result,
+                },
                 receipt,
             );
         }
-        loop {
-            match self.event_receiver.try_recv() {
-                Ok(event) => self.handle_abort_event(event, receipt),
-                Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
-            }
+        while let Ok(event) = self.event_receiver.try_recv() {
+            self.handle_abort_event(event, receipt);
         }
     }
 
     fn handle_abort_event(&mut self, event: WorkerEvent, receipt: &mut Win16DdeAbortReceipt) {
         match event {
-            WorkerEvent::Callback { frame, parent, callback, reply } => {
+            WorkerEvent::Callback {
+                frame,
+                parent,
+                callback,
+                reply,
+            } => {
                 let instance = callback.host_instance;
                 match self.callback_step(frame, parent, callback, reply) {
                     Ok(_) => {
@@ -116,7 +125,11 @@ impl Win16DdeHost {
                     ),
                 }
             }
-            WorkerEvent::CallbackFrameComplete { frame, parent, result } => {
+            WorkerEvent::CallbackFrameComplete {
+                frame,
+                parent,
+                result,
+            } => {
                 let acknowledgement_failure = result.err().map(Arc::new);
                 match self.pending_callbacks.get(&frame) {
                     Some(pending) if pending.parent != parent => record_failure(
@@ -183,15 +196,13 @@ impl Win16DdeHost {
                 };
                 if let Some(record) = self.pending_operation_instances.get_mut(&operation) {
                     if let Some(result) = result.as_ref() {
-                        record.request_phase = Some(
-                            runtime::Win16DdeOperationRequestPhase::NativeCompleteReturned,
-                        );
+                        record.request_phase =
+                            Some(runtime::Win16DdeOperationRequestPhase::NativeCompleteReturned);
                         record.failure = None;
                         record.completed_result = Some(result.clone());
                     } else if let Some(cause) = completion_failure.as_ref() {
-                        record.request_phase = Some(
-                            runtime::Win16DdeOperationRequestPhase::NativeCompleteError,
-                        );
+                        record.request_phase =
+                            Some(runtime::Win16DdeOperationRequestPhase::NativeCompleteError);
                         record.failure = Some(Arc::clone(cause));
                     }
                 }
@@ -256,7 +267,9 @@ impl Win16DdeHost {
                             );
                         }
                     }
-                } else if result.as_ref().is_some_and(|result| result.data_transfer.is_some())
+                } else if result
+                    .as_ref()
+                    .is_some_and(|result| result.data_transfer.is_some())
                 {
                     record_failure(
                         receipt,
@@ -455,5 +468,4 @@ impl Win16DdeHost {
         }
         Ok(())
     }
-
 }

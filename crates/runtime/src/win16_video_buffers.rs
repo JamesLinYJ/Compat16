@@ -1,7 +1,10 @@
 //! INT 10h operands that need Win16 address translation or an explicit
 //! unavailable-extension result. Never pass a selector through real_address.
 use super::{Kind, ProtectedPaletteBuffer, RuntimeError, Win16State, runtime_error};
-use devices::vga::{bios::{self, PaletteTable}, vbe};
+use devices::vga::{
+    bios::{self, PaletteTable},
+    vbe,
+};
 use devices::{BiosDevices, video::ConsoleSnapshot};
 use guest_core::{GuestMemory, Registers, Selector};
 
@@ -45,20 +48,28 @@ impl VideoService {
         let pointer = |offset| selectors.pointer_from_raw(es, offset);
         match self {
             Self::Palette(table) => {
-                table.dispatch(devices.video.vga(), &mut ProtectedPaletteBuffer {
-                    selectors, memory, es, dx: regs.dx(),
-                })?;
+                table.dispatch(
+                    devices.video.vga(),
+                    &mut ProtectedPaletteBuffer {
+                        selectors,
+                        memory,
+                        es,
+                        dx: regs.dx(),
+                    },
+                )?;
             }
             Self::WriteString => {
                 return devices.write_text_string(regs, memory, |memory, bytes| {
-                    selectors.read(memory, pointer(regs.bp())?, bytes).map_err(runtime_error)
+                    selectors
+                        .read(memory, pointer(regs.bp())?, bytes)
+                        .map_err(runtime_error)
                 });
             }
             Self::Functionality => {
                 let rom = state.runtime_selector_aliases.bios_rom(selectors)?;
-                let Some(block) = bios::functionality_state(
-                    devices.video.vga(), regs.bx(), memory, rom.raw().0,
-                )? else {
+                let Some(block) =
+                    bios::functionality_state(devices.video.vga(), regs.bx(), memory, rom.raw().0)?
+                else {
                     regs.set_al(0);
                     return Ok(None);
                 };
@@ -67,9 +78,12 @@ impl VideoService {
             }
             Self::ControllerInfo | Self::ModeInfo => {
                 let block = if matches!(self, Self::ControllerInfo) {
-                    vbe::protected_controller_block(es, regs.di()).ok_or_else(|| RuntimeError::new(
-                        Kind::GuestFault, "VBE controller block crosses the 16-bit segment boundary",
-                    ))?
+                    vbe::protected_controller_block(es, regs.di()).ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::GuestFault,
+                            "VBE controller block crosses the 16-bit segment boundary",
+                        )
+                    })?
                 } else if let Some(block) = vbe::mode_info_block(regs.cx()) {
                     // WinASegment is a physical aperture segment, not a far pointer.
                     block
@@ -83,9 +97,18 @@ impl VideoService {
             Self::SaveRestore => {
                 let bx = regs.bx();
                 return devices.dispatch_vbe_state(
-                    regs, memory,
-                    |memory, bytes| selectors.read(memory, pointer(bx)?, bytes).map_err(runtime_error),
-                    |memory, bytes| selectors.write(memory, pointer(bx)?, bytes).map_err(runtime_error),
+                    regs,
+                    memory,
+                    |memory, bytes| {
+                        selectors
+                            .read(memory, pointer(bx)?, bytes)
+                            .map_err(runtime_error)
+                    },
+                    |memory, bytes| {
+                        selectors
+                            .write(memory, pointer(bx)?, bytes)
+                            .map_err(runtime_error)
+                    },
                 );
             }
             Self::UnsupportedVbe => regs.set_ax(vbe::VBE_FAILURE),

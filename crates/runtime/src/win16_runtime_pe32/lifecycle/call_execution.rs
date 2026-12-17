@@ -1,29 +1,30 @@
 //! Instruction and service-gate execution for an entered PE32 call.
 
-use guest_core::memory::Memory;
-use x86_cpu::Cpu;
+use crate::invocation::Pe32Execution;
 
 use crate::pe32_call::Pe32ExecutingCall;
 use crate::pe32_execute::{Pe32CallBoundary, step_pe32_call};
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
+use crate::{DiagnosticKind as Kind, RuntimeError};
 
 use super::super::lifecycle_errors::finish_fault;
-use super::super::{
-    ActiveCall, Pe32ThunkDispatcher, aggregate_errors, environment,
-};
+use super::super::{ActiveCall, Pe32ThunkDispatcher, aggregate_errors, environment};
 use crate::pe32::Pe32CallCompletion;
 
 impl Pe32ThunkDispatcher {
     pub(super) fn execute_frame(
         &mut self,
-        cpu: &mut Cpu,
-        memory: &mut Memory,
-        imports: &mut crate::win32_import_state::Win32ImportState,
-        host: &mut impl RuntimeHost,
+        execution: Pe32Execution<'_, impl crate::RuntimeHost>,
         frame: Pe32ExecutingCall,
         stack_top: u32,
         module_owner: Option<crate::pe32::Pe32ModuleIdentity>,
     ) -> Result<Pe32CallCompletion, RuntimeError> {
+        let Pe32Execution {
+            cpu,
+            memory,
+            imports,
+            host,
+        } = execution;
+
         let nonce = frame.nonce();
         let stack_start = self.support.base();
         self.active.push(ActiveCall {
@@ -97,10 +98,12 @@ impl Pe32ThunkDispatcher {
                         Err(error) => Err(error),
                     };
                     let failure = match (memory.storage_failure(), dispatched) {
-                        (Some(storage), Err(service)) => Some(crate::runtime_error(storage).with_cleanup(
-                            "PE32 guest storage failed during nested service dispatch",
-                            service,
-                        )),
+                        (Some(storage), Err(service)) => {
+                            Some(crate::runtime_error(storage).with_cleanup(
+                                "PE32 guest storage failed during nested service dispatch",
+                                service,
+                            ))
+                        }
                         (Some(storage), Ok(())) => Some(crate::runtime_error(storage)),
                         (None, Err(error)) => Some(error),
                         (None, Ok(())) => None,

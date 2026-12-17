@@ -39,10 +39,10 @@ unsafe extern "system" fn color_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: L
     if message == WM_SYSCOLORCHANGE {
         COLOR_NOTIFICATIONS.with(|count| count.set(count.get() + 1));
         let action = COLOR_ACTION.with(|slot| slot.borrow_mut().take());
-        if let Some(action) = action {
-            if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action)) {
-                CALLBACK_PANIC.with(|slot| *slot.borrow_mut() = Some(error));
-            }
+        if let Some(action) = action
+            && let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action))
+        {
+            CALLBACK_PANIC.with(|slot| *slot.borrow_mut() = Some(error));
         }
     }
     // SAFETY: DefWindowProcW receives the window-procedure arguments for this message. Pointer parameters stay live for the call.

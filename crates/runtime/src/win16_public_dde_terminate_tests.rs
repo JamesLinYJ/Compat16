@@ -1,3 +1,5 @@
+use crate::invocation::GuestMessage;
+
 use super::*;
 use crate::WM_DDE_TERMINATE;
 use crate::win16_runtime::{
@@ -224,9 +226,11 @@ fn dde_terminate_rejects_wrong_queue_shapes_edited_dispatch_and_retired_default(
     let (default, _) = state
         .translate_window_message(
             local,
-            WM_DDE_TERMINATE,
-            peer,
-            0,
+            GuestMessage {
+                message: WM_DDE_TERMINATE,
+                w_param: peer,
+                l_param: 0,
+            },
             &mut runtime.memory,
             &mut NoHost,
             false,

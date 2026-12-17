@@ -2,8 +2,8 @@
 
 use guest_core::GuestMemory;
 
-use crate::{SelectorTable, Win16Argument, Win16Error};
 use crate::strings::read_ansi_z;
+use crate::{SelectorTable, Win16Argument, Win16Error};
 
 const MAX_WIN16_STRING_BYTES: usize = 64 * 1024;
 
@@ -21,9 +21,22 @@ pub struct Win16DestroyImageRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16ShellIconRequest {
-    ExtractIcon { instance: u16, path: Vec<u8>, index: i16 },
-    ExtractAssociatedIcon { instance: u16, path: u32, index: u32 },
-    InternalExtractIcon { instance: u16, path: Vec<u8>, index: i16, count: u16 },
+    ExtractIcon {
+        instance: u16,
+        path: Vec<u8>,
+        index: i16,
+    },
+    ExtractAssociatedIcon {
+        instance: u16,
+        path: u32,
+        index: u32,
+    },
+    InternalExtractIcon {
+        instance: u16,
+        path: Vec<u8>,
+        index: i16,
+        count: u16,
+    },
     ExtractIconEx {
         path: Vec<u8>,
         index: i16,
@@ -45,7 +58,12 @@ pub fn decode_shell_icon_export(
     let request = match ordinal {
         34 => Win16ShellIconRequest::ExtractIcon {
             instance: word(arguments, 0)?,
-            path: read_ansi_z(selectors, memory, dword(arguments, 1)?, MAX_WIN16_STRING_BYTES)?,
+            path: read_ansi_z(
+                selectors,
+                memory,
+                dword(arguments, 1)?,
+                MAX_WIN16_STRING_BYTES,
+            )?,
             index: word(arguments, 2)? as i16,
         },
         36 => Win16ShellIconRequest::ExtractAssociatedIcon {
@@ -62,14 +80,24 @@ pub fn decode_shell_icon_export(
                 path: if count == 0 {
                     Vec::new()
                 } else {
-                    read_ansi_z(selectors, memory, dword(arguments, 1)?, MAX_WIN16_STRING_BYTES)?
+                    read_ansi_z(
+                        selectors,
+                        memory,
+                        dword(arguments, 1)?,
+                        MAX_WIN16_STRING_BYTES,
+                    )?
                 },
                 index: word(arguments, 2)? as i16,
                 count,
             }
         }
         40 => Win16ShellIconRequest::ExtractIconEx {
-            path: read_ansi_z(selectors, memory, dword(arguments, 0)?, MAX_WIN16_STRING_BYTES)?,
+            path: read_ansi_z(
+                selectors,
+                memory,
+                dword(arguments, 0)?,
+                MAX_WIN16_STRING_BYTES,
+            )?,
             index: word(arguments, 1)? as i16,
             large_output: dword(arguments, 2)?,
             small_output: dword(arguments, 3)?,
@@ -91,7 +119,10 @@ pub fn decode_destroy_image(
         458 => Win16GuestImageKind::Cursor,
         _ => return Err(Win16Error::InvalidRange),
     };
-    Ok(Win16DestroyImageRequest { kind, handle: word(arguments, 0)? })
+    Ok(Win16DestroyImageRequest {
+        kind,
+        handle: word(arguments, 0)?,
+    })
 }
 
 fn word(arguments: &[Win16Argument], index: usize) -> Result<u16, Win16Error> {

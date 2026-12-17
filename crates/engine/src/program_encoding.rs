@@ -6,7 +6,10 @@ use host_services::windows::text_encoding_metadata::{
     legacy_locale_ansi_code_page,
 };
 use runtime::{Diagnostic, DiagnosticKind as Kind, RuntimeHost};
-use text_codec::{TextEncodingEvidence, TextEncodingSelection, detect_ansi_code_page, detect_program_ansi_code_page};
+use text_codec::{
+    TextEncodingEvidence, TextEncodingSelection, detect_ansi_code_page,
+    detect_program_ansi_code_page,
+};
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     byteorder::{LittleEndian, U16},
@@ -48,7 +51,10 @@ pub(super) fn resolve(bytes: &[u8], explicit: Option<u32>) -> Option<ProgramEnco
         }
         // The shared version codec owns the tree contract; zerocopy reads only
         // its checked fixed DWORD language/code-page entries.
-        for pair in pairs.chunks_exact(core::mem::size_of::<Translation>()) {
+        for pair in pairs
+            .as_chunks::<{ core::mem::size_of::<Translation>() }>()
+            .0
+        {
             let Ok(pair) = Translation::ref_from_bytes(pair) else {
                 continue;
             };
@@ -72,7 +78,8 @@ pub(super) fn resolve(bytes: &[u8], explicit: Option<u32>) -> Option<ProgramEnco
     // Translation describes version strings, not the encoding of RT_STRING.
     // Localized UI resources can retain an untranslated publisher/version block.
     // https://learn.microsoft.com/windows/win32/menurc/stringtable
-    let version_hint = detect_ansi_code_page(&version_pages, &version_languages, &[], &[], fallback, None);
+    let version_hint =
+        detect_ansi_code_page(&version_pages, &version_languages, &[], &[], fallback, None);
     let mut selection = detect_program_ansi_code_page(
         &version_pages,
         &version_languages,
@@ -90,9 +97,11 @@ pub(super) fn resolve(bytes: &[u8], explicit: Option<u32>) -> Option<ProgramEnco
         selection.code_page = fallback;
         selection.evidence = TextEncodingEvidence::LocaleFallback;
     }
-    let conflicting_version_hint = (matches!(version_hint.evidence,
-        TextEncodingEvidence::DeclaredCodePage | TextEncodingEvidence::Language)
-        && version_hint.code_page != selection.code_page).then_some(version_hint.code_page);
+    let conflicting_version_hint = (matches!(
+        version_hint.evidence,
+        TextEncodingEvidence::DeclaredCodePage | TextEncodingEvidence::Language
+    ) && version_hint.code_page != selection.code_page)
+        .then_some(version_hint.code_page);
     Some(ProgramEncoding {
         selection,
         unavailable_statistical_page,

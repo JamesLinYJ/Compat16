@@ -1,8 +1,8 @@
 //! Decoding for synchronous MMSYSTEM timer calls.
 
+use super::Win16ExportDescriptor;
 use super::call::call_helpers::{dword_argument, word_argument};
 use super::request::Win16MediaTimeRequest;
-use super::Win16ExportDescriptor;
 use crate::{Win16Argument, Win16Error};
 
 pub(super) fn decode(

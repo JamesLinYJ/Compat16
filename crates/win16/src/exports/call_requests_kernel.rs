@@ -9,11 +9,13 @@ pub(super) fn decode(
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16ApiRequest>, Win16Error> {
     let request = match descriptor.id {
-        Win16ExportId::KernelCatch => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::Catch { buffer: dword_argument(arguments, 0)? }),
-        Win16ExportId::KernelThrow => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::Throw { buffer: dword_argument(arguments, 0)?,
-                value: word_argument(arguments, 1)? }),
+        Win16ExportId::KernelCatch => Win16ApiRequest::Kernel(super::Win16KernelRequest::Catch {
+            buffer: dword_argument(arguments, 0)?,
+        }),
+        Win16ExportId::KernelThrow => Win16ApiRequest::Kernel(super::Win16KernelRequest::Throw {
+            buffer: dword_argument(arguments, 0)?,
+            value: word_argument(arguments, 1)?,
+        }),
         Win16ExportId::KernelInitAtomTable
         | Win16ExportId::KernelFindAtom
         | Win16ExportId::KernelAddAtom
@@ -32,8 +34,12 @@ pub(super) fn decode(
         | Win16ExportId::KernelFatalExit
         | Win16ExportId::KernelDebugBreak => {
             let request = super::super::call_kernel_diagnostics::decode(
-                descriptor.id, arguments, selectors, memory,
-            )?.ok_or(Win16Error::InvalidRange)?;
+                descriptor.id,
+                arguments,
+                selectors,
+                memory,
+            )?
+            .ok_or(Win16Error::InvalidRange)?;
             Win16ApiRequest::KernelDiagnostics(request)
         }
         Win16ExportId::KernelGetWindowsDirectory
@@ -74,12 +80,12 @@ pub(super) fn decode(
         Win16ExportId::KernelIsDbcsLeadByte => {
             kernel_locale::decode(descriptor.id, arguments)?.ok_or(Win16Error::InvalidRange)?
         }
-        Win16ExportId::KernelWinExec => Win16ApiRequest::ShellExecution(
-            super::Win16ShellExecutionRequest::WinExec {
+        Win16ExportId::KernelWinExec => {
+            Win16ApiRequest::ShellExecution(super::Win16ShellExecutionRequest::WinExec {
                 command_line: read_far_string(dword_argument(arguments, 0)?, selectors, memory)?,
                 show: word_argument(arguments, 1)?,
-            },
-        ),
+            })
+        }
         Win16ExportId::KernelWritePrivateProfileSection
         | Win16ExportId::KernelWriteProfileSection
         | Win16ExportId::KernelGetPrivateProfileSection
@@ -100,14 +106,20 @@ pub(super) fn decode(
         | Win16ExportId::KernelMakeProcInstance
         | Win16ExportId::KernelFreeProcInstance
         | Win16ExportId::KernelExitProcess => {
-            kernel_runtime_calls::decode(descriptor.id, &arguments)?
+            kernel_runtime_calls::decode(descriptor.id, arguments)?
         }
         Win16ExportId::KernelLstrlen => {
             let far = dword_argument(arguments, 0)?;
-            let byte_count = if far == 0 { 0 } else {
+            let byte_count = if far == 0 {
+                0
+            } else {
                 u16::try_from(crate::strings::count_ansi_z(
-                    selectors, memory, far, super::super::MAX_WIN16_STRING_BYTES,
-                )?).map_err(|_| Win16Error::InvalidRange)?
+                    selectors,
+                    memory,
+                    far,
+                    super::super::MAX_WIN16_STRING_BYTES,
+                )?)
+                .map_err(|_| Win16Error::InvalidRange)?
             };
             Win16ApiRequest::Kernel(super::Win16KernelRequest::Strings(
                 super::Win16KernelStringsRequest::StringLength { byte_count },
@@ -115,18 +127,14 @@ pub(super) fn decode(
         }
         Win16ExportId::KernelLstrcpy => Win16ApiRequest::Kernel(
             super::Win16KernelRequest::Strings(super::Win16KernelStringsRequest::StringCopy {
-                destination: dword_argument(&arguments, 0)?,
-                source: read_nullable_far_string(
-                    dword_argument(&arguments, 1)?,
-                    selectors,
-                    memory,
-                )?,
+                destination: dword_argument(arguments, 0)?,
+                source: read_nullable_far_string(dword_argument(arguments, 1)?, selectors, memory)?,
             }),
         ),
         Win16ExportId::KernelLstrcat => Win16ApiRequest::Kernel(
             super::Win16KernelRequest::Strings(super::Win16KernelStringsRequest::StringConcat {
-                destination: dword_argument(&arguments, 0)?,
-                source: read_far_string(dword_argument(&arguments, 1)?, selectors, memory)?,
+                destination: dword_argument(arguments, 0)?,
+                source: read_far_string(dword_argument(arguments, 1)?, selectors, memory)?,
             }),
         ),
         Win16ExportId::KernelGetModuleFileName
@@ -137,7 +145,7 @@ pub(super) fn decode(
         | Win16ExportId::KernelFreeLibrary
         | Win16ExportId::KernelLoadModule
         | Win16ExportId::KernelFreeModule => {
-            kernel_module_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            kernel_module_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::KernelFindResource
         | Win16ExportId::KernelLoadResource
@@ -148,7 +156,7 @@ pub(super) fn decode(
         | Win16ExportId::KernelAllocResource
         | Win16ExportId::KernelSetResourceHandler
         | Win16ExportId::KernelDefResourceHandler => {
-            resource_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            resource_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::KernelAllocSelector
         | Win16ExportId::KernelAllocCStoDSAlias
@@ -166,21 +174,20 @@ pub(super) fn decode(
         | Win16ExportId::KernelIsSharedSelector
         | Win16ExportId::KernelMapSL
         | Win16ExportId::KernelMapLS
-        | Win16ExportId::KernelUnMapLS => {
-            kernel_selector_calls::decode(descriptor.id, &arguments)?
-        }
+        | Win16ExportId::KernelUnMapLS => kernel_selector_calls::decode(descriptor.id, arguments)?,
         Win16ExportId::KernelGetWinFlags => Win16ApiRequest::Kernel(
             super::Win16KernelRequest::Runtime(super::Win16KernelRuntimeRequest::GetWinFlags),
         ),
-        Win16ExportId::KernelInitTask | Win16ExportId::KernelSwitchStackBack =>
-            return Err(Win16Error::UnsupportedRegisterContextExport),
-        Win16ExportId::KernelSwitchStackTo => Win16ApiRequest::Kernel(
-            super::Win16KernelRequest::SwitchStackTo {
+        Win16ExportId::KernelInitTask | Win16ExportId::KernelSwitchStackBack => {
+            return Err(Win16Error::UnsupportedRegisterContextExport);
+        }
+        Win16ExportId::KernelSwitchStackTo => {
+            Win16ApiRequest::Kernel(super::Win16KernelRequest::SwitchStackTo {
                 stack_selector: word_argument(arguments, 0)?,
                 stack_pointer: word_argument(arguments, 1)?,
                 stack_top: word_argument(arguments, 2)?,
-            },
-        ),
+            })
+        }
         Win16ExportId::KernelGlobalAlloc
         | Win16ExportId::KernelGlobalFree
         | Win16ExportId::KernelGlobalLock
@@ -201,7 +208,7 @@ pub(super) fn decode(
         | Win16ExportId::KernelLocalHandleDelta
         | Win16ExportId::KernelLocalCountFree
         | Win16ExportId::KernelLocalHeapSize => {
-            kernel_heap_calls::decode(descriptor.id, &arguments)?
+            kernel_heap_calls::decode(descriptor.id, arguments)?
         }
         Win16ExportId::KernelLclose
         | Win16ExportId::KernelLopen
@@ -209,7 +216,7 @@ pub(super) fn decode(
         | Win16ExportId::KernelLlseek
         | Win16ExportId::KernelLcreat
         | Win16ExportId::KernelSetHandleCount => {
-            file_control_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            file_control_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::KernelGetPrivateProfileInt
         | Win16ExportId::KernelGetPrivateProfileString
@@ -218,13 +225,13 @@ pub(super) fn decode(
         | Win16ExportId::KernelGetProfileInt
         | Win16ExportId::KernelWritePrivateProfileStruct
         | Win16ExportId::KernelGetPrivateProfileStruct => {
-            profile_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            profile_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::KernelLread
         | Win16ExportId::KernelLwrite
         | Win16ExportId::KernelHmemcpy
         | Win16ExportId::KernelHread
-        | Win16ExportId::KernelHwrite => file_io_calls::decode(descriptor.id, &arguments)?,
+        | Win16ExportId::KernelHwrite => file_io_calls::decode(descriptor.id, arguments)?,
         Win16ExportId::KernelLoadLibraryEx32W
         | Win16ExportId::KernelFreeLibrary32W
         | Win16ExportId::KernelGetProcAddress32W
@@ -272,13 +279,13 @@ pub(super) fn decode(
         | Win16ExportId::KernelWriteProfileString
         | Win16ExportId::KernelGetProfileSectionNames
         | Win16ExportId::KernelGetPrivateProfileSectionNames => {
-            kernel_service_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            kernel_service_calls::decode(descriptor.id, arguments, selectors, memory)?
                 .ok_or(Win16Error::InvalidRange)?
         }
         Win16ExportId::KernelReserved5 => Win16ApiRequest::Libraries(
             super::Win16LibraryRequest::Strings(super::Win16LibraryStringsRequest::StringCompare {
-                left: read_far_string(dword_argument(&arguments, 0)?, selectors, memory)?,
-                right: read_far_string(dword_argument(&arguments, 1)?, selectors, memory)?,
+                left: read_far_string(dword_argument(arguments, 0)?, selectors, memory)?,
+                right: read_far_string(dword_argument(arguments, 1)?, selectors, memory)?,
                 comparison: match descriptor.id {
                     Win16ExportId::KernelReserved5 => Win16StringComparison::Binary,
                     Win16ExportId::UserLstrcmp => Win16StringComparison::Linguistic,
@@ -309,7 +316,7 @@ pub(super) fn decode(
         | Win16ExportId::KernelLockSegment
         | Win16ExportId::KernelUnlockSegment
         | Win16ExportId::KernelGetFreeSpace => {
-            win16_service_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            win16_service_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         _ => Win16ApiRequest::Kernel(super::Win16KernelRequest::Remainder(
             super::Win16KernelRemainderRequest::Stack {

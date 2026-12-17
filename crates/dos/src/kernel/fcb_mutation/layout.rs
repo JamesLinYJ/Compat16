@@ -74,9 +74,7 @@ fn parse(fields: &[u8; 11], page: CodePage) -> Result<DosSearchPattern, DosError
             }
             if padded
                 || (character.byte_range.len() == 1 && field[character.byte_range.start] < b' ')
-                || [b';', b',', b'=', b'+', b'[', b']']
-                    .iter()
-                    .any(|&c| character.is_standalone_ascii(c))
+                || b";,=+[]".iter().any(|&c| character.is_standalone_ascii(c))
             {
                 return Err(DosErrorCode::PathNotFound);
             }

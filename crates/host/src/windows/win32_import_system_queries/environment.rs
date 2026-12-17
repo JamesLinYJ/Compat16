@@ -90,17 +90,21 @@ fn get(
     if returned == 0 {
         let native_error = api_error();
         let empty_value = native_error == 0 && buffer.first() == Some(&0);
-        let capacity =
-            usize::try_from(capacity).map_err(|_| exhausted("ANSI environment capacity"))?;
-        let valid = empty_value && output_present && capacity != 0;
+        // Our staging buffer always fits the empty value. A guest sizing
+        // query still needs one byte for the terminator, as in the W path.
+        let (count, valid) = if empty_value {
+            ansi_get_count(0, capacity, output_present)?
+        } else {
+            (0, false)
+        };
         return Ok(result(
             V::Text {
-                result: 0,
+                result: count,
                 output_valid: valid,
                 text: S::Ansi(Vec::new()),
                 file_part_offset: None,
             },
-            Some(native_error),
+            (count == 0).then_some(native_error),
         ));
     }
     if returned >= native_capacity {
@@ -367,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn present_empty_environment_values_return_zero_and_error_success() {
+    fn empty_environment_values_size_the_terminator_and_copy_zero_characters() {
         static NEXT_TEST_KEY: AtomicU32 = AtomicU32::new(1);
         let codec = GuestTextCodec::new(936).expect("Windows should provide code page 936");
         let key = format!(
@@ -389,7 +393,7 @@ mod tests {
 
         let wide = get(S::Wide(wide_key.clone()), 1, true, codec).unwrap();
         let ansi = get(
-            S::Ansi(codec.from_wide(&wide_key).unwrap().bytes),
+            S::Ansi(codec.encode_from_utf16(&wide_key).unwrap().bytes),
             1,
             true,
             codec,
@@ -397,7 +401,7 @@ mod tests {
         .unwrap();
         let wide_sizing = get(S::Wide(wide_key.clone()), 0, false, codec).unwrap();
         let ansi_sizing = get(
-            S::Ansi(codec.from_wide(&wide_key).unwrap().bytes),
+            S::Ansi(codec.encode_from_utf16(&wide_key).unwrap().bytes),
             0,
             false,
             codec,
@@ -424,21 +428,21 @@ mod tests {
                 file_part_offset: None
             }
         );
-        assert_eq!(wide_sizing.last_error, Some(0));
+        assert_eq!(wide_sizing.last_error, None);
         assert_eq!(
             wide_sizing.value,
             V::Text {
-                result: 0,
+                result: 1,
                 output_valid: false,
                 text: S::Wide(Vec::new()),
                 file_part_offset: None
             }
         );
-        assert_eq!(ansi_sizing.last_error, Some(0));
+        assert_eq!(ansi_sizing.last_error, None);
         assert_eq!(
             ansi_sizing.value,
             V::Text {
-                result: 0,
+                result: 1,
                 output_valid: false,
                 text: S::Ansi(Vec::new()),
                 file_part_offset: None

@@ -10,10 +10,6 @@ impl Win16State {
             .iter()
             .filter(|sequence| sequence.record.id == object_proxy_id);
         let slot = pending.next().map(|sequence| sequence.slot);
-        if pending.next().is_some() {
-            None
-        } else {
-            slot
-        }
+        if pending.next().is_some() { None } else { slot }
     }
 }

@@ -4,8 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError, Win16HostClass, Win16HostClassSpec,
-    Win16RegisteredClass,
+    DiagnosticKind as Kind, RuntimeError, Win16HostClass, Win16HostClassSpec, Win16RegisteredClass,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{

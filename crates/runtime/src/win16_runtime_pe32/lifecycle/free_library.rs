@@ -31,10 +31,8 @@ impl Pe32ThunkDispatcher {
                     "FreeLibrary32W system provider returned a non-BOOL result",
                 ));
             };
-            if !released {
-                if let Some(error) = response.last_error {
-                    imports.set_last_error(error);
-                }
+            if !released && let Some(error) = response.last_error {
+                imports.set_last_error(error);
             }
             return Ok(released);
         }

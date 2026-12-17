@@ -4,7 +4,10 @@ use crate::{Win16Argument, Win16Error};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16ToolhelpStackRequest {
-    StackTraceFirst { output: u32, task: u16 },
+    StackTraceFirst {
+        output: u32,
+        task: u16,
+    },
     StackTraceCsipFirst {
         output: u32,
         stack_segment: u16,
@@ -12,7 +15,9 @@ pub enum Win16ToolhelpStackRequest {
         instruction_pointer: u16,
         base_pointer: u16,
     },
-    StackTraceNext { output: u32 },
+    StackTraceNext {
+        output: u32,
+    },
 }
 
 /// Decode only the three known Win16 ToolHelp stack-trace prototypes.
@@ -22,15 +27,21 @@ pub fn decode_toolhelp_stack(
 ) -> Result<Option<Win16ToolhelpStackRequest>, Win16Error> {
     let request = match (ordinal, arguments) {
         (66, [Win16Argument::Dword(output), Win16Argument::Word(task)]) => {
-            Win16ToolhelpStackRequest::StackTraceFirst { output: *output, task: *task }
+            Win16ToolhelpStackRequest::StackTraceFirst {
+                output: *output,
+                task: *task,
+            }
         }
-        (67, [
-            Win16Argument::Dword(output),
-            Win16Argument::Word(stack_segment),
-            Win16Argument::Word(code_segment),
-            Win16Argument::Word(instruction_pointer),
-            Win16Argument::Word(base_pointer),
-        ]) => Win16ToolhelpStackRequest::StackTraceCsipFirst {
+        (
+            67,
+            [
+                Win16Argument::Dword(output),
+                Win16Argument::Word(stack_segment),
+                Win16Argument::Word(code_segment),
+                Win16Argument::Word(instruction_pointer),
+                Win16Argument::Word(base_pointer),
+            ],
+        ) => Win16ToolhelpStackRequest::StackTraceCsipFirst {
             output: *output,
             stack_segment: *stack_segment,
             code_segment: *code_segment,

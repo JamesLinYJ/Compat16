@@ -144,8 +144,12 @@ impl fmt::Display for XmsError {
             Self::LockCountOverflow => f.write_str("the XMS block lock count cannot be increased"),
             Self::BlockNotLocked => f.write_str("the XMS block is not locked"),
             Self::InvalidSourceHandle => f.write_str("the XMS move source handle is invalid"),
-            Self::InvalidSourceOffset => f.write_str("the XMS move source offset is outside its block"),
-            Self::InvalidDestinationHandle => f.write_str("the XMS move destination handle is invalid"),
+            Self::InvalidSourceOffset => {
+                f.write_str("the XMS move source offset is outside its block")
+            }
+            Self::InvalidDestinationHandle => {
+                f.write_str("the XMS move destination handle is invalid")
+            }
             Self::InvalidDestinationOffset => {
                 f.write_str("the XMS move destination offset is outside its block")
             }
@@ -153,11 +157,15 @@ impl fmt::Display for XmsError {
             Self::InvalidMoveOverlap => f.write_str("the XMS move ranges overlap"),
             Self::HmaDoesNotExist => f.write_str("the high memory area is not available"),
             Self::HmaAlreadyAllocated => f.write_str("the high memory area is already allocated"),
-            Self::HmaMinimumNotMet => f.write_str("the requested high memory area size is too small"),
+            Self::HmaMinimumNotMet => {
+                f.write_str("the requested high memory area size is too small")
+            }
             Self::HmaNotAllocated => f.write_str("the high memory area has not been allocated"),
             Self::A20CounterOverflow => f.write_str("the XMS A20 enable count overflowed"),
             Self::A20CounterUnderflow => f.write_str("the XMS A20 enable count is already zero"),
-            Self::A20StillEnabled => f.write_str("the A20 line cannot be disabled while another owner holds it"),
+            Self::A20StillEnabled => {
+                f.write_str("the A20 line cannot be disabled while another owner holds it")
+            }
             Self::UnsupportedFunction(function) => {
                 write!(f, "XMS function AH={function:02X}h is not supported")
             }
@@ -169,7 +177,10 @@ impl fmt::Display for XmsError {
 
 impl std::error::Error for XmsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self { Self::Memory(error) | Self::ArenaMemory(error) => Some(error), _ => None }
+        match self {
+            Self::Memory(error) | Self::ArenaMemory(error) => Some(error),
+            _ => None,
+        }
     }
 }
 
@@ -301,7 +312,10 @@ mod display_tests {
 
     #[test]
     fn xms_display_and_source_keep_nested_memory_cause() {
-        let error = XmsError::Memory(MemoryError::OutOfBounds { address: 0x1234, length: 4 });
+        let error = XmsError::Memory(MemoryError::OutOfBounds {
+            address: 0x1234,
+            length: 4,
+        });
         let display = error.to_string();
         assert!(display.contains("A7h"));
         assert!(display.contains("0x00001234"));

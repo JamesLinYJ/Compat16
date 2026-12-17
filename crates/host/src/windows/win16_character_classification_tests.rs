@@ -3,7 +3,10 @@ use super::*;
 use runtime::Win16CharacterClassification as Classification;
 
 const CLASSIFICATIONS: [Classification; 4] = [
-    Classification::Alpha, Classification::AlphaNumeric, Classification::Upper, Classification::Lower,
+    Classification::Alpha,
+    Classification::AlphaNumeric,
+    Classification::Upper,
+    Classification::Lower,
 ];
 
 fn native(character: u16, classification: Classification) -> bool {
@@ -29,8 +32,11 @@ fn character_classification_ascii_case_digit_punctuation_and_nul() {
         (0, [false, false, false, false]),
     ] {
         for (classification, expected) in CLASSIFICATIONS.into_iter().zip(expected) {
-            assert_eq!(classify_character(codec, byte, classification).unwrap(), expected,
-                "byte {byte:#x}, {classification:?}");
+            assert_eq!(
+                classify_character(codec, byte, classification).unwrap(),
+                expected,
+                "byte {byte:#x}, {classification:?}"
+            );
         }
     }
 }
@@ -50,8 +56,11 @@ fn character_classification_uses_fixed_code_page_and_observed_native_predicates(
             let wide = codec.to_wide(&[byte]).unwrap();
             assert_eq!(wide.len(), 1, "page {page}, byte {byte:#x}");
             for classification in CLASSIFICATIONS {
-                assert_eq!(classify_character(codec, byte, classification).unwrap(),
-                    native(wide[0], classification), "page {page}, byte {byte:#x}, {classification:?}");
+                assert_eq!(
+                    classify_character(codec, byte, classification).unwrap(),
+                    native(wide[0], classification),
+                    "page {page}, byte {byte:#x}, {classification:?}"
+                );
             }
         }
     }

@@ -15,8 +15,7 @@ const MCIERR_UNSUPPORTED_FUNCTION: u32 = 274;
 pub(super) fn send(
     context: &MciNativeContext,
     native_id: u32,
-    message: u16,
-    flags: u32,
+    (message, flags): (u16, u32),
     callback: usize,
     filename: Vec<u8>,
     rectangle: Option<[i16; 4]>,

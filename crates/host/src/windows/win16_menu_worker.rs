@@ -4,6 +4,8 @@
 //! RefCell borrow is held while calling USER because those calls can reenter a
 //! window procedure and suspend the active worker operation.
 
+type NativeMenuTree = (HMENU, Vec<HMENU>, Vec<(HMENU, HMENU)>);
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
@@ -58,16 +60,14 @@ fn set_system_menu_native(
         }
         let address = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
             module,
-            b"SetSystemMenu\0".as_ptr(),
+            c"SetSystemMenu".as_ptr().cast(),
         )?;
         Some(std::mem::transmute::<
             unsafe extern "system" fn() -> isize,
             SetSystemMenuFn,
         >(address))
     });
-    let Some(function) = *resolved else {
-        return None;
-    };
+    let function = (*resolved)?;
     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
     Some(unsafe { function(window, menu) != 0 })
 }
@@ -768,7 +768,9 @@ pub(super) fn intern_menu(
 }
 
 fn menu_state_position(menu: HMENU, item: u16, flags: u16) -> Option<(HMENU, u32)> {
-    checked_menu_state_position(menu, item, flags).ok().flatten()
+    checked_menu_state_position(menu, item, flags)
+        .ok()
+        .flatten()
 }
 
 /// Win3.10 USER's menu lookup searches siblings from last to first, descending into
@@ -859,7 +861,9 @@ fn query_submenu(
     };
     // SAFETY: GetMenuItemInfoW reads and writes a caller-owned MENUITEMINFO.
     let succeeded = unsafe { GetMenuItemInfoW(menu, item, 1, &mut info) };
-    if succeeded == 0 || expected_command.is_some_and(|id| !info.hSubMenu.is_null() || info.wID != u32::from(id)) {
+    if succeeded == 0
+        || expected_command.is_some_and(|id| !info.hSubMenu.is_null() || info.wID != u32::from(id))
+    {
         return Ok(None);
     }
     if info.hSubMenu.is_null() {
@@ -940,32 +944,12 @@ fn destroy_unpublished_menu(
 fn build_template(
     state: &Rc<RefCell<WorkerState>>,
     template: &Win16MenuTemplate,
-) -> Result<
-    Option<(
-        windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-        Vec<windows_sys::Win32::UI::WindowsAndMessaging::HMENU>,
-        Vec<(
-            windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-            windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-        )>,
-    )>,
-    RuntimeError,
-> {
+) -> Result<Option<NativeMenuTree>, RuntimeError> {
     fn build(
         state: &Rc<RefCell<WorkerState>>,
         template: &Win16MenuTemplate,
         popup: bool,
-    ) -> Result<
-        Option<(
-            windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-            Vec<windows_sys::Win32::UI::WindowsAndMessaging::HMENU>,
-            Vec<(
-                windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-                windows_sys::Win32::UI::WindowsAndMessaging::HMENU,
-            )>,
-        )>,
-        RuntimeError,
-    > {
+    ) -> Result<Option<NativeMenuTree>, RuntimeError> {
         // SAFETY: CreatePopupMenu creates a menu and takes no pointers. CreateMenu creates a menu and takes no pointers.
         let root = unsafe {
             if popup {

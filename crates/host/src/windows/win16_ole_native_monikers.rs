@@ -11,12 +11,12 @@ use windows_sys::Win32::System::Com::{
     BindMoniker, CreateFileMoniker, CreateGenericComposite, CreateItemMoniker, MkParseDisplayName,
 };
 
+use super::super::win16_com_objects::Win16ComObjects;
 use super::support::{
-    adopt_interface, decode_guest_text, native_guid, status, wide_z,
-    with_required_interface, with_two_required_interfaces,
+    adopt_interface, decode_guest_text, native_guid, status, wide_z, with_required_interface,
+    with_two_required_interfaces,
 };
 use super::{E_INVALIDARG, E_NOINTERFACE};
-use super::super::win16_com_objects::Win16ComObjects;
 
 pub(super) fn execute(
     objects: &Win16ComObjects,
@@ -52,9 +52,8 @@ pub(super) fn execute(
             let mut output = ptr::null_mut();
             // SAFETY: both strings are owned NUL-terminated UTF-16 values and
             // `output` is a writable native interface slot.
-            let result = unsafe {
-                CreateItemMoniker(delimiter.as_ptr(), item.as_ptr(), &mut output)
-            };
+            let result =
+                unsafe { CreateItemMoniker(delimiter.as_ptr(), item.as_ptr(), &mut output) };
             let (result, value) = adopt_interface(objects, result, output, IID_IMONIKER)?;
             status(result, value)
         }
@@ -72,7 +71,8 @@ pub(super) fn execute(
                     let result = unsafe { CreateGenericComposite(first, rest, &mut output) };
                     (result, output)
                 },
-            )? else {
+            )?
+            else {
                 return Ok(status(E_NOINTERFACE, Win16OleNativeValue::None));
             };
             let (result, value) = adopt_interface(objects, result, output, IID_IMONIKER)?;
@@ -89,9 +89,7 @@ pub(super) fn execute(
                     let mut output = ptr::null_mut();
                     // SAFETY: the moniker lease is live, `native_iid` is a
                     // local GUID, and `output` is writable.
-                    let result = unsafe {
-                        BindMoniker(moniker, options, &native_iid, &mut output)
-                    };
+                    let result = unsafe { BindMoniker(moniker, options, &native_iid, &mut output) };
                     (result, output)
                 })?
             else {

@@ -10,14 +10,12 @@ mod handle;
 mod surface;
 mod user;
 
-pub use gdi::{DeviceContextHandle, Gdi, GdiError, BitmapHandle};
+pub use gdi::{BitmapHandle, DeviceContextHandle, Gdi, GdiError};
 pub use handle::{HandleError, HandleTable, TypedHandle, WindowHandle};
-pub use surface::{
-    Color, DibError, RasterOp, Rect, Surface, GraphicsError, MAX_SURFACE_PIXELS,
-};
+pub use surface::{Color, DibError, GraphicsError, MAX_SURFACE_PIXELS, RasterOp, Rect, Surface};
 pub use user::{
-    HostAction, HostEvent, MessageQueue, MouseButton, UserError, WindowDescription,
-    WindowInfo, WindowMessage, WindowSystem, MAX_QUEUED_MESSAGES, WM_CLOSE, WM_KEYDOWN,
-    WM_KEYUP, WM_CHAR, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    HostAction, HostEvent, MAX_QUEUED_MESSAGES, MessageQueue, MouseButton, UserError, WM_CHAR,
+    WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WindowDescription, WindowInfo,
+    WindowMessage, WindowSystem,
 };

@@ -6,8 +6,8 @@
 //! bounds for guest-mutated contents.
 
 use dos_kernel::DosBlockExtent;
-use guest_core::memory::Memory;
 use guest_core::Selector;
+use guest_core::memory::Memory;
 use win16_abi::pdb::PDB_ENVIRONMENT_SELECTOR_OFFSET;
 use win16_abi::{Access, AccessRights, SegmentedPointer, SelectorRef, SelectorTable};
 
@@ -37,10 +37,16 @@ impl Win16Environment {
         memory: &mut Memory,
     ) -> Result<Self, RuntimeError> {
         let allocation_bytes = extent.byte_length().ok_or_else(|| {
-            RuntimeError::new(Kind::GuestFault, "DOS environment allocation size overflows")
+            RuntimeError::new(
+                Kind::GuestFault,
+                "DOS environment allocation size overflows",
+            )
         })?;
-        if extent.paragraphs() == 0 || extent.data_segment() == 0
-            || extent.owner_psp_segment() == 0 || allocation_bytes == 0 {
+        if extent.paragraphs() == 0
+            || extent.data_segment() == 0
+            || extent.owner_psp_segment() == 0
+            || allocation_bytes == 0
+        {
             return Err(RuntimeError::new(
                 Kind::GuestFault,
                 "Win16 process environment has an invalid DOS allocation extent",
@@ -304,13 +310,18 @@ fn validate_initial_layout(initial: &[u8]) -> Result<usize, RuntimeError> {
             "initial DOS environment has no bounded double-NUL list terminator",
         )
     })?;
-    let count_end = list_length.checked_add(2).filter(|end| *end <= initial.len())
-        .ok_or_else(|| RuntimeError::new(
-            Kind::GuestFault,
-            "initial DOS environment trailer has no complete string-count WORD",
-        ))?;
+    let count_end = list_length
+        .checked_add(2)
+        .filter(|end| *end <= initial.len())
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::GuestFault,
+                "initial DOS environment trailer has no complete string-count WORD",
+            )
+        })?;
     let string_count = usize::from(u16::from_le_bytes([
-        initial[list_length], initial[list_length + 1],
+        initial[list_length],
+        initial[list_length + 1],
     ]));
     let mut cursor = count_end;
     if string_count > initial.len().saturating_sub(cursor) {

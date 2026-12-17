@@ -86,8 +86,12 @@ impl FormatPlan {
     pub(crate) fn parse(format: &[u8]) -> Result<Self, Win16Error> {
         let mut operations = Vec::new();
         let mut arguments = Vec::new();
-        operations.try_reserve(format.len().min(256)).map_err(|_| Win16Error::OutOfMemory)?;
-        arguments.try_reserve(format.len().min(64)).map_err(|_| Win16Error::OutOfMemory)?;
+        operations
+            .try_reserve(format.len().min(256))
+            .map_err(|_| Win16Error::OutOfMemory)?;
+        arguments
+            .try_reserve(format.len().min(64))
+            .map_err(|_| Win16Error::OutOfMemory)?;
 
         let mut index = 0;
         let mut text_start = 0;
@@ -97,8 +101,13 @@ impl FormatPlan {
                 continue;
             }
             if text_start < index {
-                operations.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
-                operations.push(FormatOperation::Text { start: text_start, end: index });
+                operations
+                    .try_reserve(1)
+                    .map_err(|_| Win16Error::OutOfMemory)?;
+                operations.push(FormatOperation::Text {
+                    start: text_start,
+                    end: index,
+                });
             }
             index += 1;
             if index == format.len() {
@@ -106,7 +115,9 @@ impl FormatPlan {
                 break;
             }
             if format[index] == b'%' {
-                operations.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
+                operations
+                    .try_reserve(1)
+                    .map_err(|_| Win16Error::OutOfMemory)?;
                 operations.push(FormatOperation::Percent);
                 index += 1;
                 text_start = index;
@@ -114,9 +125,18 @@ impl FormatPlan {
             }
 
             let mut flags = FormatFlags::default();
-            if format.get(index) == Some(&b'-') { flags.left = true; index += 1; }
-            if format.get(index) == Some(&b'#') { flags.alternate_hex = true; index += 1; }
-            if format.get(index) == Some(&b'0') { flags.zero = true; index += 1; }
+            if format.get(index) == Some(&b'-') {
+                flags.left = true;
+                index += 1;
+            }
+            if format.get(index) == Some(&b'#') {
+                flags.alternate_hex = true;
+                index += 1;
+            }
+            if format.get(index) == Some(&b'0') {
+                flags.zero = true;
+                index += 1;
+            }
             let (mut width, next) = parse_decimal(format, index);
             index = next;
             let precision = if format.get(index) == Some(&b'.') {
@@ -128,8 +148,13 @@ impl FormatPlan {
                 None
             };
             match format.get(index).copied() {
-                Some(b'l') => { flags.long = true; index += 1; }
-                Some(b'h') => { index += 1; }
+                Some(b'l') => {
+                    flags.long = true;
+                    index += 1;
+                }
+                Some(b'h') => {
+                    index += 1;
+                }
                 _ => {}
             }
             let Some(specifier) = format.get(index).copied() else {
@@ -155,8 +180,13 @@ impl FormatPlan {
                 // The historical fallback emits an unrecognized conversion
                 // byte as ordinary text and consumes no vararg.
                 _ => {
-                    operations.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
-                    operations.push(FormatOperation::Text { start: index, end: index + 1 });
+                    operations
+                        .try_reserve(1)
+                        .map_err(|_| Win16Error::OutOfMemory)?;
+                    operations.push(FormatOperation::Text {
+                        start: index,
+                        end: index + 1,
+                    });
                     index += 1;
                     text_start = index;
                     continue;
@@ -169,9 +199,13 @@ impl FormatPlan {
                 _ if flags.long => FormatArgumentKind::Dword,
                 _ => FormatArgumentKind::Word,
             };
-            arguments.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
+            arguments
+                .try_reserve(1)
+                .map_err(|_| Win16Error::OutOfMemory)?;
             arguments.push(argument);
-            operations.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
+            operations
+                .try_reserve(1)
+                .map_err(|_| Win16Error::OutOfMemory)?;
             operations.push(FormatOperation::Conversion(Conversion {
                 flags,
                 width,
@@ -181,10 +215,18 @@ impl FormatPlan {
             text_start = index;
         }
         if text_start < format.len() {
-            operations.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
-            operations.push(FormatOperation::Text { start: text_start, end: format.len() });
+            operations
+                .try_reserve(1)
+                .map_err(|_| Win16Error::OutOfMemory)?;
+            operations.push(FormatOperation::Text {
+                start: text_start,
+                end: format.len(),
+            });
         }
-        Ok(Self { operations, arguments })
+        Ok(Self {
+            operations,
+            arguments,
+        })
     }
 
     pub(crate) fn arguments(&self) -> &[FormatArgumentKind] {
@@ -204,7 +246,9 @@ impl FormatPlan {
             return Err(Win16Error::InvalidRange);
         }
         let mut output = Vec::new();
-        output.try_reserve_exact(USER_FORMAT_MAX_CONTENT).map_err(|_| Win16Error::OutOfMemory)?;
+        output
+            .try_reserve_exact(USER_FORMAT_MAX_CONTENT)
+            .map_err(|_| Win16Error::OutOfMemory)?;
         let mut argument_index = 0;
         for operation in &self.operations {
             match *operation {
@@ -213,7 +257,9 @@ impl FormatPlan {
                 }
                 FormatOperation::Percent => append_limited(&mut output, b"%"),
                 FormatOperation::Conversion(conversion) => {
-                    let argument = *arguments.get(argument_index).ok_or(Win16Error::InvalidRange)?;
+                    let argument = *arguments
+                        .get(argument_index)
+                        .ok_or(Win16Error::InvalidRange)?;
                     argument_index += 1;
                     match conversion.value_kind {
                         FormatValueKind::Character => {
@@ -226,9 +272,7 @@ impl FormatPlan {
                             let RawFormatArgument::Dword(pointer) = argument else {
                                 return Err(Win16Error::InvalidRange);
                             };
-                            render_string(
-                                &mut output, pointer, conversion, selectors, memory,
-                            )?;
+                            render_string(&mut output, pointer, conversion, selectors, memory)?;
                         }
                         kind => {
                             let raw = match argument {
@@ -268,13 +312,17 @@ fn append_repeated(output: &mut Vec<u8>, byte: u8, count: usize) {
 
 fn render_character(output: &mut Vec<u8>, value: u8, conversion: Conversion) {
     let padding = conversion.width.saturating_sub(1);
-    if !conversion.flags.left { append_repeated(output, b' ', padding); }
+    if !conversion.flags.left {
+        append_repeated(output, b' ', padding);
+    }
     if value != 0 {
         append_limited(output, &[value]);
     } else if conversion.width > 1 {
         append_limited(output, b" ");
     }
-    if conversion.flags.left { append_repeated(output, b' ', padding); }
+    if conversion.flags.left {
+        append_repeated(output, b' ', padding);
+    }
 }
 
 fn render_string(
@@ -285,7 +333,9 @@ fn render_string(
     memory: &impl GuestMemory,
 ) -> Result<(), Win16Error> {
     let remaining = USER_FORMAT_MAX_CONTENT.saturating_sub(output.len());
-    if remaining == 0 { return Ok(()); }
+    if remaining == 0 {
+        return Ok(());
+    }
     // Measure the whole string when it controls field padding. A cap based
     // only on output space would misplace text for a wide field whose source
     // string is longer than the output buffer. Positive precision below the
@@ -303,9 +353,13 @@ fn render_string(
         )?,
     };
     let padding = conversion.width.saturating_sub(text.len());
-    if !conversion.flags.left { append_repeated(output, b' ', padding); }
+    if !conversion.flags.left {
+        append_repeated(output, b' ', padding);
+    }
     append_limited(output, &text);
-    if conversion.flags.left { append_repeated(output, b' ', padding); }
+    if conversion.flags.left {
+        append_repeated(output, b' ', padding);
+    }
     Ok(())
 }
 
@@ -316,8 +370,12 @@ fn read_string_prefix(
     memory: &impl GuestMemory,
 ) -> Result<Vec<u8>, Win16Error> {
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(maximum).map_err(|_| Win16Error::OutOfMemory)?;
-    if maximum == 0 { return Ok(bytes); }
+    bytes
+        .try_reserve_exact(maximum)
+        .map_err(|_| Win16Error::OutOfMemory)?;
+    if maximum == 0 {
+        return Ok(bytes);
+    }
     let start = selectors.pointer_from_far(far_pointer)?;
     for index in 0..maximum {
         let pointer = selectors.add_bytes(
@@ -326,7 +384,9 @@ fn read_string_prefix(
         )?;
         let mut byte = [0_u8; 1];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { break; }
+        if byte[0] == 0 {
+            break;
+        }
         bytes.push(byte[0]);
     }
     Ok(bytes)
@@ -362,7 +422,9 @@ fn render_number(output: &mut Vec<u8>, raw: u32, kind: FormatValueKind, conversi
             };
             digit_count += 1;
             remainder /= radix;
-            if remainder == 0 { break; }
+            if remainder == 0 {
+                break;
+            }
         }
     } else {
         reverse[0] = b'0';
@@ -373,12 +435,17 @@ fn render_number(output: &mut Vec<u8>, raw: u32, kind: FormatValueKind, conversi
     let sign = negative;
     let prefix_length: usize = if prefix { 2 } else { 0 };
     let sign_length: usize = if sign { 1 } else { 0 };
-    let core = prefix_length.saturating_add(sign_length).saturating_add(digits);
+    let core = prefix_length
+        .saturating_add(sign_length)
+        .saturating_add(digits);
     let padding = conversion.width.saturating_sub(core);
-    let zero_width = conversion.flags.zero
-        && !conversion.flags.left;
-    if !conversion.flags.left && !zero_width { append_repeated(output, b' ', padding); }
-    if sign { append_limited(output, b"-"); }
+    let zero_width = conversion.flags.zero && !conversion.flags.left;
+    if !conversion.flags.left && !zero_width {
+        append_repeated(output, b' ', padding);
+    }
+    if sign {
+        append_limited(output, b"-");
+    }
     if prefix {
         append_limited(output, if uppercase { b"0X" } else { b"0x" });
     }
@@ -391,5 +458,7 @@ fn render_number(output: &mut Vec<u8>, raw: u32, kind: FormatValueKind, conversi
     for index in (0..digit_count).rev() {
         append_limited(output, &reverse[index..=index]);
     }
-    if conversion.flags.left { append_repeated(output, b' ', padding); }
+    if conversion.flags.left {
+        append_repeated(output, b' ', padding);
+    }
 }

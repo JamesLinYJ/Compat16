@@ -7,8 +7,10 @@ fn token(value: u64) -> Win16HostSpoolJob {
 
 #[test]
 fn gdi_spool_ids_stay_positive_after_high_network_ids() {
-    let mut jobs = Win16NetworkPrintJobs::default();
-    jobs.next_job_id = 0xfffa;
+    let mut jobs = Win16NetworkPrintJobs {
+        next_job_id: 0xfffa,
+        ..Default::default()
+    };
     let network = jobs.guest_job_id_for(token(1)).unwrap();
     assert_eq!(network, 0xfffa);
     let gdi = jobs.gdi_guest_job_id_for(token(2)).unwrap();

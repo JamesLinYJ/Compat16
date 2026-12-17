@@ -77,11 +77,21 @@ impl DeferredNativeMessageQueue {
         self.outstanding_reservations = self.outstanding_reservations.saturating_sub(1);
     }
 
-    pub(super) fn take_dde_payload(&mut self, window: Option<runtime::Win16HostWindow>) -> Option<MSG> {
+    pub(super) fn take_dde_payload(
+        &mut self,
+        window: Option<runtime::Win16HostWindow>,
+    ) -> Option<MSG> {
         let index = self.messages.iter().position(|m| {
             m.guest_window.is_some()
                 && window.is_none_or(|owner| Some(owner) == m.guest_window)
-                && matches!(u16::try_from(m.native.message), Ok(runtime::WM_DDE_ADVISE | runtime::WM_DDE_POKE | runtime::WM_DDE_DATA | runtime::WM_DDE_REQUEST | runtime::WM_DDE_UNADVISE))
+                && matches!(
+                    u16::try_from(m.native.message),
+                    Ok(runtime::WM_DDE_ADVISE
+                        | runtime::WM_DDE_POKE
+                        | runtime::WM_DDE_DATA
+                        | runtime::WM_DDE_REQUEST
+                        | runtime::WM_DDE_UNADVISE)
+                )
         })?;
         self.messages.remove(index).map(|m| m.native)
     }
@@ -139,10 +149,10 @@ impl DeferredNativeMessageReservation {
 
 impl Drop for DeferredNativeMessageReservation {
     fn drop(&mut self) {
-        if self.active {
-            if let Ok(mut state) = self.state.try_borrow_mut() {
-                state.deferred_native_messages.cancel_reservation();
-            }
+        if self.active
+            && let Ok(mut state) = self.state.try_borrow_mut()
+        {
+            state.deferred_native_messages.cancel_reservation();
         }
     }
 }

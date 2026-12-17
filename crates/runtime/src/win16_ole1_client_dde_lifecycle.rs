@@ -274,11 +274,9 @@ impl Win16Ole1ClientDdeJournal {
         operation: Win16Ole1OperationId,
         owner: OwnerId,
         endpoint: Win16HostClassicDdeEndpoint,
-        application_atom: u16,
-        topic_atom: u16,
-        application_name: &[u8],
-        topic_name: &[u8],
-        purpose: Win16Ole1InitiatePurpose,
+        (application_atom, topic_atom): (u16, u16),
+        (application_name, topic_name): (&[u8], &[u8]),
+        purpose: Win16Ole1InitiateTopic,
     ) -> Result<Win16Ole1ClientDdeDisposition, &'static str> {
         if self.endpoint_for_operation(operation, owner) != Some(endpoint) {
             return Err("OLE1 INITIATE endpoint is not owned by this client operation");

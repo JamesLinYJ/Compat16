@@ -87,11 +87,19 @@ impl Runtime {
     /// Configure the initial WinMain display command before any guest linking
     /// or execution. The live TDB word is the source consumed by InitTask.
     pub fn set_win16_startup_show_command(&mut self, command: u16) -> Result<(), RuntimeError> {
-        let state = self.win16.as_ref().ok_or_else(|| RuntimeError::new(
-            Kind::InvalidInput, "a Win16 display command requires a Win16 executable"))?;
-        if self.instructions != 0 || state.module_startup != super::module_calls::ModuleStartupState::Pending {
-            return Err(RuntimeError::new(Kind::InvalidInput,
-                "Win16 startup display command cannot change after linking begins"));
+        let state = self.win16.as_ref().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "a Win16 display command requires a Win16 executable",
+            )
+        })?;
+        if self.instructions != 0
+            || state.module_startup != super::module_calls::ModuleStartupState::Pending
+        {
+            return Err(RuntimeError::new(
+                Kind::InvalidInput,
+                "Win16 startup display command cannot change after linking begins",
+            ));
         }
         state.set_startup_show_command(command, &mut self.memory)
     }
@@ -112,9 +120,8 @@ impl Runtime {
         {
             result = Err(match result {
                 Ok(_) => report,
-                Err(operation) => operation.with_cleanup(
-                    "Win16 execution and startup reporting both failed", report,
-                ),
+                Err(operation) => operation
+                    .with_cleanup("Win16 execution and startup reporting both failed", report),
             });
         }
         let result = self.finish_win16_teardown(result, host, instruction_limit);
@@ -143,24 +150,25 @@ impl Runtime {
             if state.vm_start_tick.is_none() {
                 state.vm_start_tick = Some(host.win16_get_tick_count()?);
             }
-            let linked = state.begin_program_modules(&mut self.cpu, &mut self.dos, &mut self.memory, host);
+            let linked =
+                state.begin_program_modules(&mut self.cpu, &mut self.dos, &mut self.memory, host);
             state.report_program_load(host)?;
             linked?;
         }
-        if self.instructions == 0 {
-            if let Some(state) = self.win16.as_ref() {
-                let unavailable = state.unavailable_imports();
-                if !unavailable.is_empty() {
-                    let examples = unavailable
-                        .iter()
-                        .take(6)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
+        if self.instructions == 0
+            && let Some(state) = self.win16.as_ref()
+        {
+            let unavailable = state.unavailable_imports();
+            if !unavailable.is_empty() {
+                let examples = unavailable
+                    .iter()
+                    .take(6)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                         format!("Win16 module imports {} APIs without an ABI bridge; first: {examples}. Execution stops only if one is called", unavailable.len()),
                     ));
-                }
             }
         }
         let mut scheduler = schedule::ExecutionSchedule::new(self.instructions);
@@ -195,10 +203,12 @@ impl Runtime {
                 RuntimeError::new(Kind::InternalInvariant, "Win16 execution state is missing")
             })?;
             if state.classic_dde_task_exit_needs_pump() {
-                let owner = state.tasks.current().ok_or_else(|| RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "Win16 task-exit DDE pump has no exact task owner",
-                ))?;
+                let owner = state.tasks.current().ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 task-exit DDE pump has no exact task owner",
+                    )
+                })?;
                 state.service_classic_dde_task_exit_safe_point(
                     owner,
                     &mut self.cpu,
@@ -220,10 +230,14 @@ impl Runtime {
                 .process_frames
                 .last()
                 .is_some_and(crate::process::ProcessFrame::is_win16_dos_child)
-                && state.dde_guest_contexts.is_empty() && !state.pe32_dispatch.has_active_call();
+                && state.dde_guest_contexts.is_empty()
+                && !state.pe32_dispatch.has_active_call();
             if guest_dispatch_allowed
                 && state.service_pending_classic_dde_work(
-                    &mut self.cpu, &mut self.dos, &mut self.memory, host,
+                    &mut self.cpu,
+                    &mut self.dos,
+                    &mut self.memory,
+                    host,
                 )?
             {
                 continue;
@@ -279,66 +293,72 @@ impl Runtime {
             {
                 continue;
             }
-            if guest_dispatch_allowed && state.service_pending_task_event_wait(
-                &mut self.cpu, &mut self.dos, &mut self.memory, host,
-            )? {
+            if guest_dispatch_allowed
+                && state.service_pending_task_event_wait(
+                    &mut self.cpu,
+                    &mut self.dos,
+                    &mut self.memory,
+                    host,
+                )?
+            {
                 continue;
             }
             if self.cpu.take_pending_x87_irq13() {
                 self.ports.request_irq(13).map_err(crate::runtime_error)?;
             }
-            if self.cpu.has_architectural_context() && self.cpu.can_accept_maskable_interrupt() {
-                if let Some(vector) = self.ports.acknowledge_interrupt() {
-                    let observe = self.win16.as_ref().is_some_and(|state| {
-                        state.can_observe_toolhelp_interrupt(
-                            &self.cpu,
-                            vector,
-                            self.cpu.regs.eip,
-                            &self.memory,
-                        )
-                    });
-                    if observe {
-                        let event = self.cpu.deferred_external_interrupt(vector);
-                        self.win16
-                            .as_mut()
-                            .ok_or_else(|| {
-                                RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "Win16 execution state is missing",
-                                )
-                            })?
-                            .begin_toolhelp_cpu_interrupt_callback(
-                                event,
-                                &mut self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                host,
-                            )?;
-                    } else {
-                        let context = {
-                            let state = self.win16.as_ref().ok_or_else(|| {
-                                RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "Win16 execution state is missing",
-                                )
-                            })?;
-                            Win16Segments {
-                                selectors: &state.selectors,
-                                memory_len: self.memory.len(),
-                            }
-                        };
-                        let writer = self.cpu.regs.clone();
-                        let mut memory = crate::trace::GuestMemoryWriteObserver::new(
-                            self.memory.bus(),
-                            self.memory_write_watch.as_mut(),
-                            self.instructions,
-                            &writer,
-                            crate::trace::GuestWriteBoundary::InterruptEntry,
-                        );
-                        self.cpu
-                            .deliver_external_interrupt(vector, &mut memory, &context)
-                            .map_err(crate::runtime_error)?;
-                    }
+            if self.cpu.has_architectural_context()
+                && self.cpu.can_accept_maskable_interrupt()
+                && let Some(vector) = self.ports.acknowledge_interrupt()
+            {
+                let observe = self.win16.as_ref().is_some_and(|state| {
+                    state.can_observe_toolhelp_interrupt(
+                        &self.cpu,
+                        vector,
+                        self.cpu.regs.eip,
+                        &self.memory,
+                    )
+                });
+                if observe {
+                    let event = self.cpu.deferred_external_interrupt(vector);
+                    self.win16
+                        .as_mut()
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "Win16 execution state is missing",
+                            )
+                        })?
+                        .begin_toolhelp_cpu_interrupt_callback(
+                            event,
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            host,
+                        )?;
+                } else {
+                    let context = {
+                        let state = self.win16.as_ref().ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "Win16 execution state is missing",
+                            )
+                        })?;
+                        Win16Segments {
+                            selectors: &state.selectors,
+                            memory_len: self.memory.len(),
+                        }
+                    };
+                    let writer = self.cpu.regs.clone();
+                    let mut memory = crate::trace::GuestMemoryWriteObserver::new(
+                        self.memory.bus(),
+                        self.memory_write_watch.as_mut(),
+                        self.instructions,
+                        &writer,
+                        crate::trace::GuestWriteBoundary::InterruptEntry,
+                    );
+                    self.cpu
+                        .deliver_external_interrupt(vector, &mut memory, &context)
+                        .map_err(crate::runtime_error)?;
                 }
             }
             let (callback_gate, native_procedure_gate, service_gate) = {
@@ -536,14 +556,12 @@ impl Runtime {
                             {
                                 return Ok(exit_status);
                             }
-                            if let Some(exit_status) = state
-                                .service_pending_toolhelp_task_exit(
-                                    &mut self.cpu,
-                                    &mut self.dos,
-                                    &mut self.memory,
-                                    host,
-                                )?
-                            {
+                            if let Some(exit_status) = state.service_pending_toolhelp_task_exit(
+                                &mut self.cpu,
+                                &mut self.dos,
+                                &mut self.memory,
+                                host,
+                            )? {
                                 return Ok(exit_status);
                             }
                             // A terminal INT has no caller continuation to
@@ -575,36 +593,50 @@ impl Runtime {
                 // Compiler quanta cannot contain a call/return, service gate
                 // or CPU event. Keep active continuation/observer workflows
                 // on individual steps and preserve the readiness deadline.
-                let quantum = instruction_limit.saturating_sub(self.instructions)
-                    .min(scheduler.instruction_quantum(self.instructions)) as u32;
-                let allow_jit = self.instruction_trace.is_none() && self.memory_write_watch.is_none()
-                    && !callback_gate && !native_procedure_gate && !service_gate
-                    && state.callback_kinds.is_empty() && state.far_returns.is_empty()
-                    && state.module_callbacks.is_empty() && state.resource_callbacks.is_empty()
-                    && state.interrupt_returns.is_empty() && state.toolhelp_interrupt_frames.is_empty()
-                    && state.toolhelp_notify_frames.is_empty() && state.dde_context_restores.is_empty()
-                    && state.dde_guest_contexts.is_empty() && !state.pe32_dispatch.has_active_call();
+                let quantum = instruction_limit
+                    .saturating_sub(self.instructions)
+                    .min(scheduler.instruction_quantum(self.instructions))
+                    as u32;
+                let allow_jit = self.instruction_trace.is_none()
+                    && self.memory_write_watch.is_none()
+                    && !callback_gate
+                    && !native_procedure_gate
+                    && !service_gate
+                    && state.callback_kinds.is_empty()
+                    && state.far_returns.is_empty()
+                    && state.module_callbacks.is_empty()
+                    && state.resource_callbacks.is_empty()
+                    && state.interrupt_returns.is_empty()
+                    && state.toolhelp_interrupt_frames.is_empty()
+                    && state.toolhelp_notify_frames.is_empty()
+                    && state.dde_context_restores.is_empty()
+                    && state.dde_guest_contexts.is_empty()
+                    && !state.pe32_dispatch.has_active_call();
                 let retired = if allow_jit {
-                    self.cpu.try_run_jit_loop(&mut self.memory.bus(), &context, quantum)
+                    self.cpu
+                        .try_run_jit_loop(&mut self.memory.bus(), &context, quantum)
                         .map_err(crate::runtime_error)?
-                } else { None };
+                } else {
+                    None
+                };
                 let outcome = if retired.is_some() {
                     CpuObservedStepOutcome::Executed(StepOutcome::Continue)
-                } else { crate::cpu_execution::step_observing_events(
-                    &mut self.cpu,
-                    self.memory.bus(),
-                    &mut self.ports,
-                    &context,
-                    self.memory_write_watch.as_mut(),
-                    self.instructions,
-                )
-                .map_err(|error| {
-                    crate::runtime_error(error).with_context(format!(
-                        "Win16 instruction at {:04X}:{:04X}",
-                        instruction_address.0,
-                        instruction_address.1,
-                    ))
-                })? };
+                } else {
+                    crate::cpu_execution::step_observing_events(
+                        &mut self.cpu,
+                        self.memory.bus(),
+                        &mut self.ports,
+                        &context,
+                        self.memory_write_watch.as_mut(),
+                        self.instructions,
+                    )
+                    .map_err(|error| {
+                        crate::runtime_error(error).with_context(format!(
+                            "Win16 instruction at {:04X}:{:04X}",
+                            instruction_address.0, instruction_address.1,
+                        ))
+                    })?
+                };
                 crate::machine::check_memory_storage(&self.memory)?;
                 self.instructions += u64::from(retired.unwrap_or(1));
                 if self.cpu.allows_real_mode_service_intercepts() {
@@ -713,10 +745,13 @@ impl Runtime {
             }
             let (turn, guest_dispatch_allowed, callback_dispatch_allowed, source_dispatch_allowed) =
                 if scheduler.checkpoint(self.instructions) {
-                    let running_dos_child = self.process_frames.last()
+                    let running_dos_child = self
+                        .process_frames
+                        .last()
                         .is_some_and(crate::process::ProcessFrame::is_win16_dos_child);
-                    let guest_dispatch_allowed =
-                        !running_dos_child && state.dde_guest_contexts.is_empty() && !state.pe32_dispatch.has_active_call();
+                    let guest_dispatch_allowed = !running_dos_child
+                        && state.dde_guest_contexts.is_empty()
+                        && !state.pe32_dispatch.has_active_call();
                     let callback_dispatch_allowed = guest_dispatch_allowed
                         && self.cpu.allows_real_mode_service_intercepts()
                         && state.callback_kinds.is_empty()
@@ -726,11 +761,25 @@ impl Runtime {
                         && !state.is_callback_gate(self.cpu.regs.cs);
                     let source_dispatch_allowed = callback_dispatch_allowed
                         || toolhelp::protected_toolhelp_dispatch_allowed(
-                            state, &self.cpu, guest_dispatch_allowed);
-                    let turn = scheduler.turn(self.instructions, host.win16_scheduler_readiness(),
-                        || state.has_scheduler_work(), source_dispatch_allowed);
-                    (turn, guest_dispatch_allowed, callback_dispatch_allowed, source_dispatch_allowed)
-                } else { (schedule::ScheduleTurn::default(), false, false, false) };
+                            state,
+                            &self.cpu,
+                            guest_dispatch_allowed,
+                        );
+                    let turn = scheduler.turn(
+                        self.instructions,
+                        host.win16_scheduler_readiness(),
+                        || state.has_scheduler_work(),
+                        source_dispatch_allowed,
+                    );
+                    (
+                        turn,
+                        guest_dispatch_allowed,
+                        callback_dispatch_allowed,
+                        source_dispatch_allowed,
+                    )
+                } else {
+                    (schedule::ScheduleTurn::default(), false, false, false)
+                };
             if turn.pump_host {
                 host.pump_events()?;
                 // Native modal callbacks can consume WM_DROPFILES without
@@ -771,7 +820,10 @@ impl Runtime {
                             host,
                         )?
                     };
-                    source_progress |= !matches!(netbios_dispatch, super::netbios_async::NetbiosDispatch::Idle);
+                    source_progress |= !matches!(
+                        netbios_dispatch,
+                        super::netbios_async::NetbiosDispatch::Idle
+                    );
                     let netbios_callback_entered = matches!(
                         netbios_dispatch,
                         super::netbios_async::NetbiosDispatch::CallbackEntered
@@ -786,19 +838,19 @@ impl Runtime {
                             host,
                         )?
                     };
-                    let midi_callback_entered = if classic_dde_owned
-                        || netbios_callback_entered
-                        || wave_callback_entered
-                    {
-                        false
-                    } else {
-                        let midi = state.dispatch_midi_notification_with_progress(
-                            &mut self.cpu,
-                            &mut self.dos, &mut self.memory, host,
-                        )?;
-                        source_progress |= !matches!(midi, super::midi::MidiDispatch::Idle);
-                        matches!(midi, super::midi::MidiDispatch::CallbackEntered)
-                    };
+                    let midi_callback_entered =
+                        if classic_dde_owned || netbios_callback_entered || wave_callback_entered {
+                            false
+                        } else {
+                            let midi = state.dispatch_midi_notification_with_progress(
+                                &mut self.cpu,
+                                &mut self.dos,
+                                &mut self.memory,
+                                host,
+                            )?;
+                            source_progress |= !matches!(midi, super::midi::MidiDispatch::Idle);
+                            matches!(midi, super::midi::MidiDispatch::CallbackEntered)
+                        };
                     let toolhelp_callback_entered = if classic_dde_owned
                         || netbios_callback_entered
                         || wave_callback_entered
@@ -818,67 +870,72 @@ impl Runtime {
                         && !wave_callback_entered
                         && !midi_callback_entered
                         && !toolhelp_callback_entered
+                        && let Some(event) = host.win16_take_guest_callback()?
                     {
-                        if let Some(event) = host.win16_take_guest_callback()? {
-                            source_progress = true;
-                            let callback = event.callback;
-                            let began = state.begin_asynchronous_guest_callback(
-                                &mut self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                event,
-                            );
-                            began?;
-                            state.note_multimedia_timer_callback_entered(callback, host)?;
-                        }
+                        source_progress = true;
+                        let callback = event.callback;
+                        let began = state.begin_asynchronous_guest_callback(
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            event,
+                        );
+                        began?;
+                        state.note_multimedia_timer_callback_entered(callback, host)?;
                     }
                     // An unsolicited DDE callback runs only when the ordinary
                     // mailbox callback did not leave a guest call active.
                     // Its full CPU context remains keyed by the native frame
                     // until that exact frame is acknowledged.
-                    if !classic_dde_owned && state.callback_kinds.is_empty() {
-                        if let Some(step) = host.win16_dde_poll_callback()? {
-                            source_progress = true;
-                            let frame = step.frame;
-                            state.capture_dde_guest_context(
-                                &self.cpu,
-                                &mut self.dos,
-                                &mut self.memory,
-                                frame,
-                            )?;
-                            let origin =
-                                super::dde_callback::Win16DdeCallbackOrigin::GuestExecution {
-                                    frame,
-                                };
-                            if let Some((origin, next)) = state.begin_dde_callback(
-                                step,
-                                origin,
+                    if !classic_dde_owned
+                        && state.callback_kinds.is_empty()
+                        && let Some(step) = host.win16_dde_poll_callback()?
+                    {
+                        source_progress = true;
+                        let frame = step.frame;
+                        state.capture_dde_guest_context(
+                            &self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            frame,
+                        )?;
+                        let origin =
+                            super::dde_callback::Win16DdeCallbackOrigin::GuestExecution { frame };
+                        if let Some((origin, next)) = state.begin_dde_callback(
+                            step,
+                            origin,
+                            &mut self.cpu,
+                            &mut self.dos,
+                            &mut self.memory,
+                            host,
+                        )? {
+                            state.route_dde_callback_step(
                                 &mut self.cpu,
                                 &mut self.dos,
                                 &mut self.memory,
                                 host,
-                            )? {
-                                state.route_dde_callback_step(
-                                    &mut self.cpu,
-                                    &mut self.dos,
-                                    &mut self.memory,
-                                    host,
-                                    origin,
-                                    next,
-                                )?;
-                            }
+                                origin,
+                                next,
+                            )?;
                         }
                     }
                 }
                 if !classic_dde_owned {
                     toolhelp::dispatch_protected_toolhelp_notifications(
-                        state, &mut self.cpu, &mut self.dos, &mut self.memory,
+                        state,
+                        &mut self.cpu,
+                        &mut self.dos,
+                        &mut self.memory,
                         guest_dispatch_allowed,
                     )?;
                 }
                 source_progress |= !callback_was_active && !state.callback_kinds.is_empty();
-                scheduler.finish_sources(source_dispatch_allowed
-                    && !classic_dde_owned && state.callback_kinds.is_empty(), source_progress);
+                scheduler.finish_sources(
+                    source_dispatch_allowed
+                        && !classic_dde_owned
+                        && state.callback_kinds.is_empty(),
+                    source_progress,
+                );
             }
             crate::machine::check_memory_storage(&self.memory)?;
             // A safe-point callback may have taken the documented empty

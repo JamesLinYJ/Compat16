@@ -4,10 +4,10 @@
 //! GUID equality compares all sixteen bytes of the fixed Windows GUID layout;
 //! no COM initialization, interface reference, or host call is involved.
 
-use guest_core::GuestMemory;
-use crate::{SelectorTable, Win16Argument, Win16Error};
 use super::super::request::{Win16ApiRequest, Win16LibraryRequest};
 use super::call_helpers::dword_argument;
+use crate::{SelectorTable, Win16Argument, Win16Error};
+use guest_core::GuestMemory;
 
 pub(super) fn decode(
     arguments: &[Win16Argument],
@@ -20,8 +20,10 @@ pub(super) fn decode(
         selectors.read(memory, pointer, &mut bytes)?;
         Ok::<_, Win16Error>(bytes)
     };
-    Ok(Win16ApiRequest::Libraries(Win16LibraryRequest::IsEqualGuid {
-        left: read_guid(dword_argument(arguments, 0)?)?,
-        right: read_guid(dword_argument(arguments, 1)?)?,
-    }))
+    Ok(Win16ApiRequest::Libraries(
+        Win16LibraryRequest::IsEqualGuid {
+            left: read_guid(dword_argument(arguments, 0)?)?,
+            right: read_guid(dword_argument(arguments, 1)?)?,
+        },
+    ))
 }

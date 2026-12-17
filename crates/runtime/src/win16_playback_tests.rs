@@ -1,9 +1,9 @@
 //! Wave and MIDI playback gates with a fake host. No physical audio device.
 
-#[path = "win16_wave_open_tests.rs"]
-mod wave_open;
 #[path = "win16_wave_header_identity_tests.rs"]
 mod wave_header_identity;
+#[path = "win16_wave_open_tests.rs"]
+mod wave_open;
 
 use super::super::{ImportBinding, test_support::tiny_ne_executable};
 use crate::{
@@ -213,14 +213,16 @@ impl RuntimeHost for PlaybackHost {
         let target = match &operation {
             Win16HostWaveOperation::Prepare { device, .. } => Some((device.0, None)),
             Win16HostWaveOperation::Submit { device, buffer, .. }
-            | Win16HostWaveOperation::Unprepare { device, buffer } => Some((device.0, Some(buffer.0))),
+            | Win16HostWaveOperation::Unprepare { device, buffer } => {
+                Some((device.0, Some(buffer.0)))
+            }
             _ => None,
         };
-        if let Some(actual) = target {
-            if let Some((device, buffer, reply)) = self.wave_header_replies.pop_front() {
-                assert_eq!(actual, (device, buffer));
-                return Ok(reply);
-            }
+        if let Some(actual) = target
+            && let Some((device, buffer, reply)) = self.wave_header_replies.pop_front()
+        {
+            assert_eq!(actual, (device, buffer));
+            return Ok(reply);
         }
         Ok(match operation {
             Win16HostWaveOperation::DeviceCount { .. } => {
@@ -245,8 +247,9 @@ impl RuntimeHost for PlaybackHost {
                 let query = flags & WAVE_FORMAT_QUERY != 0;
                 Win16HostWaveResult::Opened {
                     result: self.wave_open_result,
-                    device: self.wave_open_token_override.or_else(||
-                        (!query && self.wave_open_result == 0).then_some(Win16HostWaveDevice(1))),
+                    device: self.wave_open_token_override.or_else(|| {
+                        (!query && self.wave_open_result == 0).then_some(Win16HostWaveDevice(1))
+                    }),
                 }
             }
             Win16HostWaveOperation::Prepare { loops, initial, .. } => {
@@ -309,15 +312,25 @@ impl crate::RuntimeMidiHost for PlaybackHost {
                 Win16HostMidiResult::Opened {
                     result: self.midi_open_result,
                     device: (self.midi_open_result == 0).then_some(Win16HostMidiDevice {
-                        token: 1, generation: self.midi_generation,
+                        token: 1,
+                        generation: self.midi_generation,
                     }),
                 }
             }
             Win16HostMidiCall::CloseUnpublished { device } => {
-                assert_eq!(device, Win16HostMidiDevice { token: 1, generation: self.midi_generation });
+                assert_eq!(
+                    device,
+                    Win16HostMidiDevice {
+                        token: 1,
+                        generation: self.midi_generation
+                    }
+                );
                 Win16HostMidiResult::Closed {
-                    result: self.midi_close_result, retired_headers: Vec::new(), reset_result: None,
-                    unprepare_header: None, unprepare_result: None,
+                    result: self.midi_close_result,
+                    retired_headers: Vec::new(),
+                    reset_result: None,
+                    unprepare_header: None,
+                    unprepare_result: None,
                     close_result: Some(self.midi_close_result),
                 }
             }
@@ -1040,7 +1053,9 @@ fn failed_midi_opens_do_not_exhaust_guest_handles() {
     let state = runtime.win16.as_mut().unwrap();
     for _ in 0..u16::MAX {
         assert_eq!(
-            state.midi_api(open.clone(), &mut runtime.memory, &mut host).unwrap(),
+            state
+                .midi_api(open.clone(), &mut runtime.memory, &mut host)
+                .unwrap(),
             u32::from(MMSYSERR_BADDEVICEID)
         );
     }
@@ -1048,14 +1063,27 @@ fn failed_midi_opens_do_not_exhaust_guest_handles() {
 
     host.midi_open_result = 0;
     assert_eq!(
-        invoke(&mut runtime, &mut host, 204, &[
-            &dword(handle), &word(u16::MAX), &dword(0), &dword(0), &dword(0),
-        ]).unwrap(),
+        invoke(
+            &mut runtime,
+            &mut host,
+            204,
+            &[
+                &dword(handle),
+                &word(u16::MAX),
+                &dword(0),
+                &dword(0),
+                &dword(0),
+            ]
+        )
+        .unwrap(),
         0
     );
     assert_eq!(host.calls.len(), usize::from(u16::MAX) + 1);
     let device = u16::from_le_bytes(read_bytes(&runtime, 0, 2).try_into().unwrap());
-    assert_eq!(invoke(&mut runtime, &mut host, 208, &[&word(device), &dword(0)]).unwrap(), 0);
+    assert_eq!(
+        invoke(&mut runtime, &mut host, 208, &[&word(device), &dword(0)]).unwrap(),
+        0
+    );
     assert_eq!(host.calls.last(), Some(&"midi-short"));
 }
 

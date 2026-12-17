@@ -12,8 +12,11 @@ pub(in crate::win16_runtime) enum DdeDispatchKind {
 }
 
 pub(in crate::win16_runtime) enum WindowReturn {
-    DdeDispatch { kind: DdeDispatchKind, receipt: crate::Win16ClassicDdeTransferId },
-    Dde(super::super::runtime_dde::Win16DdeContinuation),
+    DdeDispatch {
+        kind: DdeDispatchKind,
+        receipt: crate::Win16ClassicDdeTransferId,
+    },
+    Dde(Box<super::super::runtime_dde::Win16DdeContinuation>),
     UpdateRegion(super::super::user_services_update_region::Win16UpdateContinuation),
     ScrollBar(super::super::scroll_bar::Win16ScrollBarContinuation),
     UserCursorAccelerator(
@@ -64,11 +67,20 @@ pub(in crate::win16_runtime) enum WindowReturn {
     NativeSubclass(super::super::window_subclass::NativeSubclassChange),
     MessageCall(crate::win16_host_message_calls::Win16MessageCallContinuation),
     UserMessageBox,
-    EnumMetafile { dc: u16, host_dc: crate::Win16HostDc, procedure: u32, parameter: u32 },
-    GrayString { procedure: u32, data: u32, count: i16 },
+    EnumMetafile {
+        dc: u16,
+        host_dc: crate::Win16HostDc,
+        procedure: u32,
+        parameter: u32,
+    },
+    GrayString {
+        procedure: u32,
+        data: u32,
+        count: i16,
+    },
     UserFamily(Win16UserFamilyContinuation),
     CommonControls(super::super::commctrl::Win16CommonControlsContinuation),
-    CommonDialog(super::super::commdlg::Win16CommonDialogContinuation),
+    CommonDialog(Box<super::super::commdlg::Win16CommonDialogContinuation>),
     KernelDiagnostics(super::super::kernel_diagnostics::Win16KernelDiagnosticContinuation),
     ShellExecution(super::super::compat_shell_execution::Win16ShellExecutionContinuation),
     Paint {

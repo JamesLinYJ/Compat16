@@ -99,7 +99,11 @@ fn read_mode_one_matches_per_pixel_reference_for_every_plane_color_and_mask() {
             let mut latches = [0x55, 0xaa, 0x33, 0xcc];
             for (plane, latch) in latches.iter_mut().enumerate() {
                 *latch = (*latch & !bit_mask)
-                    | if color & (1 << plane) != 0 { bit_mask } else { 0 };
+                    | if color & (1 << plane) != 0 {
+                        bit_mask
+                    } else {
+                        0
+                    };
             }
             state.vram[..4].copy_from_slice(&latches);
             for compare in 0_u8..16 {
@@ -107,8 +111,11 @@ fn read_mode_one_matches_per_pixel_reference_for_every_plane_color_and_mask() {
                 for care in 0_u8..16 {
                     state.graphics[7] = care;
                     let expected = read_mode_one_reference(latches, compare, care);
-                    assert_eq!(state.aperture_read(0), expected,
-                        "bit={bit}, color={color}, compare={compare}, care={care}");
+                    assert_eq!(
+                        state.aperture_read(0),
+                        expected,
+                        "bit={bit}, color={color}, compare={compare}, care={care}"
+                    );
                     assert_eq!(state.latches, latches);
                 }
             }
@@ -149,9 +156,8 @@ fn read_mode_one_reference(latches: [u8; 4], compare: u8, care: u8) -> u8 {
     for bit in 0..8 {
         let bit_mask = 1_u8 << bit;
         let mut matches = true;
-        for plane in 0..4 {
-            if care & (1 << plane) != 0
-                && (latches[plane] & bit_mask != 0) != (compare & (1 << plane) != 0)
+        for (plane, &latch) in latches.iter().enumerate() {
+            if care & (1 << plane) != 0 && (latch & bit_mask != 0) != (compare & (1 << plane) != 0)
             {
                 matches = false;
                 break;
@@ -170,15 +176,15 @@ fn chain4_selects_the_low_address_plane_and_obeys_map_mask() {
     state.sequencer[2] = 0x0f;
     state.sequencer[4] = 0x0c; // Chain-4, odd/even disabled
     state.aperture_write_byte(5, 0xa5);
-    assert_eq!(state.vram[1 * 4 + 1], 0xa5);
-    assert_eq!(state.vram[1 * 4], 0);
+    assert_eq!(state.vram[4 + 1], 0xa5);
+    assert_eq!(state.vram[4], 0);
     assert_eq!(state.aperture_read(5), 0xa5);
 
     state.sequencer[2] = 0x01; // selected plane 1 is disabled
     let before = state.generation;
     state.aperture_write_byte(5, 0x5a);
     assert_eq!(state.generation, before);
-    assert_eq!(state.vram[1 * 4 + 1], 0xa5);
+    assert_eq!(state.vram[4 + 1], 0xa5);
 }
 
 #[test]

@@ -95,7 +95,10 @@ fn duplicate_and_forceduplicate_share_sft_and_replace_old_target_reference() {
     assert!(!table.can_duplicate_handle(0, 0xfffe)); // largest count has slots 0..FFFEh
 
     let input = match entries[0].1 {
-        SftEntry { kind: super::SftKind::Standard(kind), .. } => kind,
+        SftEntry {
+            kind: super::SftKind::Standard(kind),
+            ..
+        } => kind,
         _ => panic!("standard input remains a standard SFT object"),
     };
     assert_eq!(input, super::super::state::StandardHandle::Input);
@@ -125,7 +128,8 @@ fn invalid_psp_jft_is_rejected_before_sft_or_jft_mutation() {
     let mut memory = TestMemory::new();
     install_default_jft(&mut memory, psp);
     dos.initialize_system_tables(&mut memory).unwrap();
-    dos.refresh_system_tables(&mut memory, &mut TestHost::default()).unwrap();
+    dos.refresh_system_tables(&mut memory, &mut TestHost::default())
+        .unwrap();
 
     let invalid_count = (DEFAULT_JFT_ENTRIES as u16 - 1).to_le_bytes();
     memory.put(real_address(psp, PSP_JFT_COUNT_OFFSET).0, &invalid_count);
@@ -175,7 +179,14 @@ fn representatives_match_old_selection_for_sparse_aliases_and_missing_records() 
     // Deliberately include a mapped index without a pool record, an unmapped
     // DOS handle, and a mapping without a DOS handle. Selection does not repair
     // or diagnose any of these; refresh retains its existing checks.
-    table.handles = BTreeMap::from([(4, 2), (20, 2), (1000, 254), (0xfffd, 2), (10, 10), (11, 11)]);
+    table.handles = BTreeMap::from([
+        (4, 2),
+        (20, 2),
+        (1000, 254),
+        (0xfffd, 2),
+        (10, 10),
+        (11, 11),
+    ]);
     table.pool().entries[254] = Some(SftEntry::file(2));
     let handles = BTreeMap::from([
         (0xfffd, Handle::File(DosHostFile(1))),
@@ -185,7 +196,10 @@ fn representatives_match_old_selection_for_sparse_aliases_and_missing_records() 
         (3, Handle::File(DosHostFile(5))),
         (10, Handle::File(DosHostFile(6))),
     ]);
-    let actual = table.representatives(&table.entries_snapshot(), handles.iter().map(|(&guest, &handle)| (guest, handle)));
+    let actual = table.representatives(
+        &table.entries_snapshot(),
+        handles.iter().map(|(&guest, &handle)| (guest, handle)),
+    );
     assert_eq!(actual, old_representatives(&table, &handles));
     assert_eq!(actual[2], Some(Handle::File(DosHostFile(4))));
     assert_eq!(actual[254], Some(Handle::File(DosHostFile(2))));
@@ -204,10 +218,13 @@ fn representatives_stop_before_trailing_aliases_once_live_slots_are_found() {
         .collect();
     table.handles.extend((3..1024u16).map(|guest| (guest, 0)));
     let mut visits = 0;
-    let actual = table.representatives(&table.entries_snapshot(), handles.iter().map(|(&guest, &handle)| {
-        visits += 1;
-        (guest, handle)
-    }));
+    let actual = table.representatives(
+        &table.entries_snapshot(),
+        handles.iter().map(|(&guest, &handle)| {
+            visits += 1;
+            (guest, handle)
+        }),
+    );
     assert_eq!(actual, old_representatives(&table, &handles));
     assert_eq!(visits, 3);
 }
@@ -227,10 +244,13 @@ fn representatives_ignore_stale_slots_when_counting_live_targets() {
         (9, Handle::File(DosHostFile(9))),
     ]);
     let mut visits = 0;
-    let actual = table.representatives(&table.entries_snapshot(), handles.iter().map(|(&guest, &handle)| {
-        visits += 1;
-        (guest, handle)
-    }));
+    let actual = table.representatives(
+        &table.entries_snapshot(),
+        handles.iter().map(|(&guest, &handle)| {
+            visits += 1;
+            (guest, handle)
+        }),
+    );
     assert_eq!(actual, old_representatives(&table, &handles));
     assert_eq!(actual[0], Some(Handle::File(DosHostFile(9))));
     assert_eq!(actual[10], None);
@@ -244,8 +264,10 @@ fn representatives_skip_handles_when_no_live_records_exist() {
     let handles = std::iter::from_fn(|| -> Option<(u16, super::Handle)> {
         panic!("empty SFT must not inspect DOS handles");
     });
-    assert_eq!(table.representatives(&table.entries_snapshot(), handles),
-        [None; super::SFT_ENTRY_COUNT]);
+    assert_eq!(
+        table.representatives(&table.entries_snapshot(), handles),
+        [None; super::SFT_ENTRY_COUNT]
+    );
 }
 
 #[test]
@@ -257,7 +279,10 @@ fn representatives_ignore_out_of_range_sft_index() {
     let mut table = FileTable::new();
     table.handles.insert(7, 0xff);
     let handles = BTreeMap::from([(7, Handle::File(DosHostFile(7)))]);
-    let actual = table.representatives(&table.entries_snapshot(), handles.iter().map(|(&guest, &handle)| (guest, handle)));
+    let actual = table.representatives(
+        &table.entries_snapshot(),
+        handles.iter().map(|(&guest, &handle)| (guest, handle)),
+    );
     // Remove the intentionally corrupt test mapping before normal drop cleanup.
     table.handles.remove(&7);
     assert_eq!(actual, [None; super::SFT_ENTRY_COUNT]);
@@ -279,10 +304,13 @@ fn representatives_visit_each_handle_once_instead_of_once_per_sft_search() {
     table.pool().entries.fill(Some(SftEntry::file(2)));
     assert_eq!(table.entries_snapshot().len(), super::SFT_ENTRY_COUNT);
     let mut new_visits = 0usize;
-    let actual = table.representatives(&table.entries_snapshot(), handles.iter().map(|(&guest, &handle)| {
-        new_visits += 1;
-        (guest, handle)
-    }));
+    let actual = table.representatives(
+        &table.entries_snapshot(),
+        handles.iter().map(|(&guest, &handle)| {
+            new_visits += 1;
+            (guest, handle)
+        }),
+    );
     let mut old_visits = 0usize;
     let expected: [Option<Handle>; super::SFT_ENTRY_COUNT] = std::array::from_fn(|index| {
         handles.iter().find_map(|(&guest, &handle)| {
@@ -296,14 +324,17 @@ fn representatives_visit_each_handle_once_instead_of_once_per_sft_search() {
 }
 
 fn install_file_status(host: &mut TestHost, file: crate::DosHostFile) {
-    host.set_file_status(file, crate::DosFileStatus {
-        short_name: *b"FILE       ",
-        size: 0,
-        position: 0,
-        attributes: 0,
-        write_time: 0,
-        write_date: 0,
-    });
+    host.set_file_status(
+        file,
+        crate::DosFileStatus {
+            short_name: *b"FILE       ",
+            size: 0,
+            position: 0,
+            attributes: 0,
+            write_time: 0,
+            write_date: 0,
+        },
+    );
 }
 
 #[test]
@@ -330,27 +361,47 @@ fn refresh_uses_lowest_alias_and_queries_in_sft_order() {
     dos.handles.insert(4, Handle::File(second));
 
     // Guest-writable projections must never influence representative selection.
-    memory.put(real_address(psp, PSP_JFT_INLINE_OFFSET).0, &[0xfe; DEFAULT_JFT_ENTRIES]);
-    memory.put(real_address(SYSTEM_SEGMENT, SFT_OFFSET).0,
-        &vec![0xa5; DOS4_SFT_HEADER_BYTES + super::SFT_ENTRY_COUNT * DOS4_SFT_ENTRY_BYTES]);
+    memory.put(
+        real_address(psp, PSP_JFT_INLINE_OFFSET).0,
+        &[0xfe; DEFAULT_JFT_ENTRIES],
+    );
+    memory.put(
+        real_address(SYSTEM_SEGMENT, SFT_OFFSET).0,
+        &vec![0xa5; DOS4_SFT_HEADER_BYTES + super::SFT_ENTRY_COUNT * DOS4_SFT_ENTRY_BYTES],
+    );
     dos.refresh_sft(&mut memory, &mut host).unwrap();
 
     use super::super::tests::SftQuery::{FileInfo, FileStatus, StandardInfo};
-    use crate::DosIoctlStream::{Input, Output, Error};
-    assert_eq!(host.sft_queries(), vec![
-        StandardInfo(Input), StandardInfo(Output), StandardInfo(Error),
-        FileInfo(alias), FileStatus(alias), FileInfo(second), FileStatus(second),
-    ]);
+    use crate::DosIoctlStream::{Error, Input, Output};
+    assert_eq!(
+        host.sft_queries(),
+        vec![
+            StandardInfo(Input),
+            StandardInfo(Output),
+            StandardInfo(Error),
+            FileInfo(alias),
+            FileStatus(alias),
+            FileInfo(second),
+            FileStatus(second),
+        ]
+    );
     assert_eq!(host.sft_status_calls(), &[alias, second]);
-    assert_eq!(u16::from_le_bytes(sft_entry(&memory, 3)[..2].try_into().unwrap()), 2);
+    assert_eq!(
+        u16::from_le_bytes(sft_entry(&memory, 3)[..2].try_into().unwrap()),
+        2
+    );
     let mut jft = [0; DEFAULT_JFT_ENTRIES];
-    memory.read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft).unwrap();
+    memory
+        .read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft)
+        .unwrap();
     assert_eq!((jft[7], jft[18], jft[4]), (3, 3, 4));
     assert_eq!(&jft[..3], &[0, 1, 2]);
     assert_eq!(jft[3], 0xff);
     assert_eq!(sft_entry(&memory, 5), [0; DOS4_SFT_ENTRY_BYTES]);
     let mut header = [0; DOS4_SFT_HEADER_BYTES];
-    memory.read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut header).unwrap();
+    memory
+        .read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut header)
+        .unwrap();
     assert_eq!(header, [0xff, 0xff, 0xff, 0xff, 0xff, 0]);
 }
 
@@ -367,16 +418,25 @@ fn refresh_preserves_missing_mapping_error_order_and_guest_bytes() {
     dos.initialize_system_tables(&mut memory).unwrap();
     dos.refresh_sft(&mut memory, &mut host).unwrap();
     let mut before = vec![0; DOS4_SFT_HEADER_BYTES + super::SFT_ENTRY_COUNT * DOS4_SFT_ENTRY_BYTES];
-    memory.read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut before).unwrap();
+    memory
+        .read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut before)
+        .unwrap();
     let mut jft_before = [0; DEFAULT_JFT_ENTRIES];
-    memory.read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_before).unwrap();
+    memory
+        .read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_before)
+        .unwrap();
 
     // A low unmapped DOS handle must not hide an earlier SFT kind error.
     dos.handles.insert(3, Handle::File(DosHostFile(999)));
     assert_eq!(dos.file_table.register_open(4, 2), Some(3));
-    dos.handles.insert(4, Handle::Standard(super::StandardHandle::Input));
-    assert!(matches!(dos.refresh_sft(&mut memory, &mut host),
-        Err(DosError::HostContractViolation("JFT handle kind disagrees with its SFT entry"))));
+    dos.handles
+        .insert(4, Handle::Standard(super::StandardHandle::Input));
+    assert!(matches!(
+        dos.refresh_sft(&mut memory, &mut host),
+        Err(DosError::HostContractViolation(
+            "JFT handle kind disagrees with its SFT entry"
+        ))
+    ));
 
     let file = host.file_create(b"VALID", 0).unwrap();
     install_file_status(&mut host, file);
@@ -384,26 +444,38 @@ fn refresh_preserves_missing_mapping_error_order_and_guest_bytes() {
     assert!(dos.file_table.duplicate_handle(4, 5));
     // The dangling JFT mapping is checked before the unmapped DOS handle,
     // after querying valid records, exactly as in the original refresh.
-    assert!(matches!(dos.refresh_sft(&mut memory, &mut host),
-        Err(DosError::HostContractViolation("JFT mapping has no live DOS handle"))));
+    assert!(matches!(
+        dos.refresh_sft(&mut memory, &mut host),
+        Err(DosError::HostContractViolation(
+            "JFT mapping has no live DOS handle"
+        ))
+    ));
     assert_eq!(host.sft_status_calls(), &[file]);
     dos.file_table.remove_handle(5);
-    assert!(matches!(dos.refresh_sft(&mut memory, &mut host),
-        Err(DosError::HostContractViolation("DOS handle has no SFT mapping"))));
+    assert!(matches!(
+        dos.refresh_sft(&mut memory, &mut host),
+        Err(DosError::HostContractViolation(
+            "DOS handle has no SFT mapping"
+        ))
+    ));
     assert_eq!(host.sft_status_calls(), &[file, file]);
 
     let mut after = vec![0; before.len()];
-    memory.read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut after).unwrap();
+    memory
+        .read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut after)
+        .unwrap();
     let mut jft_after = [0; DEFAULT_JFT_ENTRIES];
-    memory.read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_after).unwrap();
+    memory
+        .read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_after)
+        .unwrap();
     assert_eq!(after, before);
     assert_eq!(jft_after, jft_before);
 }
 
 #[test]
 fn refresh_small_and_indexed_boundaries_preserve_query_order() {
-    use super::Handle;
     use super::super::tests::SftQuery::{FileInfo, FileStatus};
+    use super::Handle;
     use crate::DosHost;
 
     for record_count in [0u16, 1, 3, 4, 5] {
@@ -424,7 +496,10 @@ fn refresh_small_and_indexed_boundaries_preserve_query_order() {
             dos.handles.insert(guest, Handle::File(file));
             expected.extend([FileInfo(file), FileStatus(file)]);
         }
-        assert_eq!(dos.file_table.entries_snapshot().len(), usize::from(record_count));
+        assert_eq!(
+            dos.file_table.entries_snapshot().len(),
+            usize::from(record_count)
+        );
         dos.refresh_sft(&mut memory, &mut host).unwrap();
         assert_eq!(host.sft_queries(), expected, "record count {record_count}");
     }
@@ -432,8 +507,8 @@ fn refresh_small_and_indexed_boundaries_preserve_query_order() {
 
 #[test]
 fn refresh_both_selection_paths_stop_on_first_host_error() {
-    use super::Handle;
     use super::super::tests::SftQuery::FileInfo;
+    use super::Handle;
     use crate::{DosError, DosErrorCode, DosHostFile};
 
     for record_count in [4u16, 5] {
@@ -450,20 +525,30 @@ fn refresh_both_selection_paths_stop_on_first_host_error() {
         for index in 0..record_count {
             let guest = 9 - index;
             assert_eq!(dos.file_table.register_open(guest, 2), Some(index as u8));
-            dos.handles.insert(guest, Handle::File(DosHostFile(100 + u64::from(index))));
+            dos.handles
+                .insert(guest, Handle::File(DosHostFile(100 + u64::from(index))));
         }
-        let mut before = vec![0; DOS4_SFT_HEADER_BYTES + super::SFT_ENTRY_COUNT * DOS4_SFT_ENTRY_BYTES];
-        memory.read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut before).unwrap();
+        let mut before =
+            vec![0; DOS4_SFT_HEADER_BYTES + super::SFT_ENTRY_COUNT * DOS4_SFT_ENTRY_BYTES];
+        memory
+            .read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut before)
+            .unwrap();
         let mut jft_before = [0; DEFAULT_JFT_ENTRIES];
-        memory.read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_before).unwrap();
+        memory
+            .read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_before)
+            .unwrap();
 
         assert!(matches!(dos.refresh_sft(&mut memory, &mut host),
             Err(DosError::HostOperation(error)) if error.code == DosErrorCode::InvalidHandle));
         assert_eq!(host.sft_queries(), vec![FileInfo(DosHostFile(100))]);
         let mut after = vec![0; before.len()];
-        memory.read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut after).unwrap();
+        memory
+            .read(real_address(SYSTEM_SEGMENT, SFT_OFFSET), &mut after)
+            .unwrap();
         let mut jft_after = [0; DEFAULT_JFT_ENTRIES];
-        memory.read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_after).unwrap();
+        memory
+            .read(real_address(psp, PSP_JFT_INLINE_OFFSET), &mut jft_after)
+            .unwrap();
         assert_eq!(after, before);
         assert_eq!(jft_after, jft_before);
     }
@@ -484,10 +569,13 @@ fn direct_representatives_preserve_original_small_case_work() {
     assert!(records.len() <= super::DIRECT_SFT_RECORD_LIMIT);
     let mut visits = 0;
     for (index, _) in records {
-        let actual = table.representative(index, handles.iter().map(|(&guest, &handle)| {
-            visits += 1;
-            (guest, handle)
-        }));
+        let actual = table.representative(
+            index,
+            handles.iter().map(|(&guest, &handle)| {
+                visits += 1;
+                (guest, handle)
+            }),
+        );
         assert_eq!(actual, Some(Handle::File(DosHostFile(u64::from(index)))));
     }
     assert_eq!(visits, 1 + 2 + 3);

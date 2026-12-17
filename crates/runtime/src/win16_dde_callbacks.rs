@@ -221,10 +221,10 @@ impl Win16DdeState {
             record.callback_references = references;
         }
         let Some(route) = self.callback_routes.get_mut(&callback_route) else {
-            if let Some(guest_data) = data {
-                if let Some(record) = self.data.get_mut(&guest_data) {
-                    record.callback_references = record.callback_references.saturating_sub(1);
-                }
+            if let Some(guest_data) = data
+                && let Some(record) = self.data.get_mut(&guest_data)
+            {
+                record.callback_references = record.callback_references.saturating_sub(1);
             }
             self.rollback_callback_event(
                 guest_instance,
@@ -346,12 +346,12 @@ impl Win16DdeState {
             }
             self.retire_unreferenced_string(guest);
         }
-        if guest_data != 0 {
-            if let Some(snapshots) = self.callback_data.get_mut(&guest_data) {
-                snapshots.pop();
-                if snapshots.is_empty() {
-                    self.callback_data.remove(&guest_data);
-                }
+        if guest_data != 0
+            && let Some(snapshots) = self.callback_data.get_mut(&guest_data)
+        {
+            snapshots.pop();
+            if snapshots.is_empty() {
+                self.callback_data.remove(&guest_data);
             }
         }
         let removed = if guest_data == 0 {

@@ -8,11 +8,15 @@ impl GlobalHeap {
     /// A raw handle from another heap or a generation never issued here is not
     /// retirement evidence.
     pub fn is_retired_identity(&self, handle: GlobalHandle) -> bool {
-        if handle.heap_id != self.id || handle.raw.0 == 0 { return false; }
+        if handle.heap_id != self.id || handle.raw.0 == 0 {
+            return false;
+        }
         let Some(last_generation) = self.generations.get(&handle.raw.0) else {
             return false;
         };
-        if *last_generation < handle.generation { return false; }
+        if *last_generation < handle.generation {
+            return false;
+        }
         match self.blocks_by_handle.get(&handle.raw.0) {
             Some(_) => *last_generation > handle.generation,
             None => true,
@@ -27,12 +31,16 @@ impl GlobalHeap {
         selector: SelectorRef,
     ) -> Result<(), Win16Error> {
         let block = self.lookup(handle)?;
-        if block.runtime_primary == Some(selector) { return Ok(()); }
+        if block.runtime_primary == Some(selector) {
+            return Ok(());
+        }
         if block.runtime_primary.is_some() || block.selector == Some(selector) {
             return Err(Win16Error::StaleSelector);
         }
-        self.blocks_by_handle.get_mut(&handle.raw.0)
-            .ok_or(Win16Error::InvalidHandle)?.runtime_primary = Some(selector);
+        self.blocks_by_handle
+            .get_mut(&handle.raw.0)
+            .ok_or(Win16Error::InvalidHandle)?
+            .runtime_primary = Some(selector);
         Ok(())
     }
 
@@ -49,8 +57,13 @@ impl GlobalHeap {
         selectors: &SelectorTable,
     ) -> Result<(), Win16Error> {
         let mut previous = None;
-        for reference in [block.runtime_primary, block.selector].into_iter().flatten() {
-            if previous == Some(reference) { continue; }
+        for reference in [block.runtime_primary, block.selector]
+            .into_iter()
+            .flatten()
+        {
+            if previous == Some(reference) {
+                continue;
+            }
             selectors.describe(reference)?;
             previous = Some(reference);
         }
@@ -63,8 +76,13 @@ impl GlobalHeap {
         selectors: &mut SelectorTable,
     ) -> Result<(), Win16Error> {
         let mut previous = None;
-        for reference in [block.runtime_primary, block.selector].into_iter().flatten() {
-            if previous == Some(reference) { continue; }
+        for reference in [block.runtime_primary, block.selector]
+            .into_iter()
+            .flatten()
+        {
+            if previous == Some(reference) {
+                continue;
+            }
             selectors.free_block(reference)?;
             previous = Some(reference);
         }

@@ -386,16 +386,18 @@ fn has_successful_completion(result: NativeCallResult) -> bool {
 }
 
 fn invoke_native(fields: NativeCallFields, buffer: *mut u8) -> NativeCallResult {
-    let mut native = NCB::default();
-    native.ncb_command = fields.command;
-    native.ncb_lsn = fields.lsn;
-    native.ncb_num = fields.num;
-    native.ncb_buffer = buffer;
-    native.ncb_length = fields.length;
-    native.ncb_callname = fields.callname;
-    native.ncb_name = fields.name;
-    native.ncb_rto = fields.rto;
-    native.ncb_sto = fields.sto;
+    let mut native = NCB {
+        ncb_command: fields.command,
+        ncb_lsn: fields.lsn,
+        ncb_num: fields.num,
+        ncb_buffer: buffer,
+        ncb_length: fields.length,
+        ncb_callname: fields.callname,
+        ncb_name: fields.name,
+        ncb_rto: fields.rto,
+        ncb_sto: fields.sto,
+        ..Default::default()
+    };
     // Win16 ncb_post is an opaque DWORD notification value, not a native
     // function pointer. Synchronous calls never install a native callback.
     native.ncb_post = 0;

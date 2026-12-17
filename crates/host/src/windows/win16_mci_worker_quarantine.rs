@@ -5,8 +5,8 @@ use std::fmt;
 
 use super::super::combine_failure_kind;
 use super::client::{
-    release_mci_worker_quarantine_slot, retain_mci_worker_quarantine_slot,
-    mark_worker_shutdown_receipt, mark_worker_thread_joined, worker_is_joined,
+    mark_worker_shutdown_receipt, mark_worker_thread_joined, release_mci_worker_quarantine_slot,
+    retain_mci_worker_quarantine_slot, worker_is_joined,
 };
 use super::*;
 
@@ -124,9 +124,7 @@ impl Win16MciWorker {
                     || !receipt.owner_loop_returned
                 {
                     self.retain_shutdown_failure(super::receipt::shutdown_receipt_error(
-                        self.shutdown_receipt
-                            .clone()
-                            .unwrap_or(receipt),
+                        self.shutdown_receipt.clone().unwrap_or(receipt),
                     ));
                 }
             }
@@ -137,12 +135,10 @@ impl Win16MciWorker {
                 Kind::HostFailure,
                 "native MCI owner is still draining resources after shutdown timeout",
             )),
-            Err(RecvTimeoutError::Disconnected) => {
-                self.retain_shutdown_failure(RuntimeError::new(
-                    Kind::HostFailure,
-                    "native MCI owner stopped before shutdown quiescence was confirmed",
-                ))
-            }
+            Err(RecvTimeoutError::Disconnected) => self.retain_shutdown_failure(RuntimeError::new(
+                Kind::HostFailure,
+                "native MCI owner stopped before shutdown quiescence was confirmed",
+            )),
         }
     }
 
@@ -152,11 +148,16 @@ impl Win16MciWorker {
                 .notifications
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            (notifications.first_pending_failure(), notifications.quiescence_snapshot())
+            (
+                notifications.first_pending_failure(),
+                notifications.quiescence_snapshot(),
+            )
         };
         let (routes, events, callback_failures, typed_failures, ledger_retired) = snapshot;
         if let Some(failure) = ledger_failure {
-            eprintln!("runtime: MCI process quarantine retains its typed notification cause: {failure}");
+            eprintln!(
+                "runtime: MCI process quarantine retains its typed notification cause: {failure}"
+            );
         }
         if !ledger_retired {
             eprintln!(
@@ -203,7 +204,10 @@ impl Win16MciWorker {
                 ),
                 DeferredWorkerReceipt::Quiesce { request, .. } => eprintln!(
                     "runtime: MCI quiescence retains exact response ownership for {} device(s), {} registration(s), {} pending Begin(s), and {} yield frame(s)",
-                    request.devices.len(), request.registrations.len(), request.pending_begins.len(), request.active_yields.len()
+                    request.devices.len(),
+                    request.registrations.len(),
+                    request.pending_begins.len(),
+                    request.active_yields.len()
                 ),
             }
         }
@@ -259,12 +263,16 @@ impl Win16MciWorker {
                     };
                     eprintln!(
                         "runtime: MCI quiescence receipt is {status}, with {} confirmed phase(s) and {} retained owner(s)",
-                        receipt.confirmed.len(), receipt.retained.len()
+                        receipt.confirmed.len(),
+                        receipt.retained.len()
                     );
                 }
                 Err(error) => eprintln!(
                     "runtime: MCI quiescence receipt retained for {} exact requested owner(s): {error}",
-                    quiescence.request.devices.len()
+                    quiescence
+                        .request
+                        .devices
+                        .len()
                         .saturating_add(quiescence.request.registrations.len())
                         .saturating_add(quiescence.request.pending_begins.len())
                         .saturating_add(quiescence.request.active_yields.len())

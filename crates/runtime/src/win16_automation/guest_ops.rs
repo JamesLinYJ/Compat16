@@ -4,6 +4,8 @@
 //! only the task's emulated global heap and guest memory. No guest FAR value
 //! is converted to a native pointer.
 
+use crate::invocation::AutomationStorage;
+
 use compat_services::automation::{
     AutomationAbiError, FADF_BSTR, FADF_DISPATCH, FADF_UNKNOWN, FADF_VARIANT, SafeArray16, VT_BSTR,
     VT_DISPATCH, VT_UNKNOWN, VT_VARIANT, decode_safe_array_bounds16, safe_array_element_width,
@@ -15,9 +17,7 @@ use win16_abi::{GlobalHeap, SelectorTable, Win16Ole2DispArgument as Arg, Win16Ol
 
 use crate::{Diagnostic, DiagnosticKind as Kind, RuntimeError};
 
-use super::{
-    AllocationKind, MAX_AUTOMATION_ALLOCATION, Win16AutomationState,
-};
+use super::{AllocationKind, MAX_AUTOMATION_ALLOCATION, Win16AutomationState};
 
 mod bstr_calls;
 mod convert_calls;
@@ -311,20 +311,24 @@ impl Win16AutomationState {
                 self,
                 call.ordinal,
                 &call.arguments,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 &mut reject_interface,
             ),
             15..=27 | 38..=41 | 109 => safearray_calls::execute_safe_array_call(
                 self,
                 call.ordinal,
                 &call.arguments,
-                heap,
-                selectors,
-                memory,
-                owner,
+                AutomationStorage {
+                    heap,
+                    selectors,
+                    memory,
+                    owner,
+                },
                 &mut reject_interface,
             ),
             _ => Err(unsupported_ordinal()),
@@ -332,7 +336,7 @@ impl Win16AutomationState {
     }
 }
 
-fn argument<'a>(arguments: &'a [Arg], index: usize) -> Result<&'a Arg, RuntimeError> {
+fn argument(arguments: &[Arg], index: usize) -> Result<&Arg, RuntimeError> {
     arguments.get(index).ok_or_else(|| {
         RuntimeError::new(
             Kind::InvalidInput,

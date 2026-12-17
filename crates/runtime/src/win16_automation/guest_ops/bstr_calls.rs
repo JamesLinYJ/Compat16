@@ -109,14 +109,13 @@ impl Win16AutomationState {
         }
         validate_writable_range(selectors, memory, output_far, 4)?;
         let old_far = read_u32(selectors, memory, output_far)?;
-        if old_far != 0 {
-            if let Err(error) = self.require_owned_allocation(owner, old_far, AllocationKind::Bstr)
-            {
-                if error.kind() == Kind::InvalidInput {
-                    return Ok(false);
-                }
-                return Err(error);
+        if old_far != 0
+            && let Err(error) = self.require_owned_allocation(owner, old_far, AllocationKind::Bstr)
+        {
+            if error.kind() == Kind::InvalidInput {
+                return Ok(false);
             }
+            return Err(error);
         }
         let new_far = match value {
             Some(value) => match self.allocate_bstr(heap, selectors, memory, owner, value) {
@@ -130,10 +129,11 @@ impl Win16AutomationState {
             },
             None => 0,
         };
-        if old_far != 0 {
-            if let Err(error) = self.release_bstr(heap, selectors, owner, old_far) {
-                if new_far != 0 {
-                    self.release_bstr(heap, selectors, owner, new_far)
+        if old_far != 0
+            && let Err(error) = self.release_bstr(heap, selectors, owner, old_far)
+        {
+            if new_far != 0 {
+                self.release_bstr(heap, selectors, owner, new_far)
                         .map_err(|cleanup| {
                             RuntimeError::with_source(
                                 Kind::InternalInvariant,
@@ -141,12 +141,11 @@ impl Win16AutomationState {
                                 cleanup,
                             )
                         })?;
-                }
-                if matches!(error.kind(), Kind::InvalidInput | Kind::ResourceExhausted) {
-                    return Ok(false);
-                }
-                return Err(error);
             }
+            if matches!(error.kind(), Kind::InvalidInput | Kind::ResourceExhausted) {
+                return Ok(false);
+            }
+            return Err(error);
         }
         if let Err(error) = write_u32(selectors, memory, output_far, new_far) {
             if new_far != 0 {

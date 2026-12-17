@@ -5,6 +5,7 @@ pub(super) const BROWSE: u16 = 101;
 pub(super) const DIRECTORY_BROWSE: u16 = 102;
 pub(super) const ADVANCED: u16 = 103;
 pub(super) const RUN: u16 = 104;
+pub(super) const TOGGLE_LOG: u16 = 106;
 pub(super) const LOG: u16 = 105;
 pub(super) const CLOSE: u16 = 2;
 pub(super) const WINDOW_STYLE: u32 =
@@ -38,8 +39,8 @@ impl Fonts {
             )
         };
         let fonts = Self {
-            regular: font(15, FW_NORMAL as i32, "Segoe UI"),
-            title: font(28, FW_SEMIBOLD as i32, "Segoe UI"),
+            regular: font(15, FW_NORMAL as i32, "Microsoft YaHei UI"),
+            title: font(26, FW_SEMIBOLD as i32, "Segoe UI"),
             mono: font(13, FW_NORMAL as i32, "Consolas"),
         };
         if fonts.regular.is_null() || fonts.title.is_null() || fonts.mono.is_null() {
@@ -70,7 +71,7 @@ pub(super) struct Item {
     pub(super) window: HWND,
     pub(super) rect: [i32; 4],
     pub(super) advanced: bool,
-    pub(super) footer: bool,
+    pub(super) log_panel: bool,
     title: bool,
 }
 pub(super) struct Controls {
@@ -88,6 +89,9 @@ pub(super) struct Controls {
     pub advanced: HWND,
     pub log_view: HWND,
     pub icon: HWND,
+    pub subtitle: HWND,
+    pub heading: HWND,
+    pub toggle_log: HWND,
 }
 
 impl Controls {
@@ -99,7 +103,7 @@ impl Controls {
                        id: u16,
                        rect: [i32; 4],
                        advanced: bool,
-                       footer: bool,
+                       log_panel: bool,
                        title: bool|
          -> Result<HWND, String> {
             let window =
@@ -130,7 +134,7 @@ impl Controls {
                 window,
                 rect,
                 advanced,
-                footer,
+                log_panel,
                 title,
             });
             Ok(window)
@@ -148,32 +152,32 @@ impl Controls {
             false,
             false,
         )?; // SS_ICON
-        add(
+        let heading = add(
             "STATIC",
             "Compat16",
             0,
             0,
-            [86, 20, 526, 38],
+            [82, 14, 530, 34],
             false,
             false,
             true,
         )?;
-        add(
+        let subtitle = add(
             "STATIC",
-            "运行 DOS 与 Windows 16 位程序",
+            "DOS 与 Win16 程序启动器",
             0,
             0,
-            [86, 62, 526, 26],
+            [83, 49, 529, 24],
             false,
             false,
             false,
         )?;
         add(
             "STATIC",
-            "程序文件  ·  也可以将 EXE / COM 拖入窗口",
+            "程序文件",
             0,
             0,
-            [28, 106, 584, 22],
+            [28, 99, 584, 22],
             false,
             false,
             false,
@@ -183,49 +187,49 @@ impl Controls {
             "",
             WS_VSCROLL | tab | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
             PROGRAM,
-            [28, 133, 474, 220],
+            [28, 126, 470, 220],
             false,
             false,
             false,
         )?;
         add(
             "BUTTON",
-            "浏览…",
+            "选择文件…",
             tab,
             BROWSE,
-            [514, 131, 98, 30],
+            [508, 123, 104, 32],
             false,
             false,
             false,
         )?;
         add(
             "STATIC",
-            "程序参数（可选）",
+            "启动参数",
             0,
             0,
-            [28, 178, 584, 22],
+            [28, 168, 584, 22],
             false,
             false,
             false,
         )?;
-        let arguments = add("EDIT", "", edit, 0, [28, 203, 584, 28], false, false, false)?;
+        let arguments = add("EDIT", "", edit, 0, [28, 194, 584, 30], false, false, false)?;
         add(
             "STATIC",
-            "工作目录（留空时使用程序所在目录）",
+            "工作目录",
             0,
             0,
-            [28, 245, 584, 22],
+            [28, 237, 584, 22],
             false,
             false,
             false,
         )?;
-        let directory = add("EDIT", "", edit, 0, [28, 270, 474, 28], false, false, false)?;
+        let directory = add("EDIT", "", edit, 0, [28, 263, 470, 30], false, false, false)?;
         add(
             "BUTTON",
-            "浏览…",
+            "选择目录…",
             tab,
             DIRECTORY_BROWSE,
-            [514, 268, 98, 30],
+            [508, 262, 104, 32],
             false,
             false,
             false,
@@ -235,7 +239,37 @@ impl Controls {
             "高级设置  ▾",
             tab,
             ADVANCED,
-            [28, 315, 152, 30],
+            [28, 317, 124, 36],
+            false,
+            false,
+            false,
+        )?;
+        let toggle_log = add(
+            "BUTTON",
+            "运行日志  ▾",
+            tab,
+            TOGGLE_LOG,
+            [162, 317, 124, 36],
+            false,
+            false,
+            false,
+        )?;
+        add(
+            "BUTTON",
+            "关闭",
+            tab,
+            CLOSE,
+            [378, 317, 96, 36],
+            false,
+            false,
+            false,
+        )?;
+        add(
+            "BUTTON",
+            "运行",
+            tab | BS_OWNERDRAW as u32,
+            RUN,
+            [484, 315, 128, 40],
             false,
             false,
             false,
@@ -245,7 +279,7 @@ impl Controls {
             "执行引擎",
             0,
             0,
-            [28, 356, 275, 22],
+            [28, 420, 275, 22],
             true,
             false,
             false,
@@ -255,7 +289,7 @@ impl Controls {
             "",
             combo,
             0,
-            [28, 381, 275, 180],
+            [28, 445, 275, 180],
             true,
             false,
             false,
@@ -265,7 +299,7 @@ impl Controls {
             "Win16 字符编码",
             0,
             0,
-            [330, 356, 282, 22],
+            [330, 420, 282, 22],
             true,
             false,
             false,
@@ -275,7 +309,7 @@ impl Controls {
             "",
             WS_VSCROLL | tab | CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32,
             0,
-            [330, 381, 282, 200],
+            [330, 445, 282, 200],
             true,
             false,
             false,
@@ -285,7 +319,7 @@ impl Controls {
             "DOS 代码页",
             0,
             0,
-            [28, 422, 275, 22],
+            [28, 486, 275, 22],
             true,
             false,
             false,
@@ -295,7 +329,7 @@ impl Controls {
             "",
             combo,
             0,
-            [28, 447, 275, 120],
+            [28, 511, 275, 120],
             true,
             false,
             false,
@@ -305,30 +339,30 @@ impl Controls {
             "DOS 版本（留空时为 5.00）",
             0,
             0,
-            [330, 422, 282, 22],
+            [330, 486, 282, 22],
             true,
             false,
             false,
         )?;
-        let version = add("EDIT", "", edit, 0, [330, 447, 282, 28], true, false, false)?;
+        let version = add("EDIT", "", edit, 0, [330, 511, 282, 28], true, false, false)?;
         let diagnostics = add(
             "BUTTON",
             "出错时保存详细诊断",
             tab | BS_AUTOCHECKBOX as u32,
             0,
-            [28, 489, 584, 26],
+            [28, 553, 584, 26],
             true,
             false,
             false,
         )?;
         let status = add(
             "STATIC",
-            "选择程序后点击“运行”。",
+            "可直接拖入 EXE 或 COM 文件，也可从下拉列表选择最近的程序。",
             0,
             0,
-            [28, 362, 584, 44],
+            [28, 368, 584, 44],
             false,
-            true,
+            false,
             false,
         )?;
         add(
@@ -336,14 +370,14 @@ impl Controls {
             "运行日志",
             0,
             0,
-            [28, 418, 584, 22],
+            [28, 423, 360, 24],
             false,
             true,
             false,
         )?;
         let log_view = add(
             "EDIT",
-            "准备就绪。运行日志将显示在这里。\r\n",
+            "",
             WS_BORDER
                 | WS_VSCROLL
                 | WS_HSCROLL
@@ -353,7 +387,7 @@ impl Controls {
                 | ES_AUTOVSCROLL as u32
                 | ES_AUTOHSCROLL as u32,
             0,
-            [28, 447, 584, 120],
+            [28, 460, 584, 132],
             false,
             true,
             false,
@@ -363,27 +397,7 @@ impl Controls {
             "打开日志文件",
             tab,
             LOG,
-            [28, 590, 132, 34],
-            false,
-            true,
-            false,
-        )?;
-        add(
-            "BUTTON",
-            "关闭",
-            tab,
-            CLOSE,
-            [392, 590, 100, 34],
-            false,
-            true,
-            false,
-        )?;
-        add(
-            "BUTTON",
-            "运行",
-            tab | BS_OWNERDRAW as u32,
-            RUN,
-            [504, 590, 108, 34],
+            [480, 416, 132, 32],
             false,
             true,
             false,
@@ -403,6 +417,9 @@ impl Controls {
             advanced,
             log_view,
             icon,
+            subtitle,
+            heading,
+            toggle_log,
         };
         controls.fonts(fonts);
         for path in &settings.recent {
@@ -445,6 +462,20 @@ impl Controls {
                 0,
             );
             EnableWindow(log, 0);
+            // Native controls copy the cue strings during SendMessageW.
+            use windows_sys::Win32::UI::Controls::{CB_SETCUEBANNER, EM_SETCUEBANNER};
+            SendMessageW(
+                program,
+                CB_SETCUEBANNER,
+                0,
+                wide("选择或拖入 EXE / COM 文件").as_ptr() as isize,
+            );
+            for (field, hint) in [
+                (arguments, "可选，按程序要求填写"),
+                (directory, "默认使用程序所在目录"),
+            ] {
+                SendMessageW(field, EM_SETCUEBANNER, 1, wide(hint).as_ptr() as isize);
+            }
             SendMessageW(program, CB_LIMITTEXT, 32_000, 0);
             SendMessageW(ansi, CB_LIMITTEXT, 32, 0);
             SendMessageW(arguments, 0x00c5, 32_000, 0); // EM_LIMITTEXT

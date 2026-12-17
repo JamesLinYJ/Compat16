@@ -1,3 +1,5 @@
+use crate::invocation::GuestMessage;
+
 use super::*;
 use crate::win16_runtime::{
     CallbackFrameId,
@@ -27,7 +29,12 @@ fn packed(atoms: Win16DdeAtomPair) -> u32 {
     u32::from(atoms.application) | (u32::from(atoms.topic) << 16)
 }
 
-pub(in crate::win16_runtime) fn preparing(runtime: &mut Runtime, window: u16, native_window: Win16HostWindow, dialog: bool) {
+pub(in crate::win16_runtime) fn preparing(
+    runtime: &mut Runtime,
+    window: u16,
+    native_window: Win16HostWindow,
+    dialog: bool,
+) {
     let state = runtime.win16.as_mut().unwrap();
     let id = 1 + state.window_callbacks.len() as u64;
     let callback = Win16HostCallback(id);
@@ -49,22 +56,23 @@ pub(in crate::win16_runtime) fn preparing(runtime: &mut Runtime, window: u16, na
     let mut frame = WindowCallbackFrame::guest(
         CallbackFrameId(id),
         runtime.cpu.regs.clone(),
-        GuestWindowPayload {
-            message: 0,
-            w_param: 0,
-            l_param: 0,
-            allocation: None,
-            output: None,
-            callback_dc: None,
-            command_control: None,
-            command_parent: None,
-            common_dialog_request: None,
-        },
-        None,
+        (
+            GuestWindowPayload {
+                message: 0,
+                w_param: 0,
+                l_param: 0,
+                allocation: None,
+                output: None,
+                callback_dc: None,
+                command_control: None,
+                command_parent: None,
+                common_dialog_request: None,
+            },
+            None,
+        ),
         0,
         WindowClassRoot::Unresolved,
-        Some(Win16HostWindowOperationId(id)),
-        None,
+        (Some(Win16HostWindowOperationId(id)), None),
         continuation,
     );
     frame.entry_phase = WindowCallbackEntryPhase::Preparing;
@@ -295,9 +303,11 @@ fn default_and_call_window_proc_recover_only_the_exact_active_typed_message() {
                 let (translated, _) = state
                     .translate_window_message(
                         window,
-                        message,
-                        alias,
-                        l_param,
+                        GuestMessage {
+                            message,
+                            w_param: alias,
+                            l_param,
+                        },
                         &mut runtime.memory,
                         &mut NoHost,
                         native_procedure,

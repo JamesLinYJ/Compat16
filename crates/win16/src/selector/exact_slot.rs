@@ -36,10 +36,8 @@ impl SelectorTable {
         }
         let generation = self.take_generation()?;
         self.install_block(
-            slot_index,
-            count,
-            base,
-            size,
+            (slot_index, count),
+            (base, size),
             rights,
             AllocationResizePolicy::FollowAllocationExtent,
             generation,

@@ -21,10 +21,10 @@ mod advise_process;
 mod data;
 #[path = "win16_public_dde_request_native_tests.rs"]
 mod request;
-#[path = "win16_public_dde_unadvise_native_tests.rs"]
-mod unadvise;
 #[path = "win16_public_dde_terminate_native_tests.rs"]
 mod terminate;
+#[path = "win16_public_dde_unadvise_native_tests.rs"]
+mod unadvise;
 
 #[derive(Debug, PartialEq)]
 enum Capture {
@@ -202,10 +202,10 @@ impl RemoteServer {
 impl Drop for RemoteServer {
     fn drop(&mut self) {
         // SAFETY: The thread retains this hidden window until it consumes STOP.
-        if unsafe { PostMessageW(self.hwnd, STOP, 0, 0) } != 0 {
-            if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
-            }
+        if unsafe { PostMessageW(self.hwnd, STOP, 0, 0) } != 0
+            && let Some(worker) = self.worker.take()
+        {
+            let _ = worker.join();
         }
     }
 }

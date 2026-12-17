@@ -4,8 +4,10 @@ const SENTINEL: &[u8] = b"live local allocation";
 
 fn segment() -> Vec<u8> {
     let mut bytes = vec![0; 0x800];
-    prepare_local_heap_init(bytes.len(), 0x10, 0x7ff).unwrap()
-        .apply_to_slice(&mut bytes).unwrap();
+    prepare_local_heap_init(bytes.len(), 0x10, 0x7ff)
+        .unwrap()
+        .apply_to_slice(&mut bytes)
+        .unwrap();
     bytes
 }
 
@@ -116,7 +118,10 @@ fn local_realloc_zero_preserves_fixed_and_modify_contracts() {
 
     let (handle, address) = live_block(&mut heap, 0);
     let size = heap.size(handle).unwrap();
-    assert_eq!(heap.realloc(handle, 0, LMEM_MODIFY | LMEM_DISCARDABLE), Ok(handle));
+    assert_eq!(
+        heap.realloc(handle, 0, LMEM_MODIFY | LMEM_DISCARDABLE),
+        Ok(handle)
+    );
     assert_eq!(heap.flags(handle), Ok(LMEM_DISCARDABLE));
     assert_eq!(heap.size(handle), Ok(size));
     assert_eq!(heap.lock(handle), Ok(address));

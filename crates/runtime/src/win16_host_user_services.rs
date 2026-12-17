@@ -6,8 +6,10 @@
 //! calls on the owner thread and returns only opaque identities and copied
 //! data.
 
-use crate::{Win16HostCallback, Win16HostLogFont, Win16HostMessage,
-    Win16HostWindow, Win16HostWindowCreationResult, Win16HostQueuedMessage};
+use crate::{
+    Win16HostCallback, Win16HostLogFont, Win16HostMessage, Win16HostQueuedMessage, Win16HostWindow,
+    Win16HostWindowCreationResult,
+};
 
 /// A dialog-template atom is either a resource/class ordinal or copied ANSI
 /// text. `None` is meaningful for an empty menu/class field.
@@ -70,7 +72,9 @@ pub struct Win16HostDialogTemplate {
 #[derive(Clone, Debug)]
 pub enum Win16HostDialogOperation {
     /// Dedicated KERNEL FatalAppExit message box with strict IDOK semantics.
-    FatalAppExitMessage { message: Vec<u8> },
+    FatalAppExitMessage {
+        message: Vec<u8>,
+    },
     FatalExitPrompt {
         error_code: i16,
         caller_selector: u16,
@@ -103,7 +107,7 @@ pub enum Win16HostDialogOperation {
     DefaultProcedure {
         dialog: Win16HostWindow,
         callback: Win16HostCallback,
-        message: Win16HostMessage,
+        message: Box<Win16HostMessage>,
     },
     GetBaseUnits,
 }
@@ -125,23 +129,70 @@ pub enum Win16HostDialogResult {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostFatalExitChoice { Abort, Break, Ignore }
+pub enum Win16HostFatalExitChoice {
+    Abort,
+    Break,
+    Ignore,
+}
 
 /// Child-control calls are worker operations because native control messages
 /// can synchronously reenter the dialog/window procedure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostDialogControlOperation {
-    GetItem { dialog: Win16HostWindow, id: u16 },
-    GetControlId { control: Win16HostWindow },
-    GetNextGroupItem { dialog: Win16HostWindow, control: Option<Win16HostWindow>, previous: bool },
-    GetNextTabItem { dialog: Win16HostWindow, control: Option<Win16HostWindow>, previous: bool },
-    SetItemText { dialog: Win16HostWindow, id: u16, text: Option<Vec<u8>> },
-    GetItemText { dialog: Win16HostWindow, id: u16, capacity: u16, buffer_is_null: bool },
-    SetItemInteger { dialog: Win16HostWindow, id: u16, value: u16, signed: bool },
-    GetItemInteger { dialog: Win16HostWindow, id: u16, signed: bool },
-    CheckButton { dialog: Win16HostWindow, id: u16, state: u16 },
-    IsButtonChecked { dialog: Win16HostWindow, id: u16 },
-    CheckRadioButton { dialog: Win16HostWindow, first: u16, last: u16, checked: u16 },
+    GetItem {
+        dialog: Win16HostWindow,
+        id: u16,
+    },
+    GetControlId {
+        control: Win16HostWindow,
+    },
+    GetNextGroupItem {
+        dialog: Win16HostWindow,
+        control: Option<Win16HostWindow>,
+        previous: bool,
+    },
+    GetNextTabItem {
+        dialog: Win16HostWindow,
+        control: Option<Win16HostWindow>,
+        previous: bool,
+    },
+    SetItemText {
+        dialog: Win16HostWindow,
+        id: u16,
+        text: Option<Vec<u8>>,
+    },
+    GetItemText {
+        dialog: Win16HostWindow,
+        id: u16,
+        capacity: u16,
+        buffer_is_null: bool,
+    },
+    SetItemInteger {
+        dialog: Win16HostWindow,
+        id: u16,
+        value: u16,
+        signed: bool,
+    },
+    GetItemInteger {
+        dialog: Win16HostWindow,
+        id: u16,
+        signed: bool,
+    },
+    CheckButton {
+        dialog: Win16HostWindow,
+        id: u16,
+        state: u16,
+    },
+    IsButtonChecked {
+        dialog: Win16HostWindow,
+        id: u16,
+    },
+    CheckRadioButton {
+        dialog: Win16HostWindow,
+        first: u16,
+        last: u16,
+        checked: u16,
+    },
     DirectoryList {
         dialog: Win16HostWindow,
         path_spec: Option<Vec<u8>>,
@@ -163,7 +214,10 @@ pub enum Win16HostDialogControlOperation {
         ex_style: u32,
         menu: bool,
     },
-    MapDialogRect { dialog: Win16HostWindow, rect: crate::Win16HostRect },
+    MapDialogRect {
+        dialog: Win16HostWindow,
+        rect: crate::Win16HostRect,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -173,12 +227,25 @@ pub enum Win16HostDialogControlResult {
     NextItem(Option<Win16HostWindow>),
     /// Exact native UINT result and only its validated NUL-terminated prefix.
     /// `u32::MAX` is preserved as -1 with no copyback bytes.
-    Text { value: u32, bytes: Vec<u8> },
-    Integer { succeeded: bool, value: u16, translated: bool },
+    Text {
+        value: u32,
+        bytes: Vec<u8>,
+    },
+    Integer {
+        succeeded: bool,
+        value: u16,
+        translated: bool,
+    },
     ButtonState(u16),
     Succeeded(bool),
-    DirectoryList { selected: i16, path_spec: Option<Vec<u8>> },
-    DirectorySelect { selected: bool, text: Vec<u8> },
+    DirectoryList {
+        selected: i16,
+        path_spec: Option<Vec<u8>>,
+    },
+    DirectorySelect {
+        selected: bool,
+        text: Vec<u8>,
+    },
     Rect(Option<crate::Win16HostRect>),
 }
 
@@ -195,22 +262,45 @@ pub enum Win16HostClipboardData {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostClipboardOperation {
-    Open { owner: Option<Win16HostWindow> },
+    Open {
+        owner: Option<Win16HostWindow>,
+    },
     Close,
     Empty,
     Owner,
-    SetData { format: u16, data: Win16HostClipboardData },
-    GetData { format: u16 },
+    SetData {
+        format: u16,
+        data: Win16HostClipboardData,
+    },
+    GetData {
+        format: u16,
+    },
     CountFormats,
-    EnumFormats { previous: u16 },
-    IsFormatAvailable { format: u16 },
-    RegisterFormat { name: Vec<u8> },
-    GetFormatName { format: u16, capacity: u16 },
-    GetPriorityFormat { formats: Vec<u16> },
-    SetViewer { viewer: Option<Win16HostWindow> },
+    EnumFormats {
+        previous: u16,
+    },
+    IsFormatAvailable {
+        format: u16,
+    },
+    RegisterFormat {
+        name: Vec<u8>,
+    },
+    GetFormatName {
+        format: u16,
+        capacity: u16,
+    },
+    GetPriorityFormat {
+        formats: Vec<u16>,
+    },
+    SetViewer {
+        viewer: Option<Win16HostWindow>,
+    },
     GetViewer,
     GetOpenClipboardWindow,
-    ChangeViewerChain { remove: Win16HostWindow, next: Option<Win16HostWindow> },
+    ChangeViewerChain {
+        remove: Win16HostWindow,
+        next: Option<Win16HostWindow>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -218,7 +308,10 @@ pub enum Win16HostClipboardResult {
     /// Every native clipboard operation is wrapped with the sequence observed
     /// on the USER worker after it completes. Runtime uses this to retire
     /// guest HGLOBAL aliases after external clipboard changes.
-    Sequenced { sequence: u32, result: Box<Win16HostClipboardResult> },
+    Sequenced {
+        sequence: u32,
+        result: Box<Win16HostClipboardResult>,
+    },
     Bool(bool),
     SetData(bool),
     Window(Option<Win16HostWindow>),
@@ -233,7 +326,10 @@ pub enum Win16HostClipboardResult {
     },
     Count(u16),
     Format(u16),
-    FormatName { copied: i16, bytes: Vec<u8> },
+    FormatName {
+        copied: i16,
+        bytes: Vec<u8>,
+    },
     PriorityFormat(i16),
 }
 
@@ -258,16 +354,37 @@ pub enum Win16SystemParameterScalar {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16SystemParametersRequest {
     GetBool(u16),
-    SetBool { action: u16, value: bool, flags: u16 },
+    SetBool {
+        action: u16,
+        value: bool,
+        flags: u16,
+    },
     GetWord(u16),
-    SetWord { action: u16, value: u16, flags: u16 },
+    SetWord {
+        action: u16,
+        value: u16,
+        flags: u16,
+    },
     GetMouse,
-    SetMouse { values: [i16; 3], flags: u16 },
-    GetLanguageDriver { capacity: u16 },
-    SetDesktopWallpaper { path: Vec<u8>, flags: u16 },
-    SetDesktopPattern { flags: u16 },
+    SetMouse {
+        values: [i16; 3],
+        flags: u16,
+    },
+    GetLanguageDriver {
+        capacity: u16,
+    },
+    SetDesktopWallpaper {
+        path: Vec<u8>,
+        flags: u16,
+    },
+    SetDesktopPattern {
+        flags: u16,
+    },
     GetIconTitleLogFont,
-    SetIconTitleLogFont { font: Win16HostLogFont, flags: u16 },
+    SetIconTitleLogFont {
+        font: Win16HostLogFont,
+        flags: u16,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -292,7 +409,10 @@ pub enum Win16HostSessionOperation {
     /// Original DWORD/WORD arguments, forwarded by position as NT WOW does.
     /// These are ExitWindows arguments, not ExitWindowsEx flags/reason.
     ExitWindows { return_code: u32, reserved: u16 },
-    RunAfterWin16Restart { program: Vec<u8>, parameters: Option<Vec<u8>> },
+    RunAfterWin16Restart {
+        program: Vec<u8>,
+        parameters: Option<Vec<u8>>,
+    },
 }
 
 /// Native API that rejected a Win16 USER session request.

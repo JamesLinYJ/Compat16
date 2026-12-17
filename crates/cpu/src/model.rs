@@ -5,7 +5,7 @@ const CPUID_EDX_FPU: u32 = 1 << 0;
 const CPUID_EDX_CX8: u32 = 1 << 8;
 const CPUID_EDX_CMOV: u32 = 1 << 15;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Default)]
 pub enum CpuModel {
     /// The documented i486 plus x87 baseline. CPUID and later extensions are absent.
     I486,
@@ -14,6 +14,7 @@ pub enum CpuModel {
     PentiumCompat,
     /// Adds routed integer and x87 conditional moves to `PentiumCompat`.
     /// This is a compatibility profile, not a complete Pentium Pro implementation.
+    #[default]
     PentiumProCompat,
 }
 
@@ -47,10 +48,7 @@ impl CpuModel {
         matches!(self, Self::PentiumProCompat)
     }
 
-    pub(crate) const fn supports_instruction_features(
-        self,
-        required: CpuFeatureSet,
-    ) -> bool {
+    pub(crate) const fn supports_instruction_features(self, required: CpuFeatureSet) -> bool {
         required.0 & !self.available_features().0 == 0
     }
 
@@ -119,14 +117,6 @@ impl CpuModel {
             result |= CPUID_EDX_CMOV;
         }
         result
-    }
-}
-
-impl Default for CpuModel {
-    fn default() -> Self {
-        // Keep the previously unconditional CMPXCHG8B/CMOV execution paths
-        // available until the machine owner selects a stricter profile.
-        Self::PentiumProCompat
     }
 }
 

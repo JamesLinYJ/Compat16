@@ -1,8 +1,8 @@
 use guest_core::{GuestHandle, GuestMemory, MemoryError, OwnerId, PhysAddr};
 
 use crate::model::{
-    A20State, Block, FreeSpace, HandleInfo, XmsCapabilities, XmsConfig, XmsError, XmsVersion,
-    FIRST_XMS_ADDRESS, HANDLE_COUNT, HMA_END_EXCLUSIVE, KIB, XMS_CAPABILITIES, XMS_VERSION,
+    A20State, Block, FIRST_XMS_ADDRESS, FreeSpace, HANDLE_COUNT, HMA_END_EXCLUSIVE, HandleInfo,
+    KIB, XMS_CAPABILITIES, XMS_VERSION, XmsCapabilities, XmsConfig, XmsError, XmsVersion,
 };
 
 /// State for one XMS service instance. Construct one per emulated machine.
@@ -13,6 +13,7 @@ pub struct XmsService {
     hma_minimum_kb: u8,
     a20_global: bool,
     a20_local_count: u32,
+    machine_a20: bool,
 }
 
 impl Default for XmsService {
@@ -31,6 +32,7 @@ impl XmsService {
             hma_minimum_kb: 0,
             a20_global: false,
             a20_local_count: 0,
+            machine_a20: false,
         }
     }
 
@@ -43,8 +45,8 @@ impl XmsService {
             .ok_or(XmsError::InvalidConfiguration)?;
         let max_bytes = u32::from(u16::MAX) * KIB;
         if start < FIRST_XMS_ADDRESS
-            || start % KIB != 0
-            || end % KIB != 0
+            || !start.is_multiple_of(KIB)
+            || !end.is_multiple_of(KIB)
             || length == 0
             || length > max_bytes
         {
@@ -57,6 +59,7 @@ impl XmsService {
             hma_minimum_kb: 0,
             a20_global: false,
             a20_local_count: 0,
+            machine_a20: false,
         })
     }
 
@@ -312,8 +315,15 @@ impl XmsService {
         A20State {
             global_enabled: self.a20_global,
             local_enable_count: self.a20_local_count,
-            enabled: self.a20_global || self.a20_local_count != 0,
+            enabled: self.machine_a20 || self.a20_global || self.a20_local_count != 0,
         }
+    }
+
+    /// Hold A20 independently of guest XMS requests while the machine has
+    /// protected clients. A guest local-disable cannot consume this hold.
+    pub fn require_machine_a20(&mut self, required: bool) -> A20State {
+        self.machine_a20 = required;
+        self.a20_state()
     }
 
     /// Set the global A20 latch. Disabling it while local enables remain takes

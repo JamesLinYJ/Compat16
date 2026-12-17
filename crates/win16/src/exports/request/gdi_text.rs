@@ -43,7 +43,10 @@ pub enum Win16GdiTextRequest {
     GetBkColor {
         dc: u16,
     },
-    GetNearestColor { dc: u16, color: u32 },
+    GetNearestColor {
+        dc: u16,
+        color: u32,
+    },
 
     GetBkMode {
         dc: u16,

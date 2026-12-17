@@ -1,5 +1,17 @@
 //! Dispatch USER worker operations and complete their response channels.
 
+pub(super) struct DrawingResources {
+    pub native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
+    pub native_font: Option<(Win16HostGdiObject, usize)>,
+    pub toolbar_bitmap_leases: BTreeMap<
+        Win16HostGdiObject,
+        Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
+    >,
+    pub native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
+    pub gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
+    pub metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
+}
+
 use super::super::super::win16_modal::NativeModalOperationOutcome;
 use super::*;
 
@@ -80,17 +92,18 @@ pub(super) fn run_operation(
     operation: Win16WindowOperation,
     win_exec: Option<Result<crate::windows::win16_program_launch::PreparedLaunch, u16>>,
     control_color_return: Option<ControlColorReturnSlot>,
-    native_bitmaps: BTreeMap<Win16HostGdiObject, Option<usize>>,
-    native_font: Option<(Win16HostGdiObject, usize)>,
-    mut toolbar_bitmap_leases: BTreeMap<
-        Win16HostGdiObject,
-        Option<super::super::win16_gdi_bitmap_lease::Win16BitmapLease>,
-    >,
-    native_regions: BTreeMap<Win16HostGdiObject, Option<Win16RegionLease>>,
-    gray_string_brush: Option<super::super::win16_gray_string::BrushLease>,
-    metafile: Option<Arc<super::super::metafile_enumeration::MetafileSession>>,
+    resources: DrawingResources,
     response: Sender<Result<Win16WindowStep, RuntimeError>>,
 ) {
+    let DrawingResources {
+        native_bitmaps,
+        native_font,
+        mut toolbar_bitmap_leases,
+        native_regions,
+        gray_string_brush,
+        metafile,
+    } = resources;
+
     if state.borrow().aborted {
         let primary = RuntimeError::new(
             Kind::HostFailure,
@@ -289,17 +302,21 @@ pub(super) fn run_operation(
                         .map(Win16WindowResult::Procedure)
                 }
                 Win16WindowOperation::QuerySubclassProcedure { window } => {
-                    super::super::win16_native_procedures::query(state, window).map(|procedure|
+                    super::super::win16_native_procedures::query(state, window).map(|procedure| {
                         Win16WindowResult::SubclassProcedure {
                             procedure,
                             instance: super::super::win16_window_instances::query(state, window),
-                        })
+                        }
+                    })
                 }
-                Win16WindowOperation::SetProcedure { window, previous, restore } => {
-                    super::super::win16_native_procedures::set_procedure(
-                        state, window, previous, restore,
-                    ).map(Win16WindowResult::Procedure)
-                }
+                Win16WindowOperation::SetProcedure {
+                    window,
+                    previous,
+                    restore,
+                } => super::super::win16_native_procedures::set_procedure(
+                    state, window, previous, restore,
+                )
+                .map(Win16WindowResult::Procedure),
                 Win16WindowOperation::CallProcedure {
                     procedure,
                     window,
@@ -329,8 +346,10 @@ pub(super) fn run_operation(
                         .map(Win16WindowResult::Menu)
                 }
                 Win16WindowOperation::WindowCall(call) => {
-                    super::super::win16_window_ops::execute(state, call)
-                        .map(Win16WindowResult::WindowCall)
+                    super::super::win16_window_caret::with_bitmaps(&native_bitmaps, || {
+                        super::super::win16_window_ops::execute(state, call)
+                    })
+                    .map(Win16WindowResult::WindowCall)
                 }
                 Win16WindowOperation::MessageCall(call) => {
                     super::super::win16_message_calls::execute(state, id, call, &response)
@@ -373,12 +392,24 @@ pub(super) fn run_operation(
                         .map(Win16WindowResult::UserCursorAccelerator)
                 }
                 Win16WindowOperation::EnumMetafile { dc, bits } => {
-                    super::super::metafile_enumeration::execute(state, dc, bits, metafile.as_deref())
-                        .map(|success| Win16WindowResult::EnumMetafile { success, retired: Vec::new() })
+                    super::super::metafile_enumeration::execute(
+                        state,
+                        dc,
+                        bits,
+                        metafile.as_deref(),
+                    )
+                    .map(|success| Win16WindowResult::EnumMetafile {
+                        success,
+                        retired: Vec::new(),
+                    })
                 }
                 request @ Win16WindowOperation::GrayString { .. } => {
-                    super::super::win16_gray_string::execute(state, request, gray_string_brush.as_ref())
-                        .map(Win16WindowResult::GrayString)
+                    super::super::win16_gray_string::execute(
+                        state,
+                        request,
+                        gray_string_brush.as_ref(),
+                    )
+                    .map(Win16WindowResult::GrayString)
                 }
                 Win16WindowOperation::BeginPaint { window } => {
                     super::super::win16_user_services_window_dc::begin_paint(state, window)
@@ -400,16 +431,22 @@ pub(super) fn run_operation(
                 Win16WindowOperation::AcquireWindowDc { window: None, .. } => {
                     Ok(Win16WindowResult::WindowDc(None))
                 }
-                Win16WindowOperation::AcquireWindowDcEx { window, region, flags } => {
+                Win16WindowOperation::AcquireWindowDcEx {
+                    window,
+                    region,
+                    flags,
+                } => {
                     let region = region.filter(|_| flags & 0xc0 != 0);
-                    let snapshot = region.and_then(|token| native_regions.get(&token))
+                    let snapshot = region
+                        .and_then(|token| native_regions.get(&token))
                         .and_then(Option::as_ref);
                     if region.is_some() && snapshot.is_none() {
                         Ok(Win16WindowResult::WindowDc(None))
                     } else {
                         super::super::win16_user_services_window_dc::acquire_window_dc_ex(
                             state, window, snapshot, flags,
-                        ).map(Win16WindowResult::WindowDc)
+                        )
+                        .map(Win16WindowResult::WindowDc)
                     }
                 }
                 Win16WindowOperation::ReleaseWindowDc {

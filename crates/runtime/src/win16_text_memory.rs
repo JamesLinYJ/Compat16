@@ -1,7 +1,7 @@
 //! Checked transfers for guest text, including shared-allocation selector spans.
 
-use guest_core::{GuestMemory, PhysAddr};
 use guest_core::memory::Memory;
+use guest_core::{GuestMemory, PhysAddr};
 use win16_abi::{Access, SegmentedPointer};
 
 use super::Win16State;
@@ -26,27 +26,39 @@ impl PreparedTextWrite {
     /// transfer buffer after a native file operation has advanced its cursor.
     pub(super) fn commit(self, memory: &mut Memory, bytes: &[u8]) -> Result<(), RuntimeError> {
         if bytes.len() > self.previous.len() {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 transfer exceeded its prepared destination"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 transfer exceeded its prepared destination",
+            ));
         }
         for (index, chunk) in self.chunks.iter().enumerate() {
             let length = chunk.length.min(bytes.len().saturating_sub(chunk.offset));
-            if length == 0 { break; }
-            if let Err(write_error) = memory.write(chunk.address,
-                &bytes[chunk.offset..chunk.offset + length])
+            if length == 0 {
+                break;
+            }
+            if let Err(write_error) =
+                memory.write(chunk.address, &bytes[chunk.offset..chunk.offset + length])
             {
                 for rollback in self.chunks[..=index].iter().rev() {
-                    let length = rollback.length.min(bytes.len().saturating_sub(rollback.offset));
-                    if let Err(rollback_error) = memory.write(rollback.address,
-                        &self.previous[rollback.offset..rollback.offset + length])
-                    {
-                        return Err(RuntimeError::with_source(Kind::InternalInvariant,
+                    let length = rollback
+                        .length
+                        .min(bytes.len().saturating_sub(rollback.offset));
+                    if let Err(rollback_error) = memory.write(
+                        rollback.address,
+                        &self.previous[rollback.offset..rollback.offset + length],
+                    ) {
+                        return Err(RuntimeError::with_source(
+                            Kind::InternalInvariant,
                             format!("Win16 text write failed ({write_error}) and rollback failed"),
-                            rollback_error));
+                            rollback_error,
+                        ));
                     }
                 }
-                return Err(RuntimeError::with_source(Kind::GuestFault,
-                    "Win16 text transfer could not commit its guest bytes", write_error));
+                return Err(RuntimeError::with_source(
+                    Kind::GuestFault,
+                    "Win16 text transfer could not commit its guest bytes",
+                    write_error,
+                ));
             }
         }
         Ok(())
@@ -60,28 +72,53 @@ impl Win16State {
         far: u32,
         maximum: usize,
     ) -> Result<Option<Vec<u8>>, RuntimeError> {
-        if far == 0 { return Ok(None); }
-        let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-        let descriptor = self.selectors.describe(pointer.selector()).map_err(crate::runtime_error)?;
-        let available = descriptor.limit.checked_sub(u32::from(pointer.offset()))
+        if far == 0 {
+            return Ok(None);
+        }
+        let pointer = self
+            .selectors
+            .pointer_from_far(far)
+            .map_err(crate::runtime_error)?;
+        let descriptor = self
+            .selectors
+            .describe(pointer.selector())
+            .map_err(crate::runtime_error)?;
+        let available = descriptor
+            .limit
+            .checked_sub(u32::from(pointer.offset()))
             .and_then(|length| length.checked_add(1))
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 string begins outside its selector"))?;
-        let count = usize::try_from(available).unwrap_or(usize::MAX).min(maximum);
+            .ok_or_else(|| {
+                RuntimeError::new(Kind::GuestFault, "Win16 string begins outside its selector")
+            })?;
+        let count = usize::try_from(available)
+            .unwrap_or(usize::MAX)
+            .min(maximum);
         let bytes = self.read_text_bytes(memory, pointer, count)?;
         let end = bytes.iter().position(|byte| *byte == 0).ok_or_else(|| {
-            RuntimeError::new(Kind::GuestFault,
-                "Win16 string has no terminator within its selector")
+            RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 string has no terminator within its selector",
+            )
         })?;
         Ok(Some(bytes[..end].to_vec()))
     }
 
-
-    pub(super) fn validate_callback_buffer(&self, memory: &Memory, far: u32,
-        access: Access, bytes: u32) -> Result<(), RuntimeError> {
-        if bytes == 0 { return Ok(()); }
-        let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-        self.text_chunks(memory, pointer, bytes as usize, access).map(|_| ())
+    pub(super) fn validate_callback_buffer(
+        &self,
+        memory: &Memory,
+        far: u32,
+        access: Access,
+        bytes: u32,
+    ) -> Result<(), RuntimeError> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        let pointer = self
+            .selectors
+            .pointer_from_far(far)
+            .map_err(crate::runtime_error)?;
+        self.text_chunks(memory, pointer, bytes as usize, access)
+            .map(|_| ())
     }
 
     fn text_chunks(
@@ -94,22 +131,50 @@ impl Win16State {
         let mut chunks = Vec::new();
         let mut consumed = 0;
         while consumed < length {
-            let current = self.selectors.add_bytes(pointer,
-                u32::try_from(consumed).map_err(|error| RuntimeError::with_source(
-                    Kind::GuestFault, "Win16 text offset exceeds the guest address space", error))?)
+            let current = self
+                .selectors
+                .add_bytes(
+                    pointer,
+                    u32::try_from(consumed).map_err(|error| {
+                        RuntimeError::with_source(
+                            Kind::GuestFault,
+                            "Win16 text offset exceeds the guest address space",
+                            error,
+                        )
+                    })?,
+                )
                 .map_err(crate::runtime_error)?;
-            let descriptor = self.selectors.describe(current.selector())
+            let descriptor = self
+                .selectors
+                .describe(current.selector())
                 .map_err(crate::runtime_error)?;
-            let available = descriptor.limit.checked_sub(u32::from(current.offset()))
+            let available = descriptor
+                .limit
+                .checked_sub(u32::from(current.offset()))
                 .and_then(|value| value.checked_add(1))
-                .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                    "Win16 text extends beyond its data selector"))? as usize;
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::GuestFault,
+                        "Win16 text extends beyond its data selector",
+                    )
+                })? as usize;
             let count = available.min(length - consumed);
-            let address = self.selectors.translate(current, access, count, memory)
+            let address = self
+                .selectors
+                .translate(current, access, count, memory)
                 .map_err(crate::runtime_error)?;
-            chunks.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "reserve Win16 text transfer ranges", error))?;
-            chunks.push(TextChunk { address, offset: consumed, length: count });
+            chunks.try_reserve(1).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 text transfer ranges",
+                    error,
+                )
+            })?;
+            chunks.push(TextChunk {
+                address,
+                offset: consumed,
+                length: count,
+            });
             consumed += count;
         }
         Ok(chunks)
@@ -124,7 +189,11 @@ impl Win16State {
         let chunks = self.text_chunks(memory, pointer, length, Access::Read)?;
         let mut bytes = text_buffer(length)?;
         for chunk in chunks {
-            memory.read(chunk.address, &mut bytes[chunk.offset..chunk.offset + chunk.length])
+            memory
+                .read(
+                    chunk.address,
+                    &mut bytes[chunk.offset..chunk.offset + chunk.length],
+                )
                 .map_err(crate::runtime_error)?;
         }
         Ok(bytes)
@@ -136,7 +205,8 @@ impl Win16State {
         pointer: SegmentedPointer,
         bytes: &[u8],
     ) -> Result<(), RuntimeError> {
-        self.prepare_text_write(memory, pointer, bytes.len())?.commit(memory, bytes)
+        self.prepare_text_write(memory, pointer, bytes.len())?
+            .commit(memory, bytes)
     }
 
     pub(super) fn prepare_text_write(
@@ -149,12 +219,17 @@ impl Win16State {
         // failure in a later selector must not leave an earlier one changed.
         let chunks = self.text_chunks(memory, pointer, length, Access::Write)?;
         for chunk in &chunks {
-            memory.validate_read(chunk.address, chunk.length).map_err(crate::runtime_error)?;
+            memory
+                .validate_read(chunk.address, chunk.length)
+                .map_err(crate::runtime_error)?;
         }
         let mut previous = text_buffer(length)?;
         for chunk in &chunks {
-            memory.read(chunk.address,
-                &mut previous[chunk.offset..chunk.offset + chunk.length])
+            memory
+                .read(
+                    chunk.address,
+                    &mut previous[chunk.offset..chunk.offset + chunk.length],
+                )
                 .map_err(crate::runtime_error)?;
         }
         Ok(PreparedTextWrite { chunks, previous })
@@ -171,7 +246,8 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         let chunks = self.text_chunks(memory, pointer, length, Access::Write)?;
         for chunk in chunks {
-            memory.validate_write(chunk.address, chunk.length)
+            memory
+                .validate_write(chunk.address, chunk.length)
                 .map_err(crate::runtime_error)?;
         }
         Ok(())
@@ -185,31 +261,49 @@ impl Win16State {
         start: SegmentedPointer,
         current: SegmentedPointer,
     ) -> Result<Vec<u8>, RuntimeError> {
-        let first_address = self.selectors.translate(start, Access::Read, 0, memory)
+        let first_address = self
+            .selectors
+            .translate(start, Access::Read, 0, memory)
             .map_err(crate::runtime_error)?;
-        let current_address = self.selectors.translate(current, Access::Read, 0, memory)
+        let current_address = self
+            .selectors
+            .translate(current, Access::Read, 0, memory)
             .map_err(crate::runtime_error)?;
-        let length = current_address.0.checked_sub(first_address.0)
+        let length = current_address
+            .0
+            .checked_sub(first_address.0)
             .filter(|&length| length <= win16_abi::MAX_WIN16_STRING_BYTES as u32)
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 AnsiPrev pointers do not describe a bounded forward string range"))?
-            as usize;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 AnsiPrev pointers do not describe a bounded forward string range",
+                )
+            })? as usize;
         // Equal physical distances alone would accept a separate allocation
         // immediately following this one. Walk within the start allocation
         // before accepting a different selector as an alias of its endpoint.
-        let endpoint = self.selectors.add_bytes(start, length as u32)
+        let endpoint = self
+            .selectors
+            .add_bytes(start, length as u32)
             .map_err(crate::runtime_error)?;
-        if self.selectors.translate(endpoint, Access::Read, 0, memory)
-            .map_err(crate::runtime_error)? != current_address
+        if self
+            .selectors
+            .translate(endpoint, Access::Read, 0, memory)
+            .map_err(crate::runtime_error)?
+            != current_address
         {
-            return Err(RuntimeError::new(Kind::GuestFault,
-                "Win16 AnsiPrev current pointer is outside its string allocation"));
+            return Err(RuntimeError::new(
+                Kind::GuestFault,
+                "Win16 AnsiPrev current pointer is outside its string allocation",
+            ));
         }
         let chunks = self.text_chunks(memory, start, length, Access::Read)?;
         for chunk in chunks {
             if first_address.0.checked_add(chunk.offset as u32) != Some(chunk.address.0) {
-                return Err(RuntimeError::new(Kind::GuestFault,
-                    "Win16 AnsiPrev pointers do not share contiguous string storage"));
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 AnsiPrev pointers do not share contiguous string storage",
+                ));
             }
         }
         self.read_text_bytes(memory, start, length)
@@ -218,8 +312,13 @@ impl Win16State {
 
 fn text_buffer(length: usize) -> Result<Vec<u8>, RuntimeError> {
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 text transfer buffer", error))?;
+    bytes.try_reserve_exact(length).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 text transfer buffer",
+            error,
+        )
+    })?;
     bytes.resize(length, 0);
     Ok(bytes)
 }

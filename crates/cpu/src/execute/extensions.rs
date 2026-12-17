@@ -3,17 +3,17 @@
 use guest_core::Registers;
 use x86_decoder::{Mnemonic, Register};
 
-use super::super::x86_decode::{NormalizedInstruction, Operand, memory_offset};
-use super::super::{
-    AluOp, CpuError, ZF, alu_compute, apply_flags, condition, read_segment, write_register,
-};
 use super::super::memory_access::{
     AccessKind, AccessOrigin, AccessRequest, CpuBus, DataAlignment, LogicalSpan,
 };
 use super::super::memory_values::read_width;
+use super::super::x86_decode::{NormalizedInstruction, Operand, memory_offset};
+use super::super::{
+    AluOp, CpuError, ZF, alu_compute, apply_flags, condition, read_segment, write_register,
+};
 use super::operand::{
-    error_at, operand_width, prepare_operand, read_operand, read_prepared_operand,
-    write_operand, write_prepared_operand,
+    error_at, operand_width, prepare_operand, read_operand, read_prepared_operand, write_operand,
+    write_prepared_operand,
 };
 
 pub(super) fn execute_cmov(
@@ -31,13 +31,7 @@ pub(super) fn execute_cmov(
     // preserves the architectural memory-fault behavior of the instruction.
     let source = read_operand(regs, bus, instruction.operand(1), width)?;
     if condition(regs, code) {
-        write_operand(
-            regs,
-            bus,
-            instruction.operand(0),
-            width,
-            source,
-        )?;
+        write_operand(regs, bus, instruction.operand(0), width, source)?;
     }
     Ok(())
 }
@@ -85,19 +79,14 @@ pub(super) fn execute_xadd(
             _ => return Err(error_at(instruction)),
         };
         let old_source = read_operand(regs, bus, source, width)?;
-        let (old_destination, flag_mask, flags) = super::atomic::update_atomically(
-            regs,
-            bus,
-            reference,
-            usize::from(width),
-            |bytes| {
+        let (old_destination, flag_mask, flags) =
+            super::atomic::update_atomically(regs, bus, reference, usize::from(width), |bytes| {
                 let old_destination = super::atomic::read_unsigned_le(bytes) as u32;
                 let (sum, mask, flags) =
                     alu_compute(regs, AluOp::Add, old_destination, old_source, width);
                 super::atomic::write_unsigned_le(bytes, u64::from(sum));
                 (old_destination, mask, flags)
-            },
-        )?;
+            })?;
         if let Operand::Gpr(register) = source {
             write_register(
                 regs,
@@ -159,13 +148,17 @@ pub(super) fn execute_xlat(
         Register::DS | Register::None => crate::registers::SegmentRegister::Ds,
         _ => crate::registers::SegmentRegister::Ds,
     };
-    let value = read_width(bus, LogicalSpan {
-        register: segment,
-        selector: read_segment(regs, segment),
-        offset,
-        len: 1,
-        address32,
-    }, AccessKind::DataRead)?;
+    let value = read_width(
+        bus,
+        LogicalSpan {
+            register: segment,
+            selector: read_segment(regs, segment),
+            offset,
+            len: 1,
+            address32,
+        },
+        AccessKind::DataRead,
+    )?;
     regs.set_al(value as u8);
     Ok(())
 }
@@ -182,12 +175,8 @@ pub(super) fn execute_cmpxchg8b(
     if instruction.decoded.instruction.has_lock_prefix() {
         let expected = (u64::from(regs.edx) << 32) | u64::from(regs.eax);
         let replacement = (u64::from(regs.ecx) << 32) | u64::from(regs.ebx);
-        let (old_memory, equal) = super::atomic::update_atomically(
-            regs,
-            bus,
-            reference,
-            8,
-            |bytes| {
+        let (old_memory, equal) =
+            super::atomic::update_atomically(regs, bus, reference, 8, |bytes| {
                 let old_memory = super::atomic::read_unsigned_le(bytes);
                 let equal = old_memory == expected;
                 super::atomic::write_unsigned_le(
@@ -195,8 +184,7 @@ pub(super) fn execute_cmpxchg8b(
                     if equal { replacement } else { old_memory },
                 );
                 (old_memory, equal)
-            },
-        )?;
+            })?;
         if equal {
             apply_flags(regs, ZF, ZF);
         } else {

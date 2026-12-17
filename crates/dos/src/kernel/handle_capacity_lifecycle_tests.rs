@@ -1,8 +1,8 @@
 //! Expanded DOS JFT allocation, shared SFT ownership, and process cleanup.
 
+use super::super::system::{SFT_ENTRY_BYTES, SFT_HEADER_BYTES, SFT_OFFSET, SYSTEM_SEGMENT};
 use super::*;
 use guest_core::real_address;
-use super::super::system::{SFT_ENTRY_BYTES, SFT_HEADER_BYTES, SFT_OFFSET, SYSTEM_SEGMENT};
 
 const PSP: u16 = 0x1000;
 const PATH_OFFSET: u16 = 0x0200;
@@ -26,12 +26,21 @@ fn fixture() -> (DosKernel, TestHost, TestMemory) {
     install_jft(&mut memory, PSP);
     let mut host = TestHost {
         local_time: Some(crate::DosLocalDateTime {
-            year: 1991, month: 6, day: 3, weekday: 1,
-            hour: 12, minute: 34, second: 56, hundredth: 78,
+            year: 1991,
+            month: 6,
+            day: 3,
+            weekday: 1,
+            hour: 12,
+            minute: 34,
+            second: 56,
+            hundredth: 78,
         }),
         ..Default::default()
     };
-    let mut resize = Registers { es: PSP, ..Default::default() };
+    let mut resize = Registers {
+        es: PSP,
+        ..Default::default()
+    };
     resize.set_ax(0x4a00);
     resize.set_bx(0x100);
     interrupt(&mut dos, &mut host, &mut memory, &mut resize);
@@ -45,7 +54,10 @@ fn interrupt(
     memory: &mut impl GuestMemory,
     regs: &mut Registers,
 ) {
-    assert_eq!(dos.interrupt(0x21, regs, memory, host).unwrap(), DosAction::Continue);
+    assert_eq!(
+        dos.interrupt(0x21, regs, memory, host).unwrap(),
+        DosAction::Continue
+    );
 }
 
 fn grow(dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory, count: u16) {
@@ -53,7 +65,11 @@ fn grow(dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory, count
     regs.set_ax(0x6700);
     regs.set_bx(count);
     interrupt(dos, host, memory, &mut regs);
-    assert!(!regs.carry(), "AH=67h failed for {count} handles: AX={:04x}", regs.ax());
+    assert!(
+        !regs.carry(),
+        "AH=67h failed for {count} handles: AX={:04x}",
+        regs.ax()
+    );
     assert_eq!(dos.jft_capacity, count);
 }
 
@@ -66,7 +82,10 @@ fn close(dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory, hand
 }
 
 fn duplicate(
-    dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory, source: u16,
+    dos: &mut DosKernel,
+    host: &mut TestHost,
+    memory: &mut TestMemory,
+    source: u16,
 ) -> Registers {
     let mut regs = Registers::default();
     regs.set_ax(0x4500);
@@ -76,8 +95,11 @@ fn duplicate(
 }
 
 fn forcedup(
-    dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory,
-    source: u16, target: u16,
+    dos: &mut DosKernel,
+    host: &mut TestHost,
+    memory: &mut TestMemory,
+    source: u16,
+    target: u16,
 ) -> Registers {
     let mut regs = Registers::default();
     regs.set_ax(0x4600);
@@ -88,16 +110,30 @@ fn forcedup(
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Allocator { Create, CreateNew, Open, ExtendedOpen, Temporary, Duplicate }
+enum Allocator {
+    Create,
+    CreateNew,
+    Open,
+    ExtendedOpen,
+    Temporary,
+    Duplicate,
+}
 
 const ALLOCATORS: [Allocator; 6] = [
-    Allocator::Create, Allocator::CreateNew, Allocator::Open,
-    Allocator::ExtendedOpen, Allocator::Temporary, Allocator::Duplicate,
+    Allocator::Create,
+    Allocator::CreateNew,
+    Allocator::Open,
+    Allocator::ExtendedOpen,
+    Allocator::Temporary,
+    Allocator::Duplicate,
 ];
 
 fn allocate(
-    dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory,
-    allocator: Allocator, serial: u16,
+    dos: &mut DosKernel,
+    host: &mut TestHost,
+    memory: &mut TestMemory,
+    allocator: Allocator,
+    serial: u16,
 ) -> Registers {
     let path = match allocator {
         Allocator::Open => b"SOURCE.DAT".to_vec(),
@@ -108,7 +144,10 @@ fn allocate(
     let address = real_address(psp, PATH_OFFSET).0;
     memory.put(address, &path);
     memory.put(address + path.len() as u32, &[0; 14]);
-    let mut regs = Registers { ds: psp, ..Default::default() };
+    let mut regs = Registers {
+        ds: psp,
+        ..Default::default()
+    };
     regs.set_dx(PATH_OFFSET);
     match allocator {
         Allocator::Create => regs.set_ax(0x3c00),
@@ -142,8 +181,12 @@ fn create_source(dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemo
 fn publish(dos: &mut DosKernel, host: &mut TestHost, memory: &mut TestMemory) {
     for state in host.files.values_mut() {
         state.status = Some(DosFileStatus {
-            short_name: *b"TEST    DAT", size: 0, position: 0,
-            attributes: 0, write_time: 0, write_date: 0,
+            short_name: *b"TEST    DAT",
+            size: 0,
+            position: 0,
+            attributes: 0,
+            write_time: 0,
+            write_date: 0,
         });
     }
     dos.initialize_system_tables(memory).unwrap();
@@ -155,13 +198,19 @@ fn jft_entry(memory: &impl GuestMemory, psp: u16, handle: u16) -> u8 {
     assert!(handle < count);
     let offset = memory.read_u16(real_address(psp, 0x34)).unwrap();
     let segment = memory.read_u16(real_address(psp, 0x36)).unwrap();
-    memory.read_u8(PhysAddr(real_address(segment, offset).0 + u32::from(handle))).unwrap()
+    memory
+        .read_u8(PhysAddr(
+            real_address(segment, offset).0 + u32::from(handle),
+        ))
+        .unwrap()
 }
 
 fn sft_references(memory: &impl GuestMemory, index: u8) -> u16 {
     assert_ne!(index, 0xff);
     let offset = usize::from(SFT_OFFSET) + SFT_HEADER_BYTES + usize::from(index) * SFT_ENTRY_BYTES;
-    memory.read_u16(real_address(SYSTEM_SEGMENT, offset as u16)).unwrap()
+    memory
+        .read_u16(real_address(SYSTEM_SEGMENT, offset as u16))
+        .unwrap()
 }
 
 #[test]
@@ -189,7 +238,10 @@ fn every_allocator_uses_grown_capacity_above_255_and_reuses_lowest_holes() {
         let extended = host.extended_open_calls.len();
         let temporary_sequence = dos.next_temporary_name;
         let full = allocate(&mut dos, &mut host, &mut memory, allocator, 500);
-        assert!(full.carry(), "{allocator:?} exceeded its owned JFT capacity");
+        assert!(
+            full.carry(),
+            "{allocator:?} exceeded its owned JFT capacity"
+        );
         assert_eq!(full.ax(), DosErrorCode::TooManyOpenFiles as u16);
         assert_eq!(host.handles, tokens);
         assert_eq!(host.next_id, next_id);
@@ -203,11 +255,19 @@ fn every_allocator_uses_grown_capacity_above_255_and_reuses_lowest_holes() {
         for (serial, expected) in [(501, 9), (502, 256)] {
             let regs = allocate(&mut dos, &mut host, &mut memory, allocator, serial);
             assert!(!regs.carry());
-            assert_eq!(regs.ax(), expected, "{allocator:?} must use the lowest free JFT slot");
+            assert_eq!(
+                regs.ax(),
+                expected,
+                "{allocator:?} must use the lowest free JFT slot"
+            );
         }
         publish(&mut dos, &mut host, &mut memory);
         for handle in [9, 254, 255, 256, 257] {
-            assert_ne!(jft_entry(&memory, PSP, handle), 0xff, "{allocator:?}, handle {handle}");
+            assert_ne!(
+                jft_entry(&memory, PSP, handle),
+                0xff,
+                "{allocator:?}, handle {handle}"
+            );
         }
         dos.close_all_handles_checked(&mut host).unwrap();
         assert!(host.handles.is_empty());
@@ -251,7 +311,9 @@ fn forcedup_replaces_a_high_target_and_releases_only_its_old_reference() {
     let source = create_source(&mut dos, &mut host, &mut memory);
     let other = allocate(&mut dos, &mut host, &mut memory, Allocator::CreateNew, 1).ax();
     assert!(!forcedup(&mut dos, &mut host, &mut memory, other, 299).carry());
-    let Handle::File(old) = dos.handles[&299] else { panic!("expected a file"); };
+    let Handle::File(old) = dos.handles[&299] else {
+        panic!("expected a file");
+    };
     publish(&mut dos, &mut host, &mut memory);
     let source_index = jft_entry(&memory, PSP, source);
     let other_index = jft_entry(&memory, PSP, other);
@@ -274,7 +336,13 @@ fn sft_exhaustion_is_independent_of_grown_jft_space_and_aliases_still_work() {
     grow(&mut dos, &mut host, &mut memory, 512);
     create_source(&mut dos, &mut host, &mut memory);
     for expected in 4..255 {
-        let regs = allocate(&mut dos, &mut host, &mut memory, Allocator::CreateNew, expected);
+        let regs = allocate(
+            &mut dos,
+            &mut host,
+            &mut memory,
+            Allocator::CreateNew,
+            expected,
+        );
         assert!(!regs.carry());
         assert_eq!(regs.ax(), expected);
     }
@@ -283,7 +351,10 @@ fn sft_exhaustion_is_independent_of_grown_jft_space_and_aliases_still_work() {
     let next_id = host.next_id;
     let creates = host.create_new_calls;
     let extended = host.extended_open_calls.len();
-    for allocator in ALLOCATORS.into_iter().filter(|kind| !matches!(kind, Allocator::Duplicate)) {
+    for allocator in ALLOCATORS
+        .into_iter()
+        .filter(|kind| !matches!(kind, Allocator::Duplicate))
+    {
         let regs = allocate(&mut dos, &mut host, &mut memory, allocator, 600);
         assert!(regs.carry(), "{allocator:?} ignored exhausted SFT");
         assert_eq!(regs.ax(), DosErrorCode::TooManyOpenFiles as u16);
@@ -298,7 +369,10 @@ fn sft_exhaustion_is_independent_of_grown_jft_space_and_aliases_still_work() {
     assert_eq!(alias.ax(), 255);
     assert!(!forcedup(&mut dos, &mut host, &mut memory, 3, 511).carry());
     close(&mut dos, &mut host, &mut memory, 255);
-    assert!(!dos.file_table.has_free_slot(), "closing an alias must retain its shared SFT");
+    assert!(
+        !dos.file_table.has_free_slot(),
+        "closing an alias must retain its shared SFT"
+    );
     close(&mut dos, &mut host, &mut memory, 250);
     assert!(dos.file_table.has_free_slot());
     let created = allocate(&mut dos, &mut host, &mut memory, Allocator::CreateNew, 601);
@@ -310,7 +384,9 @@ fn sft_exhaustion_is_independent_of_grown_jft_space_and_aliases_still_work() {
 fn child_fixture() -> (DosKernel, DosKernel, TestHost, TestMemory, u16) {
     let (mut parent, mut host, mut memory) = fixture();
     grow(&mut parent, &mut host, &mut memory, 64);
-    let child_psp = parent.allocate_child_process_block(&mut memory, 0x100).unwrap();
+    let child_psp = parent
+        .allocate_child_process_block(&mut memory, 0x100)
+        .unwrap();
     install_jft(&mut memory, child_psp);
     let child = DosKernel::child_process(&mut parent, child_psp, &mut host).unwrap();
     (parent, child, host, memory, child_psp)
@@ -321,7 +397,10 @@ fn exec_inherits_only_first_twenty_eligible_handles_without_host_or_sft_leaks() 
     let (mut parent, mut host, mut memory) = fixture();
     grow(&mut parent, &mut host, &mut memory, 300);
     create_source(&mut parent, &mut host, &mut memory);
-    let mut no_inherit = Registers { ds: PSP, ..Default::default() };
+    let mut no_inherit = Registers {
+        ds: PSP,
+        ..Default::default()
+    };
     memory.put(real_address(PSP, PATH_OFFSET).0, b"SOURCE.DAT\0");
     no_inherit.set_ax(0x3d82);
     no_inherit.set_dx(PATH_OFFSET);
@@ -342,14 +421,19 @@ fn exec_inherits_only_first_twenty_eligible_handles_without_host_or_sft_leaks() 
     assert_eq!(sft_references(&memory, low_index), 3);
     let parent_tokens = host.handles.clone();
     let duplicate_calls = host.duplicate_calls;
-    let child_psp = parent.allocate_child_process_block(&mut memory, 0x100).unwrap();
+    let child_psp = parent
+        .allocate_child_process_block(&mut memory, 0x100)
+        .unwrap();
     install_jft(&mut memory, child_psp);
     let mut child = DosKernel::child_process(&mut parent, child_psp, &mut host).unwrap();
     assert_eq!(child.jft_capacity, 20);
     assert_eq!(child.jft_owner_psp, child_psp);
     assert!(child.jft_storage.is_none());
     assert!(child.retired_jft_storage.is_empty());
-    assert_eq!(child.handles.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 3, 19]);
+    assert_eq!(
+        child.handles.keys().copied().collect::<Vec<_>>(),
+        [0, 1, 2, 3, 19]
+    );
     assert_eq!(host.duplicate_calls - duplicate_calls, 2);
     assert_eq!(host.handles.len(), parent_tokens.len() + 2);
     child.refresh_system_tables(&mut memory, &mut host).unwrap();
@@ -365,11 +449,19 @@ fn exec_inherits_only_first_twenty_eligible_handles_without_host_or_sft_leaks() 
     assert_eq!(host.duplicate_calls, calls);
     let alias = duplicate(&mut child, &mut host, &mut memory, 3);
     assert!(!alias.carry());
-    assert_eq!(alias.ax(), 4, "the omitted no-inherit slot is immediately reusable");
+    assert_eq!(
+        alias.ax(),
+        4,
+        "the omitted no-inherit slot is immediately reusable"
+    );
 
-    child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
+    child
+        .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+        .unwrap();
     assert_eq!(host.handles, parent_tokens);
-    parent.refresh_system_tables(&mut memory, &mut host).unwrap();
+    parent
+        .refresh_system_tables(&mut memory, &mut host)
+        .unwrap();
     assert_eq!(sft_references(&memory, low_index), 3);
     assert_eq!(sft_references(&memory, excluded_index), 1);
     assert_eq!(sft_references(&memory, high_index), 1);
@@ -389,16 +481,24 @@ fn failed_exec_inheritance_rolls_back_only_eligible_duplicates_and_references() 
     let parent_tokens = host.handles.clone();
     let before = host.duplicate_calls;
     host.fail_duplicate_at = Some(before + 2);
-    let child_psp = parent.allocate_child_process_block(&mut memory, 0x100).unwrap();
+    let child_psp = parent
+        .allocate_child_process_block(&mut memory, 0x100)
+        .unwrap();
     install_jft(&mut memory, child_psp);
     let failure = DosKernel::child_process(&mut parent, child_psp, &mut host).unwrap_err();
     let (mut child, error) = failure.into_parts();
-    assert!(matches!(error, DosError::HostOperation(error) if error.code == DosErrorCode::AccessDenied));
+    assert!(
+        matches!(error, DosError::HostOperation(error) if error.code == DosErrorCode::AccessDenied)
+    );
     assert_eq!(host.duplicate_calls - before, 2);
     assert_eq!(host.handles, parent_tokens);
     assert!(child.orphan_file_handles.is_empty());
-    child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
-    parent.refresh_system_tables(&mut memory, &mut host).unwrap();
+    child
+        .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+        .unwrap();
+    parent
+        .refresh_system_tables(&mut memory, &mut host)
+        .unwrap();
     assert_eq!(sft_references(&memory, index), 4);
     assert_eq!(host.handles, parent_tokens);
 }
@@ -412,23 +512,45 @@ fn child_finish_and_abort_release_grown_jft_before_owned_process_blocks() {
         grow(&mut child, &mut host, &mut memory, 300);
         let old_storage = child.jft_storage.as_ref().unwrap().extent();
         grow(&mut child, &mut host, &mut memory, 512);
-        assert!(child.owned_block_extent(&mut memory, old_storage.data_segment(), child_psp).unwrap().is_none());
+        assert!(
+            child
+                .owned_block_extent(&mut memory, old_storage.data_segment(), child_psp)
+                .unwrap()
+                .is_none()
+        );
         let child_storage = child.jft_storage.as_ref().unwrap().extent();
         assert_eq!(child_storage.owner_psp_segment(), child_psp);
-        child.allocate_owned_block(&mut memory, child_psp, 0x20).unwrap();
+        child
+            .allocate_owned_block(&mut memory, child_psp, 0x20)
+            .unwrap();
         child.pending_input = Some(b'Q');
         // Current PSP can change independently of the process allocation
         // owner. Cleanup must still release this child's JFT and blocks.
         child.psp_segment = PSP;
         if finish {
-            child.finish_child_process(&mut parent, &mut memory, &mut host, 7, child_psp).unwrap();
+            child
+                .finish_child_process(&mut parent, &mut memory, &mut host, 7, child_psp)
+                .unwrap();
         } else {
-            child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
+            child
+                .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+                .unwrap();
         }
         assert!(child.jft_storage.is_none());
         assert!(child.retired_jft_storage.is_empty());
-        assert!(child.mcb_chain(&mut memory).unwrap().iter().all(|mcb| mcb.owner() != child_psp));
-        assert!(parent.owned_block_extent(&mut memory, parent_storage.data_segment(), PSP).unwrap().is_some());
+        assert!(
+            child
+                .mcb_chain(&mut memory)
+                .unwrap()
+                .iter()
+                .all(|mcb| mcb.owner() != child_psp)
+        );
+        assert!(
+            parent
+                .owned_block_extent(&mut memory, parent_storage.data_segment(), PSP)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(parent.jft_capacity, 64);
         assert_eq!(parent.pending_input, Some(b'Q'));
         assert_eq!(parent.last_exit_code, if finish { 7 } else { 0x33 });
@@ -453,16 +575,34 @@ fn child_failed_host_close_keeps_jft_and_process_allocations_until_retry() {
     assert_eq!(host.handles, tokens);
     assert!(child.handles.contains_key(&file.ax()));
     assert!(child.jft_storage.is_some());
-    assert!(child.owned_block_extent(&mut memory, storage.data_segment(), child_psp).unwrap().is_some());
-    assert!(child.owned_block_extent(&mut memory, child_psp, child_psp).unwrap().is_some());
+    assert!(
+        child
+            .owned_block_extent(&mut memory, storage.data_segment(), child_psp)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        child
+            .owned_block_extent(&mut memory, child_psp, child_psp)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(parent.last_exit_code, 0x33);
     assert_eq!(parent.pending_input, None);
     assert_eq!(child.pending_input, Some(b'R'));
     host.file_close_error = None;
-    child.finish_child_process(&mut parent, &mut memory, &mut host, 7, child_psp).unwrap();
+    child
+        .finish_child_process(&mut parent, &mut memory, &mut host, 7, child_psp)
+        .unwrap();
     assert!(host.handles.is_empty());
     assert!(child.jft_storage.is_none());
-    assert!(child.mcb_chain(&mut memory).unwrap().iter().all(|mcb| mcb.owner() != child_psp));
+    assert!(
+        child
+            .mcb_chain(&mut memory)
+            .unwrap()
+            .iter()
+            .all(|mcb| mcb.owner() != child_psp)
+    );
     assert_eq!(parent.last_exit_code, 7);
     assert_eq!(parent.pending_input, Some(b'R'));
 }
@@ -477,17 +617,41 @@ fn child_failed_jft_release_retains_lease_and_process_blocks_until_retry() {
     child.jft_storage = Some(storage);
     parent.last_exit_code = 0x33;
     child.pending_input = Some(b'S');
-    assert!(child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).is_err());
+    assert!(
+        child
+            .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+            .is_err()
+    );
     assert!(child.handles.is_empty());
     assert!(child.jft_storage.is_some());
-    assert!(child.owned_block_extent(&mut memory, extent.data_segment(), child_psp).unwrap().is_some());
-    assert!(child.owned_block_extent(&mut memory, child_psp, child_psp).unwrap().is_some());
+    assert!(
+        child
+            .owned_block_extent(&mut memory, extent.data_segment(), child_psp)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        child
+            .owned_block_extent(&mut memory, child_psp, child_psp)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(parent.pending_input, None);
     assert_eq!(child.pending_input, Some(b'S'));
-    child.release_block_lease(&mut memory, &extra_pin, false).unwrap();
-    child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
+    child
+        .release_block_lease(&mut memory, &extra_pin, false)
+        .unwrap();
+    child
+        .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+        .unwrap();
     assert!(child.jft_storage.is_none());
-    assert!(child.mcb_chain(&mut memory).unwrap().iter().all(|mcb| mcb.owner() != child_psp));
+    assert!(
+        child
+            .mcb_chain(&mut memory)
+            .unwrap()
+            .iter()
+            .all(|mcb| mcb.owner() != child_psp)
+    );
     assert_eq!(parent.last_exit_code, 0x33);
     assert_eq!(parent.pending_input, Some(b'S'));
 }
@@ -513,20 +677,42 @@ fn replaced_jft_release_failure_retains_both_allocations_for_checked_teardown() 
     let current = child.jft_storage.as_ref().unwrap().extent();
     assert_ne!(current.data_segment(), old_extent.data_segment());
     assert_eq!(memory.read_u16(real_address(child_psp, 0x32)).unwrap(), 512);
-    assert_eq!(memory.read_u16(real_address(child_psp, 0x36)).unwrap(), current.data_segment());
+    assert_eq!(
+        memory.read_u16(real_address(child_psp, 0x36)).unwrap(),
+        current.data_segment()
+    );
     assert_eq!(child.retired_jft_storage.len(), 1);
     assert_eq!(child.retired_jft_storage[0].extent(), old_extent);
-    assert!(child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).is_err());
+    assert!(
+        child
+            .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+            .is_err()
+    );
     assert!(child.jft_storage.is_some());
     assert_eq!(child.retired_jft_storage.len(), 1);
     for segment in [child_psp, old_extent.data_segment(), current.data_segment()] {
-        assert!(child.owned_block_extent(&mut memory, segment, child_psp).unwrap().is_some());
+        assert!(
+            child
+                .owned_block_extent(&mut memory, segment, child_psp)
+                .unwrap()
+                .is_some()
+        );
     }
-    child.release_block_lease(&mut memory, &extra_pin, false).unwrap();
-    child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
+    child
+        .release_block_lease(&mut memory, &extra_pin, false)
+        .unwrap();
+    child
+        .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+        .unwrap();
     assert!(child.jft_storage.is_none());
     assert!(child.retired_jft_storage.is_empty());
-    assert!(child.mcb_chain(&mut memory).unwrap().iter().all(|mcb| mcb.owner() != child_psp));
+    assert!(
+        child
+            .mcb_chain(&mut memory)
+            .unwrap()
+            .iter()
+            .all(|mcb| mcb.owner() != child_psp)
+    );
     assert!(parent.jft_storage.is_some());
 }
 
@@ -541,16 +727,36 @@ fn each_dos_exit_releases_grown_jft_before_runtime_frees_process_blocks() {
         let mut regs = Registers::default();
         regs.set_ax(function);
         assert_eq!(
-            child.interrupt(number, &mut regs, &mut memory, &mut host).unwrap(),
+            child
+                .interrupt(number, &mut regs, &mut memory, &mut host)
+                .unwrap(),
             DosAction::Exit(code)
         );
         assert!(child.handles.is_empty());
         assert!(host.handles.is_empty());
         assert!(child.jft_storage.is_none());
-        assert!(child.owned_block_extent(&mut memory, storage.data_segment(), child_psp).unwrap().is_none());
-        assert!(child.owned_block_extent(&mut memory, child_psp, child_psp).unwrap().is_some());
-        child.finish_child_process(&mut parent, &mut memory, &mut host, code, child_psp).unwrap();
-        assert!(child.mcb_chain(&mut memory).unwrap().iter().all(|mcb| mcb.owner() != child_psp));
+        assert!(
+            child
+                .owned_block_extent(&mut memory, storage.data_segment(), child_psp)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            child
+                .owned_block_extent(&mut memory, child_psp, child_psp)
+                .unwrap()
+                .is_some()
+        );
+        child
+            .finish_child_process(&mut parent, &mut memory, &mut host, code, child_psp)
+            .unwrap();
+        assert!(
+            child
+                .mcb_chain(&mut memory)
+                .unwrap()
+                .iter()
+                .all(|mcb| mcb.owner() != child_psp)
+        );
         assert_eq!(parent.last_exit_code, code);
     }
 }
@@ -575,25 +781,48 @@ fn same_capacity_retry_finishes_retirement_without_replacing_published_jft() {
     assert_eq!(child.retired_jft_storage[0].extent(), old_extent);
     let current = child.jft_storage.as_ref().unwrap().extent();
     let mut header = [0; 6];
-    memory.read(real_address(child_psp, 0x32), &mut header).unwrap();
+    memory
+        .read(real_address(child_psp, 0x32), &mut header)
+        .unwrap();
     assert_eq!(u16::from_le_bytes([header[0], header[1]]), 512);
-    assert_eq!(u16::from_le_bytes([header[4], header[5]]), current.data_segment());
+    assert_eq!(
+        u16::from_le_bytes([header[4], header[5]]),
+        current.data_segment()
+    );
     // Hold another pin on the published table. A correct same-count retry
     // never replaces or retires this allocation, even while draining the old one.
     let published = child.jft_storage.take().unwrap();
     let current_pin = child.retain_block_lease(&mut memory, &published).unwrap();
     child.jft_storage = Some(published);
-    child.release_block_lease(&mut memory, &extra_pin, false).unwrap();
+    child
+        .release_block_lease(&mut memory, &extra_pin, false)
+        .unwrap();
 
     grow(&mut child, &mut host, &mut memory, 512);
 
     assert!(child.retired_jft_storage.is_empty());
     assert_eq!(child.jft_storage.as_ref().unwrap().extent(), current);
     let mut after = [0; 6];
-    memory.read(real_address(child_psp, 0x32), &mut after).unwrap();
+    memory
+        .read(real_address(child_psp, 0x32), &mut after)
+        .unwrap();
     assert_eq!(after, header);
-    assert!(child.owned_block_extent(&mut memory, old_extent.data_segment(), child_psp).unwrap().is_none());
-    assert_eq!(child.owned_block_extent(&mut memory, current.data_segment(), child_psp).unwrap(), Some(current));
-    child.release_block_lease(&mut memory, &current_pin, false).unwrap();
-    child.abort_child_process(&mut parent, &mut memory, &mut host, child_psp).unwrap();
+    assert!(
+        child
+            .owned_block_extent(&mut memory, old_extent.data_segment(), child_psp)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        child
+            .owned_block_extent(&mut memory, current.data_segment(), child_psp)
+            .unwrap(),
+        Some(current)
+    );
+    child
+        .release_block_lease(&mut memory, &current_pin, false)
+        .unwrap();
+    child
+        .abort_child_process(&mut parent, &mut memory, &mut host, child_psp)
+        .unwrap();
 }

@@ -130,10 +130,10 @@ impl RegistryHandles {
                 // SAFETY: `native` is a validated predefined HKEY or a live
                 // handle retained by this owner table.
                 let status = crate::windows::win32_safe::reg_close_key(native);
-                if status == ERROR_SUCCESS {
-                    if let Some(identity) = identity {
-                        self.keys.remove(&identity);
-                    }
+                if status == ERROR_SUCCESS
+                    && let Some(identity) = identity
+                {
+                    self.keys.remove(&identity);
                 }
                 Ok(Win16HostRegistryResult::CloseKey { status })
             }

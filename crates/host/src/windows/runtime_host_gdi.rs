@@ -144,14 +144,26 @@ pub(super) fn execute_metafile(
 ) -> Result<runtime::Win16HostMetafileResult, RuntimeError> {
     use runtime::{Win16HostMetafileOperation as Op, Win16HostMetafileResult as Value};
     match operation {
-        Op::CallbackTable { callback } => return host.win16_windows.metafile_callback_table(callback, &mut host.win16_objects),
+        Op::CallbackTable { callback } => {
+            return host
+                .win16_windows
+                .metafile_callback_table(callback, &mut host.win16_objects);
+        }
         Op::CommitCallbackTable { callback, objects } => {
-            host.win16_windows.commit_metafile_table(callback, &objects, &host.win16_objects, true)?;
+            host.win16_windows.commit_metafile_table(
+                callback,
+                &objects,
+                &host.win16_objects,
+                true,
+            )?;
             return Ok(Value::TableCommitted);
         }
         _ => {}
     }
-    let callback = match &operation { Op::PlayRecord { callback, .. } => *callback, _ => None };
+    let callback = match &operation {
+        Op::PlayRecord { callback, .. } => *callback,
+        _ => None,
+    };
     let dcs = &host.win16_dcs;
     let filesystem = &mut host.filesystem;
     let result = win16_wing_dib_use::with_metafile(
@@ -161,7 +173,8 @@ pub(super) fn execute_metafile(
         |objects, operation| win16_metafile::execute(dcs, objects, filesystem, operation),
     )?;
     if let (Some(callback), Value::Record { objects, .. }) = (callback, &result) {
-        host.win16_windows.commit_metafile_table(callback, objects, &host.win16_objects, false)?;
+        host.win16_windows
+            .commit_metafile_table(callback, objects, &host.win16_objects, false)?;
     }
     Ok(result)
 }
@@ -218,7 +231,8 @@ pub(super) fn enum_objects(
     let Some(dc_use) = host.win16_dcs.lease_dc(dc)? else {
         return Ok(Vec::new());
     };
-    host.win16_objects.enum_objects(dc_use.native(), object_type)
+    host.win16_objects
+        .enum_objects(dc_use.native(), object_type)
 }
 
 pub(super) fn enum_fonts(
@@ -245,7 +259,8 @@ pub(super) fn enum_font_families_ex(
     pitch_and_family: u8,
     flags: u32,
 ) -> Result<Option<Vec<Win16HostFontRecord>>, RuntimeError> {
-    host.win16_dcs.enum_font_families_ex(dc, face, charset, pitch_and_family, flags)
+    host.win16_dcs
+        .enum_font_families_ex(dc, face, charset, pitch_and_family, flags)
 }
 
 pub(super) fn stock_object(
@@ -264,7 +279,8 @@ pub(super) fn select_object(
         return Ok(None);
     };
     let callback_scope = host.win16_dcs.is_function_dc(dc).then_some(dc);
-    host.win16_objects.select(dc_use.native(), object, callback_scope)
+    host.win16_objects
+        .select(dc_use.native(), object, callback_scope)
 }
 
 pub(super) fn delete_object(

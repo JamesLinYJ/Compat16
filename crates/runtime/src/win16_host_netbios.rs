@@ -86,9 +86,7 @@ impl Win16HostNetbiosFailureTally {
             && match (&self.first, &next.first) {
                 (None, None) if self.count == 0 => true,
                 (None, Some(_)) if self.count == 0 && next.count > 0 => true,
-                (Some(previous), Some(current)) if self.count > 0 => {
-                    Arc::ptr_eq(previous, current)
-                }
+                (Some(previous), Some(current)) if self.count > 0 => Arc::ptr_eq(previous, current),
                 _ => false,
             }
     }
@@ -122,22 +120,36 @@ impl Win16HostNetbiosFailureDiagnostics {
     }
 
     fn same_cached_history(&self, other: &Self) -> bool {
-        self.wake_publication.same_cached_slot(&other.wake_publication)
+        self.wake_publication
+            .same_cached_slot(&other.wake_publication)
             && self.native_wait.same_cached_slot(&other.native_wait)
-            && self.completion_projection.same_cached_slot(&other.completion_projection)
+            && self
+                .completion_projection
+                .same_cached_slot(&other.completion_projection)
             && self.no_consumer.same_cached_slot(&other.no_consumer)
-            && self.teardown_handoff.same_cached_slot(&other.teardown_handoff)
-            && self.native_event_close.same_cached_slot(&other.native_event_close)
+            && self
+                .teardown_handoff
+                .same_cached_slot(&other.teardown_handoff)
+            && self
+                .native_event_close
+                .same_cached_slot(&other.native_event_close)
             && self.worker_join.same_cached_slot(&other.worker_join)
     }
 
     pub(crate) fn did_not_regress_to(&self, next: &Self) -> bool {
-        self.wake_publication.did_not_regress_to(&next.wake_publication)
+        self.wake_publication
+            .did_not_regress_to(&next.wake_publication)
             && self.native_wait.did_not_regress_to(&next.native_wait)
-            && self.completion_projection.did_not_regress_to(&next.completion_projection)
+            && self
+                .completion_projection
+                .did_not_regress_to(&next.completion_projection)
             && self.no_consumer.did_not_regress_to(&next.no_consumer)
-            && self.teardown_handoff.did_not_regress_to(&next.teardown_handoff)
-            && self.native_event_close.did_not_regress_to(&next.native_event_close)
+            && self
+                .teardown_handoff
+                .did_not_regress_to(&next.teardown_handoff)
+            && self
+                .native_event_close
+                .did_not_regress_to(&next.native_event_close)
             && self.worker_join.did_not_regress_to(&next.worker_join)
     }
 }
@@ -192,7 +204,9 @@ impl Win16HostNetbiosTeardownReceipt {
                 (None, None) => true,
                 _ => false,
             }
-            && self.failure_diagnostics.same_cached_history(&other.failure_diagnostics)
+            && self
+                .failure_diagnostics
+                .same_cached_history(&other.failure_diagnostics)
     }
 }
 

@@ -50,7 +50,7 @@ impl Win16State {
         }
         match kind {
             DdeDispatchKind::Request | DdeDispatchKind::Unadvise => {
-                self.finish_native_scalar_dde_dispatch(kind,receipt, result.is_some())?
+                self.finish_native_scalar_dde_dispatch(kind, receipt, result.is_some())?
             }
             DdeDispatchKind::Advise => {
                 self.finish_native_dde_advise_dispatch(receipt, result.is_some())?

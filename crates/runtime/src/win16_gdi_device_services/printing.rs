@@ -61,6 +61,10 @@ impl Win16State {
                     return Ok(SP_ERROR16);
                 }
                 self.guest_gdi.set_print_document_open(guest_dc, true);
+                // A new job has no published band. Escape and the exported
+                // StartDoc share this path, so a band left by the previous
+                // job cannot eject the new page.
+                self.guest_gdi.clear_next_band(guest_dc);
                 // Win32 returns a job ID. The Windows 3.1 SDK (vol. 2, p. 914)
                 // specifies a positive int for success and SP_ERROR for failure.
                 Ok(value.min(i32::from(i16::MAX)) as u32)
@@ -99,7 +103,7 @@ impl Win16State {
         };
         match host.win16_gdi_device(Operation::Print { operation, dc })? {
             HostResult::Count(value) => {
-                let status = value as u16 as u32;
+                let status = spool_status(value);
                 if positive_spool_status(status)
                     && matches!(
                         operation,
@@ -107,11 +111,25 @@ impl Win16State {
                     )
                 {
                     self.guest_gdi.set_print_document_open(guest_dc, false);
+                    // Exported EndDoc and AbortDoc close the job here and do
+                    // not pass through the Escape wrappers. Drop the band so
+                    // the next document's first NEXTBAND publishes the page.
+                    self.guest_gdi.clear_next_band(guest_dc);
                 }
                 Ok(status)
             }
             _ => Err(wrong_device_result("print lifecycle")),
         }
+    }
+}
+
+/// StartDoc, EndDoc, StartPage, EndPage, and AbortDoc return a signed int.
+/// `SP_ERROR` is -1. A host count outside that int is the same failure and
+/// is not wrapped into a positive job id.
+fn spool_status(value: i32) -> u32 {
+    match i16::try_from(value) {
+        Ok(status) => u32::from(status as u16),
+        Err(_) => SP_ERROR16,
     }
 }
 

@@ -3,10 +3,9 @@
 use std::sync::Arc;
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError, Win16DdeCallbackReply,
-    Win16DdeOperationRequestPhase, Win16DdeOperationStartedFailure,
-    Win16DdeSourceRetiredProof, Win16HostDdeCallbackFrame, Win16HostDdeOperation,
-    Win16HostDdeResult, Win16HostDdeResume, Win16HostDdeStep,
+    DiagnosticKind as Kind, RuntimeError, Win16DdeCallbackReply, Win16DdeOperationRequestPhase,
+    Win16DdeOperationStartedFailure, Win16DdeSourceRetiredProof, Win16HostDdeCallbackFrame,
+    Win16HostDdeOperation, Win16HostDdeResult, Win16HostDdeResume, Win16HostDdeStep,
 };
 
 use super::{Win16DdeHost, errors};
@@ -28,15 +27,17 @@ impl Win16DdeHost {
         {
             return None;
         }
-        Some(Arc::clone(record.source_retirement_failure.get_or_insert_with(|| {
-            Arc::new(Win16DdeOperationStartedFailure {
-                operation,
-                owner: self.owner,
-                worker_generation: self.worker_generation,
-                request_phase: Win16DdeOperationRequestPhase::NativeCompleteReturned,
-                cause,
-            })
-        })))
+        Some(Arc::clone(
+            record.source_retirement_failure.get_or_insert_with(|| {
+                Arc::new(Win16DdeOperationStartedFailure {
+                    operation,
+                    owner: self.owner,
+                    worker_generation: self.worker_generation,
+                    request_phase: Win16DdeOperationRequestPhase::NativeCompleteReturned,
+                    cause,
+                })
+            }),
+        ))
     }
 
     /// Retain the exact submitted DDE operation when a later wait/resume fails.
@@ -118,11 +119,13 @@ impl Win16DdeHost {
                 "DDE normal source proof names an unknown operation",
             ));
         };
-        Ok(record.request_phase == Some(Win16DdeOperationRequestPhase::NativeCompleteReturned)
-            && record.completed_result.is_some()
-            && !self.pending_operations.contains(&proof.operation)
-            && !self.operation_has_pending_callback(proof.operation)
-            && !self.pending_transfer_guards.contains_key(&proof.operation))
+        Ok(
+            record.request_phase == Some(Win16DdeOperationRequestPhase::NativeCompleteReturned)
+                && record.completed_result.is_some()
+                && !self.pending_operations.contains(&proof.operation)
+                && !self.operation_has_pending_callback(proof.operation)
+                && !self.pending_transfer_guards.contains_key(&proof.operation),
+        )
     }
 
     pub(in crate::windows) fn normal_source_retired_proof(
@@ -130,12 +133,15 @@ impl Win16DdeHost {
         operation: Win16HostDdeOperation,
         result: &Win16HostDdeResult,
     ) -> Result<Win16DdeSourceRetiredProof, RuntimeError> {
-        let record = self.pending_operation_instances.get(&operation).ok_or_else(|| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                "DDE normal completion has no exact host operation record",
-            )
-        })?;
+        let record = self
+            .pending_operation_instances
+            .get(&operation)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DDE normal completion has no exact host operation record",
+                )
+            })?;
         if operation.0 == 0
             || record.request_phase != Some(Win16DdeOperationRequestPhase::NativeCompleteReturned)
             || self.pending_operations.contains(&operation)
@@ -181,12 +187,15 @@ impl Win16DdeHost {
                 "DDE normal source retirement changed its exact owner identity",
             ));
         }
-        let record = self.pending_operation_instances.get(&proof.operation).ok_or_else(|| {
-            RuntimeError::new(
-                Kind::InternalInvariant,
-                "DDE normal source retirement lost its exact completion record",
-            )
-        })?;
+        let record = self
+            .pending_operation_instances
+            .get(&proof.operation)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DDE normal source retirement lost its exact completion record",
+                )
+            })?;
         if record.request_phase != Some(Win16DdeOperationRequestPhase::NativeCompleteReturned)
             || self.pending_operations.contains(&proof.operation)
             || self.operation_has_pending_callback(proof.operation)
@@ -211,9 +220,12 @@ impl Win16DdeHost {
         step.has_valid_identity()
             && step.owner == self.owner
             && step.worker_generation == self.worker_generation
-            && self.pending_callbacks.get(&step.frame).is_some_and(|pending| {
-                pending.parent == step.parent && pending.instance == step.callback.host_instance
-            })
+            && self
+                .pending_callbacks
+                .get(&step.frame)
+                .is_some_and(|pending| {
+                    pending.parent == step.parent && pending.instance == step.callback.host_instance
+                })
     }
 
     pub fn callback_frame_retired(
@@ -277,12 +289,15 @@ impl Win16DdeHost {
         }
         if pending.resume_reply.is_none() {
             let saved_reply = clone_callback_reply_for_retry(&resume.reply)?;
-            let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "DDE callback owner disappeared before reply reservation",
-                )
-            })?;
+            let pending = self
+                .pending_callbacks
+                .get_mut(&resume.frame)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "DDE callback owner disappeared before reply reservation",
+                    )
+                })?;
             pending.resume_reply = Some(saved_reply);
         }
         let (parent, reply_sent, reply_sender) = {
@@ -331,74 +346,81 @@ impl Win16DdeHost {
         };
 
         if let Some(parent) = parent {
-            let step = match self.continue_operation(parent) {
-                Ok(step) => {
-                    let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "DDE callback owner disappeared after its operation step",
-                        )
-                    })?;
-                    match pending.resume_step.as_ref() {
-                        Some(existing) if existing != &step => {
-                            return Err(RuntimeError::new(
-                                Kind::InternalInvariant,
-                                "DDE callback retry changed its cached operation step",
-                            ));
+            let step =
+                match self.continue_operation(parent) {
+                    Ok(step) => {
+                        let pending =
+                            self.pending_callbacks
+                                .get_mut(&resume.frame)
+                                .ok_or_else(|| {
+                                    RuntimeError::new(
+                                        Kind::InternalInvariant,
+                                        "DDE callback owner disappeared after its operation step",
+                                    )
+                                })?;
+                        match pending.resume_step.as_ref() {
+                            Some(existing) if existing != &step => {
+                                return Err(RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "DDE callback retry changed its cached operation step",
+                                ));
+                            }
+                            Some(_) => {}
+                            None => pending.resume_step = Some(step.clone()),
                         }
-                        Some(_) => {}
-                        None => pending.resume_step = Some(step.clone()),
+                        step
                     }
-                    step
-                }
-                Err(operation_error) => {
-                    if self.pending_operations.contains(&parent) {
-                        return match acknowledgement {
-                            Ok(()) => Err(operation_error),
-                            Err(ack_error) => Err(errors::combine_cleanup_errors(
+                    Err(operation_error) => {
+                        if self.pending_operations.contains(&parent) {
+                            return match acknowledgement {
+                                Ok(()) => Err(operation_error),
+                                Err(ack_error) => Err(errors::combine_cleanup_errors(
+                                    operation_error,
+                                    super::shared_runtime_error(
+                                        Arc::clone(&ack_error),
+                                        "native DDE callback acknowledgement failed",
+                                    ),
+                                    "DDE operation wait and callback ACK both failed",
+                                )),
+                            };
+                        }
+                        let reported = match acknowledgement {
+                            Ok(()) => operation_error,
+                            Err(ack_error) => errors::combine_cleanup_errors(
                                 operation_error,
                                 super::shared_runtime_error(
                                     Arc::clone(&ack_error),
                                     "native DDE callback acknowledgement failed",
                                 ),
-                                "DDE operation wait and callback ACK both failed",
-                            )),
-                        };
-                    }
-                    let reported = match acknowledgement {
-                        Ok(()) => operation_error,
-                        Err(ack_error) => errors::combine_cleanup_errors(
-                            operation_error,
-                            super::shared_runtime_error(
-                                Arc::clone(&ack_error),
-                                "native DDE callback acknowledgement failed",
+                                "DDE operation completion and callback ACK both failed",
                             ),
-                            "DDE operation completion and callback ACK both failed",
-                        ),
-                    };
-                    let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
+                        };
+                        let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
                         RuntimeError::new(
                             Kind::InternalInvariant,
                             "DDE callback owner disappeared after terminal operation failure",
                         )
                     })?;
-                    let reported = Arc::new(reported);
-                    pending.resume_failure = Some(Arc::clone(&reported));
-                    return Err(super::shared_runtime_error(
-                        reported,
-                        "DDE callback continuation failed after terminal operation completion",
-                    ));
-                }
-            };
+                        let reported = Arc::new(reported);
+                        pending.resume_failure = Some(Arc::clone(&reported));
+                        return Err(super::shared_runtime_error(
+                            reported,
+                            "DDE callback continuation failed after terminal operation completion",
+                        ));
+                    }
+                };
             match acknowledgement {
                 Ok(()) => Ok(step),
                 Err(error) => {
-                    let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "DDE callback owner disappeared after ACK failure",
-                        )
-                    })?;
+                    let pending =
+                        self.pending_callbacks
+                            .get_mut(&resume.frame)
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "DDE callback owner disappeared after ACK failure",
+                                )
+                            })?;
                     pending.resume_failure = Some(Arc::clone(&error));
                     Err(super::shared_runtime_error(
                         error,
@@ -410,24 +432,30 @@ impl Win16DdeHost {
             match acknowledgement {
                 Ok(()) => {
                     let step = Win16HostDdeStep::CallbackFrameComplete {
-                    frame: resume.frame,
+                        frame: resume.frame,
                     };
-                    let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "unsolicited DDE callback owner disappeared after ACK",
-                        )
-                    })?;
+                    let pending =
+                        self.pending_callbacks
+                            .get_mut(&resume.frame)
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "unsolicited DDE callback owner disappeared after ACK",
+                                )
+                            })?;
                     pending.resume_step = Some(step.clone());
                     Ok(step)
                 }
                 Err(error) => {
-                    let pending = self.pending_callbacks.get_mut(&resume.frame).ok_or_else(|| {
-                        RuntimeError::new(
-                            Kind::InternalInvariant,
-                            "unsolicited DDE callback owner disappeared after ACK failure",
-                        )
-                    })?;
+                    let pending =
+                        self.pending_callbacks
+                            .get_mut(&resume.frame)
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    Kind::InternalInvariant,
+                                    "unsolicited DDE callback owner disappeared after ACK failure",
+                                )
+                            })?;
                     pending.resume_failure = Some(Arc::clone(&error));
                     Err(super::shared_runtime_error(
                         error,

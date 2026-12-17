@@ -23,8 +23,8 @@ use runtime::{
 use windows_core::{BOOL, ComObject, HRESULT, Ref, Result as WindowsResult};
 
 use super::com_bindings::generated::{
-    FORMATETC, IAdviseSink, IAdviseSink_Impl, IMoniker, IOleClientSite, IOleClientSite_Impl,
-    IOleContainer, STGMEDIUM,
+    FormatEtc, IAdviseSink, IAdviseSink_Impl, IMoniker, IOleClientSite, IOleClientSite_Impl,
+    IOleContainer, StorageMedium,
 };
 use super::win16_com_callback_copy::{
     copy_callback_medium, copy_moniker_display_name, project_format,
@@ -665,40 +665,32 @@ impl CallbackEndpoint {
 }
 
 impl IOleClientSite_Impl for NativeCallbackProxy_Impl {
-    fn SaveObject(&self) -> WindowsResult<()> {
+    fn SaveObject(&self) -> HRESULT {
         let _native_dispatch = shutdown::enter_native_dispatch(&self.endpoint.shared);
         let Some(site) = self.endpoint.client_site_id() else {
             self.endpoint.record_failure(callback_failure(
                 Win16ComHostCallbackFailureKind::CallbackImplementation,
                 "client-site identity unavailable",
             ));
-            return Err(E_FAIL.into());
+            return E_FAIL;
         };
         match self.endpoint.dispatch(
             Win16ComHostCallbackCall::ClientSiteSaveObject { site, object: None },
             true,
         ) {
             Ok(Win16ComHostCallbackReply::ClientSiteSaveObjectHresult(bits)) => {
-                let result = HRESULT(bits as i32);
-                // `windows_core::implement` maps `Ok(())` to exactly S_OK.
-                // Return every nonzero HRESULT through its error channel so
-                // successful nonzero codes such as S_FALSE are not rewritten.
-                if result.0 == 0 {
-                    Ok(())
-                } else {
-                    Err(result.into())
-                }
+                HRESULT(bits as i32)
             }
             Ok(Win16ComHostCallbackReply::AdviseSinkClientWord(_)) => {
                 self.endpoint.record_failure(callback_failure(
                     Win16ComHostCallbackFailureKind::CallbackImplementation,
                     "runtime returned a WORD for IOleClientSite::SaveObject",
                 ));
-                Err(E_UNEXPECTED.into())
+                E_UNEXPECTED
             }
             Err(failure) => {
                 self.endpoint.record_failure(failure);
-                Err(E_FAIL.into())
+                E_FAIL
             }
         }
     }
@@ -713,24 +705,24 @@ impl IOleClientSite_Impl for NativeCallbackProxy_Impl {
         Err(E_NOINTERFACE.into())
     }
 
-    fn ShowObject(&self) -> WindowsResult<()> {
+    fn ShowObject(&self) -> HRESULT {
         let _native_dispatch = shutdown::enter_native_dispatch(&self.endpoint.shared);
-        Err(E_NOTIMPL.into())
+        E_NOTIMPL
     }
 
-    fn OnShowWindow(&self, _show: BOOL) -> WindowsResult<()> {
+    fn OnShowWindow(&self, _show: BOOL) -> HRESULT {
         let _native_dispatch = shutdown::enter_native_dispatch(&self.endpoint.shared);
-        Err(E_NOTIMPL.into())
+        E_NOTIMPL
     }
 
-    fn RequestNewObjectLayout(&self) -> WindowsResult<()> {
+    fn RequestNewObjectLayout(&self) -> HRESULT {
         let _native_dispatch = shutdown::enter_native_dispatch(&self.endpoint.shared);
-        Err(E_NOTIMPL.into())
+        E_NOTIMPL
     }
 }
 
 impl IAdviseSink_Impl for NativeCallbackProxy_Impl {
-    fn OnDataChange(&self, format: *const FORMATETC, medium: *const STGMEDIUM) {
+    fn OnDataChange(&self, format: *const FormatEtc, medium: *const StorageMedium) {
         let _native_dispatch = shutdown::enter_native_dispatch(&self.endpoint.shared);
         let result = catch_unwind(AssertUnwindSafe(|| {
             if format.is_null() || medium.is_null() {

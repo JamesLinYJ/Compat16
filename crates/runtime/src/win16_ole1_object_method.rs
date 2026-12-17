@@ -5,6 +5,8 @@
 //! a staged close/unadvise/detach/hands-off/reference-release transaction;
 //! the guest proxy is retired only after every exact terminal is reconciled.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
 use win16_abi::Win16ReturnKind;
@@ -12,11 +14,10 @@ use x86_cpu::Cpu;
 #[path = "win16_ole1_object_method_continuation.rs"]
 mod continuation;
 
-use super::{
-    OLE1_BUSY, OLE1_ERROR_ADDRESS, OLE1_OK, Win16Ole1PendingOperation, Win16Ole1Status,
-    Win16State,
-};
 use super::object_proxy::Win16Ole1NativeObjectProxyRecord;
+use super::{
+    OLE1_BUSY, OLE1_ERROR_ADDRESS, OLE1_OK, Win16Ole1PendingOperation, Win16Ole1Status, Win16State,
+};
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16ComHostInterface,
     Win16ComHostRequest, Win16ComHostResult, Win16ComHostStep,
@@ -57,18 +58,17 @@ pub(super) struct Win16Ole1ObjectMethodSequence {
 impl Win16State {
     /// Start one typed method after the checked 39-slot FAR gate has verified
     /// its stack signature, `this`, proxy allocation, vtable gates and owner.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::win16_runtime::ole1) fn begin_ole1_typed_object_method(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         record: Win16Ole1NativeObjectProxyRecord,
         slot: u8,
         arguments: &[win16_abi::Win16Argument],
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if self
             .ole1_client_documents
             .pending_object_methods
@@ -105,9 +105,10 @@ impl Win16State {
         let mut application = Vec::new();
         let mut document = Vec::new();
         if slot == 11 {
-            let (Some(win16_abi::Win16Argument::Dword(application_far)),
-                Some(win16_abi::Win16Argument::Dword(document_far))) =
-                (arguments.get(1), arguments.get(2))
+            let (
+                Some(win16_abi::Win16Argument::Dword(application_far)),
+                Some(win16_abi::Win16Argument::Dword(document_far)),
+            ) = (arguments.get(1), arguments.get(2))
             else {
                 return self.complete_return(
                     &mut cpu.regs,
@@ -193,13 +194,13 @@ impl Win16State {
         };
         let request = self.object_method_request(&sequence)?;
         let current = self.reserve_com_guest_operation(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             owner,
             record.callback_route,
-            return_to,
-            Win16ReturnKind::Word,
+            ReturnSite {
+                return_to,
+                return_kind: Win16ReturnKind::Word,
+            },
             super::super::com_operations::Win16ComOperationOrigin::Ole1ObjectMethod {
                 proxy_id: record.id,
                 slot,
@@ -241,32 +242,35 @@ impl Win16State {
             .documents
             .get(&record.document)
             .is_some_and(|document| {
-                document.pending_operations.iter().any(|operation| match *operation {
-                    Win16Ole1PendingOperation::Creation {
-                        source_object,
-                        release_object,
-                        ..
-                    } => {
-                        source_object.is_some_and(|object| {
-                            self.ole1_client_documents.canonical_object(object) == canonical
-                        }) || release_object.is_some_and(|object| {
-                            self.ole1_client_documents.canonical_object(object) == canonical
-                        })
-                    }
-                    Win16Ole1PendingOperation::Release { object_far, .. } => {
-                        self.ole1_client_documents.canonical_object(object_far) == canonical
-                    }
-                })
+                document
+                    .pending_operations
+                    .iter()
+                    .any(|operation| match *operation {
+                        Win16Ole1PendingOperation::Creation {
+                            source_object,
+                            release_object,
+                            ..
+                        } => {
+                            source_object.is_some_and(|object| {
+                                self.ole1_client_documents.canonical_object(object) == canonical
+                            }) || release_object.is_some_and(|object| {
+                                self.ole1_client_documents.canonical_object(object) == canonical
+                            })
+                        }
+                        Win16Ole1PendingOperation::Release { object_far, .. } => {
+                            self.ole1_client_documents.canonical_object(object_far) == canonical
+                        }
+                    })
             });
-        let release_delivery = self
-            .ole1_client_documents
-            .release_deliveries
-            .iter()
-            .any(|delivery| {
-                self.ole1_client_documents
-                    .canonical_object(delivery.evidence.object_far)
-                    == canonical
-            });
+        let release_delivery =
+            self.ole1_client_documents
+                .release_deliveries
+                .iter()
+                .any(|delivery| {
+                    self.ole1_client_documents
+                        .canonical_object(delivery.evidence.object_far)
+                        == canonical
+                });
         let active_callback = self.ole1_callbacks.iter().any(|frame| match frame.stage {
             super::Win16Ole1CallbackStage::ClientComAdviseNotification { call, callback } => {
                 call.proxy_id == record.client_proxy_id || callback.route == record.callback_route
@@ -294,13 +298,19 @@ impl Win16State {
         if let Some(result) = &sequence.stranded_result {
             return Err(RuntimeError::new(
                 Kind::HostFailure,
-                format!("OLE1 slot {} retained an unreconciled COM result: {result:?}", sequence.slot),
+                format!(
+                    "OLE1 slot {} retained an unreconciled COM result: {result:?}",
+                    sequence.slot
+                ),
             ));
         }
         if let Some(step) = &sequence.stranded_step {
             return Err(RuntimeError::new(
                 Kind::HostFailure,
-                format!("OLE1 slot {} retained an unrelated host step: {step:?}", sequence.slot),
+                format!(
+                    "OLE1 slot {} retained an unrelated host step: {step:?}",
+                    sequence.slot
+                ),
             ));
         }
         if let Some(failure) = &sequence.stranded_failure {
@@ -334,16 +344,15 @@ impl Win16State {
             | super::super::com_operations::Progress::CallbackResuming { .. } => Ok(true),
             super::super::com_operations::Progress::Callback { step, .. } => {
                 let step = (*step).clone();
-                if let Err(primary) =
-                    self.begin_ole1_com_advise_callback(cpu, dos, memory, &step)
-                {
+                if let Err(primary) = self.begin_ole1_com_advise_callback(cpu, dos, memory, &step) {
                     let resume = crate::Win16ComHostResume {
                         frame: step.frame,
                         parent: step.parent,
                         owner: step.owner,
                         outcome: crate::Win16ComHostCallbackOutcome::Failed(
                             crate::Win16ComHostCallbackFailure {
-                                kind: crate::Win16ComHostCallbackFailureKind::CallbackImplementation,
+                                kind:
+                                    crate::Win16ComHostCallbackFailureKind::CallbackImplementation,
                                 context: primary.to_string(),
                             },
                         ),
@@ -355,7 +364,13 @@ impl Win16State {
             }
             super::super::com_operations::Progress::Terminal { step, .. } => {
                 let step = (*step).clone();
-                self.consume_object_method_terminal(index, current, &step, cpu, dos, memory, host)
+                self.consume_object_method_terminal(
+                    index,
+                    current,
+                    &step,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                )
             }
             super::super::com_operations::Progress::StartFailed { failure, .. } => {
                 let failure_kind = failure.kind();
@@ -370,12 +385,10 @@ impl Win16State {
                     Some(failure_text.clone());
                 Err(RuntimeError::new(Kind::HostFailure, failure_text))
             }
-            super::super::com_operations::Progress::GuestReturned { .. } => Err(
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "OLE1 object method retained an already returned COM call",
-                ),
-            ),
+            super::super::com_operations::Progress::GuestReturned { .. } => Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "OLE1 object method retained an already returned COM call",
+            )),
         }
     }
 
@@ -384,11 +397,11 @@ impl Win16State {
         index: usize,
         current: super::super::com_operations::Win16ComGuestOperationId,
         step: &Win16ComHostStep,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let result = match step {
             Win16ComHostStep::Complete(completion) if completion.operation == current.host => {
                 completion.result.clone()
@@ -408,19 +421,24 @@ impl Win16State {
                 let context = execution_failure
                     .as_ref()
                     .map(|failure| failure.context.clone())
-                    .or_else(|| failures.first().map(|failure| failure.failure.context.clone()))
+                    .or_else(|| {
+                        failures
+                            .first()
+                            .map(|failure| failure.failure.context.clone())
+                    })
                     .unwrap_or_else(|| "native COM method failed".to_string());
                 let mut primary = RuntimeError::new(
                     execution_failure
                         .as_ref()
                         .map_or(Kind::HostFailure, |failure| failure.kind),
-                    format!("OLE1 slot {}: {context}", self.ole1_client_documents.pending_object_methods[index].slot),
+                    format!(
+                        "OLE1 slot {}: {context}",
+                        self.ole1_client_documents.pending_object_methods[index].slot
+                    ),
                 );
                 if let Err(cleanup) = self.acknowledge_com_guest_terminal(current, host) {
-                    primary = primary.with_cleanup(
-                        "acknowledging failed OLE1 object-method terminal",
-                        cleanup,
-                    );
+                    primary = primary
+                        .with_cleanup("acknowledging failed OLE1 object-method terminal", cleanup);
                 }
                 self.ole1_client_documents.pending_object_methods[index].stranded_failure =
                     Some(primary.to_string());
@@ -463,16 +481,14 @@ impl Win16State {
         let final_stage = self.ole1_client_documents.pending_object_methods[index].stage
             == ObjectMethodStage::Return;
         if final_stage {
-            if self.ole1_client_documents.pending_object_methods[index].slot == 1 {
-                if let Err(primary) = self.finish_ole1_object_release(index) {
-                    self.ole1_client_documents.pending_object_methods[index].stranded_failure =
-                        Some(primary.to_string());
-                    return Err(primary);
-                }
-            }
-            if let Err(primary) =
-                self.return_ole1_object_method(index, current, cpu, dos, memory)
+            if self.ole1_client_documents.pending_object_methods[index].slot == 1
+                && let Err(primary) = self.finish_ole1_object_release(index)
             {
+                self.ole1_client_documents.pending_object_methods[index].stranded_failure =
+                    Some(primary.to_string());
+                return Err(primary);
+            }
+            if let Err(primary) = self.return_ole1_object_method(index, current, cpu, dos, memory) {
                 self.ole1_client_documents.pending_object_methods[index].stranded_failure =
                     Some(primary.to_string());
                 return Err(primary);
@@ -506,13 +522,11 @@ impl Win16State {
             ObjectMethodStage::ReleaseInterface(interface_index) => {
                 let expected = sequence.release_interfaces[interface_index]
                     .ok_or_else(|| protocol_error("OLE1 Release lost an interface token"))?;
-                let Win16ComHostResult::ObjectReferenceReleased {
-                    object,
-                    owner,
-                    ..
-                } = result
+                let Win16ComHostResult::ObjectReferenceReleased { object, owner, .. } = result
                 else {
-                    return Err(protocol_error("ReleaseObject returned the wrong typed result"));
+                    return Err(protocol_error(
+                        "ReleaseObject returned the wrong typed result",
+                    ));
                 };
                 if object != expected.object || owner != sequence.owner {
                     return Err(protocol_error(
@@ -537,7 +551,9 @@ impl Win16State {
             | ObjectMethodStage::ReleaseDetachSite
             | ObjectMethodStage::ReleaseHandsOffStorage => {
                 let Win16ComHostResult::Ole(reply) = result else {
-                    return Err(protocol_error("OLE1 method returned a non-OLE typed result"));
+                    return Err(protocol_error(
+                        "OLE1 method returned a non-OLE typed result",
+                    ));
                 };
                 if !matches!(reply.value, crate::Win16OleHostValue::None) {
                     return Err(protocol_error(
@@ -567,7 +583,7 @@ impl Win16State {
                         Kind::HostFailure,
                         format!(
                             "OLE1 object method slot {} returned HRESULT {:#010x}; returning guest status {}",
-                            sequence.slot, reply.status as u32, sequence.guest_status
+                            sequence.slot, { reply.status }, sequence.guest_status
                         ),
                     ));
                     sequence.stage = ObjectMethodStage::Return;
@@ -576,9 +592,7 @@ impl Win16State {
                 sequence.stage = match stage {
                     ObjectMethodStage::SetHostNames
                     | ObjectMethodStage::Close
-                    | ObjectMethodStage::Update => {
-                        ObjectMethodStage::Return
-                    }
+                    | ObjectMethodStage::Update => ObjectMethodStage::Return,
                     ObjectMethodStage::ReleaseClose => {
                         if sequence.record.advise_cookie.is_some() {
                             ObjectMethodStage::ReleaseUnadvise
@@ -601,7 +615,9 @@ impl Win16State {
                 };
             }
             ObjectMethodStage::Return => {
-                return Err(protocol_error("OLE1 object method received an extra terminal"));
+                return Err(protocol_error(
+                    "OLE1 object method received an extra terminal",
+                ));
             }
         }
         Ok(())
@@ -664,7 +680,9 @@ impl Win16State {
                 }
             }
             ObjectMethodStage::Return => {
-                return Err(protocol_error("OLE1 object method cannot issue a request after return"));
+                return Err(protocol_error(
+                    "OLE1 object method cannot issue a request after return",
+                ));
             }
         };
         Ok(request)
@@ -677,10 +695,11 @@ impl Win16State {
         dos: &mut DosKernel,
         memory: &mut Memory,
     ) -> Result<(), RuntimeError> {
-        let mut interface_index = match self.ole1_client_documents.pending_object_methods[index].stage {
-            ObjectMethodStage::ReleaseInterface(index) => Some(index),
-            _ => None,
-        };
+        let mut interface_index =
+            match self.ole1_client_documents.pending_object_methods[index].stage {
+                ObjectMethodStage::ReleaseInterface(index) => Some(index),
+                _ => None,
+            };
         if let Some(mut position) = interface_index.take() {
             while position < 4
                 && self.ole1_client_documents.pending_object_methods[index].release_interfaces
@@ -708,13 +727,13 @@ impl Win16State {
             sequence.slot,
         );
         let current = self.reserve_com_guest_operation(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             owner,
             route,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             super::super::com_operations::Win16ComOperationOrigin::Ole1ObjectMethod {
                 proxy_id,
                 slot,
@@ -724,9 +743,6 @@ impl Win16State {
         self.ole1_client_documents.pending_object_methods[index].current = Some(current);
         Ok(())
     }
-
-
-
 }
 
 fn protocol_error(message: &'static str) -> RuntimeError {

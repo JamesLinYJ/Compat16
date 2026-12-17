@@ -6,7 +6,10 @@ use super::super::*;
 pub enum Win16KernelModulesRequest {
     /// The parameter block is checked only for an executable, before any
     /// asynchronous launch. DLL loading does not consume EXECBLOCK.
-    LoadModule { module: Win16ModuleReference, parameters: u32 },
+    LoadModule {
+        module: Win16ModuleReference,
+        parameters: u32,
+    },
 
     /// Release a loaded module through the loader's checked WEP owner.
     FreeModule { module: u16 },

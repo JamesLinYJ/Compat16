@@ -83,13 +83,18 @@ impl ReservedRegion {
 pub enum ArenaError {
     InvalidMemorySize,
     InvalidLength,
-    InvalidAlignment { alignment: u32 },
+    InvalidAlignment {
+        alignment: u32,
+    },
     MisalignedRange {
         base: PhysAddr,
         length: u32,
         alignment: u32,
     },
-    AddressOverflow { base: PhysAddr, length: u32 },
+    AddressOverflow {
+        base: PhysAddr,
+        length: u32,
+    },
     OutOfBounds {
         base: PhysAddr,
         length: u32,
@@ -264,7 +269,7 @@ impl PhysicalArenaMap {
         if alignment == 0 {
             return Err(ArenaError::InvalidAlignment { alignment });
         }
-        if base.0 % alignment != 0 || length % alignment != 0 {
+        if !base.0.is_multiple_of(alignment) || !length.is_multiple_of(alignment) {
             return Err(ArenaError::MisalignedRange {
                 base,
                 length,

@@ -2,11 +2,7 @@
 
 use guest_core::LinearAddr;
 
-use crate::{
-    SegmentAccess,
-    registers::SegmentRegister,
-    system::PageAccess,
-};
+use crate::{SegmentAccess, registers::SegmentRegister, system::PageAccess};
 
 /// Access class used for segment checks, page permissions, and backing-store
 /// validation. Read-modify-write checks write permission before reading.

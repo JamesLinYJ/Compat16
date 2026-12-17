@@ -4,7 +4,11 @@
 pub enum Win16HostPathInfoOperation {
     WindowsDirectory,
     SystemDirectory,
-    TempFileName { drive: u8, prefix: Option<Vec<u8>>, unique: u16 },
+    TempFileName {
+        drive: u8,
+        prefix: Option<Vec<u8>>,
+        unique: u16,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

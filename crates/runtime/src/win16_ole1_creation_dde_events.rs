@@ -1,3 +1,5 @@
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 pub(in crate::win16_runtime) fn advance_sequence(
@@ -5,11 +7,11 @@ pub(in crate::win16_runtime) fn advance_sequence(
     owner: OwnerId,
     operation: Win16Ole1OperationId,
     disposition: Win16Ole1ClientDdeDisposition,
-    cpu: &mut Cpu,
-    dos: &mut DosKernel,
-    memory: &mut Memory,
+    execution: GuestExecution<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+    let GuestExecution { cpu, dos, memory } = execution;
+
     let Some(index) = state
         .ole1_client_documents
         .pending_dde_creations
@@ -42,7 +44,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
             start_initiate(
                 state,
                 index,
-                Win16Ole1InitiatePurpose::SystemOleTopic,
+                Win16Ole1InitiateTopic::SystemOle,
                 &application,
                 b"OLEsystem",
                 host,
@@ -62,7 +64,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
             if state.ole1_client_documents.pending_dde_creations[index].stage
                 == Stage::PublishedReturn
             {
-                if purpose != Win16Ole1InitiatePurpose::DocumentTopic
+                if purpose != Win16Ole1InitiateTopic::Document
                     || state.ole1_client_documents.pending_dde_creations[index]
                         .document_conversation
                         != responder
@@ -86,7 +88,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
             }
             state.ole1_client_documents.pending_dde_creations[index].initiate_purpose = None;
             match (purpose, responder) {
-                (Win16Ole1InitiatePurpose::SystemOleTopic, None) => {
+                (Win16Ole1InitiateTopic::SystemOle, None) => {
                     let application = copy_bytes(
                         &state.ole1_client_documents.pending_dde_creations[index].class_name,
                         "copy OLE1 DDE fallback application",
@@ -94,42 +96,37 @@ pub(in crate::win16_runtime) fn advance_sequence(
                     start_initiate(
                         state,
                         index,
-                        Win16Ole1InitiatePurpose::SystemFallbackTopic,
+                        Win16Ole1InitiateTopic::SystemFallback,
                         &application,
                         b"System",
                         host,
                     )
                 }
-                (Win16Ole1InitiatePurpose::SystemFallbackTopic, None) => begin_failure_cleanup(
+                (Win16Ole1InitiateTopic::SystemFallback, None) => begin_failure_cleanup(
                     state,
                     index,
                     OLE1_ERROR_LAUNCH,
                     "registered OLE1 server did not accept OLEsystem or System INITIATE",
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 ),
                 (
-                    Win16Ole1InitiatePurpose::SystemOleTopic
-                    | Win16Ole1InitiatePurpose::SystemFallbackTopic,
+                    Win16Ole1InitiateTopic::SystemOle | Win16Ole1InitiateTopic::SystemFallback,
                     Some(responder),
                 ) => {
                     state.ole1_client_documents.pending_dde_creations[index].system =
                         Some(responder);
                     start_new_document(state, index)
                 }
-                (Win16Ole1InitiatePurpose::DocumentTopic, None) => begin_failure_cleanup(
+                (Win16Ole1InitiateTopic::Document, None) => begin_failure_cleanup(
                     state,
                     index,
                     OLE1_ERROR_OPEN,
                     "OLE1 server accepted StdNewDocument but did not accept the exact embedded topic",
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 ),
-                (Win16Ole1InitiatePurpose::DocumentTopic, Some(responder)) => {
+                (Win16Ole1InitiateTopic::Document, Some(responder)) => {
                     state.ole1_client_documents.pending_dde_creations[index]
                         .document_conversation = Some(responder);
                     match publish_object(state, index, memory) {
@@ -145,9 +142,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
                             index,
                             status,
                             "OLE1 DDE proxy could not be published after exact server creation",
-                            cpu,
-                            dos,
-                            memory,
+                            GuestExecution { cpu, dos, memory },
                             host,
                         ),
                         Err(PublishFailure::Runtime(error)) => {
@@ -158,9 +153,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
                                 index,
                                 OLE1_ERROR_MEMORY,
                                 "OLE1 DDE proxy publication failed and local cleanup is required",
-                                cpu,
-                                dos,
-                                memory,
+                                GuestExecution { cpu, dos, memory },
                                 host,
                             )
                         }
@@ -241,9 +234,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
                     index,
                     OLE1_ERROR_COMMAND,
                     "native DDE queue rejected StdNewDocument",
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 )
             } else {
@@ -318,9 +309,7 @@ pub(in crate::win16_runtime) fn advance_sequence(
             } else {
                 sequence.system = None;
             }
-            if sequence.stage == Stage::RetireDocumentConversation && sequence.system.is_some() {
-                start_conversation_retirement(state, index, false).map(Some)
-            } else if sequence.system.is_some() {
+            if sequence.system.is_some() {
                 start_conversation_retirement(state, index, false).map(Some)
             } else {
                 start_endpoint_retirement(state, index).map(Some)
@@ -447,11 +436,11 @@ pub(in crate::win16_runtime) fn advance_event_ack(
     owner: OwnerId,
     operation: Win16Ole1OperationId,
     event_id: Win16ClassicDdeEventId,
-    cpu: &mut Cpu,
-    dos: &mut DosKernel,
-    memory: &mut Memory,
+    execution: GuestExecution<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+    let GuestExecution { cpu, dos, memory } = execution;
+
     let Some(index) = state
         .ole1_client_documents
         .pending_dde_creations
@@ -470,9 +459,7 @@ pub(in crate::win16_runtime) fn advance_event_ack(
                     index,
                     OLE1_ERROR_OPEN,
                     "OLE1 server rejected StdNewDocument",
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 )
             }

@@ -51,9 +51,13 @@ pub(super) fn parse_relocations(
         // The Microsoft PE/COFF “Base Relocation Types” contract consumes the
         // WORD after HIGHADJ as signed adjustment data, not a relocation.
         let entries = &block_bytes[8..];
-        let mut words = entries.chunks_exact(2);
-        while let Some(word_bytes) = words.next() {
-            let encoded = u16::from_le_bytes([word_bytes[0], word_bytes[1]]);
+        let mut words = entries
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes);
+        while let Some(encoded) = words.next() {
             let kind = encoded >> 12;
             let page_offset = u32::from(encoded & 0x0fff);
             if kind == object::pe::IMAGE_REL_BASED_ABSOLUTE.0 {
@@ -74,10 +78,10 @@ pub(super) fn parse_relocations(
             };
             reader.validate_mapped_range(target_rva, target_width)?;
             let highadj_adjustment = if kind == RELOCATION_HIGHADJ {
-                let payload_bytes = words.next().ok_or(Pe32Error::InvalidImage(
+                let adjustment = words.next().ok_or(Pe32Error::InvalidImage(
                     "HIGHADJ relocation has no paired adjustment WORD",
                 ))?;
-                Some(u16::from_le_bytes([payload_bytes[0], payload_bytes[1]]))
+                Some(adjustment)
             } else {
                 None
             };

@@ -1,5 +1,7 @@
 //! Windows 3.1 EDIT IDs remain distinct from their Win32 IDs and pointer slots.
 
+use crate::invocation::GuestMessage;
+
 use super::*;
 use crate::Runtime;
 use crate::win16_runtime::test_support::{NoHost, tiny_ne_executable};
@@ -27,9 +29,11 @@ fn edit_scroll_win31_messages_ignore_unused_pointer_bits() {
         let (message, output) = state
             .prepare_control_message(
                 7,
-                id,
-                command,
-                u32::MAX,
+                GuestMessage {
+                    message: id,
+                    w_param: command,
+                    l_param: u32::MAX,
+                },
                 None,
                 identity,
                 &runtime.memory,

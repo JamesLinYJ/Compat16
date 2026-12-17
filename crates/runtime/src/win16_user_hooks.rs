@@ -5,6 +5,8 @@
 //! calls that procedure. SetWindowsHookEx remains the separate HHOOK form.
 //! Other hook kinds have no connected guest event path and fail the install.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::{GuestMemory, memory::Memory};
 use win16_abi::{Access, DescriptorInfo, SelectorRef};
@@ -52,7 +54,9 @@ enum FilterTarget {
     Call(HookNodeId),
     /// The chain has no further filter. `rewrite` stores zero in the slot passed
     /// to this `DefHookProc` call when the saved procedure was removed.
-    End { rewrite: bool },
+    End {
+        rewrite: bool,
+    },
     Unknown,
 }
 
@@ -164,11 +168,7 @@ impl Win16State {
             .map(|entry| entry.procedure)
             .unwrap_or(0);
         let installed = self.install_task_hook(memory, host, hook_type, procedure, task, None)?;
-        if installed == 0 {
-            Ok(0)
-        } else {
-            Ok(previous)
-        }
+        if installed == 0 { Ok(0) } else { Ok(previous) }
     }
 
     /// SetWindowsHookEx has task and module identity arguments. The SDK defines
@@ -427,9 +427,7 @@ impl Win16State {
         // both read and write access before entering that callback.
         self.validate_message_payload(memory, message_far)?;
         self.begin_hook_callback(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             entry,
             &[
                 callback::HookArgument::Word(code as u16),
@@ -447,16 +445,15 @@ impl Win16State {
 
     pub(super) fn begin_def_hook_proc(
         &mut self,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         code: i16,
-        w_param: u16,
-        l_param: u32,
+        (w_param, l_param): (u16, u32),
         hook_slot_far: u32,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if self.callback_kinds.len() != self.callback_frame_ids.len() {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -513,7 +510,12 @@ impl Win16State {
                     self.write_filter_slot(memory, hook_slot_far, next.procedure)?;
                 }
                 self.enter_filter_procedure(
-                    cpu, dos, memory, next, code, w_param, l_param, return_to,
+                    GuestExecution { cpu, dos, memory },
+                    next,
+                    code,
+                    w_param,
+                    l_param,
+                    return_to,
                 )
             }
             FilterTarget::End { rewrite } => {
@@ -551,16 +553,15 @@ impl Win16State {
     /// it as a checked guest pointer preserves its Win16 ABI bits.
     pub(super) fn begin_call_next_hook_ex(
         &mut self,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         handle: u32,
         code: i16,
-        w_param: u16,
-        l_param: u32,
+        (w_param, l_param): (u16, u32),
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if self.callback_kinds.len() != self.callback_frame_ids.len() {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -640,9 +641,7 @@ impl Win16State {
         self.validate_hook_entry(memory, &next)?;
         self.validate_message_payload(memory, l_param)?;
         self.begin_hook_callback(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             next,
             &[
                 callback::HookArgument::Word(code as u16),
@@ -772,22 +771,20 @@ impl Win16State {
 
     fn enter_filter_procedure(
         &mut self,
-        cpu: &mut x86_cpu::Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         entry: HookRegistration,
         code: i16,
         w_param: u16,
         l_param: u32,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.validate_hook_entry(memory, &entry)?;
         // The published filter frame is far Pascal (int nCode, WORD wParam,
         // DWORD lParam). lParam stays the caller's bits.
         self.begin_hook_callback(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             entry,
             &[
                 callback::HookArgument::Word(code as u16),

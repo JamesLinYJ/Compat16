@@ -52,20 +52,31 @@ pub fn collect_ne_text_profile(bytes: &[u8], image: &NeModule) -> NeTextProfile 
 }
 
 fn collect_menu_samples(bytes: &[u8], image: &NeModule, profile: &mut NeTextProfile) {
-    let Ok(menus) = NeMenuResourceTable::from_module(bytes, image) else { return; };
+    let Ok(menus) = NeMenuResourceTable::from_module(bytes, image) else {
+        return;
+    };
     let mut visited = Vec::<&NeResourceId>::new();
     for resource_type in &image.resource_types {
-        if resource_type.id != NeResourceId::Numeric(RT_MENU) { continue; }
+        if resource_type.id != NeResourceId::Numeric(RT_MENU) {
+            continue;
+        }
         for resource in &resource_type.resources {
-            if visited.iter().any(|id| crate::ne_menu::resource_ids_match(id, &resource.id)) {
+            if visited
+                .iter()
+                .any(|id| crate::ne_menu::resource_ids_match(id, &resource.id))
+            {
                 continue;
             }
-            if visited.try_reserve(1).is_err() { return; }
+            if visited.try_reserve(1).is_err() {
+                return;
+            }
             visited.push(&resource.id);
             // Use exactly the menu loader's first-ID, version and bounds rules.
             // Menu parsing already limits bytes, item count and popup depth.
-            if let Ok(Some(menu)) = menus.get(&resource.id) {
-                if !collect_menu_labels(&menu, &mut profile.menu_strings) { return; }
+            if let Ok(Some(menu)) = menus.get(&resource.id)
+                && !collect_menu_labels(&menu, &mut profile.menu_strings)
+            {
+                return;
             }
         }
     }
@@ -75,10 +86,14 @@ fn collect_menu_labels(menu: &Win16Menu, samples: &mut Vec<Vec<u8>>) -> bool {
     for item in &menu.items {
         match item {
             Win16MenuItem::Item { text, .. } => {
-                if !text.is_empty() && !push_sample(samples, text) { return false; }
+                if !text.is_empty() && !push_sample(samples, text) {
+                    return false;
+                }
             }
             Win16MenuItem::Popup { text, menu, .. } => {
-                if (!text.is_empty() && !push_sample(samples, text)) || !collect_menu_labels(menu, samples) {
+                if (!text.is_empty() && !push_sample(samples, text))
+                    || !collect_menu_labels(menu, samples)
+                {
                     return false;
                 }
             }

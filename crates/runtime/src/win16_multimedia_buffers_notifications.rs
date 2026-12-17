@@ -1,10 +1,8 @@
 //! Project WAVE completion records into exact USER sidecar notifications.
 
+use super::super::window_post::{WindowPostOutcome, resolve_window_post_step};
 use super::*;
-use super::super::window_post::{resolve_window_post_step, WindowPostOutcome};
-use crate::{
-    Win16GuestNotification, Win16GuestNotificationTarget, Win16WindowOperation,
-};
+use crate::{Win16GuestNotification, Win16GuestNotificationTarget, Win16WindowOperation};
 
 impl Win16WaveState {
     pub(super) fn allocate_notification_id(&mut self) -> Result<u64, RuntimeError> {
@@ -26,9 +24,9 @@ fn wave_guest_notification(
     pending: &PendingWaveCallback,
 ) -> Result<Win16GuestNotification, RuntimeError> {
     let target = match pending.route {
-        WaveCallbackRoute::Window { window, guest_hwnd, .. } => {
-            Win16GuestNotificationTarget::Window { window, guest_hwnd }
-        }
+        WaveCallbackRoute::Window {
+            window, guest_hwnd, ..
+        } => Win16GuestNotificationTarget::Window { window, guest_hwnd },
         WaveCallbackRoute::Task { task, queue } => Win16GuestNotificationTarget::Task {
             owner: task.owner,
             guest_htask: task.guest_htask,
@@ -77,9 +75,7 @@ impl Win16State {
                 self.wave_task_queue_is_current(task, queue)
                     && self.window_handles.get(&guest_hwnd) == Some(&window)
             }
-            WaveCallbackRoute::Task { task, queue } => {
-                self.wave_task_queue_is_current(task, queue)
-            }
+            WaveCallbackRoute::Task { task, queue } => self.wave_task_queue_is_current(task, queue),
             WaveCallbackRoute::Function { .. } => false,
         };
         if !route_is_current {

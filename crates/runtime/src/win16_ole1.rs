@@ -6,12 +6,12 @@
 //! checked callback continuation. Native host resources are not represented as
 //! guest OLE objects.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use std::collections::BTreeMap;
 
-use dos_kernel::DosKernel;
 use guest_core::memory::Memory;
-use win16_abi::{Access, SegmentedPointer, Win16Ole1Request, Win16ReturnKind};
-use x86_cpu::Cpu;
+use win16_abi::{Access, SegmentedPointer, Win16Ole1Request};
 
 use super::Win16State;
 use crate::{RuntimeError, RuntimeHost};
@@ -556,13 +556,16 @@ impl Win16State {
     pub(super) fn begin_ole1_request(
         &mut self,
         request: Win16Ole1Request,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         match request {
             Win16Ole1Request::ItemCallback {
                 client_far,
@@ -580,31 +583,37 @@ impl Win16State {
             | Win16Ole1Request::CreateFromTemplate { .. }
             | Win16Ole1Request::CreateLinkFromFile { .. }
             | Win16Ole1Request::LoadFromStream { .. }
-            | Win16Ole1Request::CreationInvalidAddress { .. }) => {
-                self.begin_ole1_creation(request, cpu, dos, memory, host, return_to, return_kind)
-            }
+            | Win16Ole1Request::CreationInvalidAddress { .. }) => self.begin_ole1_creation(
+                request,
+                GuestExecution { cpu, dos, memory },
+                host,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+            ),
             Win16Ole1Request::ObjectMethod {
                 ordinal,
                 object,
                 arguments,
             } => self.begin_ole1_object_method(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 ordinal,
                 object,
                 &arguments,
             ),
             Win16Ole1Request::SaveToStream { object, stream } => self.begin_ole1_save_to_stream(
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 object,
                 stream,
             ),
@@ -659,12 +668,12 @@ impl Win16State {
             | Win16Ole1Request::SavedServerDoc { .. }
             | Win16Ole1Request::RevokeObject { .. } => self.begin_ole1_server_request(
                 request,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
             ),
             metadata_request => {
                 let status = self.ole1_client_document_api(metadata_request, memory);

@@ -1,4 +1,6 @@
 //! Checked API/handler CPU ownership, plus exact terminal LIFO cancellation.
+use crate::invocation::GuestExecution;
+
 use super::*;
 use x86_cpu::{CallEffectPolicy, CallResumeBoundary};
 
@@ -117,9 +119,7 @@ impl Win16State {
                 ended,
                 CallbackKind::Resource,
                 id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut call,
             );
             self.resource_callbacks

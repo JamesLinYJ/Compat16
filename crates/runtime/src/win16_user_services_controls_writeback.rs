@@ -5,8 +5,7 @@ use win16_abi::{Access, Rect16, SegmentedPointer};
 
 use super::{ControlWriteBack, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError,
-    Win16HostDialogControlResult as ControlResult,
+    DiagnosticKind as Kind, RuntimeError, Win16HostDialogControlResult as ControlResult,
     Win16HostWindow,
 };
 
@@ -19,17 +18,27 @@ impl Win16State {
     ) -> Result<u32, RuntimeError> {
         use ControlResult as ResultValue;
         let value = match (output, result) {
-            (Some(ControlWriteBack::Window { parent, native_parent }), ResultValue::Item(window))
-            | (Some(ControlWriteBack::Window { parent, native_parent }), ResultValue::NextItem(window)) => {
-                match window {
-                    Some(window) if self.window_handles.get(&parent) == Some(&native_parent) => {
-                        let child = self.map_window_handle(window, false)?;
-                        self.link_window_parent(child, parent)?;
-                        u32::from(child)
-                    }
-                    Some(_) | None => 0,
+            (
+                Some(ControlWriteBack::Window {
+                    parent,
+                    native_parent,
+                }),
+                ResultValue::Item(window),
+            )
+            | (
+                Some(ControlWriteBack::Window {
+                    parent,
+                    native_parent,
+                }),
+                ResultValue::NextItem(window),
+            ) => match window {
+                Some(window) if self.window_handles.get(&parent) == Some(&native_parent) => {
+                    let child = self.map_window_handle(window, false)?;
+                    self.link_window_parent(child, parent)?;
+                    u32::from(child)
                 }
-            }
+                Some(_) | None => 0,
+            },
             (None, ResultValue::Item(window)) | (None, ResultValue::NextItem(window)) => {
                 match window {
                     Some(window) => u32::from(self.map_window_handle(window, false)?),
@@ -40,12 +49,16 @@ impl Win16State {
             (None, ResultValue::Text { value, bytes }) => {
                 super::control_text::finish(self, memory, None, value, bytes)?
             }
-            (Some(ControlWriteBack::Text { range, capacity }),
-                ResultValue::Text { value, bytes }) => {
-                super::control_text::finish(self, memory, Some((range, capacity)), value, bytes)?
-            }
-            (Some(ControlWriteBack::IntegerTranslated { range }),
-                ResultValue::Integer { value, translated, .. }) => {
+            (
+                Some(ControlWriteBack::Text { range, capacity }),
+                ResultValue::Text { value, bytes },
+            ) => super::control_text::finish(self, memory, Some((range, capacity)), value, bytes)?,
+            (
+                Some(ControlWriteBack::IntegerTranslated { range }),
+                ResultValue::Integer {
+                    value, translated, ..
+                },
+            ) => {
                 if let Some(range) = range {
                     super::super::guest_ranges::commit_guest_output(
                         self,
@@ -59,12 +72,19 @@ impl Win16State {
             (None, ResultValue::Integer { value, .. }) => u32::from(value),
             (None, ResultValue::ButtonState(value)) => u32::from(value),
             (None, ResultValue::Succeeded(value)) => u32::from(value),
-            (Some(ControlWriteBack::DirectoryPath { range, capacity }),
-                ResultValue::DirectoryList { selected, path_spec }) => {
+            (
+                Some(ControlWriteBack::DirectoryPath { range, capacity }),
+                ResultValue::DirectoryList {
+                    selected,
+                    path_spec,
+                },
+            ) => {
                 if let (Some(range), Some(bytes)) = (range, path_spec) {
                     if bytes.len() > usize::from(capacity) {
-                        return Err(RuntimeError::new(Kind::InternalInvariant,
-                            "Win16 DlgDirList output exceeds its checked path buffer"));
+                        return Err(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "Win16 DlgDirList output exceeds its checked path buffer",
+                        ));
                     }
                     super::super::guest_ranges::commit_guest_output(self, memory, &range, &bytes)?;
                 }
@@ -73,11 +93,15 @@ impl Win16State {
             (Some(ControlWriteBack::DirectoryPath { .. }), ResultValue::Succeeded(value)) => {
                 u32::from(value)
             }
-            (Some(ControlWriteBack::DirectorySelection { range, capacity }),
-                ResultValue::DirectorySelect { selected, text }) => {
+            (
+                Some(ControlWriteBack::DirectorySelection { range, capacity }),
+                ResultValue::DirectorySelect { selected, text },
+            ) => {
                 if text.len() > usize::from(capacity) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 DlgDirSelect output exceeds its checked path buffer"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 DlgDirSelect output exceeds its checked path buffer",
+                    ));
                 }
                 // An empty result means USER left this output untouched; a
                 // nested guest callback may already have written the range.
@@ -95,7 +119,10 @@ impl Win16State {
                         bottom: rect.bottom as i16,
                     };
                     super::super::guest_ranges::commit_guest_output(
-                        self, memory, &range, &rect16.encode(),
+                        self,
+                        memory,
+                        &range,
+                        &rect16.encode(),
                     )?;
                 }
                 u32::from(rect.is_some())
@@ -109,20 +136,43 @@ impl Win16State {
                     && let Some(rect16) = signed_dialog_rect(&rect)
                 {
                     super::super::guest_ranges::commit_guest_output(
-                        self, memory, &range, &rect16.encode(),
+                        self,
+                        memory,
+                        &range,
+                        &rect16.encode(),
                     )?;
                     stored = true;
                 }
                 u32::from(stored)
             }
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 dialog-control result does not match its output contract")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 dialog-control result does not match its output contract",
+                ));
+            }
         };
         Ok(value)
     }
 
     pub(super) fn dialog_window(&self, guest: u16) -> Option<Win16HostWindow> {
         self.window_handles.get(&guest).copied()
+    }
+
+    /// GetDlgItemInt stores FALSE when the dialog is not a window.
+    /// A null `lpTranslated` writes nothing.
+    pub(super) fn store_untranslated_dialog_item(
+        &mut self,
+        translated_output: u32,
+        memory: &mut Memory,
+    ) -> Result<(), RuntimeError> {
+        if translated_output == 0 {
+            return Ok(());
+        }
+        let pointer = self.checked_pointer(translated_output, Access::Write, 2, memory)?;
+        let range =
+            super::super::guest_ranges::GuestOutputRange::capture(self, memory, pointer, 2)?;
+        super::super::guest_ranges::commit_guest_output(self, memory, &range, &0u16.to_le_bytes())
     }
 
     pub(super) fn checked_pointer(
@@ -132,8 +182,12 @@ impl Win16State {
         length: usize,
         memory: &Memory,
     ) -> Result<SegmentedPointer, RuntimeError> {
-        let pointer = self.selectors.pointer_from_far(far).map_err(crate::runtime_error)?;
-        self.selectors.translate(pointer, access, length, memory)
+        let pointer = self
+            .selectors
+            .pointer_from_far(far)
+            .map_err(crate::runtime_error)?;
+        self.selectors
+            .translate(pointer, access, length, memory)
             .map_err(crate::runtime_error)?;
         Ok(pointer)
     }
@@ -142,11 +196,20 @@ impl Win16State {
         &self,
         pointer: SegmentedPointer,
     ) -> Result<u16, RuntimeError> {
-        let descriptor = self.selectors.describe(pointer.selector()).map_err(crate::runtime_error)?;
-        let remaining = descriptor.limit.checked_sub(u32::from(pointer.offset()))
+        let descriptor = self
+            .selectors
+            .describe(pointer.selector())
+            .map_err(crate::runtime_error)?;
+        let remaining = descriptor
+            .limit
+            .checked_sub(u32::from(pointer.offset()))
             .and_then(|value| value.checked_add(1))
-            .ok_or_else(|| RuntimeError::new(Kind::GuestFault,
-                "Win16 USER output pointer lies past its selector limit"))?;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 USER output pointer lies past its selector limit",
+                )
+            })?;
         Ok(remaining.min(u32::from(u16::MAX)) as u16)
     }
 
@@ -156,7 +219,9 @@ impl Win16State {
         pointer: SegmentedPointer,
     ) -> Result<Rect16, RuntimeError> {
         let mut bytes = [0; Rect16::SIZE];
-        self.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+        self.selectors
+            .read(memory, pointer, &mut bytes)
+            .map_err(crate::runtime_error)?;
         Ok(Rect16::decode(&bytes))
     }
 }

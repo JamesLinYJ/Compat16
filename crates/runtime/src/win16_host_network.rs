@@ -2,9 +2,11 @@
 //! adapter. Native `SOCKET` values and native resolver pointers stay inside
 //! the host implementation; guest handles are mapped by `win16_network`.
 
-use compat_services::win16_network::{HostEntryOwned, ProtocolEntryOwned, ServiceEntryOwned, WsaData16};
-use guest_core::OwnerId;
 use crate::{RuntimeError, Win16GuestNotificationSource, Win16HostWindow};
+use compat_services::win16_network::{
+    HostEntryOwned, ProtocolEntryOwned, ServiceEntryOwned, WsaData16,
+};
+use guest_core::OwnerId;
 
 /// Opaque host socket identity. Windows SOCKET values never appear in guest state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -72,12 +74,21 @@ pub struct Win16NetworkTaskIdentity {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostNetworkNameQuery {
-    HostByAddress { address: Vec<u8>, address_type: i16 },
+    HostByAddress {
+        address: Vec<u8>,
+        address_type: i16,
+    },
     HostByName(Vec<u8>),
     ProtocolByName(Vec<u8>),
     ProtocolByNumber(i16),
-    ServiceByName { name: Vec<u8>, protocol: Option<Vec<u8>> },
-    ServiceByPort { port_network_order: u16, protocol: Option<Vec<u8>> },
+    ServiceByName {
+        name: Vec<u8>,
+        protocol: Option<Vec<u8>>,
+    },
+    ServiceByPort {
+        port_network_order: u16,
+        protocol: Option<Vec<u8>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -96,7 +107,10 @@ pub enum Win16HostSocketOptionInput {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Win16HostSocketOptionEncoding { Win16SignedInt, Opaque }
+pub enum Win16HostSocketOptionEncoding {
+    Win16SignedInt,
+    Opaque,
+}
 
 /// Exact host-owned SO_ERROR read whose guest get-and-clear phase has not yet
 /// committed. The guest output transaction must succeed before this token is
@@ -111,42 +125,107 @@ pub struct Win16HostSocketErrorReadToken {
 /// Complete pointer-free operation set for the 49 declared WINSOCK exports.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostNetworkCall {
-    Startup { task: Win16NetworkTaskIdentity, version: u16 },
-    Cleanup { task: Win16NetworkTaskIdentity, task_final: bool },
-    CreateSocket { task: Win16NetworkTaskIdentity, address_family: i16, socket_type: i16, protocol: i16 },
-    CloseSocket { socket: Win16HostSocket, owner: Win16NetworkTaskIdentity },
-    RetireSocket { socket: Win16HostSocket, owner: Win16NetworkTaskIdentity },
-    Bind { socket: Win16HostSocket, address: Vec<u8> },
+    Startup {
+        task: Win16NetworkTaskIdentity,
+        version: u16,
+    },
+    Cleanup {
+        task: Win16NetworkTaskIdentity,
+        task_final: bool,
+    },
+    CreateSocket {
+        task: Win16NetworkTaskIdentity,
+        address_family: i16,
+        socket_type: i16,
+        protocol: i16,
+    },
+    CloseSocket {
+        socket: Win16HostSocket,
+        owner: Win16NetworkTaskIdentity,
+    },
+    RetireSocket {
+        socket: Win16HostSocket,
+        owner: Win16NetworkTaskIdentity,
+    },
+    Bind {
+        socket: Win16HostSocket,
+        address: Vec<u8>,
+    },
     Accept {
         task: Win16NetworkTaskIdentity,
         socket: Win16HostSocket,
         address_capacity: Option<i16>,
         inherited_registration_generation: Option<u64>,
     },
-    Connect { socket: Win16HostSocket, address: Vec<u8> },
-    GetPeerName { socket: Win16HostSocket, address_capacity: i16 },
-    GetSocketName { socket: Win16HostSocket, address_capacity: i16 },
+    Connect {
+        socket: Win16HostSocket,
+        address: Vec<u8>,
+    },
+    GetPeerName {
+        socket: Win16HostSocket,
+        address_capacity: i16,
+    },
+    GetSocketName {
+        socket: Win16HostSocket,
+        address_capacity: i16,
+    },
     GetSocketOption {
-        socket: Win16HostSocket, level: i16, option: i16, capacity: i16,
+        socket: Win16HostSocket,
+        level: i16,
+        option: i16,
+        capacity: i16,
         encoding: Win16HostSocketOptionEncoding,
     },
-    AcknowledgeSocketError { token: Win16HostSocketErrorReadToken },
-    SetSocketOption {
-        socket: Win16HostSocket, level: i16, option: i16, value: Win16HostSocketOptionInput,
+    AcknowledgeSocketError {
+        token: Win16HostSocketErrorReadToken,
     },
-    IoctlSocket { socket: Win16HostSocket, command: u32, value: u32 },
-    Listen { socket: Win16HostSocket, backlog: i16 },
-    Shutdown { socket: Win16HostSocket, how: i16 },
-    Receive { socket: Win16HostSocket, capacity: i16, flags: i16 },
-    ReceiveFrom { socket: Win16HostSocket, capacity: i16, flags: i16, address_capacity: Option<i16> },
+    SetSocketOption {
+        socket: Win16HostSocket,
+        level: i16,
+        option: i16,
+        value: Win16HostSocketOptionInput,
+    },
+    IoctlSocket {
+        socket: Win16HostSocket,
+        command: u32,
+        value: u32,
+    },
+    Listen {
+        socket: Win16HostSocket,
+        backlog: i16,
+    },
+    Shutdown {
+        socket: Win16HostSocket,
+        how: i16,
+    },
+    Receive {
+        socket: Win16HostSocket,
+        capacity: i16,
+        flags: i16,
+    },
+    ReceiveFrom {
+        socket: Win16HostSocket,
+        capacity: i16,
+        flags: i16,
+        address_capacity: Option<i16>,
+    },
     RearmAsyncEvent {
         socket: Win16HostSocket,
         source_id: u64,
         registration_generation: u64,
         events: u32,
     },
-    Send { socket: Win16HostSocket, bytes: Vec<u8>, flags: i16 },
-    SendTo { socket: Win16HostSocket, bytes: Vec<u8>, flags: i16, address: Vec<u8> },
+    Send {
+        socket: Win16HostSocket,
+        bytes: Vec<u8>,
+        flags: i16,
+    },
+    SendTo {
+        socket: Win16HostSocket,
+        bytes: Vec<u8>,
+        flags: i16,
+        address: Vec<u8>,
+    },
     Select {
         read: Option<Vec<Win16HostSocket>>,
         write: Option<Vec<Win16HostSocket>>,
@@ -160,7 +239,9 @@ pub enum Win16HostNetworkCall {
     InetAddress(Vec<u8>),
     InetName(u32),
     Query(Win16HostNetworkNameQuery),
-    GetHostName { capacity: i16 },
+    GetHostName {
+        capacity: i16,
+    },
     AsyncSelect {
         socket: Win16HostSocket,
         task: Win16NetworkTaskIdentity,
@@ -180,11 +261,20 @@ pub enum Win16HostNetworkCall {
         capacity: i16,
         request_generation: u64,
     },
-    CancelAsyncRequest { request: Win16HostAsyncRequest, owner: Win16NetworkTaskIdentity },
+    CancelAsyncRequest {
+        request: Win16HostAsyncRequest,
+        owner: Win16NetworkTaskIdentity,
+    },
     CancelBlockingCall,
     IsBlocking,
-    IsSocketInSet { socket: Win16HostSocket, set: Vec<Win16HostSocket> },
-    ReceiveEx { socket: Win16HostSocket, capacity: i16 },
+    IsSocketInSet {
+        socket: Win16HostSocket,
+        set: Vec<Win16HostSocket>,
+    },
+    ReceiveEx {
+        socket: Win16HostSocket,
+        capacity: i16,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -199,20 +289,43 @@ pub enum Win16HostNetworkValue {
     Unsigned(u32),
     Socket(Option<Win16HostSocket>),
     AsyncTask(Option<Win16HostAsyncRequest>),
-    AsyncRegistration { source_id: u64, generation: u64 },
-    Bytes { bytes: Vec<u8>, count: i32 },
+    AsyncRegistration {
+        source_id: u64,
+        generation: u64,
+    },
+    Bytes {
+        bytes: Vec<u8>,
+        count: i32,
+    },
     Accepted {
         socket: Win16HostSocket,
         address: Vec<u8>,
         required: i32,
         async_registration: Option<Win16HostAcceptedAsyncRegistration>,
     },
-    ReceivedFrom { bytes: Vec<u8>, count: i32, address: Vec<u8>, required: i32 },
-    ReceiveEx { bytes: Vec<u8>, count: i32, flags: u16 },
-    Address { bytes: Vec<u8>, required: i32 },
-    SocketOption { bytes: Vec<u8>, required: i32 },
+    ReceivedFrom {
+        bytes: Vec<u8>,
+        count: i32,
+        address: Vec<u8>,
+        required: i32,
+    },
+    ReceiveEx {
+        bytes: Vec<u8>,
+        count: i32,
+        flags: u16,
+    },
+    Address {
+        bytes: Vec<u8>,
+        required: i32,
+    },
+    SocketOption {
+        bytes: Vec<u8>,
+        required: i32,
+    },
     SocketOptionPendingRead {
-        bytes: Vec<u8>, required: i32, token: Win16HostSocketErrorReadToken,
+        bytes: Vec<u8>,
+        required: i32,
+        token: Win16HostSocketErrorReadToken,
     },
     Selected {
         ready_count: i32,

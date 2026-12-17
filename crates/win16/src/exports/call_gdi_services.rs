@@ -5,9 +5,7 @@ use super::{dword_argument, gdi_drawing_calls, read_nullable_far_string, word_ar
 use crate::{SelectorTable, Win16Argument, Win16Error};
 use guest_core::GuestMemory;
 
-use super::super::request::{
-    Win16FontResourceInput, Win16GdiServicesRequest as Request,
-};
+use super::super::request::{Win16FontResourceInput, Win16GdiServicesRequest as Request};
 
 pub(super) fn decode(
     export: Win16ExportId,

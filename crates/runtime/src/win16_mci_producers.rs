@@ -1,13 +1,10 @@
 use std::sync::Arc;
 
-use super::{
-    Win16MciNotificationPost, Win16MciPendingNotification, Win16State,
-};
+use super::{Win16MciNotificationPost, Win16MciPendingNotification, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostMciProducerQuiescenceFailure, Win16HostMciProducerQuiescenceRequest,
-    Win16HostMciQuiesceRequest, Win16HostMciQuiescenceEvidence,
-    Win16WindowAbortReceipt, Win16WindowTerminalSourceTop,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciProducerQuiescenceFailure,
+    Win16HostMciProducerQuiescenceRequest, Win16HostMciQuiesceRequest,
+    Win16HostMciQuiescenceEvidence, Win16WindowAbortReceipt, Win16WindowTerminalSourceTop,
 };
 
 fn producer_error(message: &'static str) -> RuntimeError {
@@ -64,7 +61,12 @@ impl Win16State {
                 ));
             }
             let post = std::mem::replace(
-                &mut self.mci.pending_notification.as_mut().expect("MCI event exists").post,
+                &mut self
+                    .mci
+                    .pending_notification
+                    .as_mut()
+                    .expect("MCI event exists")
+                    .post,
                 Win16MciNotificationPost::ResolveTarget,
             );
             macro_rules! restore_post {
@@ -118,10 +120,9 @@ impl Win16State {
                             "MCI POST proof lost its exact returned USER operation or concrete result",
                         ));
                     }
-                    let readback = match host.win16_window_source_retirement(
-                        proof.operation,
-                        proof.worker_generation,
-                    ) {
+                    let readback = match host
+                        .win16_window_source_retirement(proof.operation, proof.worker_generation)
+                    {
                         Ok(readback) => readback,
                         Err(error) => {
                             restore_post!(Win16MciNotificationPost::NormalProof {
@@ -205,7 +206,7 @@ impl Win16State {
                 Win16MciNotificationPost::TerminalFailure(failure) => {
                     let acknowledgement = crate::Win16WindowTerminalAck {
                         worker_generation: failure.worker_generation,
-                        operation: failure.operation.clone(),
+                        operation: failure.operation,
                         state: failure.state,
                         callbacks: Vec::new(),
                         modals: Vec::new(),
@@ -264,7 +265,9 @@ impl Win16State {
             ));
         }
         host.win16_mci_ack_notification(event.source)
-            .map_err(|error| error.with_context("retire exact accepted MCI event after USER abort"))?;
+            .map_err(|error| {
+                error.with_context("retire exact accepted MCI event after USER abort")
+            })?;
         self.mci.pending_notification = None;
         Ok(())
     }
@@ -277,9 +280,8 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         if self.mci.producer_quiescence_request.is_none() {
             let owners = self.mci_quiesce_request()?;
-            self.mci.producer_quiescence_request = Some(
-                Win16HostMciProducerQuiescenceRequest { owners },
-            );
+            self.mci.producer_quiescence_request =
+                Some(Win16HostMciProducerQuiescenceRequest { owners });
         }
         let request = self
             .mci
@@ -324,7 +326,9 @@ impl Win16State {
             Ok(receipt) => receipt,
             Err(error) => {
                 let cause = std::sync::Arc::new(error);
-                self.mci.quiescence_causes.push(std::sync::Arc::clone(&cause));
+                self.mci
+                    .quiescence_causes
+                    .push(std::sync::Arc::clone(&cause));
                 return Err(RuntimeError::with_source(
                     cause.kind(),
                     "MCI producer barrier retains its exact request and host outcome",
@@ -347,9 +351,12 @@ impl Win16State {
             else {
                 continue;
             };
-            if self.mci.yield_procedures.get(&owner.device).is_some_and(|entry| {
-                entry.registration == owner.registration
-            }) {
+            if self
+                .mci
+                .yield_procedures
+                .get(&owner.device)
+                .is_some_and(|entry| entry.registration == owner.registration)
+            {
                 self.mci.yield_procedures.remove(&owner.device);
             }
             if !self.mci.retired_yield_sources.contains(owner) {
@@ -363,7 +370,9 @@ impl Win16State {
                 .iter()
                 .any(|existing| std::sync::Arc::ptr_eq(existing, cause))
             {
-                self.mci.resolved_finish_causes.push(std::sync::Arc::clone(cause));
+                self.mci
+                    .resolved_finish_causes
+                    .push(std::sync::Arc::clone(cause));
             }
         }
         if !receipt.producers_stopped() {
@@ -462,7 +471,7 @@ impl Win16State {
         self.acknowledge_started_post_failure(&failure, host)?;
         let acknowledgement = crate::Win16WindowTerminalAck {
             worker_generation: failure.worker_generation,
-            operation: failure.operation.clone(),
+            operation: failure.operation,
             state: failure.state,
             callbacks: Vec::new(),
             modals: Vec::new(),
@@ -484,16 +493,22 @@ impl Win16State {
                 "MCI terminal POST USER ACK lost its exact MCI event owner",
             ));
         }
-        pending.post = Win16MciNotificationPost::TerminalAcknowledged(std::sync::Arc::clone(&failure));
+        pending.post =
+            Win16MciNotificationPost::TerminalAcknowledged(std::sync::Arc::clone(&failure));
         if let Err(error) = host.win16_mci_ack_notification(event.source) {
             return Err(error.with_context("retire exact MCI source after USER terminal ACK"));
         }
-        if !self.mci.pending_notification.as_ref().is_some_and(|pending| {
-            pending.event == event
-                && matches!(&pending.post,
+        if !self
+            .mci
+            .pending_notification
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.event == event
+                    && matches!(&pending.post,
                     Win16MciNotificationPost::TerminalAcknowledged(current)
                         if std::sync::Arc::ptr_eq(current, &failure))
-        }) {
+            })
+        {
             return Err(producer_error(
                 "MCI exact source ACK lost its retained terminal event owner",
             ));
@@ -523,33 +538,94 @@ fn clone_producer_request(
 ) -> Result<Win16HostMciProducerQuiescenceRequest, RuntimeError> {
     let source = &request.owners;
     let mut owners = Win16HostMciQuiesceRequest::default();
-    owners.devices.try_reserve_exact(source.devices.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer device owners", error)
-    })?;
-    owners.registrations.try_reserve_exact(source.registrations.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer registrations", error)
-    })?;
-    owners.pending_begins.try_reserve_exact(source.pending_begins.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer Begin owners", error)
-    })?;
-    owners.active_yields.try_reserve_exact(source.active_yields.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer active yields", error)
-    })?;
-    owners.returned_yields.try_reserve_exact(source.returned_yields.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer returned yields", error)
-    })?;
-    owners.completed_operations.try_reserve_exact(source.completed_operations.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer completions", error)
-    })?;
-    owners.resolved_causes.try_reserve_exact(source.resolved_causes.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer cause history", error)
-    })?;
+    owners
+        .devices
+        .try_reserve_exact(source.devices.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer device owners",
+                error,
+            )
+        })?;
+    owners
+        .registrations
+        .try_reserve_exact(source.registrations.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer registrations",
+                error,
+            )
+        })?;
+    owners
+        .pending_begins
+        .try_reserve_exact(source.pending_begins.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer Begin owners",
+                error,
+            )
+        })?;
+    owners
+        .active_yields
+        .try_reserve_exact(source.active_yields.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer active yields",
+                error,
+            )
+        })?;
+    owners
+        .returned_yields
+        .try_reserve_exact(source.returned_yields.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer returned yields",
+                error,
+            )
+        })?;
+    owners
+        .completed_operations
+        .try_reserve_exact(source.completed_operations.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer completions",
+                error,
+            )
+        })?;
+    owners
+        .resolved_causes
+        .try_reserve_exact(source.resolved_causes.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer cause history",
+                error,
+            )
+        })?;
     owners.devices.extend_from_slice(&source.devices);
-    owners.registrations.extend_from_slice(&source.registrations);
-    owners.pending_begins.extend_from_slice(&source.pending_begins);
-    owners.active_yields.extend_from_slice(&source.active_yields);
-    owners.returned_yields.extend_from_slice(&source.returned_yields);
-    owners.completed_operations.extend_from_slice(&source.completed_operations);
-    owners.resolved_causes.extend(source.resolved_causes.iter().cloned());
+    owners
+        .registrations
+        .extend_from_slice(&source.registrations);
+    owners
+        .pending_begins
+        .extend_from_slice(&source.pending_begins);
+    owners
+        .active_yields
+        .extend_from_slice(&source.active_yields);
+    owners
+        .returned_yields
+        .extend_from_slice(&source.returned_yields);
+    owners
+        .completed_operations
+        .extend_from_slice(&source.completed_operations);
+    owners
+        .resolved_causes
+        .extend(source.resolved_causes.iter().cloned());
     Ok(Win16HostMciProducerQuiescenceRequest { owners })
 }

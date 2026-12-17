@@ -45,8 +45,7 @@ impl Win16DdeHost {
                     source_retirement_failure: None,
                 },
             )]),
-            pending_transfer_guards: input.into_iter()
-                .map(|input| (operation, input)).collect(),
+            pending_transfer_guards: input.into_iter().map(|input| (operation, input)).collect(),
             pending_events: BTreeMap::new(),
             unsolicited_callbacks: VecDeque::new(),
             pending_callback_completions: BTreeMap::new(),

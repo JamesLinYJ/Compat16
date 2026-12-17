@@ -138,7 +138,7 @@ pub fn plan_pe32_load(
             "zero is reserved as a null address",
         ));
     }
-    if options.load_base % image.section_alignment != 0 {
+    if !options.load_base.is_multiple_of(image.section_alignment) {
         return Err(Pe32Error::InvalidLoadBase(
             "base does not satisfy SectionAlignment",
         ));

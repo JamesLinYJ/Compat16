@@ -6,9 +6,14 @@ use win16_abi::AccessRights;
 fn absent_data_selector_is_saved_opaque_and_new_descriptor_is_stale() {
     let mut selectors = SelectorTable::new().unwrap();
     let raw = 0x0008;
-    let SegmentProof::UnmappedData { raw: saved_raw, slot, snapshot } =
-        capture_unmapped_data_proof(&selectors, 2, raw).unwrap()
-    else { panic!("absent data selector did not produce an opaque proof"); };
+    let SegmentProof::UnmappedData {
+        raw: saved_raw,
+        slot,
+        snapshot,
+    } = capture_unmapped_data_proof(&selectors, 2, raw).unwrap()
+    else {
+        panic!("absent data selector did not produce an opaque proof");
+    };
     assert_eq!((saved_raw, slot), (raw, 2));
     assert_eq!(snapshot, UnmappedDataSnapshot::Absent);
     validate_unmapped_data_snapshot(&selectors, raw, 2, snapshot).unwrap();
@@ -25,9 +30,14 @@ fn absent_data_selector_is_saved_opaque_and_new_descriptor_is_stale() {
 fn installed_unbacked_data_selector_keeps_its_exact_snapshot() {
     let mut selectors = SelectorTable::new().unwrap();
     let installed = selectors.reserve_unbacked().unwrap();
-    let SegmentProof::UnmappedData { raw, slot, snapshot } =
-        capture_unmapped_data_proof(&selectors, 3, installed.raw().0).unwrap()
-    else { panic!("unbacked data selector did not produce an opaque proof"); };
+    let SegmentProof::UnmappedData {
+        raw,
+        slot,
+        snapshot,
+    } = capture_unmapped_data_proof(&selectors, 3, installed.raw().0).unwrap()
+    else {
+        panic!("unbacked data selector did not produce an opaque proof");
+    };
     assert_eq!((raw, slot), (installed.raw().0, 3));
     assert_eq!(
         snapshot,
@@ -46,15 +56,16 @@ fn unbacked_upgrade_or_replacement_generation_invalidates_saved_data() {
     let saved = selectors.reserve_unbacked().unwrap();
     let SegmentProof::UnmappedData { snapshot, .. } =
         capture_unmapped_data_proof(&selectors, 4, saved.raw().0).unwrap()
-    else { panic!("unbacked data selector did not produce an opaque proof"); };
-    let source = selectors.alloc_block(
-        PhysAddr(0x1000),
-        0x100,
-        AccessRights::read_write(),
-        &memory,
-    ).unwrap();
+    else {
+        panic!("unbacked data selector did not produce an opaque proof");
+    };
+    let source = selectors
+        .alloc_block(PhysAddr(0x1000), 0x100, AccessRights::read_write(), &memory)
+        .unwrap();
 
-    selectors.presto_chango_selector(source, saved, &memory).unwrap();
+    selectors
+        .presto_chango_selector(source, saved, &memory)
+        .unwrap();
     assert!(matches!(
         validate_unmapped_data_snapshot(&selectors, saved.raw().0, 4, snapshot),
         Err(Win16LegacyCpuBindingError::UnmappedDataChanged { segment: 4 })
@@ -80,7 +91,9 @@ fn live_data_selector_low_bit_alias_survives_binding_capture_and_revalidation() 
     assert_ne!(registers.ds, canonical_ds);
 
     let (state_slot, dos, memory) = (&mut runtime.win16, &mut runtime.dos, &mut runtime.memory);
-    let state = state_slot.as_mut().expect("NE runtime should own Win16 state");
+    let state = state_slot
+        .as_mut()
+        .expect("NE runtime should own Win16 state");
     let canonical_reference = state.selectors.reference(Selector(canonical_ds)).unwrap();
     let alias_reference = state.selectors.reference(Selector(registers.ds)).unwrap();
     assert_eq!(alias_reference, canonical_reference);
@@ -105,26 +118,35 @@ fn live_data_selector_low_bit_alias_survives_binding_capture_and_revalidation() 
         };
         binding.revalidate(&saved, &observed, &transfer)
     };
-    state.release_legacy_cpu_binding_owner(&mut owner, dos, memory).unwrap();
+    state
+        .release_legacy_cpu_binding_owner(&mut owner, dos, memory)
+        .unwrap();
     validation.unwrap();
 }
 
 #[test]
 fn unsupported_absolute_disk_interrupt_keeps_flags_word_and_checked_stack() {
     for vector in [0x25, 0x26] {
-        let mut runtime = crate::Runtime::load(&tiny_ne_executable(), &[], b"C:\\STACK.NE").unwrap();
+        let mut runtime =
+            crate::Runtime::load(&tiny_ne_executable(), &[], b"C:\\STACK.NE").unwrap();
         let original_sp = runtime.cpu.regs.sp();
         let original_bp = runtime.cpu.regs.bp();
         let state = runtime.win16.as_mut().unwrap();
-        state.begin_software_interrupt(vector, &mut runtime.cpu, &mut runtime.memory).unwrap();
+        state
+            .begin_software_interrupt(vector, &mut runtime.cpu, &mut runtime.memory)
+            .unwrap();
         assert_eq!(runtime.cpu.regs.sp(), original_sp - 2);
         assert_eq!(runtime.cpu.regs.bp(), original_bp);
         assert!(runtime.cpu.regs.carry());
-        let pointer = state.selectors.pointer_from_raw(
-            Selector(runtime.cpu.regs.ss), runtime.cpu.regs.sp(),
-        ).unwrap();
+        let pointer = state
+            .selectors
+            .pointer_from_raw(Selector(runtime.cpu.regs.ss), runtime.cpu.regs.sp())
+            .unwrap();
         let mut flags = [0; 2];
-        state.selectors.read(&runtime.memory, pointer, &mut flags).unwrap();
+        state
+            .selectors
+            .read(&runtime.memory, pointer, &mut flags)
+            .unwrap();
         assert_eq!(u16::from_le_bytes(flags), runtime.cpu.regs.eflags as u16);
         // The caller's POPF consumes precisely this word, leaving the saved
         // BP/DS and its return address at their original offsets.
@@ -134,7 +156,11 @@ fn unsupported_absolute_disk_interrupt_keeps_flags_word_and_checked_stack() {
         runtime.cpu.regs.set_sp(1);
         runtime.cpu.regs.set_ax(0x1234);
         runtime.cpu.regs.set_carry(false);
-        assert!(state.begin_software_interrupt(vector, &mut runtime.cpu, &mut runtime.memory).is_err());
+        assert!(
+            state
+                .begin_software_interrupt(vector, &mut runtime.cpu, &mut runtime.memory)
+                .is_err()
+        );
         assert_eq!(runtime.cpu.regs.sp(), 1);
         assert_eq!(runtime.cpu.regs.ax(), 0x1234);
         assert!(!runtime.cpu.regs.carry());

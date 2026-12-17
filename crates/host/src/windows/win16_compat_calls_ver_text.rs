@@ -126,7 +126,7 @@ pub(super) fn write_guest_string(
     output: &mut [u8],
     operation: &'static str,
 ) -> Result<(usize, bool), RuntimeError> {
-    let full = codec.from_wide(wide)?;
+    let full = codec.encode_from_utf16(wide)?;
     let required = full.bytes.len().checked_add(1).ok_or_else(|| {
         RuntimeError::new(
             Kind::ResourceExhausted,
@@ -136,7 +136,7 @@ pub(super) fn write_guest_string(
     if output.is_empty() {
         return Ok((required, true));
     }
-    let encoded = codec.from_wide_bounded(wide, output.len() - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(wide, output.len() - 1)?;
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     output[encoded.bytes.len()] = 0;
     Ok((required, required > output.len() || encoded.truncated))

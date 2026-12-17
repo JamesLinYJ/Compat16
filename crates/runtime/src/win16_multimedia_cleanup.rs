@@ -17,25 +17,29 @@ impl super::super::Win16State {
                         force_unregister: true,
                     }) {
                         Ok(Win16HostMultimediaResult::Scalar(_)) => {}
-                        Ok(_) if first_error.is_none() => first_error = Some(
-                            RuntimeError::new(Kind::InternalInvariant,
-                                "multimedia timer cleanup returned the wrong result kind")),
+                        Ok(_) if first_error.is_none() => {
+                            first_error = Some(RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "multimedia timer cleanup returned the wrong result kind",
+                            ))
+                        }
                         Err(error) if first_error.is_none() => first_error = Some(error),
                         _ => {}
                     }
                 }
                 (None, None) => {}
-                _ if first_error.is_none() => first_error = Some(RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "multimedia timer cleanup found incomplete native identities",
-                )),
+                _ if first_error.is_none() => {
+                    first_error = Some(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "multimedia timer cleanup found incomplete native identities",
+                    ))
+                }
                 _ => {}
             }
             let _ = self.unregister_guest_callback(guest_callback);
         }
 
-        for (kind, host_handle, guest_callback, host_callback) in
-            self.multimedia.take_all_handles()
+        for (kind, host_handle, guest_callback, host_callback) in self.multimedia.take_all_handles()
         {
             let operation = match (kind, host_handle) {
                 (_, None) => None,
@@ -80,9 +84,10 @@ impl super::super::Win16State {
                 }
                 (other, Some(_)) => {
                     if first_error.is_none() {
-                        first_error = Some(RuntimeError::new(Kind::InternalInvariant, format!(
-                            "multimedia cleanup has no close operation for {other:?}",
-                        )));
+                        first_error = Some(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            format!("multimedia cleanup has no close operation for {other:?}",),
+                        ));
                     }
                     None
                 }
@@ -90,9 +95,12 @@ impl super::super::Win16State {
             if let Some(operation) = operation {
                 match host.win16_multimedia(operation) {
                     Ok(Win16HostMultimediaResult::Scalar(_)) => {}
-                    Ok(_) if first_error.is_none() => first_error = Some(
-                        RuntimeError::new(Kind::InternalInvariant,
-                            "multimedia close returned the wrong result kind")),
+                    Ok(_) if first_error.is_none() => {
+                        first_error = Some(RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "multimedia close returned the wrong result kind",
+                        ))
+                    }
                     Err(error) if first_error.is_none() => first_error = Some(error),
                     _ => {}
                 }
@@ -107,9 +115,12 @@ impl super::super::Win16State {
                 initialize: false,
             }) {
                 Ok(Win16HostMultimediaResult::Unit) => {}
-                Ok(_) if first_error.is_none() => first_error = Some(
-                    RuntimeError::new(Kind::InternalInvariant,
-                        "AVIFile task cleanup returned the wrong result kind")),
+                Ok(_) if first_error.is_none() => {
+                    first_error = Some(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "AVIFile task cleanup returned the wrong result kind",
+                    ))
+                }
                 Err(error) if first_error.is_none() => first_error = Some(error),
                 _ => {}
             }

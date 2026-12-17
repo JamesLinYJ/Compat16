@@ -60,12 +60,13 @@ impl Win16MciWorker {
                     };
                     match worker_step.step {
                         Win16HostMciStep::Yield(event) => {
-                            let pending = self.pending.get_mut(&resume.operation).ok_or_else(|| {
-                                RuntimeError::new(
-                                    Kind::InternalInvariant,
-                                    "reconciled MCI yield lost its exact operation owner",
-                                )
-                            })?;
+                            let pending =
+                                self.pending.get_mut(&resume.operation).ok_or_else(|| {
+                                    RuntimeError::new(
+                                        Kind::InternalInvariant,
+                                        "reconciled MCI yield lost its exact operation owner",
+                                    )
+                                })?;
                             pending.frame = event.frame;
                             pending.device = event.device;
                             pending.registration = event.registration;
@@ -85,9 +86,7 @@ impl Win16MciWorker {
                     }
                 }
                 UnclaimedMciOutcome::UnexpectedStep {
-                    expected,
-                    error,
-                    ..
+                    expected, error, ..
                 } => {
                     let pending = self.pending.get(&resume.operation).ok_or_else(|| {
                         RuntimeError::new(
@@ -125,11 +124,7 @@ impl Win16MciWorker {
                         super::super::quarantine::RetainedMciRuntimeError::new(Arc::clone(error)),
                     ))
                 }
-                UnclaimedMciOutcome::Failure {
-                    error,
-                    frame,
-                    ..
-                } => {
+                UnclaimedMciOutcome::Failure { error, frame, .. } => {
                     Err(RuntimeError::with_source(
                         error.kind(),
                         format!(
@@ -214,11 +209,11 @@ impl Win16MciWorker {
                     self.unclaimed.push(UnclaimedMciOperation {
                         operation: resume.operation,
                         source_frame: Some(resume.frame),
-                outcome: UnclaimedMciOutcome::Failure {
-                    error: Arc::clone(&error),
-                    frame: Some(resume.frame),
-                    submitted_return: Some(expected),
-                },
+                        outcome: UnclaimedMciOutcome::Failure {
+                            error: Arc::clone(&error),
+                            frame: Some(resume.frame),
+                            submitted_return: Some(expected),
+                        },
                     });
                     return Err(RuntimeError::with_source(
                         error.kind(),

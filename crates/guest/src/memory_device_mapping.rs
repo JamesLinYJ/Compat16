@@ -19,6 +19,19 @@ pub struct DeviceMappingHandle {
 }
 
 impl Memory {
+    /// True when one installed device covers the entire guest-physical range.
+    /// This query does not access device registers or affect read latches.
+    pub fn device_covers(&self, start: PhysAddr, length: u32) -> bool {
+        let Some(end) = start.0.checked_add(length) else {
+            return false;
+        };
+        length != 0
+            && self
+                .devices
+                .iter()
+                .any(|m| m.start <= start.0 && end <= m.end)
+    }
+
     /// Verify that a retained handle still names the exact process-owned
     /// device aperture expected by an owner before retiring its selector.
     /// This read-only check does not borrow or expose the device storage.
@@ -32,7 +45,9 @@ impl Memory {
         if !Rc::ptr_eq(&self.device_mapping_owner, &handle.owner) || length == 0 {
             return false;
         }
-        let Some(end) = start.0.checked_add(length) else { return false; };
+        let Some(end) = start.0.checked_add(length) else {
+            return false;
+        };
         self.devices.iter().any(|mapping| {
             mapping.identity == handle.identity
                 && mapping.start == start.0
@@ -86,8 +101,7 @@ impl Memory {
             return Err(MemoryError::InvalidMapping);
         }
         if self.devices.iter().any(|mapping| {
-            u64::from(start.0) < u64::from(mapping.end)
-                && u64::from(mapping.start) < u64::from(end)
+            u64::from(start.0) < u64::from(mapping.end) && u64::from(mapping.start) < u64::from(end)
         }) {
             return Err(MemoryError::InvalidMapping);
         }

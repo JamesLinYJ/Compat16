@@ -1,9 +1,9 @@
 //! Decoding for synchronous MMIO calls and ordinary FAR string inputs.
 
+use super::Win16ExportDescriptor;
 use super::call::call_helpers::{dword_argument, word_argument};
 use super::request::Win16MediaIoRequest;
-use super::Win16ExportDescriptor;
-use crate::{SelectorTable, Win16Argument, Win16Error, MAX_WIN16_STRING_BYTES};
+use crate::{MAX_WIN16_STRING_BYTES, SelectorTable, Win16Argument, Win16Error};
 use guest_core::GuestMemory;
 
 pub(super) fn decode(
@@ -127,13 +127,17 @@ fn ordinary_string(
 ) -> Result<Vec<u8>, Win16Error> {
     let start = selectors.pointer_from_far(far)?;
     let descriptor = selectors.describe(start.selector())?;
-    let available = descriptor.limit.checked_sub(u32::from(start.offset()))
+    let available = descriptor
+        .limit
+        .checked_sub(u32::from(start.offset()))
         .and_then(|length| length.checked_add(1))
         .and_then(|length| usize::try_from(length).ok())
         .ok_or(Win16Error::InvalidRange)?;
     let bound = available.min(MAX_WIN16_STRING_BYTES);
     let mut bytes = Vec::new();
-    bytes.try_reserve(bound.min(128)).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve(bound.min(128))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..bound {
         let pointer = selectors.add_bytes(
             start,
@@ -141,7 +145,9 @@ fn ordinary_string(
         )?;
         let mut byte = [0_u8; 1];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(bytes); }
+        if byte[0] == 0 {
+            return Ok(bytes);
+        }
         bytes.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
         bytes.push(byte[0]);
     }

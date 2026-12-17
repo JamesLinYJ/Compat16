@@ -39,7 +39,10 @@ pub(super) fn decode(
                     memory,
                 )?)
             };
-            Win16KernelAtomsRequest::GetAtomName { atom, output_buffer }
+            Win16KernelAtomsRequest::GetAtomName {
+                atom,
+                output_buffer,
+            }
         }
         Win16ExportId::KernelGetAtomHandle => Win16KernelAtomsRequest::GetAtomHandle {
             atom: word_argument(arguments, 0)?,

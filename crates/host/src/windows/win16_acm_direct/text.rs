@@ -33,7 +33,7 @@ pub(super) fn wide_fixed_to_guest<const N: usize>(
     source: &[u16; N],
 ) -> Result<[u8; N], RuntimeError> {
     let source_len = source.iter().position(|unit| *unit == 0).unwrap_or(N);
-    let encoded = codec.from_wide_bounded(&source[..source_len], N.saturating_sub(1))?;
+    let encoded = codec.encode_from_utf16_bounded(&source[..source_len], N.saturating_sub(1))?;
     let mut output = [0; N];
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(output)
@@ -54,8 +54,11 @@ pub(super) fn wide_to_guest_buffer(
     if byte_capacity == 0 {
         return Ok(output);
     }
-    let source_len = source.iter().position(|unit| *unit == 0).unwrap_or(source.len());
-    let encoded = codec.from_wide_bounded(&source[..source_len], byte_capacity - 1)?;
+    let source_len = source
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(source.len());
+    let encoded = codec.encode_from_utf16_bounded(&source[..source_len], byte_capacity - 1)?;
     output[..encoded.bytes.len()].copy_from_slice(&encoded.bytes);
     Ok(output)
 }
@@ -96,6 +99,9 @@ mod tests {
         let codec = utf8();
         let bytes = wide_to_guest_buffer(codec, &[0xd83d, 0xde00, 0], 4).unwrap();
         assert_eq!(bytes, [0, 0, 0, 0]);
-        assert_eq!(wide_to_guest_buffer(codec, &[b'A' as u16, 0], 3).unwrap(), [b'A', 0, 0]);
+        assert_eq!(
+            wide_to_guest_buffer(codec, &[b'A' as u16, 0], 3).unwrap(),
+            [b'A', 0, 0]
+        );
     }
 }

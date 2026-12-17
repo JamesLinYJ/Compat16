@@ -8,13 +8,15 @@ mod process_failure;
 use crate::environment::EnvironmentBlock;
 use crate::interrupts::store_service_return_flags;
 use crate::trace::{GuestMemoryWriteObserver, GuestWriteBoundary};
-use crate::{Diagnostic, DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error};
+use crate::{
+    Diagnostic, DiagnosticKind as Kind, Runtime, RuntimeError, RuntimeHost, runtime_error,
+};
 use dos_kernel::{DosError, DosErrorCode, DosExecRequest, DosFileAccess, DosHostError, DosKernel};
 use formats::{FormatError, ImageKind, load_executable, parse_mz};
 use guest_core::memory::Memory;
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers, real_address};
-use x86_cpu::Cpu;
 use process_failure::combine_process_failure;
+use x86_cpu::Cpu;
 
 const PSP_BYTES: usize = 256;
 const PSP_PARENT_SEGMENT_OFFSET: u16 = 0x16;
@@ -75,15 +77,21 @@ enum ChildStartupFailure {
 }
 
 impl ChildStartupFailure {
-    fn into_guest_result(self, host: &mut impl RuntimeHost)
-        -> Result<Option<DosErrorCode>, RuntimeError> {
+    fn into_guest_result(
+        self,
+        host: &mut impl RuntimeHost,
+    ) -> Result<Option<DosErrorCode>, RuntimeError> {
         match self {
             Self::Dos(error) => dos_failure(error),
             Self::Guest { code, cause } => {
                 if cause.kind() == Kind::CompatibilityGap {
-                    host.report_diagnostic(&Diagnostic::warning(
-                        Kind::CompatibilityGap, "DOS EXEC image format is unsupported; returning DOS invalid-format",
-                    ).with_cause(cause));
+                    host.report_diagnostic(
+                        &Diagnostic::warning(
+                            Kind::CompatibilityGap,
+                            "DOS EXEC image format is unsupported; returning DOS invalid-format",
+                        )
+                        .with_cause(cause),
+                    );
                 }
                 Ok(Some(code))
             }
@@ -259,33 +267,35 @@ impl Runtime {
                 );
             }
         };
-        if loaded.kind == ImageKind::Com {
-            if let Err(error) = self.memory.write_u16(real_address(child_psp, 0xfffe), 0) {
-                return self.rollback_child_startup(
-                    child_dos,
-                    host,
-                    exec_instruction,
-                    exec_registers,
-                    return_to,
-                    ChildStartupFailure::Runtime(runtime_error(error)),
-                );
-            }
+        if loaded.kind == ImageKind::Com
+            && let Err(error) = self.memory.write_u16(real_address(child_psp, 0xfffe), 0)
+        {
+            return self.rollback_child_startup(
+                child_dos,
+                host,
+                exec_instruction,
+                exec_registers,
+                return_to,
+                ChildStartupFailure::Runtime(runtime_error(error)),
+            );
         }
-        let setup = child_dos.begin_child_process(&mut self.dos, host).and_then(|()| {
-            // DOS interrupt EXEC continues inside the current instruction loop.
-            // DOS3Call enters a new loop that publishes these tables on entry.
-            if matches!(return_to, ProcessReturn::DosInterrupt) {
-                let mut memory = GuestMemoryWriteObserver::new(
-                    self.memory.bus(),
-                    self.memory_write_watch.as_mut(),
-                    self.instructions,
-                    &loaded.registers,
-                    GuestWriteBoundary::DosSystemTables,
-                );
-                child_dos.refresh_system_tables(&mut memory, host)?;
-            }
-            Ok(())
-        });
+        let setup = child_dos
+            .begin_child_process(&mut self.dos, host)
+            .and_then(|()| {
+                // DOS interrupt EXEC continues inside the current instruction loop.
+                // DOS3Call enters a new loop that publishes these tables on entry.
+                if matches!(return_to, ProcessReturn::DosInterrupt) {
+                    let mut memory = GuestMemoryWriteObserver::new(
+                        self.memory.bus(),
+                        self.memory_write_watch.as_mut(),
+                        self.instructions,
+                        &loaded.registers,
+                        GuestWriteBoundary::DosSystemTables,
+                    );
+                    child_dos.refresh_system_tables(&mut memory, host)?;
+                }
+                Ok(())
+            });
         if let Err(error) = setup {
             let failure = match error {
                 DosError::HostOperation(host_error) => ChildStartupFailure::Guest {
@@ -308,10 +318,7 @@ impl Runtime {
         child_cpu.set_execution_engine(self.cpu.execution_engine());
         #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
         child_cpu.set_jit_artifact_store(self.cpu.jit_artifact_store());
-        let parent_cpu = std::mem::replace(
-            &mut self.cpu,
-            child_cpu,
-        );
+        let parent_cpu = std::mem::replace(&mut self.cpu, child_cpu);
         let parent_dos = std::mem::replace(&mut self.dos, child_dos);
         self.process_frames.push(ProcessFrame {
             cpu: parent_cpu,
@@ -352,10 +359,8 @@ impl Runtime {
                         // The original CPU is still the source of the snapshot.
                         // Retain that owner in the retry frame if reconstruction
                         // rejects the context profile.
-                        let placeholder = Cpu::new_with_model(
-                            self.cpu.regs.clone(),
-                            self.cpu.model(),
-                        );
+                        let placeholder =
+                            Cpu::new_with_model(self.cpu.regs.clone(), self.cpu.model());
                         (
                             std::mem::replace(&mut self.cpu, placeholder),
                             Some(restore_error),
@@ -408,8 +413,7 @@ impl Runtime {
         }
         let frame_index = self.process_frames.len() - 1;
         let child_psp = self.process_frames[frame_index].child_allocation_psp;
-        let mut parent_cpu =
-            cpu_context::restored_copy(&self.process_frames[frame_index].cpu)?;
+        let mut parent_cpu = cpu_context::restored_copy(&self.process_frames[frame_index].cpu)?;
         if self.process_frames[frame_index].child_phase == ChildProcessPhase::Running {
             restore_child_interrupt_vectors(&mut self.memory.bus(), child_psp)?;
             let frame = self.process_frames.get_mut(frame_index).ok_or_else(|| {
@@ -438,8 +442,10 @@ impl Runtime {
                 .map_err(runtime_error)?;
             frame.child_phase = ChildProcessPhase::ResourcesClosed;
         }
-        self.xms
-            .cleanup_owner(guest_core::OwnerId(u32::from(child_psp)));
+        if !self.dos.stays_resident() {
+            self.xms
+                .cleanup_owner(guest_core::OwnerId(u32::from(child_psp)));
+        }
         let frame = self.process_frames.get_mut(frame_index).ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -490,6 +496,7 @@ impl Runtime {
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
         while let Some(frame_index) = self.process_frames.len().checked_sub(1) {
+            self.dpmi_finish(false)?;
             let child_psp = self.process_frames[frame_index].child_allocation_psp;
             if self.process_frames[frame_index].child_phase == ChildProcessPhase::Running {
                 restore_child_interrupt_vectors(&mut self.memory.bus(), child_psp)?;

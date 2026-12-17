@@ -96,12 +96,12 @@ impl LoopCache {
         // Repeated execution of one hot loop avoids hash-table probes and
         // reaches the same indirect target. Keys remain owned, and callers
         // still validate current guest code and permissions independently.
-        if let Some((key, function)) = &self.last {
-            if key == plan {
-                self.statistics.loop_dispatch_hits =
-                    self.statistics.loop_dispatch_hits.saturating_add(1);
-                return Some(*function);
-            }
+        if let Some((key, function)) = &self.last
+            && key == plan
+        {
+            self.statistics.loop_dispatch_hits =
+                self.statistics.loop_dispatch_hits.saturating_add(1);
+            return Some(*function);
         }
         if let Some(entry) = self.entries.get_mut(plan) {
             match entry {

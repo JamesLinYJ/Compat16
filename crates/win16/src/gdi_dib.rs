@@ -78,12 +78,19 @@ impl DibLayout16 {
     /// stride, so callers should use `bits_bytes` for those formats.
     pub fn row_bytes(self) -> Option<usize> {
         match self.header {
-            DibHeader16::Core { width, planes, bits_per_pixel, .. } =>
-                uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok(),
+            DibHeader16::Core {
+                width,
+                planes,
+                bits_per_pixel,
+                ..
+            } => uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok(),
             DibHeader16::Info {
-                width, planes, bits_per_pixel, compression, ..
-            } if matches!(compression, BI_RGB16 | BI_BITFIELDS16 | BI_ALPHABITFIELDS16) =>
-                uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok(),
+                width,
+                planes,
+                bits_per_pixel,
+                compression: BI_RGB16 | BI_BITFIELDS16 | BI_ALPHABITFIELDS16,
+                ..
+            } => uncompressed_row_bytes(i64::from(width), planes, bits_per_pixel).ok(),
             DibHeader16::Info { .. } => None,
         }
     }
@@ -143,10 +150,7 @@ impl DibLayoutMode {
 /// extents. `header_prefix` need only contain the fixed 12- or 40-byte header;
 /// callers then use `info_bytes()` to read the full variable-sized header and
 /// color table from guest memory.
-pub fn info_layout(
-    header_prefix: &[u8],
-    color_usage: u16,
-) -> Result<DibLayout16, DibLayoutError> {
+pub fn info_layout(header_prefix: &[u8], color_usage: u16) -> Result<DibLayout16, DibLayoutError> {
     layout_with_mode(header_prefix, color_usage, DibLayoutMode::Input)
 }
 
@@ -163,8 +167,8 @@ fn layout_with_mode(
     }
     // Header size is the shared discriminator and extension length. Read this
     // scalar first, then decode the selected fixed prefix as one wire value.
-    let header_size = read_u32(header_prefix, wire::HEADER_SIZE_OFFSET)
-        .ok_or(DibLayoutError::TruncatedHeader)?;
+    let header_size =
+        read_u32(header_prefix, wire::HEADER_SIZE_OFFSET).ok_or(DibLayoutError::TruncatedHeader)?;
     if header_size == BITMAPCOREHEADER16_SIZE as u32 {
         if header_prefix.len() < BITMAPCOREHEADER16_SIZE {
             return Err(DibLayoutError::TruncatedHeader);
@@ -180,27 +184,24 @@ fn layout_with_mode(
         let planes = core.planes.get();
         let bits_per_pixel = core.bits_per_pixel.get();
         validate_planes(planes)?;
-        let colors = if mode.is_output() && matches!(bits_per_pixel, 1..=8) {
+        let colors = if bits_per_pixel <= 8 && (bits_per_pixel != 0 || !mode.is_output()) {
             1_u64
                 .checked_shl(u32::from(bits_per_pixel))
                 .ok_or(DibLayoutError::SizeOverflow)?
-        } else if !mode.is_output() && bits_per_pixel <= 8 {
-            1_u64.checked_shl(u32::from(bits_per_pixel)).ok_or(DibLayoutError::SizeOverflow)?
         } else {
             0
         };
-        let table_entry_bytes = if color_usage == DIB_PAL_COLORS16 { 2 } else { 3 };
+        let table_entry_bytes = if color_usage == DIB_PAL_COLORS16 {
+            2
+        } else {
+            3
+        };
         let color_table_bytes = checked_mul(colors, table_entry_bytes)?;
         let bits_offset = checked_add(BITMAPCOREHEADER16_SIZE, color_table_bytes)?;
         let bits_bytes = if mode.is_query_only() {
             0
         } else {
-            uncompressed_image_bytes(
-                i64::from(width),
-                i64::from(height),
-                planes,
-                bits_per_pixel,
-            )?
+            uncompressed_image_bytes(i64::from(width), i64::from(height), planes, bits_per_pixel)?
         };
         let total_bytes = checked_add(bits_offset, bits_bytes)?;
         return Ok(DibLayout16 {
@@ -242,9 +243,7 @@ fn layout_with_mode(
     let colors_used = info.colors_used.get();
     validate_planes(planes)?;
 
-    if bits_per_pixel == 0
-        && !matches!(compression, BI_JPEG16 | BI_PNG16)
-    {
+    if bits_per_pixel == 0 && !matches!(compression, BI_JPEG16 | BI_PNG16) {
         return Err(DibLayoutError::InvalidBitCount);
     }
     let header_bytes = usize::try_from(header_size).map_err(|_| DibLayoutError::SizeOverflow)?;
@@ -271,26 +270,29 @@ fn layout_with_mode(
         1_u64
             .checked_shl(u32::from(bits_per_pixel))
             .ok_or(DibLayoutError::SizeOverflow)?
-    } else if mode.is_output() {
-        0
-    } else if matches!(compression, BI_JPEG16 | BI_PNG16) {
+    } else if mode.is_output() || matches!(compression, BI_JPEG16 | BI_PNG16) {
         0
     } else if colors_used != 0 {
         u64::from(colors_used)
-    } else if bits_per_pixel <= 8
-        && matches!(compression, BI_RGB16 | BI_RLE8_16 | BI_RLE4_16)
-    {
-        1_u64.checked_shl(u32::from(bits_per_pixel)).ok_or(DibLayoutError::SizeOverflow)?
+    } else if bits_per_pixel <= 8 && matches!(compression, BI_RGB16 | BI_RLE8_16 | BI_RLE4_16) {
+        1_u64
+            .checked_shl(u32::from(bits_per_pixel))
+            .ok_or(DibLayoutError::SizeOverflow)?
     } else {
         0
     };
-    let color_entry_bytes = if color_usage == DIB_PAL_COLORS16 { 2 } else { 4 };
+    let color_entry_bytes = if color_usage == DIB_PAL_COLORS16 {
+        2
+    } else {
+        4
+    };
     let color_table_bytes = checked_mul(color_count, color_entry_bytes)?;
     let bits_offset = checked_add(color_table_offset, color_table_bytes)?;
     let bits_bytes = if mode.is_query_only() {
         0
     } else if matches!(compression, BI_RGB16 | BI_BITFIELDS16 | BI_ALPHABITFIELDS16) {
-        let minimum = uncompressed_image_bytes(width.into(), height.into(), planes, bits_per_pixel)?;
+        let minimum =
+            uncompressed_image_bytes(width.into(), height.into(), planes, bits_per_pixel)?;
         minimum.max(usize::try_from(image_size).map_err(|_| DibLayoutError::SizeOverflow)?)
     } else if image_size != 0 {
         usize::try_from(image_size).map_err(|_| DibLayoutError::SizeOverflow)?
@@ -391,10 +393,7 @@ pub fn core_to_info_header(
 
 /// Computes and validates the required extent of a packed DIB. Extra trailing
 /// bytes are allowed because global allocations can include caller-owned data.
-pub fn packed_dib_layout(
-    packed: &[u8],
-    color_usage: u16,
-) -> Result<DibLayout16, DibLayoutError> {
+pub fn packed_dib_layout(packed: &[u8], color_usage: u16) -> Result<DibLayout16, DibLayoutError> {
     let layout = info_layout(packed, color_usage)?;
     if packed.len() < layout.bits_offset {
         return Err(DibLayoutError::TruncatedInfo);
@@ -407,10 +406,7 @@ pub fn packed_dib_layout(
 
 /// Checks a separately supplied BITMAPINFO header/table buffer while leaving
 /// image bytes in their independent guest pointer argument.
-pub fn validate_info_bytes(
-    info: &[u8],
-    layout: DibLayout16,
-) -> Result<(), DibLayoutError> {
+pub fn validate_info_bytes(info: &[u8], layout: DibLayout16) -> Result<(), DibLayoutError> {
     if info.len() < layout.info_bytes() {
         return Err(DibLayoutError::TruncatedInfo);
     }
@@ -431,7 +427,9 @@ fn uncompressed_image_bytes(
     validate_planes(planes)?;
     let planes = u64::from(planes);
     let stride_bytes = uncompressed_row_bytes_u64(width, planes, bits_per_pixel)?;
-    let total = stride_bytes.checked_mul(height).ok_or(DibLayoutError::SizeOverflow)?;
+    let total = stride_bytes
+        .checked_mul(height)
+        .ok_or(DibLayoutError::SizeOverflow)?;
     usize::try_from(total).map_err(|_| DibLayoutError::SizeOverflow)
 }
 
@@ -469,7 +467,9 @@ fn uncompressed_row_bytes_u64(
 
 fn checked_mul(left: u64, right: usize) -> Result<usize, DibLayoutError> {
     let right = u64::try_from(right).map_err(|_| DibLayoutError::SizeOverflow)?;
-    let value = left.checked_mul(right).ok_or(DibLayoutError::SizeOverflow)?;
+    let value = left
+        .checked_mul(right)
+        .ok_or(DibLayoutError::SizeOverflow)?;
     usize::try_from(value).map_err(|_| DibLayoutError::SizeOverflow)
 }
 
@@ -478,7 +478,11 @@ fn validate_planes(planes: u16) -> Result<(), DibLayoutError> {
     // changes the buffer calculation without changing the native header.
     // https://learn.microsoft.com/windows/win32/api/wingdi/ns-wingdi-bitmapcoreheader
     // https://learn.microsoft.com/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader
-    if planes == 1 { Ok(()) } else { Err(DibLayoutError::InvalidPlanes) }
+    if planes == 1 {
+        Ok(())
+    } else {
+        Err(DibLayoutError::InvalidPlanes)
+    }
 }
 
 fn checked_add(left: usize, right: usize) -> Result<usize, DibLayoutError> {
@@ -486,5 +490,7 @@ fn checked_add(left: usize, right: usize) -> Result<usize, DibLayoutError> {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?,
+    ))
 }

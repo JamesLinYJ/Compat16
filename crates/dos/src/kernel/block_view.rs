@@ -35,9 +35,7 @@ impl DosBlockExtent {
 
     /// Checked real-mode guest base address of the allocation data.
     pub fn guest_base(self) -> Option<PhysAddr> {
-        u32::from(self.data_segment)
-            .checked_mul(16)
-            .map(PhysAddr)
+        u32::from(self.data_segment).checked_mul(16).map(PhysAddr)
     }
 
     /// Checked byte length represented by the DOS paragraph count.
@@ -62,7 +60,10 @@ impl DosKernel {
                 "DOS MCB chain has not been initialized",
             ));
         }
-        let Some(length) = u32::try_from(byte_length).ok().filter(|length| *length != 0) else {
+        let Some(length) = u32::try_from(byte_length)
+            .ok()
+            .filter(|length| *length != 0)
+        else {
             return Ok(None);
         };
         let Some(end) = base.0.checked_add(length) else {

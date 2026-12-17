@@ -4,7 +4,9 @@ use crate::local_heap::{LOCAL_ENTRY_FIXED, prepare_local_heap_init};
 fn segment(size: usize) -> Vec<u8> {
     let mut bytes = vec![0; size];
     prepare_local_heap_init(size, 0x10, (size - 1) as u16)
-        .expect("heap initialization plan").apply_to_slice(&mut bytes).expect("heap initialization");
+        .expect("heap initialization plan")
+        .apply_to_slice(&mut bytes)
+        .expect("heap initialization");
     bytes
 }
 
@@ -25,14 +27,34 @@ fn populated() -> (Vec<u8>, u16, u16, u16) {
 fn assert_corrupt_without_writes(bytes: &mut [u8], atom: u16) {
     let before = bytes.to_vec();
     let mut heap = LocalHeap::open(bytes).expect("heap metadata remains valid");
-    assert!(matches!(heap.atom_entries(), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_handle(atom), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_name(atom), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_init(37), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_add(b"Other", None, 1), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_delete(atom), Err(LocalHeapError::CorruptAtomTable { .. })));
-    assert!(matches!(heap.atom_allocation_size(None, Some(5)),
-        Err(LocalHeapError::CorruptAtomTable { .. })));
+    assert!(matches!(
+        heap.atom_entries(),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_handle(atom),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_name(atom),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_init(37),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_add(b"Other", None, 1),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_delete(atom),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
+    assert!(matches!(
+        heap.atom_allocation_size(None, Some(5)),
+        Err(LocalHeapError::CorruptAtomTable { .. })
+    ));
     assert!(heap.take_write_spans().is_empty());
     assert_eq!(heap.dgroup, before);
 }
@@ -59,10 +81,17 @@ fn initialization_is_fixed_defaulted_and_idempotent() {
     let table = read_word(heap.dgroup, 8).expect("table");
     assert_ne!(table, 0);
     assert_eq!(table & 3, 0);
-    assert_eq!(read_word(heap.dgroup, usize::from(table)), Some(DEFAULT_BUCKETS));
+    assert_eq!(
+        read_word(heap.dgroup, usize::from(table)),
+        Some(DEFAULT_BUCKETS)
+    );
     assert!(heap.size(table).expect("fixed size") >= 76);
     assert!(heap.count_free().expect("free space") < free_before);
-    assert!(heap.take_write_spans().iter().any(|span| span.start <= 8 && span.end >= 10));
+    assert!(
+        heap.take_write_spans()
+            .iter()
+            .any(|span| span.start <= 8 && span.end >= 10)
+    );
     let before = heap.dgroup.to_vec();
     assert_eq!(heap.atom_init(1), Ok(1));
     assert_eq!(heap.atom_init(-1), Ok(0));
@@ -82,13 +111,19 @@ fn lazy_add_uses_real_fixed_blocks_and_preserves_guest_bytes() {
     assert_eq!(heap.atom_name(atom), Ok(Some(name.to_vec())));
     assert_eq!(heap.flags(handle), Ok(0));
     assert!(heap.size(handle).expect("local size") >= 10);
-    let entry = heap.snapshot_entries().expect("local heap snapshot").into_iter()
-        .find(|entry| entry.handle == handle).expect("atom is a real arena");
+    let entry = heap
+        .snapshot_entries()
+        .expect("local heap snapshot")
+        .into_iter()
+        .find(|entry| entry.handle == handle)
+        .expect("atom is a real arena");
     assert_eq!(entry.flags, LOCAL_ENTRY_FIXED);
     assert_eq!(entry.address, handle);
     assert_eq!(heap.dgroup[usize::from(handle) + 4], 4);
-    assert_eq!(&heap.dgroup[usize::from(handle) + 5..usize::from(handle) + 10],
-        &[0x82, 0xa0, b'A', 0xe9, 0]);
+    assert_eq!(
+        &heap.dgroup[usize::from(handle) + 5..usize::from(handle) + 10],
+        &[0x82, 0xa0, b'A', 0xe9, 0]
+    );
     let ordinary = heap.alloc(0, 20).expect("ordinary allocation");
     assert_eq!(heap.atom_handle(atom_for_handle(ordinary)), Ok(0));
     assert_eq!(heap.atom_name(atom_for_handle(ordinary)), Ok(None));
@@ -103,11 +138,17 @@ fn duplicates_increment_only_references_and_preserve_original_spelling() {
     assert_eq!(heap.atom_entries().expect("entries")[0].references, 2);
     assert_eq!(heap.atom_name(atom), Ok(Some(b"Name".to_vec())));
     assert_eq!(heap.count_free(), Ok(free_before));
-    assert_eq!(heap.take_write_spans(), vec![usize::from(handle) + 2..usize::from(handle) + 4]);
+    assert_eq!(
+        heap.take_write_spans(),
+        vec![usize::from(handle) + 2..usize::from(handle) + 4]
+    );
     assert_eq!(heap.atom_delete(atom), Ok(0));
     assert_eq!(heap.atom_entries().expect("entries")[0].references, 1);
     assert_eq!(heap.atom_handle(atom), Ok(handle));
-    assert_eq!(heap.take_write_spans(), vec![usize::from(handle) + 2..usize::from(handle) + 4]);
+    assert_eq!(
+        heap.take_write_spans(),
+        vec![usize::from(handle) + 2..usize::from(handle) + 4]
+    );
 }
 
 #[test]
@@ -185,9 +226,15 @@ fn failed_add_rolls_back_intermediate_movable_compaction() {
         }
         // Put the handle table before the hole and movable arena, so it does
         // not become a fixed barrier between them during the attempted move.
-        assert_ne!(heap.alloc(super::super::LMEM_MOVEABLE, 0).expect("handle table"), 0);
+        assert_ne!(
+            heap.alloc(super::super::LMEM_MOVEABLE, 0)
+                .expect("handle table"),
+            0
+        );
         let hole = heap.alloc(0, 64).expect("hole");
-        let moving = heap.alloc(super::super::LMEM_MOVEABLE, 96).expect("movable");
+        let moving = heap
+            .alloc(super::super::LMEM_MOVEABLE, 96)
+            .expect("movable");
         let tail = heap.largest_free_payload().expect("remaining capacity");
         assert_ne!(heap.alloc(0, tail).expect("fill remainder"), 0);
         assert_eq!(heap.free(hole), Ok(0));
@@ -198,7 +245,10 @@ fn failed_add_rolls_back_intermediate_movable_compaction() {
         assert_eq!(heap.atom_add(&[b'x'; 255], None, 0), Ok(0));
         assert!(heap.take_write_spans().is_empty());
         assert_eq!(heap.dgroup, before);
-        assert_eq!(heap.entry(moving).expect("entry").expect("live").addr, address);
+        assert_eq!(
+            heap.entry(moving).expect("entry").expect("live").addr,
+            address
+        );
 
         // A normal failed allocation keeps its compaction. This demonstrates
         // that the atom attempt above really needed to roll that movement back.
@@ -253,7 +303,12 @@ fn reopening_and_copying_a_segment_preserves_the_entire_atom_state() {
     assert_eq!(heap.atom_entries().expect("entries")[0].references, 2);
     assert_ne!(copied, bytes);
     let mut other = segment(0x800);
-    assert_eq!(LocalHeap::open(&mut other).expect("other DS").atom_handle(atom), Ok(0));
+    assert_eq!(
+        LocalHeap::open(&mut other)
+            .expect("other DS")
+            .atom_handle(atom),
+        Ok(0)
+    );
 }
 
 #[test]
@@ -270,8 +325,15 @@ fn invalid_table_owners_and_bounds_are_rejected() {
             0 => heap.info,
             1 => heap.first + ARENA_HEADER_BYTES as u16,
             2 => table + 4,
-            _ => heap.arenas().expect("arenas").into_iter()
-                .find(|arena| arena.free && arena.start != heap.last).expect("free arena").start + 4,
+            _ => {
+                heap.arenas()
+                    .expect("arenas")
+                    .into_iter()
+                    .find(|arena| arena.free && arena.start != heap.last)
+                    .expect("free arena")
+                    .start
+                    + 4
+            }
         };
         put(heap.dgroup, 8, pointer);
         assert_corrupt_without_writes(&mut bytes, atom);
@@ -288,10 +350,14 @@ fn table_cannot_alias_a_movable_block_or_its_handle_table() {
     for handle_table in [false, true] {
         let mut bytes = segment(0x800);
         let mut heap = LocalHeap::open(&mut bytes).expect("open");
-        let movable = heap.alloc(super::super::LMEM_MOVEABLE, 80).expect("movable");
+        let movable = heap
+            .alloc(super::super::LMEM_MOVEABLE, 80)
+            .expect("movable");
         assert_ne!(movable, 0);
         let pointer = if handle_table {
-            heap.handle_tables(&heap.arenas().expect("arenas")).expect("tables")[0].start
+            heap.handle_tables(&heap.arenas().expect("arenas"))
+                .expect("tables")[0]
+                .start
         } else {
             heap.lock(movable).expect("address") - MOVEABLE_PREFIX_BYTES as u16
         };
@@ -333,6 +399,9 @@ fn malformed_entry_lengths_references_and_terminators_are_rejected() {
 #[test]
 fn dangling_entries_are_corruption_instead_of_arbitrary_fixed_handles() {
     let (mut bytes, atom, handle, _) = populated();
-    assert_eq!(LocalHeap::open(&mut bytes).expect("open").free(handle), Ok(0));
+    assert_eq!(
+        LocalHeap::open(&mut bytes).expect("open").free(handle),
+        Ok(0)
+    );
     assert_corrupt_without_writes(&mut bytes, atom);
 }

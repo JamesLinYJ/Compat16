@@ -62,10 +62,8 @@ pub(super) struct CompareItemStruct16Wire {
 
 const _: () = {
     use super::{
-        compare_item_struct16_offsets as compare,
-        delete_item_struct16_offsets as delete,
-        draw_item_struct16_offsets as draw,
-        measure_item_struct16_offsets as measure,
+        compare_item_struct16_offsets as compare, delete_item_struct16_offsets as delete,
+        draw_item_struct16_offsets as draw, measure_item_struct16_offsets as measure,
     };
 
     assert!(core::mem::size_of::<DrawItemStruct16Wire>() == draw::SIZE);

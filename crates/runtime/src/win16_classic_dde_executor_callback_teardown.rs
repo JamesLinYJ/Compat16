@@ -1,5 +1,7 @@
 //! Exact teardown of entered classic-DDE guest callback frames.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -57,9 +59,7 @@ impl Win16State {
         let result = self.cancel_classic_dde_callback_frame_after_abort(
             callback_id,
             ended,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
             &mut frame,
         );
@@ -75,12 +75,12 @@ impl Win16State {
         &mut self,
         callback_id: CallbackFrameId,
         ended: &super::super::execute::Win16TaskExecutionEnded,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         frame: &mut super::super::classic_dde_dispatch::ClassicDdeGuestCallbackFrame,
     ) -> Result<(), RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let callback_step = frame.continuation.callback_step.clone().ok_or_else(|| {
             RuntimeError::new(
                 Kind::HostFailure,
@@ -102,7 +102,11 @@ impl Win16State {
             id: callback_step.operation_id,
             worker_generation: callback_step.worker_generation,
         };
-        if frame.continuation.operation.is_some_and(|operation| operation != identity) {
+        if frame
+            .continuation
+            .operation
+            .is_some_and(|operation| operation != identity)
+        {
             return Err(dde_invariant(
                 "classic DDE teardown callback changed its source operation identity",
             ));
@@ -167,9 +171,7 @@ impl Win16State {
                 ended,
                 CallbackKind::ClassicDde,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut frame.guest_frame,
             )?;
         }
@@ -199,7 +201,8 @@ impl Win16State {
                 match replied {
                     Win16HostClassicDdeStep::Started(operation)
                         if operation == identity
-                            && callback_step.source == Win16ClassicDdeCallbackSource::ParkedUserWait =>
+                            && callback_step.source
+                                == Win16ClassicDdeCallbackSource::ParkedUserWait =>
                     {
                         self.resume_classic_dde_host_call(identity, None, host)?
                     }
@@ -230,7 +233,9 @@ impl Win16State {
                 operation: terminal_operation,
                 result: Win16HostClassicDdeResult::CallbackResumed(frame_id),
                 source_retired,
-            } if *terminal_operation == identity && *frame_id == callback_step.frame => source_retired,
+            } if *terminal_operation == identity && *frame_id == callback_step.frame => {
+                source_retired
+            }
             _ => {
                 return Err(RuntimeError::new(
                     Kind::HostFailure,
@@ -266,5 +271,4 @@ impl Win16State {
         }
         Ok(())
     }
-
 }

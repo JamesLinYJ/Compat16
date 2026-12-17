@@ -143,7 +143,7 @@ pub fn fcb_mutation_program(protected: bool, prc: bool) -> Vec<u8> {
         code.fail_if(0x85);
         code.emit(&[0x80, 0x3e]);
         code.word(base + 0x662);
-        code.emit(&[b'e']);
+        code.emit(b"e");
         code.fail_if(0x85);
         code.interrupt(0x3e00);
         code.fail_if(0x82);

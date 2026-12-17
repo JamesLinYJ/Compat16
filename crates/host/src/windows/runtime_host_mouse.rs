@@ -19,7 +19,7 @@ pub(super) fn mouse_available(host: &WindowsHost) -> bool {
 }
 
 pub(super) fn take_mouse_input(host: &mut WindowsHost) -> Result<Option<MouseInput>, RuntimeError> {
-    if !mouse_available(host) || host.vga_window.is_active() {
+    if !mouse_available(host) || (host.vga_window.is_active() && !host.vga_window.windowed()) {
         return Ok(None);
     }
     Ok(host.mouse_inputs.pop_front())

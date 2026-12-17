@@ -142,10 +142,13 @@ impl Cpu {
         &self,
         binding: &B,
     ) -> Result<LegacyCpuCallContinuation<B::Proof>, LegacyCpuContinuationError<B::Error>> {
-        self.check_legacy_boundary().map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_boundary()
+            .map_err(LegacyCpuContinuationError::Cpu)?;
         let context = self.capture_context();
         validate_legacy_context(&context).map_err(LegacyCpuContinuationError::Cpu)?;
-        let proof = binding.capture(&context.registers).map_err(LegacyCpuContinuationError::Binding)?;
+        let proof = binding
+            .capture(&context.registers)
+            .map_err(LegacyCpuContinuationError::Binding)?;
         Ok(LegacyCpuCallContinuation {
             inner: LegacySavedState {
                 origin: Arc::clone(&self.call_continuation_origin),
@@ -167,9 +170,8 @@ impl Cpu {
         target: LegacyRegisterTransfer,
         binding: &B,
     ) -> Result<PreparedLegacyCallResume<B::Proof>, LegacyCpuContinuationError<B::Error>> {
-        let prepared = self.prepare_legacy_resume(
-            &saved.inner, policy, Some(boundary), target, binding,
-        )?;
+        let prepared =
+            self.prepare_legacy_resume(&saved.inner, policy, Some(boundary), target, binding)?;
         Ok(PreparedLegacyCallResume { inner: prepared })
     }
 
@@ -192,9 +194,11 @@ impl Cpu {
     ) -> Result<(), LegacyCpuContinuationError<B::Error>> {
         // An ABI adapter executes outside the decoder, so its checked commit
         // needs its own boundary identity rather than pretending to execute RETF.
-        let sequence = self.next_call_boundary_sequence().ok_or(
-            LegacyCpuContinuationError::Cpu(CpuCallResumeError::BoundarySequenceExhausted),
-        )?;
+        let sequence =
+            self.next_call_boundary_sequence()
+                .ok_or(LegacyCpuContinuationError::Cpu(
+                    CpuCallResumeError::BoundarySequenceExhausted,
+                ))?;
         self.commit_legacy_resume(prepared.inner, binding)?;
         self.call_boundary_sequence = sequence;
         self.control_transfer = Some(ControlTransfer::AdapterReturn);
@@ -207,10 +211,13 @@ impl Cpu {
         &self,
         binding: &B,
     ) -> Result<LegacyCpuParkedContinuation<B::Proof>, LegacyCpuContinuationError<B::Error>> {
-        self.check_legacy_boundary().map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_boundary()
+            .map_err(LegacyCpuContinuationError::Cpu)?;
         let context = self.capture_context();
         validate_legacy_context(&context).map_err(LegacyCpuContinuationError::Cpu)?;
-        let proof = binding.capture(&context.registers).map_err(LegacyCpuContinuationError::Binding)?;
+        let proof = binding
+            .capture(&context.registers)
+            .map_err(LegacyCpuContinuationError::Binding)?;
         Ok(LegacyCpuParkedContinuation {
             inner: LegacySavedState {
                 origin: Arc::clone(&self.call_continuation_origin),
@@ -252,8 +259,10 @@ impl Cpu {
         target: LegacyRegisterTransfer,
         binding: &B,
     ) -> Result<LegacyPreparedState<B::Proof>, LegacyCpuContinuationError<B::Error>> {
-        self.check_legacy_ticket(saved).map_err(LegacyCpuContinuationError::Cpu)?;
-        self.check_legacy_boundary().map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_ticket(saved)
+            .map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_boundary()
+            .map_err(LegacyCpuContinuationError::Cpu)?;
         if boundary.is_none() && self.call_boundary_sequence < saved.sequence {
             return Err(LegacyCpuContinuationError::Cpu(
                 CpuCallResumeError::PreparedStateChanged,
@@ -309,11 +318,14 @@ impl Cpu {
             }
         }
 
-        let observed_saved = binding.capture(&saved.context.registers)
+        let observed_saved = binding
+            .capture(&saved.context.registers)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        let current_binding = binding.capture(&current.registers)
+        let current_binding = binding
+            .capture(&current.registers)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        let target_binding = binding.capture(&target.registers)
+        let target_binding = binding
+            .capture(&target.registers)
             .map_err(LegacyCpuContinuationError::Binding)?;
         let transfer = LegacyBindingTransfer {
             current: &current_binding,
@@ -322,11 +334,14 @@ impl Cpu {
             target_registers: &target.registers,
             stack_pointer: target.stack_pointer,
         };
-        binding.revalidate(&saved.binding, &observed_saved, &transfer)
+        binding
+            .revalidate(&saved.binding, &observed_saved, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        binding.revalidate(&saved.binding, &current_binding, &transfer)
+        binding
+            .revalidate(&saved.binding, &current_binding, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        binding.revalidate(&saved.binding, &target_binding, &transfer)
+        binding
+            .revalidate(&saved.binding, &target_binding, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
 
         Ok(LegacyPreparedState {
@@ -361,11 +376,13 @@ impl Cpu {
         prepared: &LegacyPreparedState<B::Proof>,
         binding: &B,
     ) -> Result<(), LegacyCpuContinuationError<B::Error>> {
-        self.check_legacy_origin(&prepared.origin).map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_origin(&prepared.origin)
+            .map_err(LegacyCpuContinuationError::Cpu)?;
         self.check_legacy_generation(prepared.generation)
             .map_err(LegacyCpuContinuationError::Cpu)?;
         check_available(&prepared.consumed).map_err(LegacyCpuContinuationError::Cpu)?;
-        self.check_legacy_boundary().map_err(LegacyCpuContinuationError::Cpu)?;
+        self.check_legacy_boundary()
+            .map_err(LegacyCpuContinuationError::Cpu)?;
         if self.call_boundary_sequence != prepared.expected_sequence
             || self.control_transfer_sequence != prepared.expected_transfer_sequence
             || self.capture_context() != prepared.expected_current
@@ -380,10 +397,14 @@ impl Cpu {
         check_legacy_execution_root(&prepared.saved, &current_context)
             .map_err(LegacyCpuContinuationError::Cpu)?;
 
-        let observed_saved = binding.capture(&prepared.saved.registers)
+        let observed_saved = binding
+            .capture(&prepared.saved.registers)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        let current = binding.capture(&self.regs).map_err(LegacyCpuContinuationError::Binding)?;
-        let target = binding.capture(&prepared.target.registers)
+        let current = binding
+            .capture(&self.regs)
+            .map_err(LegacyCpuContinuationError::Binding)?;
+        let target = binding
+            .capture(&prepared.target.registers)
             .map_err(LegacyCpuContinuationError::Binding)?;
         if current != prepared.expected_current_binding || target != prepared.target_binding {
             return Err(LegacyCpuContinuationError::Cpu(
@@ -397,11 +418,14 @@ impl Cpu {
             target_registers: &prepared.target.registers,
             stack_pointer: prepared.target.stack_pointer,
         };
-        binding.revalidate(&prepared.saved_binding, &observed_saved, &transfer)
+        binding
+            .revalidate(&prepared.saved_binding, &observed_saved, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        binding.revalidate(&prepared.saved_binding, &current, &transfer)
+        binding
+            .revalidate(&prepared.saved_binding, &current, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
-        binding.revalidate(&prepared.saved_binding, &target, &transfer)
+        binding
+            .revalidate(&prepared.saved_binding, &target, &transfer)
             .map_err(LegacyCpuContinuationError::Binding)?;
 
         Ok(())
@@ -480,8 +504,7 @@ fn check_legacy_execution_root(
     if saved.model != current.model
         || a.architectural_context_initialized
         || b.architectural_context_initialized
-        || a.execution_mode(saved.registers.eflags)
-            != b.execution_mode(current.registers.eflags)
+        || a.execution_mode(saved.registers.eflags) != b.execution_mode(current.registers.eflags)
         || a.cr0 != b.cr0
         || a.cr3 != b.cr3
         || a.cpl != b.cpl
@@ -506,7 +529,8 @@ fn check_available(consumed: &AtomicBool) -> Result<(), CpuCallResumeError> {
 }
 
 fn claim_ticket(consumed: &AtomicBool) -> Result<(), CpuCallResumeError> {
-    consumed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+    consumed
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map(|_| ())
         .map_err(|_| CpuCallResumeError::TicketConsumed)
 }

@@ -8,16 +8,23 @@ pub(super) fn decode(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<Win16ApiRequest>, Win16Error> {
-    if let Some(request) = super::gdi_internal_calls::decode(descriptor, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_internal_calls::decode(descriptor, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiInternal(request)));
     }
-    if let Some(request) = super::gdi_services_calls::decode(descriptor.id, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_services_calls::decode(descriptor.id, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiServices(request)));
     }
-    if let Some(request) = super::gdi_spool_calls::decode(descriptor.id, arguments, selectors, memory)? {
+    if let Some(request) =
+        super::gdi_spool_calls::decode(descriptor.id, arguments, selectors, memory)?
+    {
         return Ok(Some(Win16ApiRequest::GdiSpool(request)));
     }
-    if let Some(request) = super::super::call_print_queue::decode(descriptor.ordinal(), arguments)? {
+    if let Some(request) = super::super::call_print_queue::decode(descriptor.ordinal(), arguments)?
+    {
         return Ok(Some(Win16ApiRequest::PrintQueue(request)));
     }
     let request = match descriptor.id {
@@ -29,7 +36,7 @@ pub(super) fn decode(
         | Win16ExportId::GdiPlayMetaFile
         | Win16ExportId::GdiCopyMetaFile
         | Win16ExportId::GdiDeleteMetaFile => {
-            gdi_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            gdi_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::GdiCreateCompatibleDc
         | Win16ExportId::GdiDeleteDc
@@ -64,7 +71,7 @@ pub(super) fn decode(
         | Win16ExportId::GdiGetOutlineTextMetrics
         | Win16ExportId::GdiGetTextMetrics
         | Win16ExportId::GdiGetTextFace => {
-            gdi_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            gdi_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::GdiCreatePen
         | Win16ExportId::GdiCreatePenIndirect
@@ -77,7 +84,7 @@ pub(super) fn decode(
         | Win16ExportId::GdiCreateDibPatternBrush
         | Win16ExportId::GdiCreateBrushIndirect
         | Win16ExportId::GdiCreateCompatibleBitmap => {
-            gdi_objects_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            gdi_objects_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::GdiSetStretchBltMode
         | Win16ExportId::GdiGetStretchBltMode
@@ -129,7 +136,7 @@ pub(super) fn decode(
         | Win16ExportId::GdiGetViewportOrg
         | Win16ExportId::GdiGetWindowExt
         | Win16ExportId::GdiGetWindowOrg => {
-            gdi_drawing_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            gdi_drawing_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::GdiGetBkColor
         | Win16ExportId::GdiGetNearestColor
@@ -192,7 +199,7 @@ pub(super) fn decode(
         | Win16ExportId::GdiExtSelectClipRgn
         | Win16ExportId::GdiExtFloodFill
         | Win16ExportId::GdiChord => {
-            gdi_primitives_calls::decode(descriptor.id, &arguments, selectors, memory)?
+            gdi_primitives_calls::decode(descriptor.id, arguments, selectors, memory)?
         }
         Win16ExportId::GdiEscape
         | Win16ExportId::GdiStretchDibits
@@ -233,7 +240,7 @@ pub(super) fn decode(
             gdi_device_calls::decode(
                 descriptor.module().as_bytes(),
                 descriptor.ordinal(),
-                &arguments,
+                arguments,
                 selectors,
                 memory,
             )?

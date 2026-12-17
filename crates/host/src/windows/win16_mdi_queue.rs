@@ -380,9 +380,8 @@ fn verified_endpoint(state: &Rc<RefCell<WorkerState>>, hwnd: HWND) -> Option<Ver
     }
     let client = crate::windows::win32_safe::get_parent(hwnd);
     if client.is_null()
-        || mapped_native_identity(state, client).map_or(true, |(_, kind)| {
-            kind != Some(Win16HostSystemClass::MdiClient)
-        })
+        || mapped_native_identity(state, client)
+            .is_none_or(|(_, kind)| kind != Some(Win16HostSystemClass::MdiClient))
     {
         return None;
     }

@@ -1,7 +1,7 @@
 use super::{execute_cmov, execute_cmpxchg8b, execute_xadd, execute_xlat};
-use crate::x86_decode::{NormalizedInstruction, decode};
 use crate::memory_access::{AccessSite, CpuMemoryAccess};
 use crate::system::CpuSystem;
+use crate::x86_decode::{NormalizedInstruction, decode};
 use crate::{CF, CpuError, OF, RealModeSegments, ZF};
 use guest_core::{GuestMemory, MemoryError, PhysAddr, Registers};
 
@@ -34,13 +34,14 @@ impl GuestMemory for Ram {
             .0
             .checked_add(length as u32)
             .ok_or(MemoryError::AddressOverflow)?;
-        if let Some(rejected) = self.rejected_write {
-            if address.0 <= rejected && rejected < end {
-                return Err(MemoryError::ReadOnly {
-                    address: rejected,
-                    length: 1,
-                });
-            }
+        if let Some(rejected) = self.rejected_write
+            && address.0 <= rejected
+            && rejected < end
+        {
+            return Err(MemoryError::ReadOnly {
+                address: rejected,
+                length: 1,
+            });
         }
         Ok(())
     }
@@ -62,7 +63,9 @@ impl GuestMemory for Ram {
 
 fn instruction(code: &[u8], ram: &mut Ram) -> NormalizedInstruction {
     ram.put(0, code);
-    let decoded = with_bus(ram, &Registers::default(), 0, |bus| decode(bus, 0, 0).unwrap());
+    let decoded = with_bus(ram, &Registers::default(), 0, |bus| {
+        decode(bus, 0, 0).unwrap()
+    });
     NormalizedInstruction::new(decoded)
 }
 
@@ -78,33 +81,53 @@ fn with_bus<T>(
         memory,
         &resolver,
         &mut system,
-        AccessSite { opcode: 0, ip, eflags: registers.eflags },
+        AccessSite {
+            opcode: 0,
+            ip,
+            eflags: registers.eflags,
+        },
     );
     operation(&mut bus)
 }
 
-fn run_cmov(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_cmov(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     let registers = regs.clone();
     with_bus(ram, &registers, instruction.decoded.start_ip, |bus| {
         execute_cmov(regs, bus, instruction)
     })
 }
 
-fn run_xadd(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_xadd(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     let registers = regs.clone();
     with_bus(ram, &registers, instruction.decoded.start_ip, |bus| {
         execute_xadd(regs, bus, instruction)
     })
 }
 
-fn run_xlat(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_xlat(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     let registers = regs.clone();
     with_bus(ram, &registers, instruction.decoded.start_ip, |bus| {
         execute_xlat(regs, bus, instruction)
     })
 }
 
-fn run_cmpxchg8b(regs: &mut Registers, ram: &mut Ram, instruction: &NormalizedInstruction) -> Result<(), CpuError> {
+fn run_cmpxchg8b(
+    regs: &mut Registers,
+    ram: &mut Ram,
+    instruction: &NormalizedInstruction,
+) -> Result<(), CpuError> {
     let registers = regs.clone();
     with_bus(ram, &registers, instruction.decoded.start_ip, |bus| {
         execute_cmpxchg8b(regs, bus, instruction)
@@ -141,8 +164,10 @@ fn xadd_same_register_retains_the_sum() {
 #[test]
 fn xlat_uses_segment_override_and_does_not_change_flags() {
     let mut ram = Ram::new(0x20000);
-    let mut regs = Registers::default();
-    regs.fs = 0x200;
+    let mut regs = Registers {
+        fs: 0x200,
+        ..Default::default()
+    };
     regs.set_bx(0x20);
     regs.set_al(3);
     regs.eflags = 2 | CF | OF;
@@ -158,8 +183,10 @@ fn xlat_uses_segment_override_and_does_not_change_flags() {
 #[test]
 fn address_size_override_xlat_uses_ebx_and_wraps_at_32_bits() {
     let mut ram = Ram::new(0x30000);
-    let mut regs = Registers::default();
-    regs.ebx = u32::MAX;
+    let mut regs = Registers {
+        ebx: u32::MAX,
+        ..Default::default()
+    };
     regs.set_al(0x24);
     ram.bytes[0x23] = 0x5c;
     let decoded = instruction(&[0x67, 0xd7], &mut ram); // XLAT with 32-bit address size
@@ -172,16 +199,23 @@ fn address_size_override_xlat_uses_ebx_and_wraps_at_32_bits() {
 #[test]
 fn address_size_override_xlat_still_checks_real_mode_segment_limit() {
     let mut ram = Ram::new(0x30000);
-    let mut regs = Registers::default();
-    regs.ebx = 0x1_0020;
+    let mut regs = Registers {
+        ebx: 0x1_0020,
+        ..Default::default()
+    };
     regs.set_al(3);
     ram.bytes[0x1_0023] = 0x5c;
     let decoded = instruction(&[0x67, 0xd7], &mut ram);
     let before = regs.clone();
 
     // Address-size overrides do not enlarge a real-mode segment's limit.
-    assert_eq!(run_xlat(&mut regs, &mut ram, &decoded),
-        Err(CpuError::GeneralProtectionFault { error_code: 0, ip: 0 }));
+    assert_eq!(
+        run_xlat(&mut regs, &mut ram, &decoded),
+        Err(CpuError::GeneralProtectionFault {
+            error_code: 0,
+            ip: 0
+        })
+    );
     assert_eq!(regs, before);
 }
 
@@ -203,8 +237,10 @@ fn cmov_moves_only_when_true_and_preserves_flags() {
 #[test]
 fn cmov_reads_memory_even_when_condition_is_false() {
     let mut ram = Ram::new(0x10000);
-    let mut regs = Registers::default();
-    regs.ds = 0x1000;
+    let mut regs = Registers {
+        ds: 0x1000,
+        ..Default::default()
+    };
     regs.set_ax(0x1111);
     regs.eflags = 2 | ZF;
     let before = regs.clone();

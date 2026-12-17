@@ -485,15 +485,14 @@ fn reserve_and_post(
 
 fn rollback_exact(id: u64, source: Win16GuestNotificationSource) {
     QUEUE_STATE.with(|slot| {
-        if let Ok(mut state) = slot.try_borrow_mut() {
-            if state
+        if let Ok(mut state) = slot.try_borrow_mut()
+            && state
                 .carriers
                 .get(&id)
                 .is_some_and(|carrier| carrier.notification.source == source)
-            {
-                state.carriers.remove(&id);
-                state.source_to_carrier.remove(&source);
-            }
+        {
+            state.carriers.remove(&id);
+            state.source_to_carrier.remove(&source);
         }
     });
 }
@@ -554,10 +553,11 @@ pub(super) fn lookup(
             }
         };
         if matches!(carrier.state, CarrierState::Retired(_)) || !target_live {
-            if !target_live && !matches!(carrier.state, CarrierState::Retired(_)) {
-                if let Some(saved) = state.carriers.get_mut(&id) {
-                    saved.state = CarrierState::Retired(RetirementReason::ExactTargetChanged);
-                }
+            if !target_live
+                && !matches!(carrier.state, CarrierState::Retired(_))
+                && let Some(saved) = state.carriers.get_mut(&id)
+            {
+                saved.state = CarrierState::Retired(RetirementReason::ExactTargetChanged);
             }
             if remove {
                 remove_exact(&mut state, id);
@@ -572,10 +572,10 @@ pub(super) fn lookup(
 }
 
 fn remove_exact(state: &mut QueueState, id: u64) {
-    if let Some(carrier) = state.carriers.remove(&id) {
-        if state.source_to_carrier.get(&carrier.notification.source) == Some(&id) {
-            state.source_to_carrier.remove(&carrier.notification.source);
-        }
+    if let Some(carrier) = state.carriers.remove(&id)
+        && state.source_to_carrier.get(&carrier.notification.source) == Some(&id)
+    {
+        state.source_to_carrier.remove(&carrier.notification.source);
     }
 }
 
@@ -964,19 +964,18 @@ pub(super) fn requeue_deferred() -> Result<(), RuntimeError> {
         };
         if !target_live {
             QUEUE_STATE.with(|slot| {
-                if let Ok(mut state) = slot.try_borrow_mut() {
-                    if state.carriers.get(&id).is_some_and(|saved| {
+                if let Ok(mut state) = slot.try_borrow_mut()
+                    && state.carriers.get(&id).is_some_and(|saved| {
                         saved.state == CarrierState::Deferred && saved.deferred_order == Some(order)
-                    }) {
-                        if let Some(saved) = state.carriers.get_mut(&id) {
-                            saved.state =
-                                CarrierState::Retired(RetirementReason::ExactTargetChanged);
-                        }
-                        // WH_GETMESSAGE already removed this carrier; target
-                        // retirement cancels the accepted receipt without
-                        // projecting it onto a later HWND/HTASK generation.
-                        remove_exact(&mut state, id);
+                    })
+                {
+                    if let Some(saved) = state.carriers.get_mut(&id) {
+                        saved.state = CarrierState::Retired(RetirementReason::ExactTargetChanged);
                     }
+                    // WH_GETMESSAGE already removed this carrier; target
+                    // retirement cancels the accepted receipt without
+                    // projecting it onto a later HWND/HTASK generation.
+                    remove_exact(&mut state, id);
                 }
             });
             continue;
@@ -1017,14 +1016,13 @@ pub(super) fn requeue_deferred() -> Result<(), RuntimeError> {
             ));
         }
         QUEUE_STATE.with(|slot| {
-            if let Ok(mut state) = slot.try_borrow_mut() {
-                if let Some(saved) = state.carriers.get_mut(&id)
-                    && saved.state == CarrierState::Deferred
-                    && saved.deferred_order == Some(order)
-                {
-                    saved.state = CarrierState::Queued;
-                    saved.deferred_order = None;
-                }
+            if let Ok(mut state) = slot.try_borrow_mut()
+                && let Some(saved) = state.carriers.get_mut(&id)
+                && saved.state == CarrierState::Deferred
+                && saved.deferred_order == Some(order)
+            {
+                saved.state = CarrierState::Queued;
+                saved.deferred_order = None;
             }
         });
     }

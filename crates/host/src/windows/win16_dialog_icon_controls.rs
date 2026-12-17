@@ -209,19 +209,18 @@ pub(super) fn before_init(
                 })
                 .map(|sidecar| (sidecar.window, sidecar.hwnd))
         };
-        if let Some((window, Some(child))) = candidate {
-            if super::win16_window_identity::resolve(state, window) == Some(child as HWND)
-                && (crate::windows::win32_safe::get_parent(child as HWND)) == hwnd
-                && state
-                    .borrow()
-                    .windows_by_native
-                    .get(&child)
-                    .is_some_and(|identity| {
-                        identity.window == window && identity.creation == Some(creation)
-                    })
-            {
-                exact_children += 1;
-            }
+        if let Some((window, Some(child))) = candidate
+            && super::win16_window_identity::resolve(state, window) == Some(child as HWND)
+            && (crate::windows::win32_safe::get_parent(child as HWND)) == hwnd
+            && state
+                .borrow()
+                .windows_by_native
+                .get(&child)
+                .is_some_and(|identity| {
+                    identity.window == window && identity.creation == Some(creation)
+                })
+        {
+            exact_children += 1;
         }
     }
     if !failed

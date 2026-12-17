@@ -46,21 +46,30 @@ fn file_commit_preserves_contents_shared_cursor_and_written_fact() {
         assert_eq!(fs.next_file, next_file);
         assert!(Arc::ptr_eq(&shared, fs.files.get(&token).unwrap()));
     }
-    assert_eq!(std::fs::read(directory.0.join("COMMIT.DAT")).unwrap(), b"abcdef");
+    assert_eq!(
+        std::fs::read(directory.0.join("COMMIT.DAT")).unwrap(),
+        b"abcdef"
+    );
     let mut bytes = [0; 2];
     assert_eq!(fs.file_read(copy, &mut bytes).unwrap(), 2);
     assert_eq!(&bytes, b"cd");
     assert_eq!(fs.file_seek(file, 0, DosSeekOrigin::Current).unwrap(), 4);
 
     fs.file_close(file).unwrap();
-    assert_eq!(fs.file_commit(file).unwrap_err().code, DosErrorCode::InvalidHandle);
+    assert_eq!(
+        fs.file_commit(file).unwrap_err().code,
+        DosErrorCode::InvalidHandle
+    );
     assert_eq!(fs.file_write(copy, b"XY").unwrap(), 2);
     fs.file_commit(copy).unwrap();
     assert_eq!(fs.file_seek(copy, 0, DosSeekOrigin::Current).unwrap(), 6);
     assert_eq!(fs.file_ioctl_info(copy).unwrap(), written);
     drop(shared);
     fs.file_close(copy).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("COMMIT.DAT")).unwrap(), b"abcdXY");
+    assert_eq!(
+        std::fs::read(directory.0.join("COMMIT.DAT")).unwrap(),
+        b"abcdXY"
+    );
 }
 
 #[test]
@@ -78,16 +87,26 @@ fn file_commit_accepts_clean_read_only_normal_and_extended_access() {
             .unwrap()
             .file
         } else {
-            fs.file_open(b"READONLY.DAT", DosFileAccess::ReadOnly, DosFileSharing::DenyNone)
-                .unwrap()
+            fs.file_open(
+                b"READONLY.DAT",
+                DosFileAccess::ReadOnly,
+                DosFileSharing::DenyNone,
+            )
+            .unwrap()
         };
         let copy = fs.file_duplicate(file).unwrap();
         let clean = DosIoctlObjectInfo::File {
             drive: fs.drive(),
             written: false,
         };
-        assert_eq!(fs.files.get(&file).unwrap().lock().unwrap().access, DosFileAccess::ReadOnly);
-        assert_eq!(fs.file_write(file, b"bad").unwrap_err().code, DosErrorCode::AccessDenied);
+        assert_eq!(
+            fs.files.get(&file).unwrap().lock().unwrap().access,
+            DosFileAccess::ReadOnly
+        );
+        assert_eq!(
+            fs.file_write(file, b"bad").unwrap_err().code,
+            DosErrorCode::AccessDenied
+        );
         fs.file_seek(file, 3, DosSeekOrigin::Start).unwrap();
         let status = fs.file_status(file).unwrap();
         for token in [file, copy] {
@@ -102,7 +121,10 @@ fn file_commit_accepts_clean_read_only_normal_and_extended_access() {
         assert_eq!(&bytes, b"hanged");
         fs.file_close(copy).unwrap();
     }
-    assert_eq!(std::fs::read(directory.0.join("READONLY.DAT")).unwrap(), b"unchanged");
+    assert_eq!(
+        std::fs::read(directory.0.join("READONLY.DAT")).unwrap(),
+        b"unchanged"
+    );
     fs.file_set_attributes(b"READONLY.DAT", 0).unwrap();
 }
 
@@ -168,13 +190,19 @@ fn file_commit_uses_handle_access_instead_of_read_only_file_attributes() {
     let directory = TestDirectory::new();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
     let file = fs.file_create_new(b"READATTR.DAT", 0x01).unwrap();
-    assert_eq!(fs.files.get(&file).unwrap().lock().unwrap().access, DosFileAccess::ReadWrite);
+    assert_eq!(
+        fs.files.get(&file).unwrap().lock().unwrap().access,
+        DosFileAccess::ReadWrite
+    );
     assert_ne!(fs.file_get_attributes(b"READATTR.DAT").unwrap() & 1, 0);
     fs.file_commit(file).unwrap();
     assert_eq!(fs.file_write(file, b"initial write").unwrap(), 13);
     fs.file_commit(file).unwrap();
     fs.file_close(file).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("READATTR.DAT")).unwrap(), b"initial write");
+    assert_eq!(
+        std::fs::read(directory.0.join("READATTR.DAT")).unwrap(),
+        b"initial write"
+    );
     assert_ne!(fs.file_get_attributes(b"READATTR.DAT").unwrap() & 1, 0);
     fs.file_set_attributes(b"READATTR.DAT", 0).unwrap();
 }
@@ -192,7 +220,12 @@ fn file_commit_handles_truncation_and_length_changes_without_moving_cursor() {
     assert_eq!(fs.file_ioctl_info(file).unwrap(), clean);
     fs.file_commit(file).unwrap();
     assert_eq!(fs.file_ioctl_info(file).unwrap(), clean);
-    assert_eq!(std::fs::metadata(directory.0.join("TRUNCATE.DAT")).unwrap().len(), 0);
+    assert_eq!(
+        std::fs::metadata(directory.0.join("TRUNCATE.DAT"))
+            .unwrap()
+            .len(),
+        0
+    );
 
     fs.file_set_len(file, 5).unwrap();
     fs.file_seek(file, 9, DosSeekOrigin::Start).unwrap();
@@ -206,7 +239,12 @@ fn file_commit_handles_truncation_and_length_changes_without_moving_cursor() {
             written: true,
         },
     );
-    assert_eq!(std::fs::metadata(directory.0.join("TRUNCATE.DAT")).unwrap().len(), 5);
+    assert_eq!(
+        std::fs::metadata(directory.0.join("TRUNCATE.DAT"))
+            .unwrap()
+            .len(),
+        5
+    );
     fs.file_close(file).unwrap();
 }
 
@@ -222,7 +260,8 @@ fn file_commit_preserves_requested_access_and_exclusive_sharing() {
                 open.sharing = DosFileSharing::DenyAll;
                 fs.file_extended_open(b"EXCLUSIVE.DAT", open).unwrap().file
             } else {
-                fs.file_open(b"EXCLUSIVE.DAT", access, DosFileSharing::DenyAll).unwrap()
+                fs.file_open(b"EXCLUSIVE.DAT", access, DosFileSharing::DenyAll)
+                    .unwrap()
             };
             assert_eq!(fs.files.get(&file).unwrap().lock().unwrap().access, access);
             let copy = fs.file_duplicate(file).unwrap();
@@ -231,9 +270,16 @@ fn file_commit_preserves_requested_access_and_exclusive_sharing() {
             fs.file_close(file).unwrap();
             fs.file_commit(copy).unwrap();
             assert_eq!(fs.file_seek(copy, 0, DosSeekOrigin::Current).unwrap(), 1);
-            assert_eq!(fs.file_open(
-                b"EXCLUSIVE.DAT", DosFileAccess::ReadOnly, DosFileSharing::DenyNone,
-            ).unwrap_err().code, DosErrorCode::SharingViolation);
+            assert_eq!(
+                fs.file_open(
+                    b"EXCLUSIVE.DAT",
+                    DosFileAccess::ReadOnly,
+                    DosFileSharing::DenyNone,
+                )
+                .unwrap_err()
+                .code,
+                DosErrorCode::SharingViolation
+            );
             if access == DosFileAccess::WriteOnly {
                 assert_eq!(
                     fs.file_read(copy, &mut [0]).unwrap_err().code,
@@ -241,7 +287,10 @@ fn file_commit_preserves_requested_access_and_exclusive_sharing() {
                 );
             }
             fs.file_close(copy).unwrap();
-            assert_eq!(std::fs::read(directory.0.join("EXCLUSIVE.DAT")).unwrap(), b"xbc");
+            assert_eq!(
+                std::fs::read(directory.0.join("EXCLUSIVE.DAT")).unwrap(),
+                b"xbc"
+            );
         }
     }
 }
@@ -259,15 +308,24 @@ fn file_commit_uses_the_exact_owned_token_and_rejects_closed_tokens() {
         DosHostFile(file.0 + (1_u64 << 32)),
         DosHostFile(u64::MAX),
     ] {
-        assert_eq!(fs.file_commit(invalid).unwrap_err().code, DosErrorCode::InvalidHandle);
+        assert_eq!(
+            fs.file_commit(invalid).unwrap_err().code,
+            DosErrorCode::InvalidHandle
+        );
         assert_eq!(fs.files.len(), 2);
     }
     fs.file_commit(file).unwrap();
     fs.file_close(file).unwrap();
-    assert_eq!(fs.file_commit(file).unwrap_err().code, DosErrorCode::InvalidHandle);
+    assert_eq!(
+        fs.file_commit(file).unwrap_err().code,
+        DosErrorCode::InvalidHandle
+    );
     fs.file_commit(copy).unwrap();
     fs.file_close(copy).unwrap();
-    assert_eq!(fs.file_commit(copy).unwrap_err().code, DosErrorCode::InvalidHandle);
+    assert_eq!(
+        fs.file_commit(copy).unwrap_err().code,
+        DosErrorCode::InvalidHandle
+    );
     assert!(fs.files.is_empty());
 }
 
@@ -295,7 +353,10 @@ fn file_commit_keeps_the_full_native_cursor() {
     drop(shared);
     fs.file_close(file).unwrap();
     fs.file_close(copy).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("CURSOR.DAT")).unwrap(), b"abc");
+    assert_eq!(
+        std::fs::read(directory.0.join("CURSOR.DAT")).unwrap(),
+        b"abc"
+    );
 }
 
 #[test]
@@ -323,13 +384,19 @@ fn file_commit_propagates_native_sync_errors_even_without_a_written_fact() {
             assert_eq!(error.code, DosErrorCode::AccessDenied);
             let source = std::error::Error::source(&error).unwrap();
             assert_eq!(
-                source.downcast_ref::<std::io::Error>().unwrap().raw_os_error(),
+                source
+                    .downcast_ref::<std::io::Error>()
+                    .unwrap()
+                    .raw_os_error(),
                 Some(5),
             );
             assert_eq!(fs.file_seek(token, 0, DosSeekOrigin::Current).unwrap(), 2);
             assert_eq!(
                 fs.file_ioctl_info(token).unwrap(),
-                DosIoctlObjectInfo::File { drive: fs.drive(), written },
+                DosIoctlObjectInfo::File {
+                    drive: fs.drive(),
+                    written
+                },
             );
             assert!(Arc::ptr_eq(&shared, fs.files.get(&token).unwrap()));
         }
@@ -337,5 +404,8 @@ fn file_commit_propagates_native_sync_errors_even_without_a_written_fact() {
         fs.file_close(file).unwrap();
         fs.file_close(copy).unwrap();
     }
-    assert_eq!(std::fs::read(directory.0.join("FAIL.DAT")).unwrap(), b"unchanged");
+    assert_eq!(
+        std::fs::read(directory.0.join("FAIL.DAT")).unwrap(),
+        b"unchanged"
+    );
 }

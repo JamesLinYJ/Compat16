@@ -35,16 +35,16 @@ impl PostedDdeAdvises {
         id: Win16ClassicDdeTransferId,
     ) -> Result<(), RuntimeError> {
         use std::collections::btree_map::Entry;
-        if id.0 != 0 {
-            if let Entry::Vacant(slot) = self.pending.entry(id) {
-                slot.insert(Posted {
-                    client,
-                    server,
-                    item,
-                    options,
-                });
-                return Ok(());
-            }
+        if id.0 != 0
+            && let Entry::Vacant(slot) = self.pending.entry(id)
+        {
+            slot.insert(Posted {
+                client,
+                server,
+                item,
+                options,
+            });
+            return Ok(());
         }
         Err(RuntimeError::new(
             DiagnosticKind::InternalInvariant,
@@ -94,7 +94,8 @@ impl Win16State {
         else {
             return Ok(None);
         };
-        if self.posted_dde_advises.holds(options) || self.posted_dde_blocks.conflicts(options, true)
+        if self.posted_dde_advises.holds(options)
+            || self.posted_dde_blocks.conflicts(options, true)
             || self.in_flight_poke_global_conflicts(options, true)
         {
             return Ok(None);
@@ -196,15 +197,14 @@ impl Win16State {
             return Ok(false);
         }
         let options = self.posted_dde_advises.pending[&transfer].options;
-        if positive {
-            if let Some(allocation) = self
+        if positive
+            && let Some(allocation) = self
                 .global_handles
                 .get(&options.handle)
                 .copied()
                 .filter(|allocation| allocation.generation() == options.generation)
-            {
-                self.release_or_defer_dde_global(options.handle, allocation)?;
-            }
+        {
+            self.release_or_defer_dde_global(options.handle, allocation)?;
         }
         self.posted_dde_advises.pending.remove(&transfer);
         Ok(true)

@@ -9,9 +9,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     // file reruns validation instead of silently retaining a stale catalog.
     println!("cargo:rerun-if-changed={}", catalog_root.display());
     let catalog = abi_schema::manifest::load_catalog(&catalog_root)?;
-    println!("cargo:rerun-if-changed={}", catalog_root.join("catalog.toml").display());
-    for path in catalog.catalog().groups.iter().chain(&catalog.catalog().types) {
-        println!("cargo:rerun-if-changed={}", catalog_root.join(path).display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        catalog_root.join("catalog.toml").display()
+    );
+    for path in catalog
+        .catalog()
+        .groups
+        .iter()
+        .chain(&catalog.catalog().types)
+    {
+        println!(
+            "cargo:rerun-if-changed={}",
+            catalog_root.join(path).display()
+        );
     }
     let generated = abi_codegen::compile_catalog(&catalog);
     let output = PathBuf::from(env::var("OUT_DIR")?);

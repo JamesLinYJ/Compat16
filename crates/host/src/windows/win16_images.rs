@@ -1,5 +1,7 @@
 //! Native USER icon and cursor handles kept apart from guest 16-bit handles.
 
+type ExtractedIconSlots = (Vec<Option<Win16HostIcon>>, Vec<Option<Win16HostIcon>>);
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -507,7 +509,7 @@ impl Win16Images {
                 };
                 let returned_path = self
                     .text_codec
-                    .from_wide_bounded(&path_buffer[..path_length], max_path - 1)?
+                    .encode_from_utf16_bounded(&path_buffer[..path_length], max_path - 1)?
                     .bytes;
                 let token = self.insert_owned(guard)?;
                 Ok(Win16HostShellIconResult::AssociatedIcon {
@@ -619,7 +621,7 @@ impl Win16Images {
         large_requested: bool,
         small_count: usize,
         small_requested: bool,
-    ) -> Result<(Vec<Option<Win16HostIcon>>, Vec<Option<Win16HostIcon>>), RuntimeError> {
+    ) -> Result<ExtractedIconSlots, RuntimeError> {
         self.retain_extracted_slots_with(
             slots,
             large_count,
@@ -638,7 +640,7 @@ impl Win16Images {
         small_count: usize,
         small_requested: bool,
         mut register: impl FnMut(HICON) -> Result<u64, RuntimeError>,
-    ) -> Result<(Vec<Option<Win16HostIcon>>, Vec<Option<Win16HostIcon>>), RuntimeError> {
+    ) -> Result<ExtractedIconSlots, RuntimeError> {
         let mut result = (Vec::new(), Vec::new());
         let total = large_count.saturating_add(small_count);
         if result
@@ -692,8 +694,7 @@ impl Win16Images {
         let mut published = BTreeMap::new();
 
         if large_requested {
-            for index in 0..large_count {
-                let raw = originals[index];
+            for &raw in &originals[..large_count] {
                 if raw.is_null() {
                     result.0.push(None);
                     continue;
@@ -702,10 +703,9 @@ impl Win16Images {
                     Ok(token)
                 } else {
                     slots.take(raw, large_count, &transfer_slots);
-                    register(raw).map(|token| {
+                    register(raw).inspect(|&token| {
                         published.insert(raw as usize, token);
                         retained.push(Win16HostIcon(token));
-                        token
                     })
                 };
                 match registration {
@@ -730,10 +730,9 @@ impl Win16Images {
                     Ok(token)
                 } else {
                     slots.take(raw, large_count, &transfer_slots);
-                    register(raw).map(|token| {
+                    register(raw).inspect(|&token| {
                         published.insert(raw as usize, token);
                         retained.push(Win16HostIcon(token));
-                        token
                     })
                 };
                 match registration {

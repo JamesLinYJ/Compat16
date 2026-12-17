@@ -26,21 +26,38 @@ pub enum Win16KeyboardRequest {
     ToAscii {
         virtual_key: u16,
         scan_code: u16,
-        key_state: [u8; 256],
+        key_state: Box<[u8; 256]>,
         output: u32,
         flags: u16,
     },
     /// KEYBOARD.7: low five bits select the rate; 0xffff asks whether
     /// software speed control is supported.
-    SetSpeed { speed: u16 },
+    SetSpeed {
+        speed: u16,
+    },
     /// KEYBOARD.100 is an OS/2 screen-switch hint and has no DOS effect.
-    ScreenSwitchEnable { enabled: u16 },
-    OemKeyScan { character: u16 },
-    VirtualKeyScan { ansi_character: u8 },
-    KeyboardType { selector: i16 },
-    MapVirtualKey { code: u16, map_type: u16 },
+    ScreenSwitchEnable {
+        enabled: u16,
+    },
+    OemKeyScan {
+        character: u16,
+    },
+    VirtualKeyScan {
+        ansi_character: u8,
+    },
+    KeyboardType {
+        selector: i16,
+    },
+    MapVirtualKey {
+        code: u16,
+        map_type: u16,
+    },
     GetCodePage,
-    GetKeyNameText { parameter: i32, output: u32, capacity: u16 },
+    GetKeyNameText {
+        parameter: i32,
+        output: u32,
+        capacity: u16,
+    },
 }
 
 /// Decode the implemented KEYBOARD subset by its exact driver ordinal.
@@ -57,8 +74,8 @@ pub fn decode_keyboard_export(
         4 => {
             let key_state_far = dword(arguments, 2)?;
             let pointer = selectors.pointer_from_far(key_state_far)?;
-            let mut key_state = [0_u8; 256];
-            selectors.read(memory, pointer, &mut key_state)?;
+            let mut key_state = Box::new([0_u8; 256]);
+            selectors.read(memory, pointer, key_state.as_mut_slice())?;
             Win16KeyboardRequest::ToAscii {
                 virtual_key: word(arguments, 0)?,
                 scan_code: word(arguments, 1)?,
@@ -73,7 +90,9 @@ pub fn decode_keyboard_export(
         100 => Win16KeyboardRequest::ScreenSwitchEnable {
             enabled: word(arguments, 0)?,
         },
-        128 => Win16KeyboardRequest::OemKeyScan { character: word(arguments, 0)? },
+        128 => Win16KeyboardRequest::OemKeyScan {
+            character: word(arguments, 0)?,
+        },
         129 => Win16KeyboardRequest::VirtualKeyScan {
             ansi_character: word(arguments, 0)? as u8,
         },
@@ -109,9 +128,7 @@ pub fn decode_keyboard_export(
 
 /// Decode the one WIFEMAN API with a confirmed direct Windows code-page
 /// equivalent. The argument is a WORD and its low byte is the tested value.
-pub fn decode_wifeman_dbcs_lead_byte(
-    arguments: &[Win16Argument],
-) -> Result<u8, Win16Error> {
+pub fn decode_wifeman_dbcs_lead_byte(arguments: &[Win16Argument]) -> Result<u8, Win16Error> {
     Ok(word(arguments, 0)? as u8)
 }
 

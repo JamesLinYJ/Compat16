@@ -126,16 +126,13 @@ impl Win16State {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn palette_entries(
         &mut self,
         memory: &mut Memory,
         kind: PaletteTransferKind,
         palette: u16,
-        start: u16,
-        count: u16,
-        entries: Option<Vec<PaletteEntry16>>,
-        output: u32,
+        (start, count): (u16, u16),
+        (entries, output): (Option<Vec<PaletteEntry16>>, u32),
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         let Some(palette) = self.guest_gdi.object(palette) else {
@@ -348,16 +345,13 @@ impl Win16State {
         Ok(u32::from(copied as u16))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn dib_color_table(
         &mut self,
         memory: &mut Memory,
         kind: DibColorTableKind,
         dc: u16,
-        start: u16,
-        count: u16,
-        entries: Option<Vec<DibRgbQuad16>>,
-        output: u32,
+        (start, count): (u16, u16),
+        (entries, output): (Option<Vec<DibRgbQuad16>>, u32),
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
         let Some(dc) = self.guest_gdi.dc(dc) else {

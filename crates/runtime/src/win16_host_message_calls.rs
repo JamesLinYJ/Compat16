@@ -5,8 +5,8 @@
 //! guest-bit values kept numeric for a verified guest WndProc or the current
 //! task's thread queue.
 
-use crate::{Win16HostClass, Win16HostWindow, Win16MessageParam, Win16ScalarMessage};
 use crate::win16_runtime::guest_ranges::GuestOutputRange;
+use crate::{Win16HostClass, Win16HostWindow, Win16MessageParam, Win16ScalarMessage};
 
 /// A system-assigned registered message number returned by USER.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -14,18 +14,29 @@ pub struct Win16RegisteredMessageId(u16);
 
 impl Win16RegisteredMessageId {
     pub(crate) const fn from_result(value: u16) -> Option<Self> {
-        if value >= 0xc000 { Some(Self(value)) } else { None }
+        if value >= 0xc000 {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn registered_zero(
-        receipts: &std::collections::BTreeSet<Self>, number: u16, w_param: u16, l_param: u32,
+        receipts: &std::collections::BTreeSet<Self>,
+        number: u16,
+        w_param: u16,
+        l_param: u32,
     ) -> Option<Self> {
-        if w_param != 0 || l_param != 0 { return None; }
+        if w_param != 0 || l_param != 0 {
+            return None;
+        }
         let id = Self::from_result(number)?;
         receipts.get(&id).copied()
     }
 
-    pub const fn get(self) -> u16 { self.0 }
+    pub const fn get(self) -> u16 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,7 +59,8 @@ impl Win16DdeAtomPair {
     }
 
     pub const fn accepts(self, reply: Self) -> bool {
-        reply.application >= 0xc000 && reply.topic >= 0xc000
+        reply.application >= 0xc000
+            && reply.topic >= 0xc000
             && (self.application == 0 || self.application == reply.application)
             && (self.topic == 0 || self.topic == reply.topic)
     }
@@ -65,22 +77,63 @@ pub struct Win16DdeRequestMatch {
 /// A USER operation executed on the dedicated native window thread.
 #[derive(Clone, Debug)]
 pub enum Win16MessageCall {
-    PostDdeUnadvise { window: Win16HostWindow, sender: Win16HostWindow, item: u16, format: u16 },
-    PostDdeRequest { window: Win16HostWindow, sender: Win16HostWindow, item: u16, format: u16 },
+    PostDdeUnadvise {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        format: u16,
+    },
+    PostDdeRequest {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        format: u16,
+    },
     /// DATA response carrying the server worker's exact received-request receipt.
-    PostDdeRequestResponse { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8>, request: Win16DdeRequestMatch },
+    PostDdeRequestResponse {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        bytes: Vec<u8>,
+        request: Win16DdeRequestMatch,
+    },
     /// None carries a warm notification. Some contains a complete shared DDEDATA snapshot.
-    PostDdeData { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Option<Vec<u8>> },
+    PostDdeData {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        bytes: Option<Vec<u8>>,
+    },
     /// Complete Win16 DDEPOKE block, including its inline value and allocation padding.
-    PostDdePoke { window: Win16HostWindow, sender: Win16HostWindow, item: u16, bytes: Vec<u8> },
+    PostDdePoke {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        bytes: Vec<u8>,
+    },
     /// Full GlobalSize bytes of a shared Win16 DDEADVISE options block.
-    PostDdeAdvise { window: Win16HostWindow, sender: Win16HostWindow, item: u16, options: Vec<u8> },
+    PostDdeAdvise {
+        window: Win16HostWindow,
+        sender: Win16HostWindow,
+        item: u16,
+        options: Vec<u8>,
+    },
     /// Receive pending sent messages for this exact task without removing a
     /// posted message, then offer the native thread's remaining time slice.
-    Yield { task_queue: crate::Win16HostTaskQueue },
+    Yield {
+        task_queue: crate::Win16HostTaskQueue,
+    },
     /// Only an explicit HWND_BROADCAST is represented by an absent server.
-    DdeInitiate { server: Option<Win16HostWindow>, client: Win16HostWindow, atoms: Win16DdeAtomPair },
-    DdeInitiateAck { client: Win16HostWindow, server: Win16HostWindow, atoms: Win16DdeAtomPair },
+    DdeInitiate {
+        server: Option<Win16HostWindow>,
+        client: Win16HostWindow,
+        atoms: Win16DdeAtomPair,
+    },
+    DdeInitiateAck {
+        client: Win16HostWindow,
+        server: Win16HostWindow,
+        atoms: Win16DdeAtomPair,
+    },
     /// HWND_BROADCAST is an explicit target, never an opaque window token.
     /// Scalar broadcasts use only messages with a checked scalar layout.
     SendBroadcast {
@@ -103,7 +156,10 @@ pub enum Win16MessageCall {
         control: Option<Win16HostWindow>,
     },
     /// A synchronous settings notification owns its optional Win16 ANSI name.
-    SendSettingBroadcast { kind: crate::Win16SettingChange, name: Option<Vec<u8>> },
+    SendSettingBroadcast {
+        kind: crate::Win16SettingChange,
+        name: Option<Vec<u8>>,
+    },
     /// A successfully registered message with zero WPARAM and LPARAM.
     RegisteredMessage {
         target: Win16RegisteredMessageTarget,
@@ -156,9 +212,13 @@ pub enum Win16MessageCall {
     },
     /// None is the documented NULL target that clears this queue's focus;
     /// an unknown nonzero guest HWND must never be translated to None.
-    SetFocus { window: Option<Win16HostWindow> },
+    SetFocus {
+        window: Option<Win16HostWindow>,
+    },
     GetFocus,
-    SetCapture { window: Win16HostWindow },
+    SetCapture {
+        window: Win16HostWindow,
+    },
     GetCapture,
     ReleaseCapture,
     GetMessagePos,
@@ -172,11 +232,17 @@ pub enum Win16MessageCall {
     QuerySendMessage,
     /// Run on the same native WndProc stack as InSendMessage. The LONG stays
     /// signed when widened to native LRESULT; no guest address is forwarded.
-    ReplyMessage { result: i32 },
+    ReplyMessage {
+        result: i32,
+    },
     GetInputState,
-    GetQueueStatus { flags: u16 },
+    GetQueueStatus {
+        flags: u16,
+    },
     GetKeyboardState,
-    SetKeyboardState { state: [u8; 256] },
+    SetKeyboardState {
+        state: Box<[u8; 256]>,
+    },
 }
 
 /// Result from one native USER message/input operation.
@@ -196,16 +262,27 @@ pub enum Win16MessageCallResult {
     Boolean(bool),
     /// `in_send` is native InSendMessage. Time and point are meaningful only
     /// when that flag is set; they are GetMessageTime and GetMessagePos.
-    QuerySend { in_send: bool, time: u32, x: i16, y: i16 },
+    QuerySend {
+        in_send: bool,
+        time: u32,
+        x: i16,
+        y: i16,
+    },
     Window(Option<Win16HostWindow>),
     Dword(u32),
     Long(i32),
     Timer(Option<u64>),
-    KeyboardState { succeeded: bool, state: [u8; 256] },
+    KeyboardState {
+        succeeded: bool,
+        state: Box<[u8; 256]>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DdeScalarPost { Request, Unadvise }
+pub(crate) enum DdeScalarPost {
+    Request,
+    Unadvise,
+}
 
 /// Guest-side bookkeeping required to finish an asynchronous Win16 call.
 /// This is intentionally separate from the host operation: return width and
@@ -214,33 +291,64 @@ pub(crate) enum DdeScalarPost { Request, Unadvise }
 pub(crate) enum Win16MessageCallContinuation {
     DdeScalarPost {
         kind: DdeScalarPost,
-        owner: guest_core::OwnerId, client: Win16HostWindow, server: Win16HostWindow, item: u16, format: u16,
+        owner: guest_core::OwnerId,
+        client: Win16HostWindow,
+        server: Win16HostWindow,
+        item: u16,
+        format: u16,
     },
     DdeDataPost {
         request: Option<Win16DdeRequestMatch>,
-        owner: guest_core::OwnerId, server: Win16HostWindow, client: Win16HostWindow, item: u16,
-        block: Option<(crate::Win16ClassicDdeGuestGlobal, win16_abi::dde_abi::DdeData16)>,
+        owner: guest_core::OwnerId,
+        server: Win16HostWindow,
+        client: Win16HostWindow,
+        item: u16,
+        block: Option<(
+            crate::Win16ClassicDdeGuestGlobal,
+            win16_abi::dde_abi::DdeData16,
+        )>,
     },
     DdePokePost {
-        sender: Win16HostWindow, recipient: Win16HostWindow, item: u16,
-        global: crate::Win16ClassicDdeGuestGlobal, release: bool,
+        sender: Win16HostWindow,
+        recipient: Win16HostWindow,
+        item: u16,
+        global: crate::Win16ClassicDdeGuestGlobal,
+        release: bool,
     },
     DdeAdvisePost {
-        client: Win16HostWindow, server: Win16HostWindow, item: u16, options: crate::Win16ClassicDdeGuestGlobal,
+        client: Win16HostWindow,
+        server: Win16HostWindow,
+        item: u16,
+        options: crate::Win16ClassicDdeGuestGlobal,
     },
     DdeItemAckPost {
         owner: guest_core::OwnerId,
         recipient: Win16HostWindow,
         ack: crate::Win16DdeItemAck,
     },
-    DdeTerminatePost { sender: Win16HostWindow, recipient: Win16HostWindow, guest_peer: u16 },
+    DdeTerminatePost {
+        sender: Win16HostWindow,
+        recipient: Win16HostWindow,
+        guest_peer: u16,
+    },
     Yield,
-    Boolean { return_kind: win16_abi::Win16ReturnKind },
+    Boolean {
+        return_kind: win16_abi::Win16ReturnKind,
+    },
     /// Keep queue waits distinct so guest work cannot complete a BOOL call.
-    WaitMessage { return_kind: win16_abi::Win16ReturnKind },
-    Window { return_kind: win16_abi::Win16ReturnKind },
-    Dword { return_kind: win16_abi::Win16ReturnKind },
-    DdeInitiate { client: Win16HostWindow, atoms: Win16DdeAtomPair },
+    WaitMessage {
+        return_kind: win16_abi::Win16ReturnKind,
+    },
+    Window {
+        return_kind: win16_abi::Win16ReturnKind,
+    },
+    Dword {
+        return_kind: win16_abi::Win16ReturnKind,
+    },
+    DdeInitiate {
+        client: Win16HostWindow,
+        atoms: Win16DdeAtomPair,
+    },
     SetTimer {
         guest_window: u16,
         host_window: Option<Win16HostWindow>,

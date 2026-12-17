@@ -1,3 +1,5 @@
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -20,20 +22,18 @@ impl Win16State {
         owner: OwnerId,
         operation: Win16Ole1OperationId,
         disposition: Win16Ole1ClientDdeDisposition,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         super::termination::note_conversation_retirement(self, owner, &disposition);
         if let Some(next) = super::super::dde_object_method::advance_sequence(
             self,
             owner,
             operation,
             disposition.clone(),
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
         )? {
             return Ok(Some(next));
@@ -43,9 +43,7 @@ impl Win16State {
             owner,
             operation,
             disposition,
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host,
         )
     }
@@ -74,11 +72,11 @@ impl Win16State {
         owner: OwnerId,
         operation: Win16Ole1OperationId,
         event_id: crate::Win16ClassicDdeEventId,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         if let Some(termination) = self
             .ole1_client_documents
             .client_dde
@@ -92,7 +90,12 @@ impl Win16State {
             return Ok(Some(method));
         }
         super::super::creation_dde::advance_event_ack(
-            self, owner, operation, event_id, cpu, dos, memory, host,
+            self,
+            owner,
+            operation,
+            event_id,
+            GuestExecution { cpu, dos, memory },
+            host,
         )
     }
 }

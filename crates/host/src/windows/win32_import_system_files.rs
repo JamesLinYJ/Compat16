@@ -531,11 +531,11 @@ fn host_find_data(
             file_size_low: common.8,
             reserved0: common.9,
             reserved1: common.10,
-            file_name: text::fixed_ansi(
+            file_name: Box::new(text::fixed_ansi(
                 codec,
                 &data.cFileName,
                 "successful FindFirst/FindNext W returned unterminated filename",
-            )?,
+            )?),
             alternate_file_name: text::fixed_ansi(
                 codec,
                 &data.cAlternateFileName,
@@ -555,90 +555,9 @@ fn host_find_data(
             file_size_low: common.8,
             reserved0: common.9,
             reserved1: common.10,
-            file_name: data.cFileName,
+            file_name: Box::new(data.cFileName),
             alternate_file_name: data.cAlternateFileName,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::super::guest_text::GuestTextCodec;
-    use super::*;
-
-    fn cp936() -> GuestTextCodec {
-        GuestTextCodec::new(936).expect("Windows should provide code page 936")
-    }
-
-    #[test]
-    fn find_data_ansi_projection_preserves_fixed_fields_and_guest_byte_arrays() {
-        let codec = cp936();
-        let mut native = WIN32_FIND_DATAW::default();
-        native.dwFileAttributes = 0x20;
-        native.ftCreationTime.dwLowDateTime = 1;
-        native.ftCreationTime.dwHighDateTime = 2;
-        native.ftLastAccessTime.dwLowDateTime = 3;
-        native.ftLastAccessTime.dwHighDateTime = 4;
-        native.ftLastWriteTime.dwLowDateTime = 5;
-        native.ftLastWriteTime.dwHighDateTime = 6;
-        native.nFileSizeHigh = 7;
-        native.nFileSizeLow = 8;
-        native.dwReserved0 = 9;
-        native.dwReserved1 = 10;
-        native.cFileName[..3].copy_from_slice(&[0x4e2d, b'A' as u16, 0]);
-        native.cAlternateFileName[..2].copy_from_slice(&[b'B' as u16, 0]);
-
-        let projected = host_find_data(codec, &native, true).unwrap();
-        let Win32HostFindData::Ansi {
-            attributes,
-            creation_time_low,
-            creation_time_high,
-            last_access_time_low,
-            last_access_time_high,
-            last_write_time_low,
-            last_write_time_high,
-            file_size_high,
-            file_size_low,
-            reserved0,
-            reserved1,
-            file_name,
-            alternate_file_name,
-        } = projected
-        else {
-            panic!("ANSI guest path must use the ANSI fixed-field record");
-        };
-        assert_eq!(
-            (attributes, creation_time_low, creation_time_high),
-            (0x20, 1, 2)
-        );
-        assert_eq!((last_access_time_low, last_access_time_high), (3, 4));
-        assert_eq!((last_write_time_low, last_write_time_high), (5, 6));
-        assert_eq!(
-            (file_size_high, file_size_low, reserved0, reserved1),
-            (7, 8, 9, 10)
-        );
-        assert_eq!(&file_name[..4], &[0xd6, 0xd0, b'A', 0]);
-        assert_eq!(&alternate_file_name[..2], &[b'B', 0]);
-    }
-
-    #[test]
-    fn find_data_wide_projection_preserves_native_fixed_width_arrays() {
-        let mut native = WIN32_FIND_DATAW::default();
-        native.cFileName[..2].copy_from_slice(&[0x4e2d, 0]);
-        native.cAlternateFileName[..2].copy_from_slice(&[b'X' as u16, 0]);
-        let projected = host_find_data(cp936(), &native, false).unwrap();
-        let Win32HostFindData::Wide {
-            file_name,
-            alternate_file_name,
-            ..
-        } = projected
-        else {
-            panic!("wide guest path must use the wide fixed-field record");
-        };
-        assert_eq!(&file_name[..2], &[0x4e2d, 0]);
-        assert_eq!(&alternate_file_name[..2], &[b'X' as u16, 0]);
-        assert_eq!(file_name.len(), 260);
-        assert_eq!(alternate_file_name.len(), 14);
     }
 }
 
@@ -766,4 +685,87 @@ fn contract(message: &'static str) -> RuntimeError {
 
 fn exhausted(resource: &'static str) -> RuntimeError {
     RuntimeError::new(Kind::ResourceExhausted, format!("{resource} exhausted"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::guest_text::GuestTextCodec;
+    use super::*;
+
+    fn cp936() -> GuestTextCodec {
+        GuestTextCodec::new(936).expect("Windows should provide code page 936")
+    }
+
+    #[test]
+    fn find_data_ansi_projection_preserves_fixed_fields_and_guest_byte_arrays() {
+        let codec = cp936();
+        let mut native = WIN32_FIND_DATAW {
+            dwFileAttributes: 0x20,
+            ..Default::default()
+        };
+        native.ftCreationTime.dwLowDateTime = 1;
+        native.ftCreationTime.dwHighDateTime = 2;
+        native.ftLastAccessTime.dwLowDateTime = 3;
+        native.ftLastAccessTime.dwHighDateTime = 4;
+        native.ftLastWriteTime.dwLowDateTime = 5;
+        native.ftLastWriteTime.dwHighDateTime = 6;
+        native.nFileSizeHigh = 7;
+        native.nFileSizeLow = 8;
+        native.dwReserved0 = 9;
+        native.dwReserved1 = 10;
+        native.cFileName[..3].copy_from_slice(&[0x4e2d, b'A' as u16, 0]);
+        native.cAlternateFileName[..2].copy_from_slice(&[b'B' as u16, 0]);
+
+        let projected = host_find_data(codec, &native, true).unwrap();
+        let Win32HostFindData::Ansi {
+            attributes,
+            creation_time_low,
+            creation_time_high,
+            last_access_time_low,
+            last_access_time_high,
+            last_write_time_low,
+            last_write_time_high,
+            file_size_high,
+            file_size_low,
+            reserved0,
+            reserved1,
+            file_name,
+            alternate_file_name,
+        } = projected
+        else {
+            panic!("ANSI guest path must use the ANSI fixed-field record");
+        };
+        assert_eq!(
+            (attributes, creation_time_low, creation_time_high),
+            (0x20, 1, 2)
+        );
+        assert_eq!((last_access_time_low, last_access_time_high), (3, 4));
+        assert_eq!((last_write_time_low, last_write_time_high), (5, 6));
+        assert_eq!(
+            (file_size_high, file_size_low, reserved0, reserved1),
+            (7, 8, 9, 10)
+        );
+        assert_eq!(&file_name[..4], &[0xd6, 0xd0, b'A', 0]);
+        assert_eq!(&alternate_file_name[..2], &[b'B', 0]);
+    }
+
+    #[test]
+    fn find_data_wide_projection_preserves_native_fixed_width_arrays() {
+        let mut native = WIN32_FIND_DATAW::default();
+        native.cFileName[..2].copy_from_slice(&[0x4e2d, 0]);
+        native.cAlternateFileName[..2].copy_from_slice(&[b'X' as u16, 0]);
+        let projected = host_find_data(cp936(), &native, false).unwrap();
+        let Win32HostFindData::Wide {
+            file_name,
+            alternate_file_name,
+            ..
+        } = projected
+        else {
+            panic!("wide guest path must use the wide fixed-field record");
+        };
+        assert_eq!(&file_name[..2], &[0x4e2d, 0]);
+        assert_eq!(&alternate_file_name[..2], &[b'X' as u16, 0]);
+        assert_eq!(file_name.len(), 260);
+        assert_eq!(alternate_file_name.len(), 14);
+    }
 }

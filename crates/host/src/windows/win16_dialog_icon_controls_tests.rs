@@ -2,13 +2,29 @@ use super::*;
 
 pub(super) fn template() -> Win16HostDialogTemplate {
     Win16HostDialogTemplate {
-        style: 0x8000_0000, x: 0, y: 0, width: 40, height: 40,
-        menu: Atom::None, menu_template: None, class: Atom::None, guest_class_name: None,
-        title: Atom::None, font: None,
+        style: 0x8000_0000,
+        x: 0,
+        y: 0,
+        width: 40,
+        height: 40,
+        menu: Atom::None,
+        menu_template: None,
+        class: Atom::None,
+        guest_class_name: None,
+        title: Atom::None,
+        font: None,
         items: vec![runtime::Win16HostDialogItem {
-            style: 0x4000_0003, x: 0, y: 0, width: 16, height: 16, id: 0xffff,
-            class: Atom::Ordinal(0x82), guest_class_name: None, title: Atom::None,
-            initial_icon: Some(runtime::Win16HostIcon(1)), creation_data: Vec::new(),
+            style: 0x4000_0003,
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+            id: 0xffff,
+            class: Atom::Ordinal(0x82),
+            guest_class_name: None,
+            title: Atom::None,
+            initial_icon: Some(runtime::Win16HostIcon(1)),
+            creation_data: Vec::new(),
         }],
     }
 }

@@ -145,9 +145,7 @@ pub(crate) struct Pe32LoaderDirectory {
 /// `Pe32ImportTarget::TypedHostService` gate route and never become call frames.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Pe32CallableTarget {
-    GuestCode {
-        address: Pe32GuestAddress,
-    },
+    GuestCode { address: Pe32GuestAddress },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

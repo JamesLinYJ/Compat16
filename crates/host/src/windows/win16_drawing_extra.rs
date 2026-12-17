@@ -1,5 +1,12 @@
 //! Native shape, region, and USER drawing operations.
 
+struct BltBounds {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
 use std::ptr;
 
 use runtime::{
@@ -64,14 +71,18 @@ pub(super) fn execute(
         } => stretch_dibits(
             dcs,
             dc,
-            destination_x,
-            destination_y,
-            destination_width,
-            destination_height,
-            source_x,
-            source_y,
-            source_width,
-            source_height,
+            BltBounds {
+                x: destination_x,
+                y: destination_y,
+                width: destination_width,
+                height: destination_height,
+            },
+            BltBounds {
+                x: source_x,
+                y: source_y,
+                width: source_width,
+                height: source_height,
+            },
             dib,
             usage,
             rop,
@@ -952,18 +963,25 @@ fn line_dda(
 fn stretch_dibits(
     dcs: &Win16Dcs,
     dc: runtime::Win16HostDc,
-    destination_x: i32,
-    destination_y: i32,
-    destination_width: i32,
-    destination_height: i32,
-    source_x: i32,
-    source_y: i32,
-    source_width: i32,
-    source_height: i32,
+    destination: BltBounds,
+    source: BltBounds,
     dib: Win16HostDib,
     usage: u32,
     rop: u32,
 ) -> Result<ResultValue, RuntimeError> {
+    let BltBounds {
+        x: destination_x,
+        y: destination_y,
+        width: destination_width,
+        height: destination_height,
+    } = destination;
+    let BltBounds {
+        x: source_x,
+        y: source_y,
+        width: source_width,
+        height: source_height,
+    } = source;
+
     let Some(dc_use) = dcs.lease_dc(dc)? else {
         // Ordinary failure is zero. GDI_ERROR (-1) is reserved for a driver
         // that cannot handle JPEG or PNG, and that value comes from the

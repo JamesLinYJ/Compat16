@@ -167,12 +167,9 @@ impl super::super::super::Win16State {
                         ) {
                             Ok(_) => OLE_OK,
                             Err(error) => {
-                                match super::super::super::win16_ole1_server_wire::status_or_runtime(
+                                super::super::super::win16_ole1_server_wire::status_or_runtime(
                                     error,
-                                ) {
-                                    Ok(status) => status,
-                                    Err(error) => return Err(error),
-                                }
+                                )?
                             }
                         }
                     };

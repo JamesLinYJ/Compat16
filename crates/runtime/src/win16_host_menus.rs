@@ -47,9 +47,20 @@ pub struct Win16MenuTemplate {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16MenuTemplateItem {
-    Command { flags: u16, id: u16, text: Vec<u8> },
-    Popup { flags: u16, text: Vec<u8>, submenu: Win16MenuTemplate },
-    Separator { flags: u16, id: u16 },
+    Command {
+        flags: u16,
+        id: u16,
+        text: Vec<u8>,
+    },
+    Popup {
+        flags: u16,
+        text: Vec<u8>,
+        submenu: Win16MenuTemplate,
+    },
+    Separator {
+        flags: u16,
+        id: u16,
+    },
 }
 
 /// A typed native USER menu operation. Flags retain their Win16 WORD width;
@@ -57,11 +68,25 @@ pub enum Win16MenuTemplateItem {
 /// the pointer/handle conversion represented by these owned payloads.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16MenuOperation {
-    Create { popup: bool },
-    CreateFromTemplate { template: Win16MenuTemplate },
-    Destroy { menu: Win16HostMenu },
-    CheckItem { menu: Win16HostMenu, item: u16, flags: u16 },
-    EnableItem { menu: Win16HostMenu, item: u16, flags: u16 },
+    Create {
+        popup: bool,
+    },
+    CreateFromTemplate {
+        template: Win16MenuTemplate,
+    },
+    Destroy {
+        menu: Win16HostMenu,
+    },
+    CheckItem {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+    },
+    EnableItem {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+    },
     HiliteItem {
         window: Win16HostWindow,
         menu: Win16HostMenu,
@@ -69,13 +94,29 @@ pub enum Win16MenuOperation {
         flags: u16,
     },
     EndMenu,
-    IsMenu { menu: Win16HostMenu },
-    GetMenuItemId { menu: Win16HostMenu, position: i16 },
-    SetSystemMenu { window: Win16HostWindow, menu: Option<Win16HostMenu> },
-    SetMenuContextHelpId { menu: Win16HostMenu, help_id: u16 },
-    GetMenuContextHelpId { menu: Win16HostMenu },
+    IsMenu {
+        menu: Win16HostMenu,
+    },
+    GetMenuItemId {
+        menu: Win16HostMenu,
+        position: i16,
+    },
+    SetSystemMenu {
+        window: Win16HostWindow,
+        menu: Option<Win16HostMenu>,
+    },
+    SetMenuContextHelpId {
+        menu: Win16HostMenu,
+        help_id: u16,
+    },
+    GetMenuContextHelpId {
+        menu: Win16HostMenu,
+    },
     GetMenuCheckMarkDimensions,
-    MakeMenuRToL { menu: Win16HostMenu, right_to_left: bool },
+    MakeMenuRToL {
+        menu: Win16HostMenu,
+        right_to_left: bool,
+    },
     CheckRadioItem {
         menu: Win16HostMenu,
         first: u16,
@@ -83,14 +124,38 @@ pub enum Win16MenuOperation {
         check: u16,
         by_position: bool,
     },
-    GetSystemMenu { window: Win16HostWindow, revert: bool },
-    GetMenu { window: Win16HostWindow },
-    GetSubMenu { menu: Win16HostMenu, position: i16 },
-    SetMenu { window: Win16HostWindow, menu: Option<Win16HostMenu> },
-    DrawMenuBar { window: Win16HostWindow },
-    GetMenuString { menu: Win16HostMenu, item: u16, flags: u16, capacity: i16 },
-    GetMenuState { menu: Win16HostMenu, item: u16, flags: u16 },
-    GetMenuItemCount { menu: Win16HostMenu },
+    GetSystemMenu {
+        window: Win16HostWindow,
+        revert: bool,
+    },
+    GetMenu {
+        window: Win16HostWindow,
+    },
+    GetSubMenu {
+        menu: Win16HostMenu,
+        position: i16,
+    },
+    SetMenu {
+        window: Win16HostWindow,
+        menu: Option<Win16HostMenu>,
+    },
+    DrawMenuBar {
+        window: Win16HostWindow,
+    },
+    GetMenuString {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+        capacity: i16,
+    },
+    GetMenuState {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+    },
+    GetMenuItemCount {
+        menu: Win16HostMenu,
+    },
     GetMenuItemRect {
         window: Option<Win16HostWindow>,
         menu: Win16HostMenu,
@@ -98,9 +163,23 @@ pub enum Win16MenuOperation {
     },
     /// `position` is the native UINT. `MF_BYPOSITION` with Win16 -1 is
     /// `u32::MAX`; other positions are the zero-extended guest word.
-    InsertMenu { menu: Win16HostMenu, position: u32, flags: u16, item: Win16MenuItem },
-    AppendMenu { menu: Win16HostMenu, flags: u16, item: Win16MenuItem },
-    ModifyMenu { menu: Win16HostMenu, position: u16, flags: u16, item: Win16MenuItem },
+    InsertMenu {
+        menu: Win16HostMenu,
+        position: u32,
+        flags: u16,
+        item: Win16MenuItem,
+    },
+    AppendMenu {
+        menu: Win16HostMenu,
+        flags: u16,
+        item: Win16MenuItem,
+    },
+    ModifyMenu {
+        menu: Win16HostMenu,
+        position: u16,
+        flags: u16,
+        item: Win16MenuItem,
+    },
     SetMenuItemBitmaps {
         menu: Win16HostMenu,
         position: u16,
@@ -108,8 +187,16 @@ pub enum Win16MenuOperation {
         unchecked: Option<Win16HostGdiObject>,
         checked: Option<Win16HostGdiObject>,
     },
-    RemoveMenu { menu: Win16HostMenu, item: u16, flags: u16 },
-    DeleteMenu { menu: Win16HostMenu, item: u16, flags: u16 },
+    RemoveMenu {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+    },
+    DeleteMenu {
+        menu: Win16HostMenu,
+        item: u16,
+        flags: u16,
+    },
     TrackPopupMenu {
         menu: Win16HostMenu,
         flags: u16,
@@ -144,9 +231,18 @@ pub enum Win16MenuResult {
     ItemCount(i16),
     ContextHelpId(u32),
     CheckMarkDimensions(u32),
-    MenuRect { succeeded: bool, rect: Option<Win16HostRect> },
-    MenuString { count: i16, buffer: Vec<u8> },
+    MenuRect {
+        succeeded: bool,
+        rect: Option<Win16HostRect>,
+    },
+    MenuString {
+        count: i16,
+        buffer: Vec<u8>,
+    },
     /// Win16 TrackPopupMenu returns an INT16. Depending on its flags, the
     /// native value can be a BOOL or the selected command ID.
-    Popup { value: u16, invalidated: Vec<Win16HostMenu> },
+    Popup {
+        value: u16,
+        invalidated: Vec<Win16HostMenu>,
+    },
 }

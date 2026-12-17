@@ -7,11 +7,11 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-cranelift-codegen = { version = "=0.136.2", features = ["incremental-cache"] }
-cranelift-control = "=0.136.2"
-cranelift-frontend = "=0.136.2"
-cranelift-jit = "=0.136.2"
-cranelift-module = "=0.136.2"
+cranelift-codegen = { version = "=0.138.1", features = ["incremental-cache"] }
+cranelift-control = "=0.138.1"
+cranelift-frontend = "=0.138.1"
+cranelift-jit = "=0.138.1"
+cranelift-module = "=0.138.1"
 
 [lints]
 workspace = true

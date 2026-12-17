@@ -2,6 +2,21 @@
 //! client journal. An object FAR is published only after both the system
 //! execute ACK and the exact document-topic conversation have completed.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
+pub(super) struct OleCreationNames {
+    pub server_application: Vec<u8>,
+    pub class_name: Vec<u8>,
+    pub object_name: Vec<u8>,
+}
+
+pub(super) struct OleCreationClient {
+    pub owner: OwnerId,
+    pub document: Win16Ole1ClientDocHandle,
+    pub client_far: u32,
+    pub output: SegmentedPointer,
+}
+
 #[path = "win16_ole1_creation_dde_actions.rs"]
 mod actions;
 #[path = "win16_ole1_creation_dde_events.rs"]
@@ -29,8 +44,8 @@ use super::{
     Win16State,
     client_dde::{
         Win16Ole1ClientDdeCallId, Win16Ole1ClientDdeCommittedResponse,
-        Win16Ole1ClientDdeDisposition, Win16Ole1ExpectedReply, Win16Ole1InitiatePurpose,
-        Win16Ole1InitiateResponder,
+        Win16Ole1ClientDdeDisposition, Win16Ole1ExpectedReply, Win16Ole1InitiateResponder,
+        Win16Ole1InitiateTopic,
     },
     dde_object_proxy::Win16Ole1DdeObjectProxySpec,
 };
@@ -74,7 +89,7 @@ pub(super) struct Win16Ole1DdeCreateSequence {
     endpoint: Option<Win16HostClassicDdeEndpoint>,
     system: Option<Win16Ole1InitiateResponder>,
     document_conversation: Option<Win16Ole1InitiateResponder>,
-    initiate_purpose: Option<Win16Ole1InitiatePurpose>,
+    initiate_purpose: Option<Win16Ole1InitiateTopic>,
     stage: Stage,
     execute_call: Option<Win16Ole1ClientDdeCallId>,
     close_call: Option<Win16Ole1ClientDdeCallId>,
@@ -95,23 +110,31 @@ pub(super) struct Win16Ole1DdeCreateSequence {
 }
 
 impl Win16State {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_dde_ole1_creation(
         &mut self,
-        owner: OwnerId,
-        document: Win16Ole1ClientDocHandle,
-        client_far: u32,
-        output: SegmentedPointer,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
-        server_application: Vec<u8>,
-        class_name: Vec<u8>,
-        object_name: Vec<u8>,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        client: OleCreationClient,
+        return_site: ReturnSite,
+        names: OleCreationNames,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+        let OleCreationNames {
+            server_application,
+            class_name,
+            object_name,
+        } = names;
+        let OleCreationClient {
+            owner,
+            document,
+            client_far,
+            output,
+        } = client;
+
         if owner.0 == 0 || client_far == 0 {
             return Err(dde_error(
                 Kind::InternalInvariant,
@@ -251,14 +274,17 @@ impl Win16State {
             .ole1_client_documents
             .begin_pending_creation(
                 document,
-                operation,
-                None,
-                None,
-                super::Win16Ole1SourceProbePolicy::ProbeCreateAsync,
-                None,
-                None,
-                client_far,
-                super::Win16Ole1ReleaseMethodExpectation::FromNotification,
+                super::client::PendingCreation {
+                    operation_id: operation,
+                    initiating_callback_id: None,
+                    source_object: None,
+                    source_probe_policy: super::Win16Ole1SourceProbePolicy::ProbeCreateAsync,
+                    proxy_id: None,
+                    async_busy_command_on_return: None,
+                    client_far,
+                    expected_release_method:
+                        super::Win16Ole1ReleaseMethodExpectation::FromNotification,
+                },
             )
             .and_then(|()| {
                 self.ole1_client_documents

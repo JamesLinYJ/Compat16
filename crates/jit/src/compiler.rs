@@ -301,7 +301,7 @@ impl Compiler {
         module
             .define_function_bytes(
                 id,
-                u64::from(code.buffer.alignment),
+                u64::from(code.buffer.min_alignment),
                 code.code_buffer(),
                 &relocations,
             )

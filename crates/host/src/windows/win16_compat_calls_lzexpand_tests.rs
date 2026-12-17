@@ -1,6 +1,4 @@
-use super::{
-    close, copy, init, is_action_only_style, is_lz_read_style, read, seek,
-};
+use super::{close, copy, init, is_action_only_style, is_lz_read_style, read, seek};
 use crate::windows::guest_text::GuestTextCodec;
 use crate::windows::win16::{Win16Files, Win16NativeFile};
 use runtime::{Win16HostLzInit, Win16HostLzRead};
@@ -18,22 +16,23 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn lzopenfile_modes_preserve_plain_hfile_write_path() {
-    assert!(is_lz_read_style((OF_READ | OF_SHARE_DENY_NONE) as i32));
-    assert!(!is_lz_read_style(OF_WRITE as i32));
-    assert!(!is_lz_read_style(OF_READWRITE as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_CREATE) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_DELETE) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_EXIST) as i32));
-    assert!(!is_lz_read_style((OF_READ | OF_PARSE) as i32));
-    assert!(is_action_only_style(OF_DELETE as i32));
-    assert!(is_action_only_style(OF_EXIST as i32));
-    assert!(is_action_only_style(OF_PARSE as i32));
+    assert!(is_lz_read_style(OF_READ | OF_SHARE_DENY_NONE));
+    assert!(!is_lz_read_style(OF_WRITE));
+    assert!(!is_lz_read_style(OF_READWRITE));
+    assert!(!is_lz_read_style(OF_READ | OF_CREATE));
+    assert!(!is_lz_read_style(OF_READ | OF_DELETE));
+    assert!(!is_lz_read_style(OF_READ | OF_EXIST));
+    assert!(!is_lz_read_style(OF_READ | OF_PARSE));
+    assert!(is_action_only_style(OF_DELETE));
+    assert!(is_action_only_style(OF_EXIST));
+    assert!(is_action_only_style(OF_PARSE));
 }
 
 #[test]
 fn lz_paths_decode_with_the_fixed_guest_page() {
     let codec = GuestTextCodec::new(1252).expect("Windows-1252 is installed");
-    let path = codec.to_wide_z(b"C:\\apps\\caf\xe9.txt")
+    let path = codec
+        .to_wide_z(b"C:\\apps\\caf\xe9.txt")
         .expect("convert path");
     assert_eq!(
         path,

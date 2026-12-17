@@ -2,17 +2,17 @@
 
 use guest_core::memory::Memory;
 
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16CallbackArgumentData, Win16GuestCallbackEvent, Win16GuestNotification,
-    Win16GuestNotificationSource, Win16GuestNotificationTarget,
-    Win16HostMidiCall as HostCall, Win16HostMidiCancellationReason,
-    Win16HostMidiNotification,
-    Win16HostMidiNotificationDisposition as Disposition, Win16HostMidiNotificationId,
-};
-use crate::Win16HostMidiResult as HostResult;
 use super::super::window_post::{window_post_attempt_consumed, window_post_attempt_result};
+use crate::Win16HostMidiResult as HostResult;
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16CallbackArgumentData,
+    Win16GuestCallbackEvent, Win16GuestNotification, Win16GuestNotificationSource,
+    Win16GuestNotificationTarget, Win16HostMidiCall as HostCall, Win16HostMidiCancellationReason,
+    Win16HostMidiNotification, Win16HostMidiNotificationDisposition as Disposition,
+    Win16HostMidiNotificationId,
+};
 
-use super::{MidiCallbackRoute, Win16MidiDispatch, Win16State, MHDR_INQUEUE, MHDR_PREPARED};
+use super::{MHDR_INQUEUE, MHDR_PREPARED, MidiCallbackRoute, Win16MidiDispatch, Win16State};
 
 const MM_MIM_CLOSE: u32 = 0x03c2;
 const MM_MOM_CLOSE: u32 = 0x03c8;
@@ -53,14 +53,20 @@ impl Win16State {
         // Each device has its own FIFO. Leave a live noncurrent task's queue
         // intact while allowing delivery or cancellation on the other devices.
         let current = self.tasks.current();
-        let deferred = self.midi.devices.iter().filter_map(|device| match device.callback {
-            MidiCallbackRoute::Task(task) if current != Some(task.owner)
-                && self.midi_task_identity_for(task.owner, task.handle) == Some(task) =>
-            {
-                Some(device.host)
-            }
-            _ => None,
-        }).collect();
+        let deferred = self
+            .midi
+            .devices
+            .iter()
+            .filter_map(|device| match device.callback {
+                MidiCallbackRoute::Task(task)
+                    if current != Some(task.owner)
+                        && self.midi_task_identity_for(task.owner, task.handle) == Some(task) =>
+                {
+                    Some(device.host)
+                }
+                _ => None,
+            })
+            .collect();
         let Some(notification) = host.win16_midi_peek_notification_excluding(&deferred)? else {
             return Ok(None);
         };
@@ -69,7 +75,9 @@ impl Win16State {
             sequence: notification.sequence,
         };
         let Some(device) = self.midi.device_for_host(notification.device).copied() else {
-            return Err(midi_invariant("MIDI callback referenced an unknown host device"));
+            return Err(midi_invariant(
+                "MIDI callback referenced an unknown host device",
+            ));
         };
         if notification.callback_instance != device.instance {
             return Err(midi_invariant("MIDI callback instance changed after open"));
@@ -87,16 +95,21 @@ impl Win16State {
         let guest_parameter1 = self.commit_callback_header(&notification, memory)?;
         let parameter1 = guest_parameter1.unwrap_or(notification.parameter1);
         let message = u16::try_from(notification.message).map_err(|error| {
-            RuntimeError::with_source(Kind::CompatibilityGap,
-                "WinMM MIDI callback message does not fit the Win16 UINT", error)
+            RuntimeError::with_source(
+                Kind::CompatibilityGap,
+                "WinMM MIDI callback message does not fit the Win16 UINT",
+                error,
+            )
         })?;
         let dispatch = Win16MidiDispatch {
             identity,
             message: notification.message,
             guest_device: device.guest,
             host_header: notification.header.as_ref().map(|header| header.header),
-            completion: notification.header.as_ref().and_then(|header|
-                header.completed_submission),
+            completion: notification
+                .header
+                .as_ref()
+                .and_then(|header| header.completed_submission),
             callback_route: device.callback,
             function_started: false,
             post_attempt: None,
@@ -109,15 +122,21 @@ impl Win16State {
         match device.callback {
             MidiCallbackRoute::None => {
                 self.midi.dispatching = Some(dispatch);
-                self.cancel_midi_notification_source(host, identity,
-                    Win16HostMidiCancellationReason::NoCallbackRequested)?;
+                self.cancel_midi_notification_source(
+                    host,
+                    identity,
+                    Win16HostMidiCancellationReason::NoCallbackRequested,
+                )?;
                 Ok(None)
             }
             MidiCallbackRoute::Function(callback) => {
                 let mut arguments = Vec::new();
                 arguments.try_reserve_exact(5).map_err(|error| {
-                    RuntimeError::with_source(Kind::ResourceExhausted,
-                        "reserve Win16 MIDI callback arguments", error)
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "reserve Win16 MIDI callback arguments",
+                        error,
+                    )
                 })?;
                 arguments.push(Win16CallbackArgumentData::Word(device.guest));
                 arguments.push(Win16CallbackArgumentData::Word(message));
@@ -127,16 +146,28 @@ impl Win16State {
                 self.midi.dispatching = Some(dispatch);
                 Ok(Some(Win16MidiNotificationTarget::Function {
                     identity,
-                    event: Win16GuestCallbackEvent { callback, arguments },
+                    event: Win16GuestCallbackEvent {
+                        callback,
+                        arguments,
+                    },
                 }))
             }
-            MidiCallbackRoute::Window { host: native_window, guest: guest_hwnd } => {
+            MidiCallbackRoute::Window {
+                host: native_window,
+                guest: guest_hwnd,
+            } => {
                 if self.window_handles.get(&guest_hwnd) != Some(&native_window) {
-                    self.warn_midi_gap(host, MIDI_TASK_QUEUE_GAP,
-                        "MIDI window callback target was retired before notification delivery");
+                    self.warn_midi_gap(
+                        host,
+                        MIDI_TASK_QUEUE_GAP,
+                        "MIDI window callback target was retired before notification delivery",
+                    );
                     self.midi.dispatching = Some(dispatch);
-                    self.cancel_midi_notification_source(host, identity,
-                        Win16HostMidiCancellationReason::WindowTargetRetired)?;
+                    self.cancel_midi_notification_source(
+                        host,
+                        identity,
+                        Win16HostMidiCancellationReason::WindowTargetRetired,
+                    )?;
                     return Ok(None);
                 }
                 let notification = Win16GuestNotification {
@@ -154,15 +185,24 @@ impl Win16State {
                     l_param: parameter1,
                 };
                 self.midi.dispatching = Some(dispatch);
-                Ok(Some(Win16MidiNotificationTarget::Post { identity, notification }))
+                Ok(Some(Win16MidiNotificationTarget::Post {
+                    identity,
+                    notification,
+                }))
             }
             MidiCallbackRoute::Task(task) => {
                 if self.midi_task_identity_for(task.owner, task.handle) != Some(task) {
-                    self.warn_midi_gap(host, MIDI_TASK_QUEUE_GAP,
-                        "MIDI task callback target is no longer the captured live Win16 task");
+                    self.warn_midi_gap(
+                        host,
+                        MIDI_TASK_QUEUE_GAP,
+                        "MIDI task callback target is no longer the captured live Win16 task",
+                    );
                     self.midi.dispatching = Some(dispatch);
-                    self.cancel_midi_notification_source(host, identity,
-                        Win16HostMidiCancellationReason::TaskTargetRetired)?;
+                    self.cancel_midi_notification_source(
+                        host,
+                        identity,
+                        Win16HostMidiCancellationReason::TaskTargetRetired,
+                    )?;
                     return Ok(None);
                 }
                 if self.tasks.current() != Some(task.owner) {
@@ -171,16 +211,18 @@ impl Win16State {
                     return Ok(None);
                 }
                 host.win16_initialize_user_queue()?;
-                let Some(queue) = host.win16_bind_task_queue(
-                    task.owner, task.handle, task.selector_generation,
-                )? else {
-                    self.warn_midi_gap(host, MIDI_TASK_QUEUE_GAP,
-                        "MIDI CALLBACK_TASK target has no bound native guest-task queue");
+                let Some(queue) =
+                    host.win16_bind_task_queue(task.owner, task.handle, task.selector_generation)?
+                else {
+                    self.warn_midi_gap(
+                        host,
+                        MIDI_TASK_QUEUE_GAP,
+                        "MIDI CALLBACK_TASK target has no bound native guest-task queue",
+                    );
                     return Ok(None);
                 };
-                self.user_task_queue = Some((
-                    task.owner, task.handle, task.selector_generation, queue,
-                ));
+                self.user_task_queue =
+                    Some((task.owner, task.handle, task.selector_generation, queue));
                 let notification = Win16GuestNotification {
                     target: Win16GuestNotificationTarget::Task {
                         owner: task.owner,
@@ -198,7 +240,10 @@ impl Win16State {
                     l_param: parameter1,
                 };
                 self.midi.dispatching = Some(dispatch);
-                Ok(Some(Win16MidiNotificationTarget::Post { identity, notification }))
+                Ok(Some(Win16MidiNotificationTarget::Post {
+                    identity,
+                    notification,
+                }))
             }
         }
     }
@@ -210,53 +255,59 @@ impl Win16State {
         host: &mut impl RuntimeHost,
         identity: Win16HostMidiNotificationId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI notification completion has no runtime dispatch frame"))?;
+        let pending = self.midi.dispatching.clone().ok_or_else(|| {
+            midi_invariant("MIDI notification completion has no runtime dispatch frame")
+        })?;
         if pending.identity != identity || pending.post_failure.is_some() {
-            return Err(midi_invariant("MIDI notification completion changed source identity"));
+            return Err(midi_invariant(
+                "MIDI notification completion changed source identity",
+            ));
         }
-        if matches!(pending.callback_route,
-            MidiCallbackRoute::Window { .. } | MidiCallbackRoute::Task(_))
-            && (!pending.post_accepted
-                || pending.post_attempt.as_ref().is_none_or(|attempt| {
-                    !window_post_attempt_consumed(attempt)
-                        || window_post_attempt_result(attempt) != Some(true)
-                }))
+        if matches!(
+            pending.callback_route,
+            MidiCallbackRoute::Window { .. } | MidiCallbackRoute::Task(_)
+        ) && (!pending.post_accepted
+            || pending.post_attempt.as_ref().is_none_or(|attempt| {
+                !window_post_attempt_consumed(attempt)
+                    || window_post_attempt_result(attempt) != Some(true)
+            }))
         {
             return Err(midi_invariant(
                 "MIDI USER delivery ACK lacks its exact consumed normal POST proof",
             ));
         }
-        self.retire_midi_notification(host, pending,
-            Disposition::Delivered)?;
+        self.retire_midi_notification(host, pending, Disposition::Delivered)?;
         Ok(())
     }
 
     /// Complete the exact callback-buffer rollback from a failed FUNCTION
     /// entry, then make the same native queue front eligible for retry. This
     /// releases runtime temporary storage; it does not ACK the MIDI source.
-    pub(super) fn retry_midi_callback_start_cleanup(
-        &mut self,
-    ) -> Result<bool, RuntimeError> {
+    pub(super) fn retry_midi_callback_start_cleanup(&mut self) -> Result<bool, RuntimeError> {
         let Some(callback_id) = self.midi.pending_callback_cleanup else {
             return Ok(false);
         };
-        let dispatch = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI callback rollback lost its exact notification source"))?;
+        let dispatch = self.midi.dispatching.clone().ok_or_else(|| {
+            midi_invariant("MIDI callback rollback lost its exact notification source")
+        })?;
         let Some(retirement) = self.retry_asynchronous_pre_entry_cleanup(callback_id)? else {
             return Err(midi_invariant(
-                "MIDI callback rollback has no retained asynchronous cleanup owner"));
+                "MIDI callback rollback has no retained asynchronous cleanup owner",
+            ));
         };
-        if retirement.callback_id != callback_id || !retirement.source_bound
+        if retirement.callback_id != callback_id
+            || !retirement.source_bound
             || retirement.midi_source.is_some()
             || !matches!(dispatch.callback_route,
                 MidiCallbackRoute::Function(callback) if callback == retirement.callback_token)
         {
             return Err(midi_invariant(
-                "MIDI callback rollback receipt changed its callback or source owner"));
+                "MIDI callback rollback receipt changed its callback or source owner",
+            ));
         }
         self.complete_asynchronous_pre_entry_source_release(
-            callback_id, retirement.callback_token,
+            callback_id,
+            retirement.callback_token,
         )?;
         self.cancel_midi_notification_target(dispatch.identity)?;
         self.midi.pending_callback_cleanup = None;
@@ -265,7 +316,8 @@ impl Win16State {
 
     pub(super) fn begin_midi_asynchronous_guest_callback(
         &mut self,
-        cpu: &mut x86_cpu::Cpu, dos: &mut dos_kernel::DosKernel,
+        cpu: &mut x86_cpu::Cpu,
+        dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
         identity: Win16HostMidiNotificationId,
@@ -323,10 +375,13 @@ impl Win16State {
         identity: Win16HostMidiNotificationId,
         reason: Win16HostMidiCancellationReason,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI notification cancellation has no runtime dispatch frame"))?;
+        let pending = self.midi.dispatching.clone().ok_or_else(|| {
+            midi_invariant("MIDI notification cancellation has no runtime dispatch frame")
+        })?;
         if pending.identity != identity {
-            return Err(midi_invariant("MIDI notification cancellation changed source identity"));
+            return Err(midi_invariant(
+                "MIDI notification cancellation changed source identity",
+            ));
         }
         self.retire_midi_notification(host, pending, Disposition::Cancelled(reason))
     }
@@ -342,9 +397,7 @@ impl Win16State {
             if pending.post_failure.is_some()
                 || !window_post_attempt_consumed(attempt)
                 || match window_post_attempt_result(attempt) {
-                    Some(true) => {
-                        !pending.post_accepted || disposition != Disposition::Delivered
-                    }
+                    Some(true) => !pending.post_accepted || disposition != Disposition::Delivered,
                     Some(false) => {
                         pending.post_accepted
                             || disposition
@@ -364,8 +417,8 @@ impl Win16State {
                 "MIDI accepted USER post lost its exact source-retirement proof",
             ));
         }
-        if let Some(failure) = &pending.post_failure {
-            if pending.post_accepted
+        if let Some(failure) = &pending.post_failure
+            && (pending.post_accepted
                 || !pending.terminal_acknowledged
                 || pending.terminal_ack.as_ref().is_none_or(|ack| {
                     ack.operation != failure.operation
@@ -375,36 +428,47 @@ impl Win16State {
                         || !ack.modals.is_empty()
                 })
                 || disposition
-                    != Disposition::Cancelled(Win16HostMidiCancellationReason::OwnerTerminated)
-            {
-                return Err(midi_invariant(
-                    "MIDI source ACK preceded its exact USER terminal POST receipt",
-                ));
-            }
+                    != Disposition::Cancelled(Win16HostMidiCancellationReason::OwnerTerminated))
+        {
+            return Err(midi_invariant(
+                "MIDI source ACK preceded its exact USER terminal POST receipt",
+            ));
         }
         let completion_header = match (pending.host_header, pending.completion) {
             (Some(header), Some(completion)) => {
-                let exact_count = self.midi.headers.iter().filter(|record|
-                    record.host_device == identity.device
-                        && record.host_header == header
-                        && record.guest_device == pending.guest_device
-                ).count();
+                let exact_count = self
+                    .midi
+                    .headers
+                    .iter()
+                    .filter(|record| {
+                        record.host_device == identity.device
+                            && record.host_header == header
+                            && record.guest_device == pending.guest_device
+                    })
+                    .count();
                 if exact_count != 1 {
                     return Err(midi_invariant(
                         "MIDI source ACK lost its exact guest/header generation",
                     ));
                 }
-                let index = self.midi.headers.iter().position(|record|
-                    record.host_device == identity.device
-                        && record.host_header == header
-                        && record.guest_device == pending.guest_device
-                ).ok_or_else(|| midi_invariant(
-                    "MIDI source ACK exact header disappeared"))?;
+                let index = self
+                    .midi
+                    .headers
+                    .iter()
+                    .position(|record| {
+                        record.host_device == identity.device
+                            && record.host_header == header
+                            && record.guest_device == pending.guest_device
+                    })
+                    .ok_or_else(|| midi_invariant("MIDI source ACK exact header disappeared"))?;
                 let record = &self.midi.headers[index];
-                let entered_function = matches!(pending.callback_route,
-                    MidiCallbackRoute::Function(_)) && pending.function_started;
+                let entered_function =
+                    matches!(pending.callback_route, MidiCallbackRoute::Function(_))
+                        && pending.function_started;
                 if entered_function {
-                    if record.completed_pending.is_some_and(|current| current != completion)
+                    if record
+                        .completed_pending
+                        .is_some_and(|current| current != completion)
                         || record.submission == Some(completion)
                     {
                         return Err(midi_invariant(
@@ -421,24 +485,34 @@ impl Win16State {
                 Some((index, completion))
             }
             (None, None) => None,
-            _ => return Err(midi_invariant(
-                "MIDI source ACK split its exact native header completion identity")),
+            _ => {
+                return Err(midi_invariant(
+                    "MIDI source ACK split its exact native header completion identity",
+                ));
+            }
         };
         let close_device_index = if matches!(pending.message, MM_MOM_CLOSE | MM_MIM_CLOSE) {
-            Some(self.midi.devices.iter().position(|record|
-                record.guest == pending.guest_device && record.host == identity.device
-            ).ok_or_else(|| midi_invariant(
-                "MIDI close callback lost its exact guest owner before ACK"))?)
+            Some(
+                self.midi
+                    .devices
+                    .iter()
+                    .position(|record| {
+                        record.guest == pending.guest_device && record.host == identity.device
+                    })
+                    .ok_or_else(|| {
+                        midi_invariant("MIDI close callback lost its exact guest owner before ACK")
+                    })?,
+            )
         } else {
             None
         };
         host.win16_midi_ack_notification(identity.device, identity.sequence, disposition)?;
         self.midi.notification_progress = self.midi.notification_progress.wrapping_add(1);
         self.midi.dispatching = None;
-        if let Some((index, completion)) = completion_header {
-            if self.midi.headers[index].completed_pending == Some(completion) {
-                self.midi.headers[index].completed_pending = None;
-            }
+        if let Some((index, completion)) = completion_header
+            && self.midi.headers[index].completed_pending == Some(completion)
+        {
+            self.midi.headers[index].completed_pending = None;
         }
         if let Some(index) = close_device_index {
             self.midi.devices[index].closing = true;
@@ -461,13 +535,16 @@ impl Win16State {
         while index < self.midi.headers.len() {
             let record = self.midi.headers[index].clone();
             if !record.retired
-                || record.pending_close_projection.is_some()
-                    && !record.close_projection_committed
+                || record.pending_close_projection.is_some() && !record.close_projection_committed
                 || record.pending_unprepare_projection.is_some()
-                || record.submission.is_some() || record.completed_pending.is_some()
+                || record.submission.is_some()
+                || record.completed_pending.is_some()
                 || self.has_runtime_header_callback(&record)
-                || self.midi.devices.iter().any(|device|
-                    device.host == record.host_device && device.closing)
+                || self
+                    .midi
+                    .devices
+                    .iter()
+                    .any(|device| device.host == record.host_device && device.closing)
             {
                 index += 1;
                 continue;
@@ -481,10 +558,15 @@ impl Win16State {
                 {
                     self.midi.headers.remove(index);
                 }
-                HostResult::RetiredHeaderReleased { header, released: false }
-                    if header == record.host_header => index += 1,
-                _ => return Err(midi_invariant(
-                    "retired MIDI callback owner could not prove exact host release")),
+                HostResult::RetiredHeaderReleased {
+                    header,
+                    released: false,
+                } if header == record.host_header => index += 1,
+                _ => {
+                    return Err(midi_invariant(
+                        "retired MIDI callback owner could not prove exact host release",
+                    ));
+                }
             }
         }
         Ok(())
@@ -498,19 +580,29 @@ impl Win16State {
         guest_device: u16,
         host_device: crate::Win16HostMidiDevice,
     ) -> Result<bool, RuntimeError> {
-        let Some(device) = self.midi.devices.iter().find(|record|
-            record.guest == guest_device && record.host == host_device).copied()
+        let Some(device) = self
+            .midi
+            .devices
+            .iter()
+            .find(|record| record.guest == guest_device && record.host == host_device)
+            .copied()
         else {
-            return Err(midi_invariant("MIDI retirement lost its exact guest device mapping"));
+            return Err(midi_invariant(
+                "MIDI retirement lost its exact guest device mapping",
+            ));
         };
         if !device.closing || !device.close_seen {
-            return Err(midi_invariant("MIDI owner retirement preceded its CLOSE receipt"));
+            return Err(midi_invariant(
+                "MIDI owner retirement preceded its CLOSE receipt",
+            ));
         }
-        if self.midi.headers.iter().any(|header| header.host_device == host_device
-            && (header.submission.is_some() || header.completed_pending.is_some()
-                || header.pending_close_projection.is_some()
-                    && !header.close_projection_committed))
-        {
+        if self.midi.headers.iter().any(|header| {
+            header.host_device == host_device
+                && (header.submission.is_some()
+                    || header.completed_pending.is_some()
+                    || header.pending_close_projection.is_some()
+                        && !header.close_projection_committed)
+        }) {
             return Ok(false);
         }
         if !host.win16_midi_finalize_closed_device(host_device)? {
@@ -527,7 +619,8 @@ impl Win16State {
         let mut index = 0;
         while index < self.midi.devices.len() {
             let device = self.midi.devices[index];
-            if device.closing && device.close_seen
+            if device.closing
+                && device.close_seen
                 && self.try_retire_closed_midi_device(host, device.guest, device.host)?
             {
                 continue;
@@ -545,22 +638,31 @@ impl Win16State {
         identity: Win16HostMidiNotificationId,
         callback: crate::Win16GuestCallbackToken,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI function callback validation has no pending source"))?;
+        let pending = self.midi.dispatching.clone().ok_or_else(|| {
+            midi_invariant("MIDI function callback validation has no pending source")
+        })?;
         if pending.identity != identity
             || pending.callback_route != MidiCallbackRoute::Function(callback)
         {
             return Err(midi_invariant(
-                "MIDI function callback validation changed its source route"));
+                "MIDI function callback validation changed its source route",
+            ));
         }
         if let (Some(header), Some(completion)) = (pending.host_header, pending.completion) {
-            let record = self.midi.headers.iter().find(|record|
-                record.host_header == header && record.host_device == identity.device
-            ).ok_or_else(|| midi_invariant(
-                "MIDI function callback header retired before entry validation"))?;
+            let record = self
+                .midi
+                .headers
+                .iter()
+                .find(|record| {
+                    record.host_header == header && record.host_device == identity.device
+                })
+                .ok_or_else(|| {
+                    midi_invariant("MIDI function callback header retired before entry validation")
+                })?;
             if record.completed_pending != Some(completion) || record.submission.is_some() {
                 return Err(midi_invariant(
-                    "MIDI function callback completion changed before entry validation"));
+                    "MIDI function callback completion changed before entry validation",
+                ));
             }
         }
         Ok(())
@@ -570,8 +672,10 @@ impl Win16State {
         &mut self,
         identity: Win16HostMidiNotificationId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI function callback start has no pending source"))?;
+        let pending =
+            self.midi.dispatching.clone().ok_or_else(|| {
+                midi_invariant("MIDI function callback start has no pending source")
+            })?;
         if pending.identity != identity
             || pending.function_started
             || !matches!(pending.callback_route, MidiCallbackRoute::Function(_))
@@ -581,22 +685,33 @@ impl Win16State {
             ));
         }
         if let (Some(header), Some(completion)) = (pending.host_header, pending.completion) {
-            let exact = self.midi.headers.iter().filter(|record|
-                record.host_device == identity.device
-                    && record.host_header == header
-                    && record.guest_device == pending.guest_device
-            ).count();
+            let exact = self
+                .midi
+                .headers
+                .iter()
+                .filter(|record| {
+                    record.host_device == identity.device
+                        && record.host_header == header
+                        && record.guest_device == pending.guest_device
+                })
+                .count();
             if exact != 1 {
                 return Err(midi_invariant(
                     "MIDI function callback lost its exact guest/header identity",
                 ));
             }
-            let record = self.midi.headers.iter_mut().find(|record|
-                record.host_device == identity.device
-                    && record.host_header == header
-                    && record.guest_device == pending.guest_device
-            ).ok_or_else(|| midi_invariant(
-                "MIDI function callback header disappeared before entry"))?;
+            let record = self
+                .midi
+                .headers
+                .iter_mut()
+                .find(|record| {
+                    record.host_device == identity.device
+                        && record.host_header == header
+                        && record.guest_device == pending.guest_device
+                })
+                .ok_or_else(|| {
+                    midi_invariant("MIDI function callback header disappeared before entry")
+                })?;
             if record.completed_pending != Some(completion) || record.submission.is_some() {
                 return Err(midi_invariant(
                     "MIDI function callback lost its exact completed submission before entry",
@@ -604,8 +719,11 @@ impl Win16State {
             }
             record.completed_pending = None;
         }
-        self.midi.dispatching.as_mut().ok_or_else(|| midi_invariant(
-            "MIDI function callback start lost its source owner"))?.function_started = true;
+        self.midi
+            .dispatching
+            .as_mut()
+            .ok_or_else(|| midi_invariant("MIDI function callback start lost its source owner"))?
+            .function_started = true;
         Ok(())
     }
 
@@ -615,42 +733,62 @@ impl Win16State {
         &mut self,
         identity: Win16HostMidiNotificationId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.clone().ok_or_else(|| midi_invariant(
-            "MIDI callback entry rollback has no pending source"))?;
+        let pending =
+            self.midi.dispatching.clone().ok_or_else(|| {
+                midi_invariant("MIDI callback entry rollback has no pending source")
+            })?;
         if pending.identity != identity
             || !pending.function_started
             || !matches!(pending.callback_route, MidiCallbackRoute::Function(_))
         {
             return Err(midi_invariant(
-                "MIDI callback entry rollback changed its exact source or phase"));
+                "MIDI callback entry rollback changed its exact source or phase",
+            ));
         }
         if let (Some(header), Some(completion)) = (pending.host_header, pending.completion) {
-            let exact = self.midi.headers.iter().filter(|record|
-                record.host_device == identity.device
-                    && record.host_header == header
-                    && record.guest_device == pending.guest_device
-            ).count();
+            let exact = self
+                .midi
+                .headers
+                .iter()
+                .filter(|record| {
+                    record.host_device == identity.device
+                        && record.host_header == header
+                        && record.guest_device == pending.guest_device
+                })
+                .count();
             if exact != 1 {
                 return Err(midi_invariant(
                     "MIDI callback entry rollback lost its exact guest/header identity",
                 ));
             }
-            let record = self.midi.headers.iter_mut().find(|record|
-                record.host_device == identity.device
-                    && record.host_header == header
-                    && record.guest_device == pending.guest_device
-            ).ok_or_else(|| midi_invariant(
-                "MIDI callback entry rollback lost its exact header"))?;
+            let record = self
+                .midi
+                .headers
+                .iter_mut()
+                .find(|record| {
+                    record.host_device == identity.device
+                        && record.host_header == header
+                        && record.guest_device == pending.guest_device
+                })
+                .ok_or_else(|| {
+                    midi_invariant("MIDI callback entry rollback lost its exact header")
+                })?;
             if record.submission.is_some()
-                || record.completed_pending.is_some_and(|current| current != completion)
+                || record
+                    .completed_pending
+                    .is_some_and(|current| current != completion)
             {
                 return Err(midi_invariant(
-                    "MIDI callback entry rollback found a different header submission"));
+                    "MIDI callback entry rollback found a different header submission",
+                ));
             }
             record.completed_pending = Some(completion);
         }
-        self.midi.dispatching.as_mut().ok_or_else(|| midi_invariant(
-            "MIDI callback entry rollback lost its source owner"))?.function_started = false;
+        self.midi
+            .dispatching
+            .as_mut()
+            .ok_or_else(|| midi_invariant("MIDI callback entry rollback lost its source owner"))?
+            .function_started = false;
         Ok(())
     }
 
@@ -660,15 +798,18 @@ impl Win16State {
         &mut self,
         identity: Win16HostMidiNotificationId,
     ) -> Result<(), RuntimeError> {
-        let pending = self.midi.dispatching.as_ref().ok_or_else(|| midi_invariant(
-            "MIDI notification cancel has no runtime dispatch frame"))?;
+        let pending = self.midi.dispatching.as_ref().ok_or_else(|| {
+            midi_invariant("MIDI notification cancel has no runtime dispatch frame")
+        })?;
         if pending.identity != identity
             || pending.post_failure.is_some()
             || pending.post_attempt.is_some()
             || pending.post_accepted
             || pending.function_started
         {
-            return Err(midi_invariant("MIDI notification cancel changed source identity"));
+            return Err(midi_invariant(
+                "MIDI notification cancel changed source identity",
+            ));
         }
         self.midi.dispatching = None;
         Ok(())
@@ -679,15 +820,20 @@ impl Win16State {
         notification: &Win16HostMidiNotification,
         memory: &mut Memory,
     ) -> Result<Option<u32>, RuntimeError> {
-        let Some(state) = notification.header.as_ref() else { return Ok(None); };
-        let Some(index) = self.midi.headers.iter().position(|record|
-            record.host_device == notification.device && record.host_header == state.header)
-        else {
-            return Err(midi_invariant("MIDI callback names an unknown guest MIDIHDR"));
+        let Some(state) = notification.header.as_ref() else {
+            return Ok(None);
+        };
+        let Some(index) = self.midi.headers.iter().position(|record| {
+            record.host_device == notification.device && record.host_header == state.header
+        }) else {
+            return Err(midi_invariant(
+                "MIDI callback names an unknown guest MIDIHDR",
+            ));
         };
         let record = self.midi.headers[index].clone();
         let completion = state.completed_submission;
-        let retrying = completion.is_some() && record.completed_pending == completion
+        let retrying = completion.is_some()
+            && record.completed_pending == completion
             && record.submission.is_none();
         if completion.is_none()
             || (!retrying && completion != record.submission)
@@ -696,13 +842,22 @@ impl Win16State {
             || state.callback_pending
             || state.bytes_recorded > record.capacity
         {
-            return Err(midi_invariant("MIDI completion did not match the exact active submission"));
+            return Err(midi_invariant(
+                "MIDI completion did not match the exact active submission",
+            ));
         }
         let input_bytes = match (record.direction, state.input_data.as_deref()) {
             (crate::Win16HostMidiDirection::Input, Some(bytes))
-                if bytes.len() == state.bytes_recorded as usize => Some(bytes),
+                if bytes.len() == state.bytes_recorded as usize =>
+            {
+                Some(bytes)
+            }
             (crate::Win16HostMidiDirection::Output, None) => None,
-            _ => return Err(midi_invariant("MIDI completion data did not match device direction")),
+            _ => {
+                return Err(midi_invariant(
+                    "MIDI completion data did not match device direction",
+                ));
+            }
         };
         // A cached completion snapshot may predate a successful native
         // Unprepare. Preserve its DONE/data projection while honoring the
@@ -712,9 +867,13 @@ impl Win16State {
             committed_state.flags &= !(MHDR_PREPARED | MHDR_INQUEUE);
         }
         self.commit_midi_header_state(&record, &committed_state, input_bytes, memory)?;
-        let Some(live) = self.midi.headers.iter_mut().find(|entry|
-            entry.host_device == notification.device && entry.host_header == state.header)
-        else { return Err(midi_invariant("MIDI guest header retired during completion commit")); };
+        let Some(live) = self.midi.headers.iter_mut().find(|entry| {
+            entry.host_device == notification.device && entry.host_header == state.header
+        }) else {
+            return Err(midi_invariant(
+                "MIDI guest header retired during completion commit",
+            ));
+        };
         live.submission = None;
         live.completed_pending = completion;
         live.guest_flags = committed_state.flags;
@@ -726,14 +885,19 @@ impl Win16State {
         guest_device: u16,
         host_device: crate::Win16HostMidiDevice,
     ) {
-        if let Some(index) = self.midi.devices.iter().position(|record|
-            record.guest == guest_device && record.host == host_device)
+        if let Some(index) = self
+            .midi
+            .devices
+            .iter()
+            .position(|record| record.guest == guest_device && record.host == host_device)
         {
             let record = self.midi.devices.remove(index);
             if let MidiCallbackRoute::Function(callback) = record.callback {
                 self.unregister_guest_callback(callback);
             }
-            self.midi.headers.retain(|header| header.host_device != host_device);
+            self.midi
+                .headers
+                .retain(|header| header.host_device != host_device);
         }
     }
 }

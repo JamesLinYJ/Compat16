@@ -1,31 +1,33 @@
 //! Runtime ownership for the Win16 MCI call family.
 
-#[path = "win16_mci_calls.rs"]
-mod calls;
-#[path = "win16_mci_begin_retry.rs"]
-mod begin_retry;
-#[path = "win16_mci_completion.rs"]
-mod completion;
+use crate::invocation::{ReturnSite, Win16Call};
+
 #[path = "win16_mci_active_finish.rs"]
 mod active_finish;
+#[path = "win16_mci_begin_retry.rs"]
+mod begin_retry;
+#[path = "win16_mci_calls.rs"]
+mod calls;
+#[path = "win16_mci_completion.rs"]
+mod completion;
+#[path = "win16_mci_devices.rs"]
+mod devices;
 #[path = "win16_mci_errors.rs"]
 mod errors;
 #[path = "win16_mci_lifecycle.rs"]
 mod lifecycle;
 #[path = "win16_mci_notifications.rs"]
 mod notifications;
-#[path = "win16_mci_producers.rs"]
-mod producers;
 #[path = "win16_mci_parameters.rs"]
 mod parameters;
+#[path = "win16_mci_producers.rs"]
+mod producers;
 #[path = "win16_mci_retry.rs"]
 mod retry;
-#[path = "win16_mci_yield.rs"]
-mod yield_callback;
-#[path = "win16_mci_devices.rs"]
-mod devices;
 #[path = "win16_mci_wire.rs"]
 mod wire;
+#[path = "win16_mci_yield.rs"]
+mod yield_callback;
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -39,8 +41,8 @@ use super::far_callback::{
 };
 use super::{CallbackKind, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciDevice,
-    Win16HostMciStep, Win16HostMciYieldEvent,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciDevice, Win16HostMciStep,
+    Win16HostMciYieldEvent,
 };
 
 const MCI_ALL_DEVICE_ID: u16 = 0xffff;
@@ -263,13 +265,20 @@ impl Win16State {
     pub(super) fn begin_mci_request(
         &mut self,
         mut request: Win16MciRequest,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        return_site: ReturnSite,
         cpu_context: x86_cpu::CpuContext,
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         if self.mci.pending_begin.is_some() {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -283,17 +292,23 @@ impl Win16State {
                 error,
             )
         })?;
-        self.mci.completed_operations.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact native MCI completion proof before Begin",
-                error,
-            )
-        })?;
+        self.mci
+            .completed_operations
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact native MCI completion proof before Begin",
+                    error,
+                )
+            })?;
         if matches!(
             &request,
             Win16MciRequest::SetYieldProc { procedure: 0, .. }
-                | Win16MciRequest::SendCommand { message: 0x0804, .. }
+                | Win16MciRequest::SendCommand {
+                    message: 0x0804,
+                    ..
+                }
                 | Win16MciRequest::SendString { .. }
                 | Win16MciRequest::Execute { .. }
         ) {
@@ -310,8 +325,10 @@ impl Win16State {
         }
         if matches!(
             &request,
-            Win16MciRequest::SendCommand { message: 0x0804, .. }
-                | Win16MciRequest::SendString { .. }
+            Win16MciRequest::SendCommand {
+                message: 0x0804,
+                ..
+            } | Win16MciRequest::SendString { .. }
                 | Win16MciRequest::Execute { .. }
         ) {
             self.mci
@@ -364,8 +381,7 @@ impl Win16State {
         }
         if matches!(
             &request,
-            Win16MciRequest::GetDeviceId { .. }
-                | Win16MciRequest::GetDeviceIdFromElement { .. }
+            Win16MciRequest::GetDeviceId { .. } | Win16MciRequest::GetDeviceIdFromElement { .. }
         ) {
             // Lookup returns the worker's stable host identity. Reserve the
             // runtime map and orphan fallback before entering the host so a
@@ -412,17 +428,16 @@ impl Win16State {
             reserved_device_id,
             ..
         } = &mut request
+            && calls::string_open_needs_owner(command)?
         {
-            if calls::string_open_needs_owner(command)? {
-                self.mci.orphan_devices.try_reserve(1).map_err(|error| {
-                    RuntimeError::with_source(
-                        Kind::ResourceExhausted,
-                        "reserve Win16 MCI string-open owner",
-                        error,
-                    )
-                })?;
-                *reserved_device_id = Some(self.reserve_mci_guest_id()?);
-            }
+            self.mci.orphan_devices.try_reserve(1).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 MCI string-open owner",
+                    error,
+                )
+            })?;
+            *reserved_device_id = Some(self.reserve_mci_guest_id()?);
         }
         if let Win16MciRequest::Execute {
             command,
@@ -485,11 +500,15 @@ impl Win16State {
         self.route_mci_step(
             request,
             step,
-            registers,
-            memory,
-            host,
-            return_to,
-            return_kind,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             cpu_context,
             yield_callback_id,
         )
@@ -499,24 +518,35 @@ impl Win16State {
         &mut self,
         request: Win16MciRequest,
         step: Win16HostMciStep,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        return_site: ReturnSite,
         cpu_context: x86_cpu::CpuContext,
         callback_id: super::CallbackFrameId,
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         match step {
             Win16HostMciStep::Complete(result) => completion::complete(
                 self,
                 request,
                 result,
-                registers,
-                memory,
-                host,
-                return_to,
-                return_kind,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
             ),
             Win16HostMciStep::Yield(event) => {
                 let continuation = Win16MciContinuation {
@@ -527,8 +557,7 @@ impl Win16State {
                     event,
                     active_call: None,
                     cpu_context,
-                    caller_code: (u32::from(registers.cs) << 16)
-                        | u32::from(registers.ip()),
+                    caller_code: (u32::from(registers.cs) << 16) | u32::from(registers.ip()),
                     return_to,
                     return_kind,
                     finish_phase: Win16MciFinishPhase::PreEntryPending,
@@ -631,5 +660,4 @@ impl Win16State {
     ) -> Result<bool, RuntimeError> {
         retry::retry_on_run_entry(self, cpu, memory, host)
     }
-
 }

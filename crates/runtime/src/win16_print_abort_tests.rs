@@ -696,16 +696,32 @@ fn accept_start_doc(runtime: &mut Runtime, host: &mut Host, dc: u16, info: u32) 
 #[test]
 fn start_doc_projects_host_job_ids_to_a_signed_win16_success_or_sp_error() {
     for (native, expected) in [
-        (32767, 32767), (32768, 32767), (65536, 32767), (i32::MAX, 32767),
-        (0, SP_ERROR), (-1, SP_ERROR), (-65535, SP_ERROR),
+        (32767, 32767),
+        (32768, 32767),
+        (65536, 32767),
+        (i32::MAX, 32767),
+        (0, SP_ERROR),
+        (-1, SP_ERROR),
+        (-65535, SP_ERROR),
     ] {
         let (mut runtime, dc, _) = fixture(4);
         let info = doc_info(&mut runtime);
-        let mut host = Host { start_doc_result: Some(native), ..Default::default() };
+        let mut host = Host {
+            start_doc_result: Some(native),
+            ..Default::default()
+        };
         let return_to = invoke(&mut runtime, 377, &dword_word(info, dc));
         dispatch(&mut runtime, &mut host).unwrap();
         assert_return(&runtime, return_to, expected);
-        assert_eq!(runtime.win16.as_ref().unwrap().guest_gdi.print_document_open(dc), native > 0);
+        assert_eq!(
+            runtime
+                .win16
+                .as_ref()
+                .unwrap()
+                .guest_gdi
+                .print_document_open(dc),
+            native > 0
+        );
         assert_eq!(host.calls, [started_document()]);
     }
 }

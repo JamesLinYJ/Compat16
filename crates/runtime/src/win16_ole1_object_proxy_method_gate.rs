@@ -1,5 +1,7 @@
 //! Checked 39-slot OLE1 native object method gate entry.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -86,7 +88,12 @@ impl Win16State {
                 ));
             }
             return self.begin_ole1_dde_object_method(
-                cpu, dos, memory, host, dde_record, slot, &arguments, return_to,
+                GuestExecution { cpu, dos, memory },
+                host,
+                dde_record,
+                slot,
+                &arguments,
+                return_to,
             );
         };
         if canonical_far(this_far) != canonical_far(record.object_far)
@@ -100,7 +107,12 @@ impl Win16State {
         let result = match slot {
             1 | 11 | 20 | 21 => {
                 return self.begin_ole1_typed_object_method(
-                    cpu, dos, memory, host, record, slot, &arguments, return_to,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                    record,
+                    slot,
+                    &arguments,
+                    return_to,
                 );
             }
             24 => u32::from(local_methods::query_link_update_options(

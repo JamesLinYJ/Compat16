@@ -146,10 +146,7 @@ impl Win16State {
                 })?;
             self.classic_dde.pending_begins.push(pending.clone());
         }
-        let step = match host.win16_classic_dde_begin(call.clone()) {
-            Ok(step) => step,
-            Err(error) => return Err(error),
-        };
+        let step = host.win16_classic_dde_begin(call.clone())?;
         let Win16HostClassicDdeStep::Started(identity) = step else {
             return Err(dde_invariant(
                 "classic DDE host begin returned a step before publishing Started",
@@ -163,8 +160,11 @@ impl Win16State {
         let client_binding_pending =
             matches!(operation_owner, ClassicDdeOperationOwner::Client { .. });
         let acknowledge_event = match &call {
-            Win16HostClassicDdeCall::AcknowledgeEvent { owner, endpoint, event_id } =>
-                Some((*owner, *endpoint, *event_id)),
+            Win16HostClassicDdeCall::AcknowledgeEvent {
+                owner,
+                endpoint,
+                event_id,
+            } => Some((*owner, *endpoint, *event_id)),
             _ => None,
         };
         self.classic_dde.operations.push(ClassicDdeOperationFrame {
@@ -360,7 +360,9 @@ impl Win16State {
         host: &mut impl RuntimeHost,
     ) -> Result<(), RuntimeError> {
         let Some(top) = self.classic_dde.operations.last() else {
-            return Err(dde_invariant("classic DDE callback cleanup has no operation"));
+            return Err(dde_invariant(
+                "classic DDE callback cleanup has no operation",
+            ));
         };
         if top.identity != identity {
             return Err(dde_invariant(
@@ -422,10 +424,15 @@ impl Win16State {
                 dde_invariant("classic DDE operation disappeared after guest HGLOBAL cleanup")
             })?;
             let retained_identity = top.identity;
-            let retained = top.pending_callback_event_cleanup.as_mut().filter(|pending| {
-                retained_identity == identity && pending.event == cleanup.event
-            }).ok_or_else(|| dde_invariant(
-                "classic DDE HGLOBAL cleanup lost its exact retained phase journal"))?;
+            let retained = top
+                .pending_callback_event_cleanup
+                .as_mut()
+                .filter(|pending| retained_identity == identity && pending.event == cleanup.event)
+                .ok_or_else(|| {
+                    dde_invariant(
+                        "classic DDE HGLOBAL cleanup lost its exact retained phase journal",
+                    )
+                })?;
             retained.guest_global_pending = false;
             cleanup.guest_global_pending = false;
         }
@@ -435,10 +442,13 @@ impl Win16State {
                 dde_invariant("classic DDE operation disappeared after event atom cleanup")
             })?;
             let retained_identity = top.identity;
-            let retained = top.pending_callback_event_cleanup.as_mut().filter(|pending| {
-                retained_identity == identity && pending.event == cleanup.event
-            }).ok_or_else(|| dde_invariant(
-                "classic DDE atom cleanup lost its exact retained phase journal"))?;
+            let retained = top
+                .pending_callback_event_cleanup
+                .as_mut()
+                .filter(|pending| retained_identity == identity && pending.event == cleanup.event)
+                .ok_or_else(|| {
+                    dde_invariant("classic DDE atom cleanup lost its exact retained phase journal")
+                })?;
             retained.atoms_pending = false;
             cleanup.atoms_pending = false;
         }
@@ -524,28 +534,26 @@ impl Win16State {
         if !top.source_retirement_consumed {
             let accepted = &top.accepted_callbacks;
             if accepted.len() != callbacks.len()
-                || !accepted.iter().zip(&callbacks).all(|((_, reply), retired)| {
-                    retired.callback == reply.callback
-                        && retired.frame == reply.frame
-                        && retired.event_id == reply.event_id
-                        && retired.endpoint == reply.endpoint
-                        && retired.peer == reply.peer
-                        && retired.result == reply.result
-                })
+                || !accepted
+                    .iter()
+                    .zip(&callbacks)
+                    .all(|((_, reply), retired)| {
+                        retired.callback == reply.callback
+                            && retired.frame == reply.frame
+                            && retired.event_id == reply.event_id
+                            && retired.endpoint == reply.endpoint
+                            && retired.peer == reply.peer
+                            && retired.result == reply.result
+                    })
             {
                 return Err(dde_invariant(
                     "classic DDE terminal changed its accepted callback retirements",
                 ));
             }
             host.win16_classic_dde_source_retirement_consumed(proof)?;
-            let top = self.classic_dde
-                .operations
-                .last_mut()
-                .ok_or_else(|| {
-                    dde_invariant(
-                        "classic DDE operation disappeared while consuming source retirement",
-                    )
-                })?;
+            let top = self.classic_dde.operations.last_mut().ok_or_else(|| {
+                dde_invariant("classic DDE operation disappeared while consuming source retirement")
+            })?;
             if top.identity != identity {
                 return Err(dde_invariant(
                     "classic DDE operation changed while consuming source retirement",
@@ -659,9 +667,7 @@ impl Win16State {
     }
 }
 
-pub(in crate::win16_runtime) fn owner_id(
-    owner: &ClassicDdeOperationOwner,
-) -> guest_core::OwnerId {
+pub(in crate::win16_runtime) fn owner_id(owner: &ClassicDdeOperationOwner) -> guest_core::OwnerId {
     match owner {
         ClassicDdeOperationOwner::PollOwner { owner }
         | ClassicDdeOperationOwner::PollEndpoint { owner, .. }

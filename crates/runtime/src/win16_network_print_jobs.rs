@@ -3,19 +3,23 @@
 //! Win16 HFILE/job IDs are guest WORD values. They map to opaque host spool
 //! tokens here; no Windows handle, pointer, or DWORD job ID enters guest RAM.
 
+type ReservedPrintJob = (u16, Win16HostSpoolJob, Vec<u8>, Option<Vec<u8>>);
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::{align_of, offset_of, size_of};
 
 use zerocopy::byteorder::little_endian::{U16, U32};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
+use super::window_post::WindowPostAttempt;
 use crate::win16_host_spool::{
     Win16HostNetworkPrintQueueSnapshot, Win16HostNetworkQueueWatch, Win16HostSpoolJob,
 };
-use crate::{DiagnosticKind as Kind, RuntimeError, Win16HostWindow, Win16WindowOperationStartedFailure};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, Win16HostWindow, Win16WindowOperationStartedFailure,
+};
 use win16_abi::network_print_abi::SP_QUEUECHANGED;
 use win16_abi::{GlobalHandle, SelectorRef};
-use super::window_post::WindowPostAttempt;
 
 const NULL_JOB_ID: u16 = 0;
 const INVALID_HFILE: u16 = u16::MAX;
@@ -137,13 +141,15 @@ impl Win16NetworkPrintJobs {
                 "Win16 network print HFILE reservation count overflow",
             )
         })?;
-        self.unexposed_host_jobs.try_reserve(pending_open_jobs).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve WNet open-job cleanup token",
-                error,
-            )
-        })?;
+        self.unexposed_host_jobs
+            .try_reserve(pending_open_jobs)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve WNet open-job cleanup token",
+                    error,
+                )
+            })?;
         self.open_jobs
             .try_reserve(pending_open_jobs)
             .map_err(|error| {
@@ -179,14 +185,25 @@ impl Win16NetworkPrintJobs {
         &mut self,
         host_job: Win16HostSpoolJob,
     ) -> Result<(), RuntimeError> {
-        if self.open_jobs.values().any(|record| record.host_job == host_job)
-            || self.guest_jobs.values().any(|record| record.host_job == host_job)
+        if self
+            .open_jobs
+            .values()
+            .any(|record| record.host_job == host_job)
+            || self
+                .guest_jobs
+                .values()
+                .any(|record| record.host_job == host_job)
             || self.unexposed_host_jobs.contains(&host_job)
         {
             return Ok(());
         }
-        self.unexposed_host_jobs.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "retain unexposed WNet spool cleanup token", error))?;
+        self.unexposed_host_jobs.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "retain unexposed WNet spool cleanup token",
+                error,
+            )
+        })?;
         self.unexposed_host_jobs.push(host_job);
         Ok(())
     }
@@ -224,13 +241,15 @@ impl Win16NetworkPrintJobs {
                     error,
                 )
             })?;
-        self.unexposed_host_jobs.try_reserve(pending_open_jobs).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve unexposed WNet open-job cleanup tokens",
-                error,
-            )
-        })?;
+        self.unexposed_host_jobs
+            .try_reserve(pending_open_jobs)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve unexposed WNet open-job cleanup tokens",
+                    error,
+                )
+            })?;
         self.reserved_hfiles.insert(guest_hfile);
         Ok(true)
     }
@@ -244,39 +263,81 @@ impl Win16NetworkPrintJobs {
     pub(crate) fn reserve_close_job(
         &mut self,
         guest_hfile: u16,
-    ) -> Result<(u16, Win16HostSpoolJob, Vec<u8>, Option<Vec<u8>>), RuntimeError> {
+    ) -> Result<ReservedPrintJob, RuntimeError> {
         let (host_job, reserved_job_id, queue, closed_queue_name) = {
             let record = self.open_jobs.get(&guest_hfile).ok_or_else(|| {
                 RuntimeError::new(Kind::InvalidInput, "invalid Win16 network print HFILE")
             })?;
             let queue = copy_win16_bytes(
-                record.normalized_queue_name.as_deref().unwrap_or(&record.queue),
+                record
+                    .normalized_queue_name
+                    .as_deref()
+                    .unwrap_or(&record.queue),
                 "copy WNetCloseJob queue name",
             )?;
-            let closed_queue_name = record.closed_queue_name.as_deref()
+            let closed_queue_name = record
+                .closed_queue_name
+                .as_deref()
                 .map(|value| copy_win16_bytes(value, "copy retained WNetCloseJob queue name"))
                 .transpose()?;
-            (record.host_job, record.reserved_job_id, queue, closed_queue_name)
+            (
+                record.host_job,
+                record.reserved_job_id,
+                queue,
+                closed_queue_name,
+            )
         };
         let guest_job_id = if let Some(id) = reserved_job_id {
             id
         } else {
-            let pending_ids = self.reserved_guest_job_ids.len().checked_add(1).ok_or_else(||
-                RuntimeError::new(Kind::ResourceExhausted,
-                    "Win16 WNetCloseJob reservation count overflow"))?;
-            self.guest_jobs.try_reserve(pending_ids).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "reserve Win16 WNetCloseJob guest IDs", error))?;
-            self.job_ids_by_host.try_reserve(pending_ids).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "reserve Win16 WNetCloseJob reverse mappings", error))?;
-            self.reserved_guest_job_ids.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted, "reserve Win16 WNetCloseJob ID owner", error))?;
+            let pending_ids = self
+                .reserved_guest_job_ids
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "Win16 WNetCloseJob reservation count overflow",
+                    )
+                })?;
+            self.guest_jobs.try_reserve(pending_ids).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 WNetCloseJob guest IDs",
+                    error,
+                )
+            })?;
+            self.job_ids_by_host
+                .try_reserve(pending_ids)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "reserve Win16 WNetCloseJob reverse mappings",
+                        error,
+                    )
+                })?;
+            self.reserved_guest_job_ids
+                .try_reserve(1)
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "reserve Win16 WNetCloseJob ID owner",
+                        error,
+                    )
+                })?;
             let id = match self.job_ids_by_host.get(&host_job).copied() {
                 Some(existing) => existing,
                 None => self.allocate_job_id()?,
             };
             self.reserved_guest_job_ids.insert(id, host_job);
-            self.open_jobs.get_mut(&guest_hfile).ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant, "WNetCloseJob HFILE disappeared during ID reservation"))?
+            self.open_jobs
+                .get_mut(&guest_hfile)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "WNetCloseJob HFILE disappeared during ID reservation",
+                    )
+                })?
                 .reserved_job_id = Some(id);
             id
         };
@@ -289,13 +350,19 @@ impl Win16NetworkPrintJobs {
         guest_job_id: u16,
         queue_name: Vec<u8>,
     ) -> Result<(), RuntimeError> {
-        let record = self.open_jobs.get_mut(&guest_hfile).ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant, "completed WNetCloseJob lost its HFILE owner"))?;
+        let record = self.open_jobs.get_mut(&guest_hfile).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "completed WNetCloseJob lost its HFILE owner",
+            )
+        })?;
         if record.reserved_job_id != Some(guest_job_id)
             || self.reserved_guest_job_ids.get(&guest_job_id) != Some(&record.host_job)
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "completed WNetCloseJob changed its reserved guest ID"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "completed WNetCloseJob changed its reserved guest ID",
+            ));
         }
         record.closed_queue_name = Some(queue_name);
         Ok(())
@@ -307,27 +374,44 @@ impl Win16NetworkPrintJobs {
         guest_job_id: u16,
     ) -> Result<(), RuntimeError> {
         let (host_job, reserved_job_id, is_closed) = {
-            let record = self.open_jobs.get(&guest_hfile).ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant, "WNetCloseJob HFILE disappeared before output commit"))?;
-            (record.host_job, record.reserved_job_id, record.closed_queue_name.is_some())
+            let record = self.open_jobs.get(&guest_hfile).ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "WNetCloseJob HFILE disappeared before output commit",
+                )
+            })?;
+            (
+                record.host_job,
+                record.reserved_job_id,
+                record.closed_queue_name.is_some(),
+            )
         };
         if reserved_job_id != Some(guest_job_id) || !is_closed {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "WNetCloseJob output commit changed its retained close identity"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "WNetCloseJob output commit changed its retained close identity",
+            ));
         }
         if self.reserved_guest_job_ids.get(&guest_job_id) == Some(&host_job) {
             self.reserved_guest_job_ids.remove(&guest_job_id);
-            self.guest_jobs.insert(guest_job_id, GuestPrintJob {
-                host_job,
-                kind: GuestPrintJobKind::Network,
-            });
+            self.guest_jobs.insert(
+                guest_job_id,
+                GuestPrintJob {
+                    host_job,
+                    kind: GuestPrintJobKind::Network,
+                },
+            );
             self.job_ids_by_host.insert(host_job, guest_job_id);
-        } else if self.guest_jobs.get(&guest_job_id).is_none_or(|guest|
-            guest.host_job != host_job)
+        } else if self
+            .guest_jobs
+            .get(&guest_job_id)
+            .is_none_or(|guest| guest.host_job != host_job)
             || self.job_ids_by_host.get(&host_job) != Some(&guest_job_id)
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "WNetCloseJob retry lost its committed guest job ID"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "WNetCloseJob retry lost its committed guest job ID",
+            ));
         }
         // Keep the HFILE record so common _lclose/INT 21h close can release
         // its alias while the returned job ID continues to own the host token.
@@ -428,10 +512,13 @@ impl Win16NetworkPrintJobs {
             )
         })?;
         let guest_job_id = self.allocate_job_id()?;
-        self.guest_jobs.insert(guest_job_id, GuestPrintJob {
-            host_job,
-            kind: GuestPrintJobKind::Network,
-        });
+        self.guest_jobs.insert(
+            guest_job_id,
+            GuestPrintJob {
+                host_job,
+                kind: GuestPrintJobKind::Network,
+            },
+        );
         self.job_ids_by_host.insert(host_job, guest_job_id);
         Ok(guest_job_id)
     }
@@ -471,10 +558,13 @@ impl Win16NetworkPrintJobs {
         // Printer drivers distinguish successful HPJOBs from signed SP_*
         // failures. Keep GDI aliases positive without shrinking WNet's WORD IDs.
         let guest_job_id = self.allocate_job_id_with_limit(i16::MAX as u16)?;
-        self.guest_jobs.insert(guest_job_id, GuestPrintJob {
-            host_job,
-            kind: GuestPrintJobKind::Gdi,
-        });
+        self.guest_jobs.insert(
+            guest_job_id,
+            GuestPrintJob {
+                host_job,
+                kind: GuestPrintJobKind::Gdi,
+            },
+        );
         self.job_ids_by_host.insert(host_job, guest_job_id);
         Ok(guest_job_id)
     }
@@ -550,7 +640,9 @@ impl Win16NetworkPrintJobs {
         &self,
         queue: &[u8],
     ) -> Result<Vec<Win16HostNetworkQueueWatch>, RuntimeError> {
-        self.matching_watches(|record| !record.native_unwatched && queue_name_eq(&record.queue, queue))
+        self.matching_watches(|record| {
+            !record.native_unwatched && queue_name_eq(&record.queue, queue)
+        })
     }
 
     pub(crate) fn matching_watches_for_window(
@@ -560,7 +652,8 @@ impl Win16NetworkPrintJobs {
     ) -> Result<Vec<Win16HostNetworkQueueWatch>, RuntimeError> {
         self.matching_watches(|record| {
             !record.native_unwatched
-                && record.guest_window == guest_window && record.window == window
+                && record.guest_window == guest_window
+                && record.window == window
         })
     }
 
@@ -594,14 +687,18 @@ impl Win16NetworkPrintJobs {
     }
 
     pub(crate) fn watch_native_unwatched(&self, watch: Win16HostNetworkQueueWatch) -> bool {
-        self.watches.get(&watch).is_some_and(|record| record.native_unwatched)
+        self.watches
+            .get(&watch)
+            .is_some_and(|record| record.native_unwatched)
     }
 
     pub(crate) fn mark_watch_native_unwatched(
         &mut self,
         watch: Win16HostNetworkQueueWatch,
     ) -> bool {
-        let Some(record) = self.watches.get_mut(&watch) else { return false; };
+        let Some(record) = self.watches.get_mut(&watch) else {
+            return false;
+        };
         record.native_unwatched = true;
         true
     }
@@ -612,13 +709,20 @@ impl Win16NetworkPrintJobs {
         window: Win16HostWindow,
     ) -> Result<(), RuntimeError> {
         if !self.watches.values().any(|record| {
-            !record.native_unwatched && record.guest_window == guest_window && record.window == window
-        }) || self.retired_windows.contains(&(guest_window, window)) {
+            !record.native_unwatched
+                && record.guest_window == guest_window
+                && record.window == window
+        }) || self.retired_windows.contains(&(guest_window, window))
+        {
             return Ok(());
         }
-        self.retired_windows.try_reserve(1).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "retain retired HWND for WNet watch cleanup", error,
-        ))?;
+        self.retired_windows.try_reserve(1).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "retain retired HWND for WNet watch cleanup",
+                error,
+            )
+        })?;
         self.retired_windows.push((guest_window, window));
         Ok(())
     }
@@ -627,9 +731,15 @@ impl Win16NetworkPrintJobs {
         &self,
     ) -> Result<Vec<(u16, Win16HostWindow)>, RuntimeError> {
         let mut pending = Vec::new();
-        pending.try_reserve_exact(self.retired_windows.len()).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "copy pending WNet retired HWND cleanup identities", error,
-        ))?;
+        pending
+            .try_reserve_exact(self.retired_windows.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "copy pending WNet retired HWND cleanup identities",
+                    error,
+                )
+            })?;
         pending.extend_from_slice(&self.retired_windows);
         Ok(pending)
     }
@@ -639,8 +749,13 @@ impl Win16NetworkPrintJobs {
         guest_window: u16,
         window: Win16HostWindow,
     ) -> bool {
-        let Some(index) = self.retired_windows.iter()
-            .position(|item| *item == (guest_window, window)) else { return false; };
+        let Some(index) = self
+            .retired_windows
+            .iter()
+            .position(|item| *item == (guest_window, window))
+        else {
+            return false;
+        };
         self.retired_windows.remove(index);
         true
     }
@@ -653,9 +768,8 @@ impl Win16NetworkPrintJobs {
         }
         // An entered failed POST is a source owner in the shared USER ledger.
         // Keep its exact failure identity after the native watch is released.
-        self.queue_events.retain(|event| {
-            event.watch != watch || event.started_failure.is_some()
-        });
+        self.queue_events
+            .retain(|event| event.watch != watch || event.started_failure.is_some());
         true
     }
 
@@ -695,7 +809,9 @@ impl Win16NetworkPrintJobs {
             let Some(record) = self.watches.get(&watch) else {
                 continue;
             };
-            if record.native_unwatched { continue; }
+            if record.native_unwatched {
+                continue;
+            }
             if self.queue_events.iter().any(|event| event.watch == watch) {
                 continue;
             }
@@ -729,7 +845,10 @@ impl Win16NetworkPrintJobs {
         &self,
         watch: Win16HostNetworkQueueWatch,
     ) -> Option<Win16NetworkPrintQueueEvent> {
-        self.queue_events.iter().find(|event| event.watch == watch).cloned()
+        self.queue_events
+            .iter()
+            .find(|event| event.watch == watch)
+            .cloned()
     }
 
     pub(crate) fn started_failure_for_terminal_source(
@@ -738,16 +857,31 @@ impl Win16NetworkPrintJobs {
         kind: crate::Win16NativeWindowOperationKind,
         state: crate::Win16NativeWindowOperationState,
         worker_generation: u64,
-    ) -> Result<Option<(Win16HostNetworkQueueWatch, u64, std::sync::Arc<Win16WindowOperationStartedFailure>)>, RuntimeError> {
+    ) -> Result<
+        Option<(
+            Win16HostNetworkQueueWatch,
+            u64,
+            std::sync::Arc<Win16WindowOperationStartedFailure>,
+        )>,
+        RuntimeError,
+    > {
         let mut matching = None;
         for event in &self.queue_events {
-            let Some(failure) = event.started_failure.as_ref() else { continue; };
-            if failure.operation.operation_id != operation || failure.operation.kind != kind
-                || failure.state != state || failure.worker_generation != worker_generation
-            { continue; }
+            let Some(failure) = event.started_failure.as_ref() else {
+                continue;
+            };
+            if failure.operation.operation_id != operation
+                || failure.operation.kind != kind
+                || failure.state != state
+                || failure.worker_generation != worker_generation
+            {
+                continue;
+            }
             if matching.is_some() {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "one USER terminal POST source is retained by multiple WNet queue events"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "one USER terminal POST source is retained by multiple WNet queue events",
+                ));
             }
             matching = Some((event.watch, event.sequence, std::sync::Arc::clone(failure)));
         }
@@ -760,19 +894,33 @@ impl Win16NetworkPrintJobs {
         sequence: u64,
         failure: &std::sync::Arc<Win16WindowOperationStartedFailure>,
     ) -> Result<bool, RuntimeError> {
-        let Some(index) = self.queue_events.iter().position(|event| {
-            event.watch == watch && event.sequence == sequence
-        }) else { return Ok(false); };
-        if !self.queue_events[index].started_failure.as_ref()
+        let Some(index) = self
+            .queue_events
+            .iter()
+            .position(|event| event.watch == watch && event.sequence == sequence)
+        else {
+            return Ok(false);
+        };
+        if !self.queue_events[index]
+            .started_failure
+            .as_ref()
             .is_some_and(|retained| std::sync::Arc::ptr_eq(retained, failure))
         {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "WNet terminal ACK changed its exact retained POST failure"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "WNet terminal ACK changed its exact retained POST failure",
+            ));
         }
-        let next = sequence.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 printer queue notification sequence is exhausted"))?;
+        let next = sequence.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 printer queue notification sequence is exhausted",
+            )
+        })?;
         self.queue_events.remove(index);
-        if let Some(record) = self.watches.get_mut(&watch) { record.next_sequence = next; }
+        if let Some(record) = self.watches.get_mut(&watch) {
+            record.next_sequence = next;
+        }
         Ok(true)
     }
 
@@ -781,7 +929,10 @@ impl Win16NetworkPrintJobs {
         watch: Win16HostNetworkQueueWatch,
         sequence: u64,
     ) -> Option<Win16NetworkPrintQueueEvent> {
-        self.queue_events.iter().find(|event| event.watch == watch && event.sequence == sequence).cloned()
+        self.queue_events
+            .iter()
+            .find(|event| event.watch == watch && event.sequence == sequence)
+            .cloned()
     }
 
     pub(crate) fn queue_events_for_update(
@@ -789,7 +940,9 @@ impl Win16NetworkPrintJobs {
         watch: Win16HostNetworkQueueWatch,
         sequence: u64,
     ) -> Option<&mut Win16NetworkPrintQueueEvent> {
-        self.queue_events.iter_mut().find(|event| event.watch == watch && event.sequence == sequence)
+        self.queue_events
+            .iter_mut()
+            .find(|event| event.watch == watch && event.sequence == sequence)
     }
 
     pub(crate) fn retain_queue_post_attempt(
@@ -798,9 +951,16 @@ impl Win16NetworkPrintJobs {
         sequence: u64,
         attempt: WindowPostAttempt,
     ) -> bool {
-        let Some(event) = self.queue_events.iter_mut()
-            .find(|event| event.watch == watch && event.sequence == sequence) else { return false; };
-        if event.post_attempt.is_some() || event.started_failure.is_some() { return false; }
+        let Some(event) = self
+            .queue_events
+            .iter_mut()
+            .find(|event| event.watch == watch && event.sequence == sequence)
+        else {
+            return false;
+        };
+        if event.post_attempt.is_some() || event.started_failure.is_some() {
+            return false;
+        }
         event.post_attempt = Some(attempt);
         true
     }
@@ -811,9 +971,16 @@ impl Win16NetworkPrintJobs {
         sequence: u64,
         failure: std::sync::Arc<Win16WindowOperationStartedFailure>,
     ) -> bool {
-        let Some(event) = self.queue_events.iter_mut()
-            .find(|event| event.watch == watch && event.sequence == sequence) else { return false; };
-        if event.post_attempt.is_some() || event.started_failure.is_some() { return false; }
+        let Some(event) = self
+            .queue_events
+            .iter_mut()
+            .find(|event| event.watch == watch && event.sequence == sequence)
+        else {
+            return false;
+        };
+        if event.post_attempt.is_some() || event.started_failure.is_some() {
+            return false;
+        }
         event.started_failure = Some(failure);
         true
     }
@@ -823,23 +990,29 @@ impl Win16NetworkPrintJobs {
         watch: Win16HostNetworkQueueWatch,
         sequence: u64,
     ) -> Result<bool, RuntimeError> {
-        let Some(index) = self.queue_events.iter()
-            .position(|event| event.watch == watch && event.sequence == sequence) else { return Ok(false); };
-        let next = sequence.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 printer queue notification sequence is exhausted"))?;
+        let Some(index) = self
+            .queue_events
+            .iter()
+            .position(|event| event.watch == watch && event.sequence == sequence)
+        else {
+            return Ok(false);
+        };
+        let next = sequence.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 printer queue notification sequence is exhausted",
+            )
+        })?;
         self.queue_events.remove(index);
-        if let Some(record) = self.watches.get_mut(&watch) { record.next_sequence = next; }
+        if let Some(record) = self.watches.get_mut(&watch) {
+            record.next_sequence = next;
+        }
         Ok(true)
     }
 
-    pub(crate) fn discard_unposted_queue_event(
-        &mut self,
-        watch: Win16HostNetworkQueueWatch,
-    ) {
+    pub(crate) fn discard_unposted_queue_event(&mut self, watch: Win16HostNetworkQueueWatch) {
         self.queue_events.retain(|event| {
-            event.watch != watch
-                || event.post_attempt.is_some()
-                || event.started_failure.is_some()
+            event.watch != watch || event.post_attempt.is_some() || event.started_failure.is_some()
         });
     }
 
@@ -850,27 +1023,45 @@ impl Win16NetworkPrintJobs {
         watch: Win16HostNetworkQueueWatch,
         sequence: u64,
     ) -> Result<bool, RuntimeError> {
-        let Some(event) = self.queue_events.iter_mut()
-            .find(|event| event.watch == watch && event.sequence == sequence) else { return Ok(false); };
-        if event.post_attempt.as_ref().is_none_or(|attempt|
+        let Some(event) = self
+            .queue_events
+            .iter_mut()
+            .find(|event| event.watch == watch && event.sequence == sequence)
+        else {
+            return Ok(false);
+        };
+        if event.post_attempt.as_ref().is_none_or(|attempt| {
             !super::window_post::window_post_attempt_consumed(attempt)
-                || super::window_post::window_post_attempt_result(attempt) != Some(false))
-        {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "WNet queue retry lacks its exact consumed FALSE post proof"));
+                || super::window_post::window_post_attempt_result(attempt) != Some(false)
+        }) {
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "WNet queue retry lacks its exact consumed FALSE post proof",
+            ));
         }
-        let next = sequence.checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 printer queue notification sequence is exhausted"))?;
+        let next = sequence.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                Kind::ResourceExhausted,
+                "Win16 printer queue notification sequence is exhausted",
+            )
+        })?;
         event.sequence = next;
         event.post_attempt = None;
-        if let Some(record) = self.watches.get_mut(&watch) { record.next_sequence = next; }
+        if let Some(record) = self.watches.get_mut(&watch) {
+            record.next_sequence = next;
+        }
         Ok(true)
     }
 
     pub(crate) fn reserve_queue_event_capacity(&mut self) -> Result<(), RuntimeError> {
         let needed = self.watches.len().saturating_sub(self.queue_events.len());
-        self.queue_events.try_reserve(needed).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "reserve Win16 printer notification ledger", error))
+        self.queue_events.try_reserve(needed).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve Win16 printer notification ledger",
+                error,
+            )
+        })
     }
 
     pub(crate) fn reserve_queue_data_lease(&mut self) -> Result<(), RuntimeError> {
@@ -889,13 +1080,15 @@ impl Win16NetworkPrintJobs {
                     error,
                 )
             })?;
-        self.unexposed_host_job_batches.try_reserve(additional).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve partial queue-snapshot cleanup batch",
-                error,
-            )
-        })?;
+        self.unexposed_host_job_batches
+            .try_reserve(additional)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve partial queue-snapshot cleanup batch",
+                    error,
+                )
+            })?;
         self.queue_data_reservations = additional;
         Ok(())
     }
@@ -904,7 +1097,9 @@ impl Win16NetworkPrintJobs {
         &mut self,
         jobs: Vec<Win16HostSpoolJob>,
     ) -> Result<(), RuntimeError> {
-        if jobs.is_empty() { return Ok(()); }
+        if jobs.is_empty() {
+            return Ok(());
+        }
         if self.unexposed_host_job_batches.len() == self.unexposed_host_job_batches.capacity() {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
@@ -935,19 +1130,31 @@ impl Win16NetworkPrintJobs {
         Ok(())
     }
 
-    pub(crate) fn queue_data_lease_for(&self, queue: &[u8]) -> Option<&Win16NetworkPrintQueueDataLease> {
-        self.queue_data_leases.iter().find(|lease| queue_name_eq(&lease.queue, queue))
+    pub(crate) fn queue_data_lease_for(
+        &self,
+        queue: &[u8],
+    ) -> Option<&Win16NetworkPrintQueueDataLease> {
+        self.queue_data_leases
+            .iter()
+            .find(|lease| queue_name_eq(&lease.queue, queue))
     }
 
-    pub(crate) fn queue_data_lease_for_mut(&mut self, queue: &[u8]) -> Option<&mut Win16NetworkPrintQueueDataLease> {
-        self.queue_data_leases.iter_mut().find(|lease| queue_name_eq(&lease.queue, queue))
+    pub(crate) fn queue_data_lease_for_mut(
+        &mut self,
+        queue: &[u8],
+    ) -> Option<&mut Win16NetworkPrintQueueDataLease> {
+        self.queue_data_leases
+            .iter_mut()
+            .find(|lease| queue_name_eq(&lease.queue, queue))
     }
 
     pub(crate) fn queue_data_lease_for_handle_mut(
         &mut self,
         handle: u16,
     ) -> Option<&mut Win16NetworkPrintQueueDataLease> {
-        self.queue_data_leases.iter_mut().find(|lease| lease.global_handle == handle)
+        self.queue_data_leases
+            .iter_mut()
+            .find(|lease| lease.global_handle == handle)
     }
 
     pub(crate) fn queue_data_handle_for(&self, queue: &[u8]) -> Option<u16> {
@@ -971,8 +1178,13 @@ impl Win16NetworkPrintJobs {
     /// This path is used when GlobalLock fails before a caller can retain the
     /// queue key for a later retry.
     pub(crate) fn retire_queue_data_lease_by_handle(&mut self, global_handle: u16) -> bool {
-        let Some(index) = self.queue_data_leases.iter()
-            .position(|lease| lease.global_handle == global_handle) else { return false; };
+        let Some(index) = self
+            .queue_data_leases
+            .iter()
+            .position(|lease| lease.global_handle == global_handle)
+        else {
+            return false;
+        };
         self.queue_data_leases.remove(index);
         true
     }
@@ -1014,15 +1226,25 @@ impl Win16NetworkPrintJobs {
     }
 
     pub(crate) fn retire_owned_job(&mut self, host_job: Win16HostSpoolJob) -> bool {
-        let before = self.open_jobs.len() + self.guest_jobs.len() + self.unexposed_host_jobs.len()
-            + self.unexposed_host_job_batches.iter().map(Vec::len).sum::<usize>();
-        self.open_jobs.retain(|_, record| record.host_job != host_job);
-        self.unexposed_host_jobs.retain(|record| *record != host_job);
+        let before = self.open_jobs.len()
+            + self.guest_jobs.len()
+            + self.unexposed_host_jobs.len()
+            + self
+                .unexposed_host_job_batches
+                .iter()
+                .map(Vec::len)
+                .sum::<usize>();
+        self.open_jobs
+            .retain(|_, record| record.host_job != host_job);
+        self.unexposed_host_jobs
+            .retain(|record| *record != host_job);
         for batch in &mut self.unexposed_host_job_batches {
             batch.retain(|record| *record != host_job);
         }
-        self.unexposed_host_job_batches.retain(|batch| !batch.is_empty());
-        self.reserved_guest_job_ids.retain(|_, reserved| *reserved != host_job);
+        self.unexposed_host_job_batches
+            .retain(|batch| !batch.is_empty());
+        self.reserved_guest_job_ids
+            .retain(|_, reserved| *reserved != host_job);
         if let Some(job_id) = self.job_ids_by_host.get(&host_job).copied() {
             let kind = self.guest_jobs.get(&job_id).map(|record| record.kind);
             match kind {
@@ -1035,8 +1257,15 @@ impl Win16NetworkPrintJobs {
                 None => {}
             }
         }
-        self.open_jobs.len() + self.guest_jobs.len() + self.unexposed_host_jobs.len()
-            + self.unexposed_host_job_batches.iter().map(Vec::len).sum::<usize>() != before
+        self.open_jobs.len()
+            + self.guest_jobs.len()
+            + self.unexposed_host_jobs.len()
+            + self
+                .unexposed_host_job_batches
+                .iter()
+                .map(Vec::len)
+                .sum::<usize>()
+            != before
     }
 
     /// The host's owner-scoped release operation succeeded for every native
@@ -1093,10 +1322,18 @@ impl Win16NetworkPrintJobs {
             if !self.guest_jobs.contains_key(&candidate)
                 && !self.reserved_guest_job_ids.contains_key(&candidate)
             {
-                self.next_job_id = if candidate == maximum { 1 } else { candidate + 1 };
+                self.next_job_id = if candidate == maximum {
+                    1
+                } else {
+                    candidate + 1
+                };
                 return Ok(candidate);
             }
-            candidate = if candidate == maximum { 1 } else { candidate + 1 };
+            candidate = if candidate == maximum {
+                1
+            } else {
+                candidate + 1
+            };
             if candidate == first {
                 return Err(RuntimeError::new(
                     Kind::ResourceExhausted,
@@ -1144,17 +1381,26 @@ impl Win16GuestNetworkPrintQueueData {
         // The host has already opened native printer handles for these job
         // tokens. Retain every token before any guest-ID or buffer allocation
         // can fail; successful projection transfers them to the guest-job map.
-        state.unexposed_host_jobs.try_reserve(snapshot.jobs.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve queue snapshot job cleanup identities",
-                error,
-            )
-        })?;
+        state
+            .unexposed_host_jobs
+            .try_reserve(snapshot.jobs.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve queue snapshot job cleanup identities",
+                    error,
+                )
+            })?;
         for job in &snapshot.jobs {
             let token = job.job;
-            if !state.open_jobs.values().any(|record| record.host_job == token)
-                && !state.guest_jobs.values().any(|record| record.host_job == token)
+            if !state
+                .open_jobs
+                .values()
+                .any(|record| record.host_job == token)
+                && !state
+                    .guest_jobs
+                    .values()
+                    .any(|record| record.host_job == token)
                 && !state.unexposed_host_jobs.contains(&token)
             {
                 state.unexposed_host_jobs.push(token);
@@ -1183,7 +1429,9 @@ impl Win16GuestNetworkPrintQueueData {
             });
         }
         let mapped_tokens = &state.job_ids_by_host;
-        state.unexposed_host_jobs.retain(|token| !mapped_tokens.contains_key(token));
+        state
+            .unexposed_host_jobs
+            .retain(|token| !mapped_tokens.contains_key(token));
         Ok(Self {
             name: snapshot.name,
             comment: snapshot.comment,
@@ -1312,9 +1560,8 @@ fn append_string(output: &mut Vec<u8>, value: &[u8]) -> Result<u16, RuntimeError
 
 fn copy_win16_bytes(bytes: &[u8], context: &'static str) -> Result<Vec<u8>, RuntimeError> {
     let mut copy = Vec::new();
-    copy.try_reserve_exact(bytes.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, context, error,
-    ))?;
+    copy.try_reserve_exact(bytes.len())
+        .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted, context, error))?;
     copy.extend_from_slice(bytes);
     Ok(copy)
 }

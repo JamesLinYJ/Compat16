@@ -244,7 +244,14 @@ fn prepare(runtime: &mut Runtime, ordinal: u16, args: &[u8]) -> (u16, u16, u16) 
     };
     assert_eq!(cleanup.callee_pop_bytes as usize, args.len());
     assert_eq!(cleanup.caller_pop_bytes, 0);
-    assert_eq!(descriptor.return_kind, if ordinal == 354 { Win16ReturnKind::Dword } else { Win16ReturnKind::Word });
+    assert_eq!(
+        descriptor.return_kind,
+        if ordinal == 354 {
+            Win16ReturnKind::Dword
+        } else {
+            Win16ReturnKind::Word
+        }
+    );
     let return_cs = runtime.cpu.regs.cs;
     let return_ip = 0x12_u16;
     let stack = runtime.cpu.regs.sp();
@@ -339,7 +346,14 @@ fn aux_ordinals_keep_far_pascal_result_widths() {
             lookup_export(b"MMSYSTEM", ExportLookupTarget::Name(name.as_bytes())).unwrap();
         assert_eq!(by_ordinal.id, by_name.id);
         assert_eq!(by_ordinal.ordinal(), ordinal);
-        assert_eq!(by_ordinal.return_kind, if ordinal == 354 { Win16ReturnKind::Dword } else { Win16ReturnKind::Word });
+        assert_eq!(
+            by_ordinal.return_kind,
+            if ordinal == 354 {
+                Win16ReturnKind::Dword
+            } else {
+                Win16ReturnKind::Word
+            }
+        );
         let Win16ExportStackCleanup::Fixed(cleanup) = by_ordinal.stack_cleanup else {
             panic!("{name} lost its fixed Pascal frame");
         };

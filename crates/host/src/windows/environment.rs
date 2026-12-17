@@ -47,38 +47,54 @@ pub(super) fn inherited_environment(
                 let Some(path_value) = map_path_list(filesystem, value.as_os_str())? else {
                     continue;
                 };
-                push_entry(&mut entries, &mut report, name_bytes, &path_value, name_replaced)?;
+                push_entry(
+                    &mut entries,
+                    &mut report,
+                    name_bytes,
+                    &path_value,
+                    name_replaced,
+                )?;
             }
             Some("COMSPEC") => {
                 let Some(host_path) = absolute_host_path(value.as_os_str()) else {
                     continue;
                 };
-                let Some(guest_path) = map_optional_path(
-                    filesystem.guest_path_for_host_path(&host_path),
-                )? else {
+                let Some(guest_path) =
+                    map_optional_path(filesystem.guest_path_for_host_path(&host_path))?
+                else {
                     continue;
                 };
                 // COMSPEC must name a file. A mapped directory is not a usable
                 // command processor and must not leak through under this key.
-                if map_optional_path(
-                    filesystem.guest_directory_for_host_path(&host_path),
-                )?
-                .is_some()
+                if map_optional_path(filesystem.guest_directory_for_host_path(&host_path))?
+                    .is_some()
                 {
                     continue;
                 }
-                push_entry(&mut entries, &mut report, name_bytes, &guest_path, name_replaced)?;
+                push_entry(
+                    &mut entries,
+                    &mut report,
+                    name_bytes,
+                    &guest_path,
+                    name_replaced,
+                )?;
             }
             Some(name) if is_host_directory_variable(name) => {
                 let Some(host_path) = absolute_host_path(value.as_os_str()) else {
                     continue;
                 };
-                let Some(guest_path) = map_optional_path(
-                    filesystem.guest_directory_for_host_path(&host_path),
-                )? else {
+                let Some(guest_path) =
+                    map_optional_path(filesystem.guest_directory_for_host_path(&host_path))?
+                else {
                     continue;
                 };
-                push_entry(&mut entries, &mut report, name_bytes, &guest_path, name_replaced)?;
+                push_entry(
+                    &mut entries,
+                    &mut report,
+                    name_bytes,
+                    &guest_path,
+                    name_replaced,
+                )?;
             }
             Some("HOMEDRIVE") | Some("HOMEPATH") | Some("SYSTEMDRIVE") => {
                 // These host path fragments cannot safely be translated
@@ -152,10 +168,13 @@ fn ascii_environment_name(name: &[u16]) -> Result<Option<String>, DosHostError> 
         return Ok(None);
     }
     let mut output = String::new();
-    output.try_reserve(name.len()).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
-    output.extend(name.iter().map(|unit| (*unit as u8 as char).to_ascii_uppercase()));
+    output
+        .try_reserve(name.len())
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
+    output.extend(
+        name.iter()
+            .map(|unit| (*unit as u8 as char).to_ascii_uppercase()),
+    );
     Ok(Some(output))
 }
 
@@ -170,9 +189,9 @@ fn uppercase_ascii(name: &mut [u16]) {
 fn wide_units(value: &OsStr) -> Result<Vec<u16>, DosHostError> {
     let length = value.encode_wide().count();
     let mut units = Vec::new();
-    units.try_reserve_exact(length).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    units
+        .try_reserve_exact(length)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     units.extend(value.encode_wide());
     Ok(units)
 }
@@ -188,15 +207,14 @@ fn map_path_list(
 ) -> Result<Option<Vec<u8>>, DosHostError> {
     let mut result = Vec::new();
     for host_path in std::env::split_paths(value) {
-        if host_path.is_absolute() {
-            if let Some(guest_path) = map_optional_path(
-                filesystem.guest_directory_for_host_path(&host_path),
-            )? {
-                if !result.is_empty() {
-                    push_byte(&mut result, b';')?;
-                }
-                append_bytes(&mut result, &guest_path)?;
+        if host_path.is_absolute()
+            && let Some(guest_path) =
+                map_optional_path(filesystem.guest_directory_for_host_path(&host_path))?
+        {
+            if !result.is_empty() {
+                push_byte(&mut result, b';')?;
             }
+            append_bytes(&mut result, &guest_path)?;
         }
     }
 
@@ -216,15 +234,15 @@ fn push_entry(
         .and_then(|length| length.checked_add(value.len()))
         .ok_or_else(|| DosHostError::new(DosErrorCode::InsufficientMemory))?;
     let mut entry = Vec::new();
-    entry.try_reserve_exact(length).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    entry
+        .try_reserve_exact(length)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     entry.extend_from_slice(&name);
     entry.push(b'=');
     entry.extend_from_slice(value);
-    entries.try_reserve(1).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    entries
+        .try_reserve(1)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     entries.push(entry);
     if replaced {
         report.replacement_entries = report
@@ -236,17 +254,17 @@ fn push_entry(
 }
 
 fn push_byte(output: &mut Vec<u8>, byte: u8) -> Result<(), DosHostError> {
-    output.try_reserve(1).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    output
+        .try_reserve(1)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     output.push(byte);
     Ok(())
 }
 
 fn append_bytes(output: &mut Vec<u8>, value: &[u8]) -> Result<(), DosHostError> {
-    output.try_reserve(value.len()).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    output
+        .try_reserve(value.len())
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     output.extend_from_slice(value);
     Ok(())
 }
@@ -255,9 +273,8 @@ fn encode_wide(input: &[u16], code_page: u32) -> Result<(Vec<u8>, bool), DosHost
     if input.is_empty() {
         return Ok((Vec::new(), false));
     }
-    let input_length = i32::try_from(input.len()).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InvalidData, error)
-    })?;
+    let input_length = i32::try_from(input.len())
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InvalidData, error))?;
 
     // SAFETY: `input` is a valid UTF-16 slice held for both calls. The first
     // call requests the required byte count and supplies no output buffer.
@@ -277,13 +294,12 @@ fn encode_wide(input: &[u16], code_page: u32) -> Result<(Vec<u8>, bool), DosHost
         return Err(super::last_error());
     }
 
-    let output_length = usize::try_from(required).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InvalidData, error)
-    })?;
+    let output_length = usize::try_from(required)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InvalidData, error))?;
     let mut output = Vec::new();
-    output.try_reserve_exact(output_length).map_err(|error| {
-        DosHostError::with_source(DosErrorCode::InsufficientMemory, error)
-    })?;
+    output
+        .try_reserve_exact(output_length)
+        .map_err(|error| DosHostError::with_source(DosErrorCode::InsufficientMemory, error))?;
     output.resize(output_length, 0);
     let mut used_default_character = 0i32;
 
@@ -307,10 +323,9 @@ fn encode_wide(input: &[u16], code_page: u32) -> Result<(Vec<u8>, bool), DosHost
     if written != required {
         return Err(DosHostError::with_source(
             DosErrorCode::GeneralFailure,
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("WideCharToMultiByte wrote {written} of {required} bytes"),
-            ),
+            io::Error::other(format!(
+                "WideCharToMultiByte wrote {written} of {required} bytes"
+            )),
         ));
     }
 

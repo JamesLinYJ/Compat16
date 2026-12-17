@@ -3,8 +3,8 @@ use std::ptr;
 
 use windows_core::w;
 use windows_sys::Win32::Foundation::{
-    ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER, ERROR_PROC_NOT_FOUND,
-    ERROR_SUCCESS, GetLastError, HANDLE, SetLastError,
+    ERROR_INVALID_DATA, ERROR_INVALID_PARAMETER, ERROR_PROC_NOT_FOUND, ERROR_SUCCESS, GetLastError,
+    HANDLE, SetLastError,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -20,9 +20,18 @@ use crate::command::{MAX_COMMAND_UNITS, mapped_command};
 // the twelve-argument CreateProcessInternalW host ABI; all caller-owned token,
 // security, environment, startup and result objects remain Windows objects.
 type CreateProcess = unsafe extern "system" fn(
-    HANDLE, *const u16, *mut u16, *const SECURITY_ATTRIBUTES,
-    *const SECURITY_ATTRIBUTES, i32, u32, *const c_void, *const u16,
-    *const STARTUPINFOW, *mut PROCESS_INFORMATION, *mut HANDLE,
+    HANDLE,
+    *const u16,
+    *mut u16,
+    *const SECURITY_ATTRIBUTES,
+    *const SECURITY_ATTRIBUTES,
+    i32,
+    u32,
+    *const c_void,
+    *const u16,
+    *const STARTUPINFOW,
+    *mut PROCESS_INFORMATION,
+    *mut HANDLE,
 ) -> i32;
 
 /// Substitute a native launcher after Windows classifies a legacy image.
@@ -75,7 +84,9 @@ pub unsafe extern "system" fn create_legacy_process(
     // SAFETY: KERNELBASE is an OS module retained for the process lifetime.
     let module = unsafe { GetModuleHandleW(w!("KERNELBASE.dll").as_ptr()) };
     // SAFETY: The export name is a static NUL-terminated ASCII string.
-    let Some(entry) = (unsafe { GetProcAddress(module, c"CreateProcessInternalW".as_ptr().cast()) }) else {
+    let Some(entry) =
+        (unsafe { GetProcAddress(module, c"CreateProcessInternalW".as_ptr().cast()) })
+    else {
         return failure(ERROR_PROC_NOT_FOUND);
     };
     // SAFETY: This exact native export implements the host ABI declared above.
@@ -84,9 +95,20 @@ pub unsafe extern "system" fn create_legacy_process(
     // executable and command line are replaced with owned UTF-16 buffers, which
     // stay alive until Windows has completed process creation.
     let result = unsafe {
-        create(token, launcher.as_ptr(), command.as_mut_ptr(), process_security,
-            thread_security, inherit_handles, creation_flags, environment,
-            current_directory, startup, process, new_token)
+        create(
+            token,
+            launcher.as_ptr(),
+            command.as_mut_ptr(),
+            process_security,
+            thread_security,
+            inherit_handles,
+            creation_flags,
+            environment,
+            current_directory,
+            startup,
+            process,
+            new_token,
+        )
     };
     // Preserve a failed Windows call's thread-local error across release of
     // our command buffer; allocator cleanup is outside that API's contract.
@@ -112,15 +134,25 @@ fn configured_launcher(output: &mut [u16]) -> Result<usize, u32> {
     // SAFETY: The registry names are static UTF-16 strings; output and bytes
     // provide writable storage of the advertised size. Read the native view.
     let status = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE,
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
             w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NtVdm64\\Compat16").as_ptr(),
-            w!("MappedExeName").as_ptr(), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-            ptr::null_mut(), output.as_mut_ptr().cast(), &mut bytes)
+            w!("MappedExeName").as_ptr(),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            ptr::null_mut(),
+            output.as_mut_ptr().cast(),
+            &mut bytes,
+        )
     };
-    if status != ERROR_SUCCESS { return Err(status); }
+    if status != ERROR_SUCCESS {
+        return Err(status);
+    }
     let units = bytes as usize / std::mem::size_of::<u16>();
-    if bytes % 2 != 0 || units == 0 || units > output.len()
-        || output[units - 1] != 0 || output[..units - 1].contains(&0)
+    if !bytes.is_multiple_of(2)
+        || units == 0
+        || units > output.len()
+        || output[units - 1] != 0
+        || output[..units - 1].contains(&0)
     {
         return Err(ERROR_INVALID_DATA);
     }

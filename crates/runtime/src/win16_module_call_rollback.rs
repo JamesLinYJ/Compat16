@@ -1,7 +1,7 @@
 //! Staging and commit helpers for a DLL whose LibMain returned FALSE.
 
-use super::module_registry::ModuleState;
 use super::Win16State;
+use super::module_registry::ModuleState;
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
 #[derive(Clone, Copy)]
@@ -17,13 +17,15 @@ impl Win16State {
         modules: &[u16],
     ) -> Result<Vec<ModuleStateSnapshot>, RuntimeError> {
         let mut snapshots = Vec::new();
-        snapshots.try_reserve_exact(modules.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve Win16 module rollback state snapshot",
-                error,
-            )
-        })?;
+        snapshots
+            .try_reserve_exact(modules.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve Win16 module rollback state snapshot",
+                    error,
+                )
+            })?;
         for &handle in modules {
             let record = self.modules.records.get(&handle).ok_or_else(|| {
                 RuntimeError::new(
@@ -48,12 +50,16 @@ impl Win16State {
             if snapshot.state == ModuleState::Ready {
                 continue;
             }
-            let record = self.modules.records.get_mut(&snapshot.handle).ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "failed Win16 DLL initialization lost a staged module",
-                )
-            })?;
+            let record = self
+                .modules
+                .records
+                .get_mut(&snapshot.handle)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "failed Win16 DLL initialization lost a staged module",
+                    )
+                })?;
             record.state = ModuleState::Retired;
             record.wep_called = true;
         }
@@ -65,12 +71,16 @@ impl Win16State {
         snapshots: &[ModuleStateSnapshot],
     ) -> Result<(), RuntimeError> {
         for snapshot in snapshots {
-            let record = self.modules.records.get_mut(&snapshot.handle).ok_or_else(|| {
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "Win16 module disappeared while rolling back staged retirement",
-                )
-            })?;
+            let record = self
+                .modules
+                .records
+                .get_mut(&snapshot.handle)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 module disappeared while rolling back staged retirement",
+                    )
+                })?;
             record.state = snapshot.state;
             record.wep_called = snapshot.wep_called;
         }
@@ -114,12 +124,16 @@ impl Win16State {
         }
         for snapshot in snapshots {
             if snapshot.state != ModuleState::Ready {
-                let record = self.modules.records.get_mut(&snapshot.handle).ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "failed Win16 DLL initialization lost a staged module during commit",
-                    )
-                })?;
+                let record = self
+                    .modules
+                    .records
+                    .get_mut(&snapshot.handle)
+                    .ok_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "failed Win16 DLL initialization lost a staged module during commit",
+                        )
+                    })?;
                 record.state = ModuleState::Retired;
                 record.wep_called = true;
             }

@@ -104,9 +104,9 @@ pub(super) fn execute(
             // void and fills a POINT of signed ints. A coordinate outside that
             // int is not stored. The call has no failure value, so the guest
             // buffer stays unchanged.
-            let point = success.then_some(host_point(point)).filter(|point| {
-                i16::try_from(point.x).is_ok() && i16::try_from(point.y).is_ok()
-            });
+            let point = success
+                .then_some(host_point(point))
+                .filter(|point| i16::try_from(point.x).is_ok() && i16::try_from(point.y).is_ok());
             ResultValue::Point(point)
         }
         call @ (Call::SetWindowProperty { .. }
@@ -203,8 +203,7 @@ pub(super) fn execute(
                 .is_some_and(|native| crate::windows::win32_safe::bring_window_to_top(native) != 0),
         ),
         Call::GetParent { window } => {
-            let native =
-                hwnd(state, window).map(|native| crate::windows::win32_safe::get_parent(native));
+            let native = hwnd(state, window).map(crate::windows::win32_safe::get_parent);
             ResultValue::Window(match native {
                 Some(native) => token_for_native(state, native)?,
                 None => None,
@@ -296,10 +295,10 @@ pub(super) fn execute(
                         "GetClassNameW returned an invalid terminated UTF-16 prefix",
                     ));
                 }
-                let encoded = state
-                    .borrow()
-                    .text_codec
-                    .from_wide_bounded(&wide[..units], usize::from(capacity).saturating_sub(1))?;
+                let encoded = state.borrow().text_codec.encode_from_utf16_bounded(
+                    &wide[..units],
+                    usize::from(capacity).saturating_sub(1),
+                )?;
                 if encoded.used_default_char == Some(true) {
                     super::win16_window_position::report_diagnostic(
                         state,
@@ -335,8 +334,7 @@ pub(super) fn execute(
             }
         }
         Call::SetActiveWindow { window } => {
-            let native = hwnd(state, window)
-                .map(|native| crate::windows::win32_safe::set_active_window(native));
+            let native = hwnd(state, window).map(crate::windows::win32_safe::set_active_window);
             ResultValue::Window(match native {
                 Some(native) => token_for_native(state, native)?,
                 None => None,

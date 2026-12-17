@@ -47,55 +47,7 @@ pub(super) fn file_info(
     super::win16_compat_calls_ver::file_info(codec, path, handle, initial)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn find_file(
-    codec: super::guest_text::GuestTextCodec,
-    flags: u16,
-    file: &[u8],
-    windows_dir: &[u8],
-    app_dir: &[u8],
-    dir_buffer: Vec<u8>,
-    dir_capacity: u16,
-    file_buffer: Vec<u8>,
-    file_capacity: u16,
-) -> Result<(u32, Vec<u8>, u16, Vec<u8>, u16), RuntimeError> {
-    super::win16_compat_calls_ver::find_file(
-        codec,
-        flags,
-        file,
-        windows_dir,
-        app_dir,
-        dir_buffer,
-        dir_capacity,
-        file_buffer,
-        file_capacity,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn install_file(
-    codec: super::guest_text::GuestTextCodec,
-    flags: u16,
-    source: &[u8],
-    destination: &[u8],
-    source_dir: &[u8],
-    destination_dir: &[u8],
-    current_dir: &[u8],
-    scratch: Vec<u8>,
-    capacity: u16,
-) -> Result<(u32, Vec<u8>, u16), RuntimeError> {
-    super::win16_compat_calls_ver::install_file(
-        codec,
-        flags,
-        source,
-        destination,
-        source_dir,
-        destination_dir,
-        current_dir,
-        scratch,
-        capacity,
-    )
-}
+pub(super) use super::win16_compat_calls_ver::{find_file, install_file};
 
 pub(super) fn language_name(
     codec: super::guest_text::GuestTextCodec,
@@ -162,49 +114,15 @@ macro_rules! ver_runtime_host_methods {
         }
         fn win16_ver_find_file(
             &mut self,
-            flags: u16,
-            file: &[u8],
-            windows_dir: &[u8],
-            app_dir: &[u8],
-            dir_buffer: Vec<u8>,
-            dir_capacity: u16,
-            file_buffer: Vec<u8>,
-            file_capacity: u16,
-        ) -> Result<(u32, Vec<u8>, u16, Vec<u8>, u16), RuntimeError> {
-            runtime_host_ver::find_file(
-                self.win16_dcs.text_codec(),
-                flags,
-                file,
-                windows_dir,
-                app_dir,
-                dir_buffer,
-                dir_capacity,
-                file_buffer,
-                file_capacity,
-            )
+            request: runtime::Win16VersionSearch<'_>,
+        ) -> Result<runtime::Win16VersionSearchResult, RuntimeError> {
+            runtime_host_ver::find_file(self.win16_dcs.text_codec(), request)
         }
         fn win16_ver_install_file(
             &mut self,
-            flags: u16,
-            source: &[u8],
-            destination: &[u8],
-            source_dir: &[u8],
-            destination_dir: &[u8],
-            current_dir: &[u8],
-            scratch: Vec<u8>,
-            capacity: u16,
+            request: runtime::Win16VersionInstall<'_>,
         ) -> Result<(u32, Vec<u8>, u16), RuntimeError> {
-            runtime_host_ver::install_file(
-                self.win16_dcs.text_codec(),
-                flags,
-                source,
-                destination,
-                source_dir,
-                destination_dir,
-                current_dir,
-                scratch,
-                capacity,
-            )
+            runtime_host_ver::install_file(self.win16_dcs.text_codec(), request)
         }
         fn win16_ver_language_name(
             &mut self,

@@ -6,8 +6,8 @@ use windows_sys::Win32::Globalization::{lstrcmpW, lstrcmpiW};
 // windows-sys places only this IsChar*W predicate in Controls.
 use windows_sys::Win32::UI::Controls::IsCharLowerW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CharLowerBuffW, CharLowerW, CharUpperBuffW, CharUpperW,
-    IsCharAlphaW, IsCharAlphaNumericW, IsCharUpperW,
+    CharLowerBuffW, CharLowerW, CharUpperBuffW, CharUpperW, IsCharAlphaNumericW, IsCharAlphaW,
+    IsCharUpperW,
 };
 
 /// Use the configured guest code page and modern Windows NLS semantics. These
@@ -23,8 +23,10 @@ pub(super) fn classify_character(
     let mut wide = GuestTextBuffer::acquire();
     codec.to_wide_into(&[value], &mut wide)?;
     if wide.len() != 1 {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "one-byte Win16 character did not decode to exactly one UTF-16 unit"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "one-byte Win16 character did not decode to exactly one UTF-16 unit",
+        ));
     }
     let unit = wide[0];
     let result = match classification {
@@ -65,8 +67,12 @@ fn ansi_case_char(codec: GuestTextCodec, value: u16, upper: bool) -> Result<u16,
     // guest codec, then call the W pointer-as-character form.
     let mut wide = GuestTextBuffer::acquire();
     codec.to_wide_into(&[value as u8], &mut wide)?;
-    let character = *wide.first().ok_or_else(|| RuntimeError::new(
-        Kind::InternalInvariant, "guest character decoded to no UTF-16 units"))?;
+    let character = *wide.first().ok_or_else(|| {
+        RuntimeError::new(
+            Kind::InternalInvariant,
+            "guest character decoded to no UTF-16 units",
+        )
+    })?;
     if wide.len() != 1 {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -87,11 +93,18 @@ fn ansi_case_char(codec: GuestTextCodec, value: u16, upper: bool) -> Result<u16,
         // is not a guest address.
         unsafe { CharLowerW(pointer) }
     };
-    let encoded = codec.from_wide(&[returned as usize as u16])?;
-    encoded.bytes.first().copied().map(u16::from).ok_or_else(|| {
-        RuntimeError::new(Kind::InternalInvariant,
-            "guest character case conversion encoded to no bytes")
-    })
+    let encoded = codec.encode_from_utf16(&[returned as usize as u16])?;
+    encoded
+        .bytes
+        .first()
+        .copied()
+        .map(u16::from)
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "guest character case conversion encoded to no bytes",
+            )
+        })
 }
 
 pub(super) fn ansi_lower_string(
@@ -130,14 +143,18 @@ fn ansi_case_string(
         unsafe { CharLowerW(base) }
     };
     if returned != base {
-        return Err(RuntimeError::new(Kind::HostFailure,
-            "Windows UTF-16 string case conversion returned a different buffer"));
+        return Err(RuntimeError::new(
+            Kind::HostFailure,
+            "Windows UTF-16 string case conversion returned a different buffer",
+        ));
     }
     let end = buffer.iter().position(|&unit| unit == 0).ok_or_else(|| {
-        RuntimeError::new(Kind::HostFailure,
-            "Windows UTF-16 string case conversion lost its terminator")
+        RuntimeError::new(
+            Kind::HostFailure,
+            "Windows UTF-16 string case conversion lost its terminator",
+        )
     })?;
-    Ok(codec.from_wide(&buffer[..end])?.bytes)
+    Ok(codec.encode_from_utf16(&buffer[..end])?.bytes)
 }
 
 /// Apply USER's in-place string casing without allowing any original guest
@@ -149,7 +166,10 @@ pub(super) fn ansi_case_string_in_place(
     source: &[u8],
     upper: bool,
 ) -> Result<Vec<u8>, RuntimeError> {
-    let end = source.iter().position(|&byte| byte == 0).unwrap_or(source.len());
+    let end = source
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(source.len());
     let source = &source[..end];
     if source.is_empty() {
         return Ok(Vec::new());
@@ -158,21 +178,31 @@ pub(super) fn ansi_case_string_in_place(
     let mut wide = GuestTextBuffer::acquire();
     let spans = codec.to_wide_with_ranges_into(source, &mut wide)?;
     let mut output = Vec::new();
-    output.try_reserve_exact(source.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 in-place case result", error))?;
+    output.try_reserve_exact(source.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 in-place case result",
+            error,
+        )
+    })?;
     let mut encoded_character = Vec::new();
 
     for span in spans {
         let guest_bytes = &source[span.guest_bytes.clone()];
         let character = &mut wide[span.utf16_units.clone()];
-        let original = codec.from_wide_in_buffer(character, encoded_character)?;
+        let original = codec.encode_from_utf16_in_buffer(character, encoded_character)?;
         encoded_character = original.bytes;
         if encoded_character.as_slice() != guest_bytes || original.used_default_char == Some(true) {
             output.extend_from_slice(guest_bytes);
             continue;
         }
-        let length = u32::try_from(character.len()).map_err(|error| RuntimeError::with_source(
-            Kind::InvalidInput, "Win16 case character exceeds the Windows API length", error))?;
+        let length = u32::try_from(character.len()).map_err(|error| {
+            RuntimeError::with_source(
+                Kind::InvalidInput,
+                "Win16 case character exceeds the Windows API length",
+                error,
+            )
+        })?;
         let units = character.as_mut_ptr();
         let converted = if upper {
             // SAFETY: `units` points at `length` writable UTF-16 units owned
@@ -188,12 +218,16 @@ pub(super) fn ansi_case_string_in_place(
             unsafe { CharLowerBuffW(units, length) }
         };
         if converted > length {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Windows UTF-16 character case conversion exceeded its requested length"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Windows UTF-16 character case conversion exceeded its requested length",
+            ));
         }
         if converted == length {
-            let bounded = codec.from_wide_bounded_in_buffer(
-                character, guest_bytes.len(), encoded_character,
+            let bounded = codec.encode_from_utf16_bounded_in_buffer(
+                character,
+                guest_bytes.len(),
+                encoded_character,
             )?;
             encoded_character = bounded.bytes;
             if !bounded.truncated && bounded.source_utf16_units == character.len() {
@@ -222,8 +256,13 @@ pub(super) fn ansi_case_buffer(
     }
     let mut buffer = GuestTextBuffer::acquire();
     codec.to_wide_into(source, &mut buffer)?;
-    let length = u32::try_from(buffer.len()).map_err(|error| RuntimeError::with_source(
-        Kind::InvalidInput, "Win16 UTF-16 case buffer exceeds the Windows API length", error))?;
+    let length = u32::try_from(buffer.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::InvalidInput,
+            "Win16 UTF-16 case buffer exceeds the Windows API length",
+            error,
+        )
+    })?;
     let units = buffer.as_mut_ptr();
     let converted = if upper {
         // SAFETY: `units` points at `length` writable UTF-16 units in the
@@ -239,13 +278,15 @@ pub(super) fn ansi_case_buffer(
         unsafe { CharLowerBuffW(units, length) }
     };
     if converted > length {
-        return Err(RuntimeError::new(Kind::InternalInvariant,
-            "Windows UTF-16 buffer case conversion exceeded its requested length"));
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "Windows UTF-16 buffer case conversion exceeded its requested length",
+        ));
     }
     if converted == 0 || converted < length {
         return Ok(None);
     }
-    let bytes = codec.from_wide(&buffer)?.bytes;
+    let bytes = codec.encode_from_utf16(&buffer)?.bytes;
     if bytes.len() == source.len() {
         Ok(Some(bytes))
     } else {
@@ -290,8 +331,10 @@ pub(super) fn ansi_prev_offset(
     current: usize,
 ) -> Result<usize, RuntimeError> {
     if current > source.len() {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "Win16 previous-character offset exceeds its source"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 previous-character offset exceeds its source",
+        ));
     }
     if current == 0 {
         return Ok(0);
@@ -302,18 +345,22 @@ pub(super) fn ansi_prev_offset(
     let mut wide = GuestTextBuffer::acquire();
     let spans = match codec.to_wide_with_ranges_into(prefix, &mut wide) {
         Ok(spans) => spans,
-        Err(prefix_error) if current < source.len() => {
-            codec.to_wide_with_ranges_into(source, &mut wide).map_err(|_| prefix_error)?
-        }
+        Err(prefix_error) if current < source.len() => codec
+            .to_wide_with_ranges_into(source, &mut wide)
+            .map_err(|_| prefix_error)?,
         Err(prefix_error) => return Err(prefix_error),
     };
-    spans.iter().rev()
+    spans
+        .iter()
+        .rev()
         .find(|span| span.guest_bytes.start < current)
         .map(|span| span.guest_bytes.start)
         .ok_or_else(|| {
-        RuntimeError::new(Kind::InternalInvariant,
-            "decoded guest prefix has no previous-character boundary")
-    })
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "decoded guest prefix has no previous-character boundary",
+            )
+        })
 }
 
 #[cfg(test)]
@@ -351,7 +398,10 @@ mod tests {
             assert_eq!(first, [0x81, b'A', b'z'], "code page {page}");
             assert_eq!(second, [0x81, b'a', b'z'], "code page {page}");
             assert_ne!(first, second, "code page {page}");
-            assert_eq!(ansi_lower_string(codec, &[0x81, b'A', b'z']).unwrap(), first);
+            assert_eq!(
+                ansi_lower_string(codec, &[0x81, b'A', b'z']).unwrap(),
+                first
+            );
         }
     }
 
@@ -361,8 +411,10 @@ mod tests {
         // U+023A lowercases to U+2C65, which needs three UTF-8 bytes instead
         // of the source character's two. The following ASCII character still
         // lowercases normally.
-        assert_eq!(ansi_case_string_in_place(utf8, &[0xc6, 0xba, b'A'], false).unwrap(),
-            [0xc6, 0xba, b'a']);
+        assert_eq!(
+            ansi_case_string_in_place(utf8, &[0xc6, 0xba, b'A'], false).unwrap(),
+            [0xc6, 0xba, b'a']
+        );
     }
 
     #[test]

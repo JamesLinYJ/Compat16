@@ -25,8 +25,12 @@ pub enum Win16HostMediaTimeOperation {
     GetSystemTime,
     GetDevCaps,
     GetTime,
-    BeginPeriod { period: u16 },
-    EndPeriod { period: u16 },
+    BeginPeriod {
+        period: u16,
+    },
+    EndPeriod {
+        period: u16,
+    },
     /// Install a native timer. `callback` is a runtime token, not a guest FAR
     /// and not a host function pointer. `guest_timer` is the UINT this runtime
     /// returns from `timeSetEvent` and later passes as the callback's `uID`.
@@ -38,18 +42,29 @@ pub enum Win16HostMediaTimeOperation {
         callback: Win16GuestCallbackToken,
         guest_timer: u16,
     },
-    KillEvent { timer: u32 },
+    KillEvent {
+        timer: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Win16HostMediaTimeResult {
-    SystemTime { result: u32, value: Win16HostMediaTimeValue },
-    DevCaps { result: u32, minimum_period: u32, maximum_period: u32 },
+    SystemTime {
+        result: u32,
+        value: Win16HostMediaTimeValue,
+    },
+    DevCaps {
+        result: u32,
+        minimum_period: u32,
+        maximum_period: u32,
+    },
     Time(u32),
     Period(u32),
     /// Opaque host-owned identity, not a reusable native WinMM timer id.
     /// `None` is the documented NULL timer id: the event was not created.
-    SetEvent { timer: Option<u32> },
+    SetEvent {
+        timer: Option<u32>,
+    },
     /// `0` cancels the event. Any other value, including `TIMERR_NOCANDO`,
     /// leaves the guest timer record in place.
     Kill(u32),
@@ -90,30 +105,74 @@ pub enum Win16HostMediaOpenResult {
 
 #[derive(Debug)]
 pub enum Win16HostMediaIoOperation {
-    Open { path: Vec<u8>, path_buffer: Option<Vec<u8>>, flags: u32 },
-    Close { handle: Win16HostMediaIoHandle, flags: u16 },
-    Read { handle: Win16HostMediaIoHandle, count: i32 },
-    Write { handle: Win16HostMediaIoHandle, data: Vec<u8> },
-    Seek { handle: Win16HostMediaIoHandle, offset: i32, origin: i16 },
-    Flush { handle: Win16HostMediaIoHandle, flags: u16 },
-    StringToFourCc { text: Vec<u8>, flags: u16 },
+    Open {
+        path: Vec<u8>,
+        path_buffer: Option<Vec<u8>>,
+        flags: u32,
+    },
+    Close {
+        handle: Win16HostMediaIoHandle,
+        flags: u16,
+    },
+    Read {
+        handle: Win16HostMediaIoHandle,
+        count: i32,
+    },
+    Write {
+        handle: Win16HostMediaIoHandle,
+        data: Vec<u8>,
+    },
+    Seek {
+        handle: Win16HostMediaIoHandle,
+        offset: i32,
+        origin: i16,
+    },
+    Flush {
+        handle: Win16HostMediaIoHandle,
+        flags: u16,
+    },
+    StringToFourCc {
+        text: Vec<u8>,
+        flags: u16,
+    },
     Descend {
         handle: Win16HostMediaIoHandle,
         chunk: Win16HostMmckInfo,
         parent: Option<Win16HostMmckInfo>,
         flags: u16,
     },
-    Ascend { handle: Win16HostMediaIoHandle, chunk: Win16HostMmckInfo, flags: u16 },
-    CreateChunk { handle: Win16HostMediaIoHandle, chunk: Win16HostMmckInfo, flags: u16 },
-    Rename { old_path: Vec<u8>, new_path: Vec<u8>, flags: u32 },
+    Ascend {
+        handle: Win16HostMediaIoHandle,
+        chunk: Win16HostMmckInfo,
+        flags: u16,
+    },
+    CreateChunk {
+        handle: Win16HostMediaIoHandle,
+        chunk: Win16HostMmckInfo,
+        flags: u16,
+    },
+    Rename {
+        old_path: Vec<u8>,
+        new_path: Vec<u8>,
+        flags: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16HostMediaIoResult {
-    Open { result: Win16HostMediaOpenResult, path_buffer: Option<Vec<u8>> },
+    Open {
+        result: Win16HostMediaOpenResult,
+        path_buffer: Option<Vec<u8>>,
+    },
     Scalar(u32),
-    Transfer { result: i32, bytes: Vec<u8> },
-    Chunk { result: u32, chunk: Win16HostMmckInfo },
+    Transfer {
+        result: i32,
+        bytes: Vec<u8>,
+    },
+    Chunk {
+        result: u32,
+        chunk: Win16HostMmckInfo,
+    },
     FourCc(u32),
 }
 
@@ -174,8 +233,10 @@ impl Default for Win16MediaServicesState {
 
 impl Win16MediaServicesState {
     pub(crate) fn native_sources_quiescent(&self) -> bool {
-        self.mmio_handles.is_empty() && self.mmio_buffers.is_empty()
-            && self.period_references.is_empty() && self.timers.is_empty()
+        self.mmio_handles.is_empty()
+            && self.mmio_buffers.is_empty()
+            && self.period_references.is_empty()
+            && self.timers.is_empty()
     }
 
     pub(crate) fn mmio_handle(&self, guest: u16) -> Option<Win16HostMediaIoHandle> {
@@ -199,7 +260,10 @@ impl Win16MediaServicesState {
     }
 
     pub(crate) fn clear_mmio_buffer(&mut self, guest: u16) -> u16 {
-        self.mmio_buffers.remove(&guest).map(|buffer| buffer.owned).unwrap_or(0)
+        self.mmio_buffers
+            .remove(&guest)
+            .map(|buffer| buffer.owned)
+            .unwrap_or(0)
     }
 
     pub(crate) fn mmio_buffer_guests(&self) -> Vec<u16> {
@@ -222,7 +286,8 @@ impl Win16MediaServicesState {
                 self.mmio_io_procs.remove(&fourcc).unwrap_or(0)
             };
         }
-        if operation != INSTALL || flags & !INSTALL & !GLOBAL != 0 || procedure == 0 || fourcc == 0 {
+        if operation != INSTALL || flags & !INSTALL & !GLOBAL != 0 || procedure == 0 || fourcc == 0
+        {
             return 0;
         }
         self.mmio_io_procs.insert(fourcc, procedure);
@@ -234,11 +299,18 @@ impl Win16MediaServicesState {
         handle: Win16HostMediaIoHandle,
         open_flags: u32,
     ) -> Option<u16> {
-        if self.mmio_handles.len() >= usize::from(u16::MAX) { return None; }
+        if self.mmio_handles.len() >= usize::from(u16::MAX) {
+            return None;
+        }
         let mut candidate = self.next_mmio_alias.max(1);
         for _ in 0..=u16::MAX {
-            if !self.mmio_handles.contains_key(&candidate) {
-                self.mmio_handles.insert(candidate, Win16MmioFile { native: handle, open_flags });
+            if let std::collections::btree_map::Entry::Vacant(e) =
+                self.mmio_handles.entry(candidate)
+            {
+                e.insert(Win16MmioFile {
+                    native: handle,
+                    open_flags,
+                });
                 self.next_mmio_alias = candidate.wrapping_add(1).max(1);
                 return Some(candidate);
             }
@@ -262,9 +334,13 @@ impl Win16MediaServicesState {
     }
 
     pub(crate) fn record_period_end(&mut self, period: u16) {
-        let Some(count) = self.period_references.get_mut(&period) else { return; };
+        let Some(count) = self.period_references.get_mut(&period) else {
+            return;
+        };
         *count -= 1;
-        if *count == 0 { self.period_references.remove(&period); }
+        if *count == 0 {
+            self.period_references.remove(&period);
+        }
     }
 
     pub(crate) fn reserve_timer(
@@ -280,7 +356,11 @@ impl Win16MediaServicesState {
             if candidate != 0 && !self.timers.contains_key(&candidate) {
                 self.timers.insert(
                     candidate,
-                    MediaTimerRecord { native: None, callback, one_shot },
+                    MediaTimerRecord {
+                        native: None,
+                        callback,
+                        one_shot,
+                    },
                 );
                 self.next_timer = candidate.wrapping_add(1).max(1);
                 return Some(candidate);
@@ -291,7 +371,9 @@ impl Win16MediaServicesState {
     }
 
     pub(crate) fn bind_timer(&mut self, guest: u16, native: u32) -> bool {
-        let Some(record) = self.timers.get_mut(&guest) else { return false; };
+        let Some(record) = self.timers.get_mut(&guest) else {
+            return false;
+        };
         if native == 0 || record.native.is_some() {
             return false;
         }
@@ -300,14 +382,18 @@ impl Win16MediaServicesState {
     }
 
     pub(crate) fn timer(&self, guest: u16) -> Option<(Option<u32>, Win16GuestCallbackToken)> {
-        self.timers.get(&guest).map(|record| (record.native, record.callback))
+        self.timers
+            .get(&guest)
+            .map(|record| (record.native, record.callback))
     }
 
     pub(crate) fn remove_timer(
         &mut self,
         guest: u16,
     ) -> Option<(Option<u32>, Win16GuestCallbackToken)> {
-        self.timers.remove(&guest).map(|record| (record.native, record.callback))
+        self.timers
+            .remove(&guest)
+            .map(|record| (record.native, record.callback))
     }
 
     /// Guest id of a one-shot whose callback token matches, once its native
@@ -323,28 +409,31 @@ impl Win16MediaServicesState {
     }
 
     pub(crate) fn timer_guests(&self) -> Vec<u16> {
-        self.timers.keys().copied()
-            .collect()
+        self.timers.keys().copied().collect()
     }
 
     /// Best-effort task cleanup attempts every resource and returns its first
     /// failure; failed entries stay owned for a later cleanup/host Drop retry.
-    pub(crate) fn retire_all(
-        &mut self,
-        host: &mut impl RuntimeHost,
-    ) -> Result<(), RuntimeError> {
+    pub(crate) fn retire_all(&mut self, host: &mut impl RuntimeHost) -> Result<(), RuntimeError> {
         let mut first_error = None;
         let mut after = 0_u16;
-        loop {
-            let Some((guest, handle)) = self.mmio_handles
-                .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
-                .next().map(|(guest, file)| (*guest, file.native)) else { break; };
+        while let Some((guest, handle)) = self
+            .mmio_handles
+            .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+            .next()
+            .map(|(guest, file)| (*guest, file.native))
+        {
             after = guest;
             // A failed flush or allocation release still owns its guest buffer.
             // Keep the native file open so task cleanup can retry without data loss.
             if self.mmio_buffers.contains_key(&guest) {
-                keep_first(&mut first_error, RuntimeError::new(Kind::HostFailure,
-                    "MMIO guest buffer must retire before its native file"));
+                keep_first(
+                    &mut first_error,
+                    RuntimeError::new(
+                        Kind::HostFailure,
+                        "MMIO guest buffer must retire before its native file",
+                    ),
+                );
                 continue;
             }
             match host.win16_media_io(Win16HostMediaIoOperation::Close { handle, flags: 0 }) {
@@ -352,11 +441,23 @@ impl Win16MediaServicesState {
                     self.mmio_handles.remove(&guest);
                 }
                 Ok(Win16HostMediaIoResult::Scalar(code)) => {
-                    keep_first(&mut first_error, RuntimeError::new(Kind::HostFailure,
-                        format!("native MMIO close failed during guest teardown (0x{code:08X})")));
+                    keep_first(
+                        &mut first_error,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            format!(
+                                "native MMIO close failed during guest teardown (0x{code:08X})"
+                            ),
+                        ),
+                    );
                 }
-                Ok(_) => keep_first(&mut first_error, RuntimeError::new(Kind::InternalInvariant,
-                    "MMIO teardown returned the wrong host result")),
+                Ok(_) => keep_first(
+                    &mut first_error,
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "MMIO teardown returned the wrong host result",
+                    ),
+                ),
                 Err(error) => keep_first(&mut first_error, error),
             };
         }
@@ -364,32 +465,53 @@ impl Win16MediaServicesState {
         let mut after_period = None;
         loop {
             let next = match after_period {
-                None => self.period_references.first_key_value().map(|(period, count)| (*period, *count)),
-                Some(period) => self.period_references
-                    .range((std::ops::Bound::Excluded(period), std::ops::Bound::Unbounded))
-                    .next().map(|(period, count)| (*period, *count)),
+                None => self
+                    .period_references
+                    .first_key_value()
+                    .map(|(period, count)| (*period, *count)),
+                Some(period) => self
+                    .period_references
+                    .range((
+                        std::ops::Bound::Excluded(period),
+                        std::ops::Bound::Unbounded,
+                    ))
+                    .next()
+                    .map(|(period, count)| (*period, *count)),
             };
-            let Some((period, count)) = next else { break; };
+            let Some((period, count)) = next else {
+                break;
+            };
             after_period = Some(period);
             for _ in 0..count {
                 match host.win16_media_time(Win16HostMediaTimeOperation::EndPeriod { period }) {
                     Ok(Win16HostMediaTimeResult::Period(0)) => self.record_period_end(period),
                     Ok(Win16HostMediaTimeResult::Period(code)) => keep_first(
                         &mut first_error,
-                        RuntimeError::new(Kind::HostFailure, format!(
-                            "native timer-period cleanup failed (0x{code:08X})",
-                        )),
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            format!("native timer-period cleanup failed (0x{code:08X})",),
+                        ),
                     ),
-                    Ok(_) => keep_first(&mut first_error, RuntimeError::new(Kind::InternalInvariant,
-                        "timer-period teardown returned the wrong host result")),
+                    Ok(_) => keep_first(
+                        &mut first_error,
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "timer-period teardown returned the wrong host result",
+                        ),
+                    ),
                     Err(error) => keep_first(&mut first_error, error),
                 }
             }
         }
-        match first_error { Some(error) => Err(error), None => Ok(()) }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 
 fn keep_first(slot: &mut Option<RuntimeError>, error: RuntimeError) {
-    if slot.is_none() { *slot = Some(error); }
+    if slot.is_none() {
+        *slot = Some(error);
+    }
 }

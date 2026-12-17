@@ -14,16 +14,28 @@ const DX_SENTINEL: u16 = 0x5aa5;
 
 fn write_rect(runtime: &mut Runtime, offset: u16, edges: [i16; 4]) {
     let state = runtime.win16.as_ref().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ds), offset).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ds), offset)
+        .unwrap();
     let bytes: Vec<u8> = edges.into_iter().flat_map(i16::to_le_bytes).collect();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
 }
 
 fn read_rect(runtime: &Runtime, offset: u16) -> [i16; 4] {
     let state = runtime.win16.as_ref().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ds), offset).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ds), offset)
+        .unwrap();
     let mut bytes = [0; 8];
-    state.selectors.read(&runtime.memory, pointer, &mut bytes).unwrap();
+    state
+        .selectors
+        .read(&runtime.memory, pointer, &mut bytes)
+        .unwrap();
     std::array::from_fn(|i| i16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]))
 }
 
@@ -38,13 +50,21 @@ fn prepare_call(runtime: &mut Runtime, ordinal: u16, offsets: &[u16]) -> (u16, u
     // Pascal arguments appear right-to-left when read upwards from the FAR
     // return address. Every argument here is a four-byte guest FAR pointer.
     for &offset in offsets.iter().rev() {
-        let far = if offset == u16::MAX { 0 } else {
+        let far = if offset == u16::MAX {
+            0
+        } else {
             (u32::from(runtime.cpu.regs.ds) << 16) | u32::from(offset)
         };
         bytes.extend_from_slice(&far.to_le_bytes());
     }
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
@@ -56,7 +76,11 @@ fn prepare_call(runtime: &mut Runtime, ordinal: u16, offsets: &[u16]) -> (u16, u
 
 fn dispatch(runtime: &mut Runtime) -> Result<Option<u8>, RuntimeError> {
     runtime.win16.as_mut().unwrap().dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut NoHost, 0,
+        &mut runtime.cpu,
+        &mut runtime.memory,
+        &mut runtime.dos,
+        &mut NoHost,
+        0,
     )
 }
 
@@ -95,7 +119,14 @@ fn rectangle_exports_reach_existing_handlers_through_service_gate() {
         }
         assert_eq!(runtime.cpu.regs.ax(), ax, "USER.{ordinal}");
         assert_eq!(runtime.cpu.regs.dx(), DX_SENTINEL, "USER.{ordinal}");
-        assert_eq!((runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()), return_to);
+        assert_eq!(
+            (
+                runtime.cpu.regs.cs,
+                runtime.cpu.regs.ip(),
+                runtime.cpu.regs.sp()
+            ),
+            return_to
+        );
     }
 }
 
@@ -113,7 +144,11 @@ fn rectangle_exports_reject_invalid_far_pointers_before_writing() {
         write_rect(&mut runtime, OUTPUT, [99; 4]);
         prepare_call(&mut runtime, ordinal, &offsets);
         let error = dispatch(&mut runtime).unwrap_err();
-        assert_eq!(error.kind(), crate::DiagnosticKind::GuestFault, "USER.{ordinal}");
+        assert_eq!(
+            error.kind(),
+            crate::DiagnosticKind::GuestFault,
+            "USER.{ordinal}"
+        );
         assert_eq!(read_rect(&runtime, OUTPUT), [99; 4], "USER.{ordinal}");
         assert_eq!(runtime.cpu.regs.ax(), AX_SENTINEL, "USER.{ordinal}");
         assert_eq!(runtime.cpu.regs.dx(), DX_SENTINEL, "USER.{ordinal}");
@@ -142,8 +177,14 @@ fn prepare_mixed(runtime: &mut Runtime, ordinal: u16, args: &[&[u8]]) -> (u16, u
         bytes.extend_from_slice(arg);
     }
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &bytes).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &bytes)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
@@ -164,7 +205,11 @@ fn call_rect_adjust(ordinal: u16, edges: [i16; 4], x: i16, y: i16) -> [i16; 4] {
     assert_eq!(runtime.cpu.regs.ax(), AX_SENTINEL, "USER.{ordinal}");
     assert_eq!(runtime.cpu.regs.dx(), DX_SENTINEL, "USER.{ordinal}");
     assert_eq!(
-        (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()),
+        (
+            runtime.cpu.regs.cs,
+            runtime.cpu.regs.ip(),
+            runtime.cpu.regs.sp()
+        ),
         return_to,
         "USER.{ordinal}"
     );
@@ -173,7 +218,10 @@ fn call_rect_adjust(ordinal: u16, edges: [i16; 4], x: i16, y: i16) -> [i16; 4] {
 
 #[test]
 fn offset_rect_moves_signed_edges_and_leaves_an_overflow_unchanged() {
-    assert_eq!(call_rect_adjust(77, [10, 20, 30, 40], 5, -3), [15, 17, 35, 37]);
+    assert_eq!(
+        call_rect_adjust(77, [10, 20, 30, 40], 5, -3),
+        [15, 17, 35, 37]
+    );
     // A span wider than a signed int still moves when every edge fits.
     assert_eq!(
         call_rect_adjust(77, [-20_000, 0, 20_000, 10], 1, 0),
@@ -186,21 +234,40 @@ fn offset_rect_moves_signed_edges_and_leaves_an_overflow_unchanged() {
         ([0, -32_768, 1, -32_760], 0, -1),
         ([0, 0, 10, 32_767], 1, 1),
     ] {
-        assert_eq!(call_rect_adjust(77, edges, x, y), edges, "OffsetRect {edges:?} by {x},{y}");
+        assert_eq!(
+            call_rect_adjust(77, edges, x, y),
+            edges,
+            "OffsetRect {edges:?} by {x},{y}"
+        );
     }
 }
 
 #[test]
 fn inflate_rect_grows_outward_and_rejects_an_edge_or_span_that_does_not_fit() {
-    assert_eq!(call_rect_adjust(78, [10, 20, 30, 40], 2, 3), [8, 17, 32, 43]);
-    assert_eq!(call_rect_adjust(78, [10, 20, 30, 40], -2, -1), [12, 21, 28, 39]);
+    assert_eq!(
+        call_rect_adjust(78, [10, 20, 30, 40], 2, 3),
+        [8, 17, 32, 43]
+    );
+    assert_eq!(
+        call_rect_adjust(78, [10, 20, 30, 40], -2, -1),
+        [12, 21, 28, 39]
+    );
     // Width 1 + 2*16383 = 32767 still fits. One more unit does not.
-    assert_eq!(call_rect_adjust(78, [0, 0, 1, 1], 16_383, 0), [-16_383, 0, 16_384, 1]);
+    assert_eq!(
+        call_rect_adjust(78, [0, 0, 1, 1], 16_383, 0),
+        [-16_383, 0, 16_384, 1]
+    );
     assert_eq!(call_rect_adjust(78, [0, 0, 1, 1], 16_384, 0), [0, 0, 1, 1]);
     // Height 0 + 2*(-16384) = -32768 still fits. One more unit does not,
     // even though both edges would fit in a signed int.
-    assert_eq!(call_rect_adjust(78, [0, 0, 10, 0], 0, -16_384), [0, 16_384, 10, -16_384]);
-    assert_eq!(call_rect_adjust(78, [0, 0, 10, 0], 0, -16_385), [0, 0, 10, 0]);
+    assert_eq!(
+        call_rect_adjust(78, [0, 0, 10, 0], 0, -16_384),
+        [0, 16_384, 10, -16_384]
+    );
+    assert_eq!(
+        call_rect_adjust(78, [0, 0, 10, 0], 0, -16_385),
+        [0, 0, 10, 0]
+    );
     for (edges, x, y) in [
         ([0, 0, 30_000, 10], 2_000, 0),
         ([0, 0, 10, 10], -20_000, 0),
@@ -208,7 +275,11 @@ fn inflate_rect_grows_outward_and_rejects_an_edge_or_span_that_does_not_fit() {
         ([-32_768, 0, 0, 10], 1, 0),
         ([-20_000, 0, 20_000, 10], 1, 0),
     ] {
-        assert_eq!(call_rect_adjust(78, edges, x, y), edges, "InflateRect {edges:?} by {x},{y}");
+        assert_eq!(
+            call_rect_adjust(78, edges, x, y),
+            edges,
+            "InflateRect {edges:?} by {x},{y}"
+        );
     }
 }
 
@@ -222,7 +293,11 @@ fn offset_and_inflate_rect_fault_on_a_null_rectangle_before_writing() {
         let y = 1_i16.to_le_bytes();
         prepare_mixed(&mut runtime, ordinal, &[&rect, &x, &y]);
         let error = dispatch(&mut runtime).unwrap_err();
-        assert_eq!(error.kind(), crate::DiagnosticKind::GuestFault, "USER.{ordinal}");
+        assert_eq!(
+            error.kind(),
+            crate::DiagnosticKind::GuestFault,
+            "USER.{ordinal}"
+        );
         assert_eq!(read_rect(&runtime, OUTPUT), [9, 8, 7, 6], "USER.{ordinal}");
         assert_eq!(runtime.cpu.regs.ax(), AX_SENTINEL, "USER.{ordinal}");
         assert_eq!(runtime.cpu.regs.dx(), DX_SENTINEL, "USER.{ordinal}");

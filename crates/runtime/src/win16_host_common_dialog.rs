@@ -76,7 +76,11 @@ pub enum Win16HostCommonDialogOperation {
     ChooseFont(Win16HostChooseFontDialog),
     Print(Win16HostPrintDialog),
     PrinterMode(crate::Win16HostPrinterMode),
-    GetFileTitle { file_name: Vec<u8>, capacity: u16, title_is_null: bool },
+    GetFileTitle {
+        file_name: Vec<u8>,
+        capacity: u16,
+        title_is_null: bool,
+    },
     ExtendedError,
 }
 
@@ -132,7 +136,10 @@ pub enum Win16HostCommonDialogResult {
         max_page: u16,
         copies: u16,
     },
-    FileTitle { status: i16, title: Vec<u8> },
+    FileTitle {
+        status: i16,
+        title: Vec<u8>,
+    },
     ExtendedError(u32),
 }
 

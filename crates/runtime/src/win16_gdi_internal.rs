@@ -5,7 +5,7 @@
 //! ordinal's failure value and does not report success.
 
 use guest_core::memory::Memory;
-use win16_abi::gdi_abi::{ETO_PDY, ETO_RECT_FLAGS};
+use win16_abi::gdi_abi::ETO_RECT_FLAGS;
 use win16_abi::{Win16GdiInternalArg as Arg, Win16GdiInternalRequest as Request};
 
 use super::Win16State;
@@ -33,17 +33,20 @@ impl Win16State {
             86 => Ok(self.gdi_get_rel_abs(word(args, 0)?)),
             179 => self.gdi_get_dc_state(word(args, 0)?, host),
             180 => self.gdi_set_dc_state(word(args, 0)?, word(args, 1)?, host),
-            195 => self.select_object(word(args, 0)?, word(args, 1)?, host).map(u32::from),
+            195 => self
+                .select_object(word(args, 0)?, word(args, 1)?, host)
+                .map(u32::from),
             250 => self.gdi_copy(memory, far(args, 0)?, far(args, 1)?, word(args, 2)?),
-            407 => self.create_bitmap(
-                memory,
-                word(args, 0)? as i16,
-                word(args, 1)? as i16,
-                word(args, 2)?,
-                word(args, 3)?,
-                far(args, 4)?,
-                host,
-            ).map(u32::from),
+            407 => self
+                .create_bitmap(
+                    memory,
+                    (word(args, 0)? as i16, word(args, 1)? as i16),
+                    word(args, 2)?,
+                    word(args, 3)?,
+                    far(args, 4)?,
+                    host,
+                )
+                .map(u32::from),
             409 => self.create_discardable_bitmap(
                 word(args, 0)?,
                 word(args, 1)? as i16,
@@ -55,17 +58,24 @@ impl Win16State {
                 memory,
                 host,
                 word(args, 0)?,
-                word(args, 1)? as i16,
-                word(args, 2)? as i16,
+                (word(args, 1)? as i16, word(args, 2)? as i16),
                 far(args, 3)?,
                 word(args, 4)?,
             ),
             531 => self.gdi_raw_ext_text_out(memory, host, args),
-            532 => self.gdi_raw_text_extent(memory, host, word(args, 0)?, far(args, 1)?, word(args, 2)?),
+            532 => self.gdi_raw_text_extent(
+                memory,
+                host,
+                word(args, 0)?,
+                far(args, 1)?,
+                word(args, 2)?,
+            ),
             572 | 612 => Ok(DEFAULT_CHARSET),
             588 => self.gdi_set_text_code_page(word(args, 0)?, word(args, 1)?, host),
             589 => Ok(u32::from(self.guest_gdi.session_text_code_page())),
-            605 => self.delete_object(word(args, 0)?, memory, host).map(u32::from),
+            605 => self
+                .delete_object(word(args, 0)?, memory, host)
+                .map(u32::from),
             616 => Ok(self.gdi_font_language_info(word(args, 0)?)),
             1000 => self.gdi_set_layout(word(args, 0)?, dword(args, 1)?, host),
             135 => Ok(SCAN_NOT_FOUND),
@@ -107,7 +117,10 @@ impl Win16State {
             return Ok(0);
         }
         let Some(handle) = self.guest_gdi.allocate_saved_dc(host_dc, level) else {
-            let _ = host.win16_gdi(Operation::RestoreDc { dc: host_dc, saved: level })?;
+            let _ = host.win16_gdi(Operation::RestoreDc {
+                dc: host_dc,
+                saved: level,
+            })?;
             return Ok(0);
         };
         Ok(u32::from(handle))
@@ -129,7 +142,10 @@ impl Win16State {
             self.return_saved_dc(state, saved_host, level)?;
             return Ok(0);
         }
-        match host.win16_gdi(Operation::RestoreDc { dc: host_dc, saved: level })? {
+        match host.win16_gdi(Operation::RestoreDc {
+            dc: host_dc,
+            saved: level,
+        })? {
             HostResult::Bool(true) => Ok(0),
             HostResult::Bool(false) => {
                 self.return_saved_dc(state, saved_host, level)?;
@@ -195,7 +211,10 @@ impl Win16State {
         let Some(host_dc) = self.guest_gdi.dc(dc) else {
             return Ok(GDI_ERROR);
         };
-        match host.win16_gdi(Operation::SetLayout { dc: host_dc, layout }) {
+        match host.win16_gdi(Operation::SetLayout {
+            dc: host_dc,
+            layout,
+        }) {
             Ok(HostResult::Dword(previous)) => Ok(previous),
             Ok(_) => Err(wrong_result("SetLayout")),
             Err(error) if error.kind() == Kind::CompatibilityGap => Ok(GDI_ERROR),
@@ -235,11 +254,7 @@ impl Win16State {
         Ok(0)
     }
 
-    fn gdi_is_valid_metafile(
-        &mut self,
-        handle: u16,
-        memory: &Memory,
-    ) -> Result<u32, RuntimeError> {
+    fn gdi_is_valid_metafile(&mut self, handle: u16, memory: &Memory) -> Result<u32, RuntimeError> {
         let Some(bytes) = self.copy_global_bytes(handle, memory)? else {
             return Ok(0);
         };
@@ -251,8 +266,7 @@ impl Win16State {
         memory: &Memory,
         host: &mut impl RuntimeHost,
         dc: u16,
-        x: i16,
-        y: i16,
+        (x, y): (i16, i16),
         text: u32,
         count: u16,
     ) -> Result<u32, RuntimeError> {
@@ -286,7 +300,11 @@ impl Win16State {
             return Ok(0);
         };
         let text = self.read_counted_guest(memory, text, count)?;
-        match host.win16_gdi(Operation::GetTextExtent { dc, text, code_page })? {
+        match host.win16_gdi(Operation::GetTextExtent {
+            dc,
+            text,
+            code_page,
+        })? {
             HostResult::Size { width, height } => Ok(pack_words(width, height)),
             _ => Err(wrong_result("RawGetTextExtent")),
         }
@@ -311,7 +329,7 @@ impl Win16State {
         } else {
             None
         };
-        let spacing = self.read_guest_spacing(memory, far(args, 7)?, count, options)?;
+        let spacing = self.read_guest_spacing(memory, far(args, 7)?, count)?;
         match host.win16_gdi(Operation::ExtTextOut {
             dc,
             x: i32::from(word(args, 1)? as i16),
@@ -374,15 +392,14 @@ impl Win16State {
         memory: &Memory,
         far: u32,
         count: u16,
-        options: u16,
     ) -> Result<Option<Vec<i32>>, RuntimeError> {
         if count == 0 || far == 0 {
             return Ok(None);
         }
-        let values_per_character = if options & ETO_PDY != 0 { 2 } else { 1 };
-        let values = usize::from(count)
-            .checked_mul(values_per_character)
-            .ok_or_else(|| RuntimeError::new(Kind::InvalidInput, "RawExtTextOut spacing"))?;
+        // One signed spacing INT per guest byte. `ETO_PDY` (`0x2000`) does
+        // not add a second value; Learn documents that ANSI `lpDx` matches
+        // the byte count of the string.
+        let values = usize::from(count);
         let byte_count = values
             .checked_mul(2)
             .ok_or_else(|| RuntimeError::new(Kind::InvalidInput, "RawExtTextOut spacing"))?;
@@ -392,10 +409,10 @@ impl Win16State {
             .map_err(crate::runtime_error)?;
         let bytes = self.read_text_bytes(memory, pointer, byte_count)?;
         let mut spacing = Vec::new();
-        spacing
-            .try_reserve_exact(values)
-            .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted, "RawExtTextOut spacing", error))?;
-        for pair in bytes.chunks_exact(2) {
+        spacing.try_reserve_exact(values).map_err(|error| {
+            RuntimeError::with_source(Kind::ResourceExhausted, "RawExtTextOut spacing", error)
+        })?;
+        for pair in bytes.as_chunks::<2>().0 {
             spacing.push(i32::from(i16::from_le_bytes([pair[0], pair[1]])));
         }
         Ok(Some(spacing))

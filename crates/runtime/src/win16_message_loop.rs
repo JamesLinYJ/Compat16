@@ -4,6 +4,8 @@
 //! and guest LPARAM bits are never passed to a host API that may treat them
 //! as addresses or callbacks.
 
+use crate::invocation::Win16Call;
+
 use guest_core::{Registers, memory::Memory};
 use win16_abi::{Msg16, Win16ReturnKind};
 
@@ -58,15 +60,18 @@ impl Win16State {
 
     pub(super) fn begin_get_message(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         output_far: u32,
         window: u16,
-        min_message: u16,
-        max_message: u16,
+        (min_message, max_message): (u16, u16),
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let output = self.validate_msg16_output(output_far, memory)?;
         let Some(queue) = self.ensure_user_queue(host)? else {
             host.report_diagnostic(&Diagnostic::warning(
@@ -106,16 +111,19 @@ impl Win16State {
 
     pub(super) fn begin_peek_message(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         output_far: u32,
         window: u16,
-        min_message: u16,
-        max_message: u16,
+        (min_message, max_message): (u16, u16),
         flags: u16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let output = self.validate_msg16_output(output_far, memory)?;
         let Some(queue) = self.ensure_user_queue(host)? else {
             host.report_diagnostic(&Diagnostic::warning(
@@ -148,7 +156,11 @@ impl Win16State {
             memory,
             host,
             Win16WindowOperation::PeekMessage { filter, flags },
-            WindowReturn::PeekMessage { output, queue, remove: flags & 1 != 0 },
+            WindowReturn::PeekMessage {
+                output,
+                queue,
+                remove: flags & 1 != 0,
+            },
             return_to,
         )
     }
@@ -161,10 +173,23 @@ impl Win16State {
         message: Msg16,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        if matches!(message.message, crate::WM_DDE_ADVISE | crate::WM_DDE_POKE | crate::WM_DDE_DATA | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+        if matches!(
+            message.message,
+            crate::WM_DDE_ADVISE
+                | crate::WM_DDE_POKE
+                | crate::WM_DDE_DATA
+                | crate::WM_DDE_REQUEST
+                | crate::WM_DDE_UNADVISE
+        ) {
             // This non-keyboard message cannot produce a character.
-            return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
-                0, Win16ReturnKind::Word);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                Win16ReturnKind::Word,
+            );
         }
         let Some(resolved) = self.resolve_message_window(message.hwnd, host)? else {
             return self.complete_return(
@@ -178,17 +203,33 @@ impl Win16State {
         };
         if message.message == crate::WM_DDE_ACK {
             // A posted DDE acknowledgment is never a keyboard message.
-            return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word);
+            return self.complete_return(
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                Win16ReturnKind::Word,
+            );
         }
         let (w_param, l_param) = if message.message == crate::WM_DDE_TERMINATE {
             let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
-                return self.complete_return(registers, return_to.0, return_to.1,
-                    return_to.2, 0, Win16ReturnKind::Word);
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Word,
+                );
             };
             (0, parameter)
         } else {
             // TranslateMessage reads message fields without dereferencing LPARAM.
-            (message.w_param, Win16MessageParam::GuestBits(message.l_param))
+            (
+                message.w_param,
+                Win16MessageParam::GuestBits(message.l_param),
+            )
         };
         let queued = Win16HostQueuedMessage {
             source: Win16MessageSource::GuestMessage,
@@ -221,32 +262,74 @@ impl Win16State {
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
         if message.message == crate::WM_DDE_ACK {
-            if self.window_procedures.contains_key(&message.hwnd) || self.dialog_procedures.contains_key(&message.hwnd)
+            if self.window_procedures.contains_key(&message.hwnd)
+                || self.dialog_procedures.contains_key(&message.hwnd)
                 || self.native_subclass_procedure(message.hwnd).is_some()
             {
                 if self.can_dispatch_dde_item_ack_to_guest(&message) {
-                    return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+                    return self.begin_guest_dispatch_callback(
+                        registers, memory, message, false, return_to,
+                    );
                 }
-                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Dword,
+                );
             }
             // Native dispatch needs one exact envelope and a live peer; identical
             // guest-visible words do not identify a particular native transaction.
             let Some(parameter) = self.public_dde_item_ack_for_dispatch(&message) else {
-                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Dword,
+                );
             };
-            if !parameter.dde_item_ack().is_some_and(|ack| self.window_handles.get(&message.w_param) == Some(&ack.peer)) {
-                return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Dword);
+            if !parameter
+                .dde_item_ack()
+                .is_some_and(|ack| self.window_handles.get(&message.w_param) == Some(&ack.peer))
+            {
+                return self.complete_return(
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Dword,
+                );
             }
             let queued = crate::Win16HostQueuedMessage {
-                source: crate::Win16MessageSource::GuestMessage, window: self.window_handles.get(&message.hwnd).copied(),
-                message: message.message, w_param: 0, l_param: parameter, time: message.time,
-                point: crate::Win16HostPoint { x: message.pt.x.into(), y: message.pt.y.into() },
+                source: crate::Win16MessageSource::GuestMessage,
+                window: self.window_handles.get(&message.hwnd).copied(),
+                message: message.message,
+                w_param: 0,
+                l_param: parameter,
+                time: message.time,
+                point: crate::Win16HostPoint {
+                    x: message.pt.x.into(),
+                    y: message.pt.y.into(),
+                },
             };
-            return self.begin_window_operation(registers, memory, host,
+            return self.begin_window_operation(
+                registers,
+                memory,
+                host,
                 Win16WindowOperation::DispatchMessage { message: queued },
-                WindowReturn::DispatchMessage { mdi_output: None }, return_to);
+                WindowReturn::DispatchMessage { mdi_output: None },
+                return_to,
+            );
         }
-        if matches!(message.message, crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+        if matches!(
+            message.message,
+            crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE
+        ) {
             return self.dispatch_received_scalar_dde(registers, memory, host, message, return_to);
         }
         if matches!(message.message, crate::WM_DDE_DATA | crate::WM_DDE_POKE) {
@@ -269,13 +352,15 @@ impl Win16State {
             use super::public_dde::TerminateReplay;
             let replay = self.dde_terminate_replay(&message);
             if replay == TerminateReplay::Retired
-                || replay == TerminateReplay::Observed && (self.window_procedures.contains_key(&message.hwnd)
-                    || self.dialog_procedures.contains_key(&message.hwnd)
-                    || self.native_subclass_procedure(message.hwnd).is_some())
+                || replay == TerminateReplay::Observed
+                    && (self.window_procedures.contains_key(&message.hwnd)
+                        || self.dialog_procedures.contains_key(&message.hwnd)
+                        || self.native_subclass_procedure(message.hwnd).is_some())
             {
                 // Dispatch an observed MSG to its own guest procedure. Its numerical
                 // sender remains Win16 message data if the peer has since exited.
-                return self.begin_guest_dispatch_callback(registers, memory, message, false, return_to);
+                return self
+                    .begin_guest_dispatch_callback(registers, memory, message, false, return_to);
             }
         }
         if message.message == WM_DROPFILES {
@@ -285,16 +370,19 @@ impl Win16State {
                     "DispatchMessage refused WM_DROPFILES without its exact live guest HGLOBAL queue owner",
                 ));
                 return self.complete_return(
-                    registers, return_to.0, return_to.1, return_to.2,
-                    0, Win16ReturnKind::Dword,
+                    registers,
+                    return_to.0,
+                    return_to.1,
+                    return_to.2,
+                    0,
+                    Win16ReturnKind::Dword,
                 );
             }
             // The queue registry owns the HGLOBAL generation through the
             // guest's DragFinish call. A callback frame must not free it on
             // return because Win16 code may retain the HDROP token.
-            return self.begin_guest_dispatch_callback(
-                registers, memory, message, false, return_to,
-            );
+            return self
+                .begin_guest_dispatch_callback(registers, memory, message, false, return_to);
         }
         if super::messages_mdi::is_mdi_message(message.message) {
             // WM_MDICREATE contains a guest FAR pointer whose lifetime and
@@ -400,14 +488,29 @@ impl Win16State {
         let typed_message = match message.message {
             crate::WM_DDE_TERMINATE => {
                 let Some(parameter) = self.public_dde_terminate_dispatch(&message) else {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Dword);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Dword,
+                    );
                 };
                 Some(parameter)
             }
-            number if message.hwnd != 0 && crate::Win16RegisteredMessageId::registered_zero(
-                &self.registered_window_messages, number, message.w_param, message.l_param,
-            ).is_some() => Some(Win16MessageParam::Scalar(0)),
+            number
+                if message.hwnd != 0
+                    && crate::Win16RegisteredMessageId::registered_zero(
+                        &self.registered_window_messages,
+                        number,
+                        message.w_param,
+                        message.l_param,
+                    )
+                    .is_some() =>
+            {
+                Some(Win16MessageParam::Scalar(0))
+            }
             0x001c => match self.activation_queue_for_task(message.l_param as u16) {
                 Ok(other_task_queue) => Some(Win16MessageParam::ActivationApp(
                     crate::Win16HostActivationApp {
@@ -416,21 +519,35 @@ impl Win16State {
                     },
                 )),
                 Err(error) => {
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                        format!("Win16 WM_ACTIVATEAPP task identity was not mapped: {error}")));
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Dword);
+                    host.report_diagnostic(&Diagnostic::warning(
+                        Kind::CompatibilityGap,
+                        format!("Win16 WM_ACTIVATEAPP task identity was not mapped: {error}"),
+                    ));
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Dword,
+                    );
                 }
             },
-            0x0210 => match self.parent_notification_from_guest(
-                message.w_param, message.l_param,
-            ) {
+            0x0210 => match self.parent_notification_from_guest(message.w_param, message.l_param) {
                 Ok(input) => Some(Win16MessageParam::ParentNotification(input)),
                 Err(error) => {
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                        format!("Win16 WM_PARENTNOTIFY layout was not mapped: {error}")));
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Dword);
+                    host.report_diagnostic(&Diagnostic::warning(
+                        Kind::CompatibilityGap,
+                        format!("Win16 WM_PARENTNOTIFY layout was not mapped: {error}"),
+                    ));
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Dword,
+                    );
                 }
             },
             _ => None,
@@ -560,8 +677,6 @@ impl Win16State {
             input
         } else if dialog_private {
             Win16MessageParam::GuestBits(message.l_param)
-        } else if multimedia_scalar {
-            Win16MessageParam::Scalar(message.l_param)
         } else {
             Win16MessageParam::Scalar(message.l_param)
         };
@@ -569,7 +684,11 @@ impl Win16State {
             source: Win16MessageSource::GuestMessage,
             window: resolved.native(),
             message: message.message,
-            w_param: if matches!(l_param, Win16MessageParam::DdeTerminate { .. }) { 0 } else { message.w_param },
+            w_param: if matches!(l_param, Win16MessageParam::DdeTerminate { .. }) {
+                0
+            } else {
+                message.w_param
+            },
             l_param,
             time: message.time,
             point: crate::Win16HostPoint {

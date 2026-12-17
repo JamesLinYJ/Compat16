@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::RuntimeError;
 
 use super::{
-    Win16DdeCallbackCall, Win16DdeCallbackReply, Win16HostDdeCallbackFrame,
-    Win16HostDdeOperation, Win16HostDdeOwner, Win16HostDdeResult,
+    Win16DdeCallbackCall, Win16DdeCallbackReply, Win16HostDdeCallbackFrame, Win16HostDdeOperation,
+    Win16HostDdeOwner, Win16HostDdeResult,
 };
 
 /// Native progress observed when a DDE Begin call returns an error after its
@@ -56,9 +56,7 @@ pub struct Win16DdeSourceRetiredProof {
 
 impl Win16DdeSourceRetiredProof {
     pub fn has_valid_identity(&self) -> bool {
-        self.operation.0 != 0
-            && self.owner.0 != 0
-            && self.worker_generation != 0
+        self.operation.0 != 0 && self.owner.0 != 0 && self.worker_generation != 0
     }
 }
 
@@ -98,7 +96,9 @@ pub enum Win16HostDdeStep {
     },
     Callback(Arc<Win16HostDdeCallbackStep>),
     /// A suspended callback with no foreground DDE API parent completed.
-    CallbackFrameComplete { frame: Win16HostDdeCallbackFrame },
+    CallbackFrameComplete {
+        frame: Win16HostDdeCallbackFrame,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

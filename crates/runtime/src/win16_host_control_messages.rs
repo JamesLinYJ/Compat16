@@ -134,7 +134,9 @@ pub enum Win16HostControlResult {
     IdentityChanged,
     /// Unsized LB/CB GETTEXT did not issue native GETTEXT because the checked
     /// selector write range is shorter than this full DWORD byte count.
-    OutputDoesNotFit { actual: u32 },
+    OutputDoesNotFit {
+        actual: u32,
+    },
     /// Unknown or unresolved Win16 contract. No native message was sent.
     Untranslated,
 }
@@ -160,33 +162,72 @@ pub mod familytypes {
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub enum Win16HostEditMessage {
         GetSelection,
-        SetSelection { start: i16, end: i16, no_scroll: bool },
+        SetSelection {
+            start: i16,
+            end: i16,
+            no_scroll: bool,
+        },
         GetRect,
-        SetRect { rect: Win16HostRect },
-        SetRectNoPaint { rect: Win16HostRect },
-        Scroll { command: u16 },
-        LineScroll { vertical: i16, horizontal: i16 },
+        SetRect {
+            rect: Win16HostRect,
+        },
+        SetRectNoPaint {
+            rect: Win16HostRect,
+        },
+        Scroll {
+            command: u16,
+        },
+        LineScroll {
+            vertical: i16,
+            horizontal: i16,
+        },
         GetThumb,
         GetModify,
-        SetModify { modified: bool },
+        SetModify {
+            modified: bool,
+        },
         GetLineCount,
-        LineIndex { line: i16 },
-        LineLength { character: i16 },
-        ReplaceSelection { text: Vec<u8> },
-        SetFont { font: Option<Win16HostGdiObject>, redraw: bool },
+        LineIndex {
+            line: i16,
+        },
+        LineLength {
+            character: i16,
+        },
+        ReplaceSelection {
+            text: Vec<u8>,
+        },
+        SetFont {
+            font: Option<Win16HostGdiObject>,
+            redraw: bool,
+        },
         /// The guest capacity WORD is read from LPARAM before dispatch. Output
         /// starts at the same guest address and is not NUL-terminated.
-        GetLine { line: u16, capacity: u16 },
-        LimitText { maximum: u16 },
+        GetLine {
+            line: u16,
+            capacity: u16,
+        },
+        LimitText {
+            maximum: u16,
+        },
         CanUndo,
         Undo,
-        FormatLines { add_eol: bool },
-        LineFromCharacter { character: i16 },
-        SetTabStops { positions: Vec<u16> },
-        SetPasswordCharacter { character: u16 },
+        FormatLines {
+            add_eol: bool,
+        },
+        LineFromCharacter {
+            character: i16,
+        },
+        SetTabStops {
+            positions: Vec<u16>,
+        },
+        SetPasswordCharacter {
+            character: u16,
+        },
         EmptyUndoBuffer,
         GetFirstVisibleLine,
-        SetReadOnly { read_only: bool },
+        SetReadOnly {
+            read_only: bool,
+        },
         GetPasswordCharacter,
     }
 
@@ -194,69 +235,176 @@ pub mod familytypes {
     /// the explicit `Win16HostControlItem` discriminant; item data is opaque.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub enum Win16HostListBoxMessage {
-        AddString { item: Win16HostControlItem },
-        InsertString { index: i16, item: Win16HostControlItem },
-        DeleteString { index: u16 },
+        AddString {
+            item: Win16HostControlItem,
+        },
+        InsertString {
+            index: i16,
+            item: Win16HostControlItem,
+        },
+        DeleteString {
+            index: u16,
+        },
         ResetContent,
-        SetSelection { select: u16, index: i16 },
-        SetCurrentSelection { index: i16 },
-        GetSelection { index: u16 },
+        SetSelection {
+            select: u16,
+            index: i16,
+        },
+        SetCurrentSelection {
+            index: i16,
+        },
+        GetSelection {
+            index: u16,
+        },
         GetCurrentSelection,
-        GetText { index: u16, max_write_bytes: u32 },
-        GetTextLength { index: u16 },
+        GetText {
+            index: u16,
+            max_write_bytes: u32,
+        },
+        GetTextLength {
+            index: u16,
+        },
         GetCount,
-        SelectString { start: i16, item: Win16HostControlItem },
-        Directory { attributes: u16, filespec: Vec<u8> },
+        SelectString {
+            start: i16,
+            item: Win16HostControlItem,
+        },
+        Directory {
+            attributes: u16,
+            filespec: Vec<u8>,
+        },
         GetTopIndex,
-        FindString { start: i16, item: Win16HostControlItem },
+        FindString {
+            start: i16,
+            item: Win16HostControlItem,
+        },
         GetSelectionCount,
-        GetSelectionItems { capacity: u16 },
-        SetTabStops { positions: Vec<i16> },
+        GetSelectionItems {
+            capacity: u16,
+        },
+        SetTabStops {
+            positions: Vec<i16>,
+        },
         GetHorizontalExtent,
-        SetHorizontalExtent { extent: u16 },
-        SetColumnWidth { width: u16 },
-        SetTopIndex { index: u16 },
-        GetItemRect { index: u16 },
-        GetItemData { index: u16 },
-        SetItemData { index: u16, data: u32 },
-        SelectItemRange { select: u16, first: u16, last: u16 },
-        SetAnchorIndex { index: i16 },
+        SetHorizontalExtent {
+            extent: u16,
+        },
+        SetColumnWidth {
+            width: u16,
+        },
+        SetTopIndex {
+            index: u16,
+        },
+        GetItemRect {
+            index: u16,
+        },
+        GetItemData {
+            index: u16,
+        },
+        SetItemData {
+            index: u16,
+            data: u32,
+        },
+        SelectItemRange {
+            select: u16,
+            first: u16,
+            last: u16,
+        },
+        SetAnchorIndex {
+            index: i16,
+        },
         GetAnchorIndex,
-        SetCaretIndex { index: u16, scroll: bool },
+        SetCaretIndex {
+            index: u16,
+            scroll: bool,
+        },
         GetCaretIndex,
-        SetItemHeight { index: u16, height: u16 },
-        GetItemHeight { index: u16 },
-        FindStringExact { start: i16, item: Win16HostControlItem },
+        SetItemHeight {
+            index: u16,
+            height: u16,
+        },
+        GetItemHeight {
+            index: u16,
+        },
+        FindStringExact {
+            start: i16,
+            item: Win16HostControlItem,
+        },
     }
 
     /// COMBOBOX messages (`CB_*`). Signed indices preserve -1 special cases.
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub enum Win16HostComboBoxMessage {
         GetEditSelection,
-        LimitText { maximum: u16 },
-        SetEditSelection { start: i16, end: i16 },
-        AddString { item: Win16HostControlItem },
-        DeleteString { index: u16 },
-        Directory { attributes: u16, filespec: Vec<u8> },
+        LimitText {
+            maximum: u16,
+        },
+        SetEditSelection {
+            start: i16,
+            end: i16,
+        },
+        AddString {
+            item: Win16HostControlItem,
+        },
+        DeleteString {
+            index: u16,
+        },
+        Directory {
+            attributes: u16,
+            filespec: Vec<u8>,
+        },
         GetCount,
         GetCurrentSelection,
-        GetText { index: u16, max_write_bytes: u32 },
-        GetTextLength { index: u16 },
-        InsertString { index: i16, item: Win16HostControlItem },
+        GetText {
+            index: u16,
+            max_write_bytes: u32,
+        },
+        GetTextLength {
+            index: u16,
+        },
+        InsertString {
+            index: i16,
+            item: Win16HostControlItem,
+        },
         ResetContent,
-        FindString { start: i16, item: Win16HostControlItem },
-        SelectString { start: i16, item: Win16HostControlItem },
-        SetCurrentSelection { index: i16 },
-        ShowDropdown { show: bool },
-        GetItemData { index: u16 },
-        SetItemData { index: u16, data: u32 },
+        FindString {
+            start: i16,
+            item: Win16HostControlItem,
+        },
+        SelectString {
+            start: i16,
+            item: Win16HostControlItem,
+        },
+        SetCurrentSelection {
+            index: i16,
+        },
+        ShowDropdown {
+            show: bool,
+        },
+        GetItemData {
+            index: u16,
+        },
+        SetItemData {
+            index: u16,
+            data: u32,
+        },
         GetDroppedControlRect,
-        SetItemHeight { index: i16, height: u16 },
-        GetItemHeight { index: i16 },
-        SetExtendedUi { extended: bool },
+        SetItemHeight {
+            index: i16,
+            height: u16,
+        },
+        GetItemHeight {
+            index: i16,
+        },
+        SetExtendedUi {
+            extended: bool,
+        },
         GetExtendedUi,
         GetDroppedState,
-        FindStringExact { start: i16, item: Win16HostControlItem },
+        FindStringExact {
+            start: i16,
+            item: Win16HostControlItem,
+        },
     }
 
     /// STATIC icon messages. Resource-valued dialog-template initialization

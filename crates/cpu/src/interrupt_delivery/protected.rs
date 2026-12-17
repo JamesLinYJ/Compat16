@@ -125,20 +125,21 @@ pub(super) fn deliver_protected<M: GuestMemory, S: SegmentResolver>(
         let result = crate::task_switch::switch_from_event_task_gate(
             &mut cpu.regs,
             &mut task_bus,
-            gate.selector,
-            event.saved_eip,
-            event.instruction_ip,
-            event.error_code,
-            event.saved_eflags(regs.eflags, cpu.intermediate_rep_boundary),
-            event.source.sets_error_code_ext(),
+            crate::task_switch::TaskGateEvent {
+                target_selector: gate.selector,
+                saved_eip: event.saved_eip,
+                instruction_ip: event.instruction_ip,
+                error_code: event.error_code,
+                saved_eflags: event.saved_eflags(regs.eflags, cpu.intermediate_rep_boundary),
+                external: event.source.sets_error_code_ext(),
+            },
             &mut cpu.pending_task_debug_trap,
             model,
         );
         drop(task_bus);
         if result.is_ok() {
             cpu.debug_exception_shadow = false;
-            cpu.deferred_data_breakpoint_hits =
-                crate::memory_access::DataBreakpointHits::default();
+            cpu.deferred_data_breakpoint_hits = crate::memory_access::DataBreakpointHits::default();
         }
         return result;
     }
@@ -277,7 +278,11 @@ pub(super) fn deliver_protected<M: GuestMemory, S: SegmentResolver>(
             span: LogicalSpan {
                 register: SegmentRegister::Ss,
                 selector: stack.selector,
-                offset: if address32 { pointer } else { u32::from(pointer as u16) },
+                offset: if address32 {
+                    pointer
+                } else {
+                    u32::from(pointer as u16)
+                },
                 len: usize::from(width),
                 address32,
             },
@@ -577,8 +582,7 @@ fn decrement_stack_pointer(pointer: u32, width: u8, address32: bool) -> u32 {
     if address32 {
         pointer.wrapping_sub(u32::from(width))
     } else {
-        (pointer & 0xffff_0000)
-            | u32::from((pointer as u16).wrapping_sub(u16::from(width)))
+        (pointer & 0xffff_0000) | u32::from((pointer as u16).wrapping_sub(u16::from(width)))
     }
 }
 

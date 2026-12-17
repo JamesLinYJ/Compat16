@@ -1,5 +1,12 @@
 //! Emit each x87 operation against block-local facts. Facts follow physical
 //! slots relative to entry TOP; every side exit publishes its exact prefix.
+pub(super) struct BlockInputs {
+    pub memory: Value,
+    pub budget: Value,
+    pub control: Value,
+    pub exit: Block,
+}
+
 use super::{memory as input, state::State};
 use crate::{FloatBlock, FloatInstruction as I, float_lowering, floating::FloatPlan};
 use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, condcodes::IntCC, types};
@@ -9,12 +16,16 @@ pub(super) fn emit(
     block: &FloatBlock,
     plan: FloatPlan,
     mut state: State,
-    memory: Value,
-    budget: Value,
-    control: Value,
-    exit: Block,
+    inputs: BlockInputs,
     complete_masked: bool,
 ) -> State {
+    let BlockInputs {
+        memory,
+        budget,
+        control,
+        exit,
+    } = inputs;
+
     for (index, instruction) in block.instructions().iter().enumerate() {
         if !complete_masked {
             let enough = b

@@ -22,7 +22,7 @@ fn on_worker(run: fn(&Rc<RefCell<WorkerState>>)) {
     .unwrap();
     let (response, receive) = mpsc::channel();
     worker
-        .send(WorkerCommand::TestWindowData { run, response })
+        .send(worker::WorkerCommand::TestWindowData { run, response })
         .unwrap_or_else(|_| panic!("send native timer test to USER worker"));
     let result = receive.recv_timeout(Duration::from_secs(20)).unwrap();
     let shutdown = worker.shutdown();

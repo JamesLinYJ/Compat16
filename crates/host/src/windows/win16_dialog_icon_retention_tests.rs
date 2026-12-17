@@ -5,12 +5,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Lease(Arc<AtomicUsize>);
 impl Drop for Lease {
-    fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 fn owner(worker_id: u64, dropped: &Arc<AtomicUsize>) -> Arc<IconOwner<Lease>> {
     Arc::new(IconOwner {
-        lease: Lease(Arc::clone(dropped)), worker_id, binding: Mutex::new(Binding::Unbound),
+        lease: Lease(Arc::clone(dropped)),
+        worker_id,
+        binding: Mutex::new(Binding::Unbound),
     })
 }
 
@@ -43,7 +47,10 @@ fn unbound_cancel_is_terminal_and_removes_only_exact_owner() {
     assert!(first.bind(7usize as HWND).is_err());
     assert!(!first.cancel_unbound());
     drop(slots.remove(&first));
-    assert!(Arc::ptr_eq(&slots.workers[&3][&(Arc::as_ptr(&second) as usize)], &second));
+    assert!(Arc::ptr_eq(
+        &slots.workers[&3][&(Arc::as_ptr(&second) as usize)],
+        &second
+    ));
     drop(first);
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
 }
@@ -60,7 +67,10 @@ fn live_reused_or_ambiguous_hwnd_retains_owner_until_terminal_proof() {
     assert!(!local.cancel_unbound());
     // A live value could be either the original or a recycled HWND. Neither is
     // authority to release. No cookie or synthetic message changes this state.
-    assert!(!local.retire_if_absent(|hwnd| { assert_eq!(hwnd, 19); true }));
+    assert!(!local.retire_if_absent(|hwnd| {
+        assert_eq!(hwnd, 19);
+        true
+    }));
     assert_eq!(slots.count, 1);
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
     assert!(local.retire_if_absent(|_| false));
@@ -110,7 +120,8 @@ fn final_owner_drop_occurs_after_registry_unlock() {
     let registry = Arc::new(Mutex::new(OwnerSlots::new(MAX_PROCESS_ICON_PINS)));
     let local = Arc::new(IconOwner {
         lease: LockCheckedLease {
-            registry: Arc::downgrade(&registry), dropped: Arc::clone(&dropped),
+            registry: Arc::downgrade(&registry),
+            dropped: Arc::clone(&dropped),
         },
         worker_id: 9,
         binding: Mutex::new(Binding::Unbound),
@@ -128,7 +139,10 @@ fn absence_query_runs_unlocked_and_revalidates_binding() {
     let local = owner(10, &dropped);
     local.bind(31usize as HWND).unwrap();
     assert!(!local.retire_if_absent(|_| {
-        let mut binding = local.binding.try_lock().expect("native query must run unlocked");
+        let mut binding = local
+            .binding
+            .try_lock()
+            .expect("native query must run unlocked");
         *binding = Binding::Retired;
         false
     }));
@@ -139,7 +153,9 @@ fn absence_query_runs_unlocked_and_revalidates_binding() {
 fn joined_pool_extraction_leaves_other_worker_owners_untouched() {
     let dropped = Arc::new(AtomicUsize::new(0));
     let mut slots = OwnerSlots::new(4);
-    for id in [1, 2, 1, 3] { slots.insert(&owner(id, &dropped)).unwrap(); }
+    for id in [1, 2, 1, 3] {
+        slots.insert(&owner(id, &dropped)).unwrap();
+    }
     let joined = slots.take_joined(1).unwrap();
     assert_eq!(joined.len(), 2);
     assert_eq!(slots.count, 2);

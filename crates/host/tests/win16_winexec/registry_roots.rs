@@ -52,6 +52,7 @@ impl Drop for Fixture {
 }
 
 fn verify(engine: &str) {
+    let _classes = super::CLASSES_ROOT_FIXTURE.lock().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let name = format!(
         "Compat16Test.{}",

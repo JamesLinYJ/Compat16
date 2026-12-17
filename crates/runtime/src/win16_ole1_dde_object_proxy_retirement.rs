@@ -158,7 +158,9 @@ impl Win16State {
                 Kind::InternalInvariant,
                 "DDE client-proxy binding disappeared while its exact allocation remains live",
             )),
-            Err(win16_abi::Win16Error::InvalidHandle | win16_abi::Win16Error::StaleHandle) => Ok(true),
+            Err(win16_abi::Win16Error::InvalidHandle | win16_abi::Win16Error::StaleHandle) => {
+                Ok(true)
+            }
             Err(error) => Err(crate::runtime_error(error)
                 .with_context("query exact DDE client-proxy allocation retirement")),
         }

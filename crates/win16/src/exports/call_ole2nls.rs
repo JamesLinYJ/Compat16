@@ -1,10 +1,10 @@
 //! Checked decoder for the OLE2NLS locale and ANSI-string query exports.
 
-use guest_core::GuestMemory;
 use crate::{Access, SegmentedPointer, SelectorTable, Win16Argument, Win16Error};
+use guest_core::GuestMemory;
 
-use super::request::{Win16Ole2NlsRequest, Win16Ole2NlsString};
 use super::Win16ExportDescriptor;
+use super::request::{Win16Ole2NlsRequest, Win16Ole2NlsString};
 
 pub(super) fn decode(
     descriptor: &Win16ExportDescriptor,
@@ -28,7 +28,12 @@ pub(super) fn decode(
             Ok(Win16Ole2NlsRequest::GetLocaleInfoA {
                 lcid: dword(arguments, 0)?,
                 info_type: dword(arguments, 1)?,
-                output: checked_output(dword(arguments, 2)?, usize::from(capacity), selectors, memory)?,
+                output: checked_output(
+                    dword(arguments, 2)?,
+                    usize::from(capacity),
+                    selectors,
+                    memory,
+                )?,
                 capacity,
             })
         }
@@ -40,7 +45,10 @@ pub(super) fn decode(
                 flags: dword(arguments, 1)?,
                 source: counted_string(dword(arguments, 2)?, source_count, selectors, memory)?,
                 destination: checked_output(
-                    dword(arguments, 4)?, usize::from(destination_capacity), selectors, memory,
+                    dword(arguments, 4)?,
+                    usize::from(destination_capacity),
+                    selectors,
+                    memory,
                 )?,
                 destination_capacity,
             })
@@ -60,10 +68,16 @@ pub(super) fn decode(
             lcid: dword(arguments, 0)?,
             flags: dword(arguments, 1)?,
             left: counted_string(
-                dword(arguments, 2)?, signed_word(arguments, 3)?, selectors, memory,
+                dword(arguments, 2)?,
+                signed_word(arguments, 3)?,
+                selectors,
+                memory,
             )?,
             right: counted_string(
-                dword(arguments, 4)?, signed_word(arguments, 5)?, selectors, memory,
+                dword(arguments, 4)?,
+                signed_word(arguments, 5)?,
+                selectors,
+                memory,
             )?,
         }),
         _ => Err(Win16Error::InvalidRange),
@@ -84,7 +98,11 @@ fn counted_string(
     } else {
         read_extent_in_segment(far, declared_count as usize, selectors, memory)?
     };
-    Ok(Win16Ole2NlsString { bytes, declared_count, is_null })
+    Ok(Win16Ole2NlsString {
+        bytes,
+        declared_count,
+        is_null,
+    })
 }
 
 fn read_extent_in_segment(
@@ -93,12 +111,18 @@ fn read_extent_in_segment(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Vec<u8>, Win16Error> {
-    if length == 0 { return Ok(Vec::new()); }
-    if length > crate::MAX_WIN16_STRING_BYTES { return Err(Win16Error::InvalidRange); }
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    if length > crate::MAX_WIN16_STRING_BYTES {
+        return Err(Win16Error::InvalidRange);
+    }
     let start = selectors.pointer_from_far(far)?;
     check_single_segment_extent(start, length, selectors)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(length).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     bytes.resize(length, 0);
     selectors.read(memory, start, &mut bytes)?;
     Ok(bytes)
@@ -111,19 +135,25 @@ fn read_ansi_z_in_segment(
 ) -> Result<Vec<u8>, Win16Error> {
     let start = selectors.pointer_from_far(far)?;
     let descriptor = selectors.describe(start.selector())?;
-    let available = descriptor.limit.checked_sub(u32::from(start.offset()))
+    let available = descriptor
+        .limit
+        .checked_sub(u32::from(start.offset()))
         .and_then(|value| value.checked_add(1))
         .and_then(|value| usize::try_from(value).ok())
         .ok_or(Win16Error::InvalidRange)?;
     let count = available.min(crate::MAX_WIN16_STRING_BYTES);
     let mut bytes = Vec::new();
-    bytes.try_reserve(count.min(128)).map_err(|_| Win16Error::OutOfMemory)?;
+    bytes
+        .try_reserve(count.min(128))
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for offset in 0..count {
         let offset = u32::try_from(offset).map_err(|_| Win16Error::InvalidRange)?;
         let pointer = selectors.add_bytes(start, offset)?;
         let mut byte = [0_u8; 1];
         selectors.read(memory, pointer, &mut byte)?;
-        if byte[0] == 0 { return Ok(bytes); }
+        if byte[0] == 0 {
+            return Ok(bytes);
+        }
         bytes.try_reserve(1).map_err(|_| Win16Error::OutOfMemory)?;
         bytes.push(byte[0]);
     }
@@ -136,8 +166,12 @@ fn checked_output(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Option<SegmentedPointer>, Win16Error> {
-    if length == 0 { return Ok(None); }
-    if far == 0 { return Ok(None); }
+    if length == 0 {
+        return Ok(None);
+    }
+    if far == 0 {
+        return Ok(None);
+    }
     let pointer = selectors.pointer_from_far(far)?;
     check_single_segment_extent(pointer, length, selectors)?;
     selectors.translate(pointer, Access::Write, length, memory)?;
@@ -150,11 +184,15 @@ fn check_single_segment_extent(
     selectors: &SelectorTable,
 ) -> Result<(), Win16Error> {
     let descriptor = selectors.describe(pointer.selector())?;
-    let available = descriptor.limit.checked_sub(u32::from(pointer.offset()))
+    let available = descriptor
+        .limit
+        .checked_sub(u32::from(pointer.offset()))
         .and_then(|value| value.checked_add(1))
         .and_then(|value| usize::try_from(value).ok())
         .ok_or(Win16Error::InvalidRange)?;
-    if length > available { return Err(Win16Error::InvalidRange); }
+    if length > available {
+        return Err(Win16Error::InvalidRange);
+    }
     Ok(())
 }
 
@@ -164,9 +202,15 @@ fn string_type_output_bytes(source: &Win16Ole2NlsString) -> Result<usize, Win16E
     } else if source.is_null {
         0
     } else {
-        source.bytes.len().checked_add(1).ok_or(Win16Error::InvalidRange)?
+        source
+            .bytes
+            .len()
+            .checked_add(1)
+            .ok_or(Win16Error::InvalidRange)?
     };
-    words.checked_mul(std::mem::size_of::<u16>()).ok_or(Win16Error::InvalidRange)
+    words
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or(Win16Error::InvalidRange)
 }
 
 fn dword(arguments: &[Win16Argument], index: usize) -> Result<u32, Win16Error> {

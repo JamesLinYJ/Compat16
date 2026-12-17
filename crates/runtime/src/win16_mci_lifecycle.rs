@@ -3,16 +3,14 @@
 use super::{Win16MciFinishPhase, Win16MciState, Win16State};
 #[path = "win16_mci_lifecycle_receipts.rs"]
 mod receipts;
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciActiveYield,
+    Win16HostMciQuiesceRequest, Win16HostMciQuiescenceEvidence, Win16HostMciQuiescenceStatus,
+    Win16HostMciYieldRegistration,
+};
 use receipts::{
     all_requested_owners_confirmed, apply_confirmed_mci_retirements, missing_owners,
     owners_in_request, quiescence_failure, retained_receipt, try_clone_request,
-};
-use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostMciActiveYield,
-    Win16HostMciQuiesceRequest, Win16HostMciQuiescenceEvidence,
-    Win16HostMciQuiescenceStatus,
-    Win16HostMciYieldRegistration,
 };
 
 impl Win16MciState {
@@ -24,20 +22,27 @@ impl Win16MciState {
 
     pub(in crate::win16_runtime) fn native_sources_quiescent(&self) -> bool {
         self.devices.values().all(|device| device.closed)
-            && self.active.is_empty() && self.orphan_devices.is_empty()
-            && self.pending_cleanup.is_empty() && self.yield_procedures.is_empty()
-            && self.driver_data.is_empty() && self.reserved_guest_ids.is_empty()
-            && self.pending_begin.is_none() && self.pending_notification.is_none()
-            && self.completed_yields.is_empty() && self.completed_operations.is_empty()
-            && self.retired_yield_sources.is_empty() && self.quiescence_causes.is_empty()
-            && self.producer_quiescence_receipt.as_ref().is_none_or(|receipt| receipt.producers_stopped())
+            && self.active.is_empty()
+            && self.orphan_devices.is_empty()
+            && self.pending_cleanup.is_empty()
+            && self.yield_procedures.is_empty()
+            && self.driver_data.is_empty()
+            && self.reserved_guest_ids.is_empty()
+            && self.pending_begin.is_none()
+            && self.pending_notification.is_none()
+            && self.completed_yields.is_empty()
+            && self.completed_operations.is_empty()
+            && self.retired_yield_sources.is_empty()
+            && self.quiescence_causes.is_empty()
+            && self
+                .producer_quiescence_receipt
+                .as_ref()
+                .is_none_or(|receipt| receipt.producers_stopped())
     }
 }
 
 impl Win16State {
-    pub(in crate::win16_runtime) fn mci_code_references(
-        &self,
-    ) -> Result<Vec<u32>, RuntimeError> {
+    pub(in crate::win16_runtime) fn mci_code_references(&self) -> Result<Vec<u32>, RuntimeError> {
         let callback_refs = self
             .mci
             .active
@@ -93,9 +98,8 @@ impl Win16State {
         }
         if let Some(pending) = &self.mci.pending_begin {
             references.push(pending.caller_code);
-            references.push(
-                (u32::from(pending.return_to.0) << 16) | u32::from(pending.return_to.1),
-            );
+            references
+                .push((u32::from(pending.return_to.0) << 16) | u32::from(pending.return_to.1));
         }
         Ok(references)
     }
@@ -146,13 +150,16 @@ impl Win16State {
             .saturating_add(request.returned_yields.len())
             .saturating_add(request.completed_operations.len())
             .max(1);
-        self.mci.quiescence_causes.try_reserve(cause_capacity).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve cumulative MCI quiescence causes before native retirement",
-                error,
-            )
-        })?;
+        self.mci
+            .quiescence_causes
+            .try_reserve(cause_capacity)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve cumulative MCI quiescence causes before native retirement",
+                    error,
+                )
+            })?;
         self.mci
             .retired_yield_sources
             .try_reserve(request.registrations.len())
@@ -184,7 +191,9 @@ impl Win16State {
             Ok(receipt) => receipt,
             Err(error) => {
                 let receipt = retained_receipt(request, error)?;
-                self.mci.quiescence_causes.extend(receipt.causes.iter().cloned());
+                self.mci
+                    .quiescence_causes
+                    .extend(receipt.causes.iter().cloned());
                 return Err(quiescence_failure(receipt));
             }
         };
@@ -207,13 +216,16 @@ impl Win16State {
             receipt.confirmed.clear();
             receipt.retained = owners_in_request(&request)?;
         }
-        self.mci.quiescence_causes.try_reserve(receipt.causes.len()).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve native MCI receipt history before applying retirements",
-                error,
-            )
-        })?;
+        self.mci
+            .quiescence_causes
+            .try_reserve(receipt.causes.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve native MCI receipt history before applying retirements",
+                    error,
+                )
+            })?;
 
         if exact_request {
             apply_confirmed_mci_retirements(self, &receipt);
@@ -224,7 +236,9 @@ impl Win16State {
                     .iter()
                     .any(|existing| std::sync::Arc::ptr_eq(existing, cause))
                 {
-                    self.mci.resolved_finish_causes.push(std::sync::Arc::clone(cause));
+                    self.mci
+                        .resolved_finish_causes
+                        .push(std::sync::Arc::clone(cause));
                 }
             }
         }
@@ -248,7 +262,9 @@ impl Win16State {
                     .iter()
                     .any(|existing| std::sync::Arc::ptr_eq(existing, cause))
                 {
-                    self.mci.resolved_finish_causes.push(std::sync::Arc::clone(cause));
+                    self.mci
+                        .resolved_finish_causes
+                        .push(std::sync::Arc::clone(cause));
                 }
             }
             self.mci.reserved_guest_ids.clear();
@@ -273,7 +289,9 @@ impl Win16State {
                     .iter()
                     .any(|existing| std::sync::Arc::ptr_eq(existing, cause))
                 {
-                    self.mci.resolved_finish_causes.push(std::sync::Arc::clone(cause));
+                    self.mci
+                        .resolved_finish_causes
+                        .push(std::sync::Arc::clone(cause));
                 }
             }
             self.mci.quiescence_causes.clear();
@@ -288,11 +306,13 @@ impl Win16State {
             if receipt.retained.is_empty() {
                 receipt.retained = owners_in_request(&request)?;
             }
-            receipt.causes.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve missing-started MCI receipt cause",
-                error,
-            ))?;
+            receipt.causes.try_reserve(1).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve missing-started MCI receipt cause",
+                    error,
+                )
+            })?;
             receipt.causes.push(std::sync::Arc::new(RuntimeError::new(
                 Kind::CompatibilityGap,
                 "native MCI owner returned NotStarted for an active resource request",
@@ -306,11 +326,13 @@ impl Win16State {
             if receipt.retained.is_empty() {
                 receipt.retained = owners_in_request(&request)?;
             }
-            receipt.causes.try_reserve(1).map_err(|error| RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve incomplete-quiescence MCI receipt cause",
-                error,
-            ))?;
+            receipt.causes.try_reserve(1).map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve incomplete-quiescence MCI receipt cause",
+                    error,
+                )
+            })?;
             receipt.causes.push(std::sync::Arc::new(RuntimeError::new(
                 Kind::InternalInvariant,
                 "native MCI owner claimed quiescence without exact terminal evidence for every request",
@@ -322,41 +344,57 @@ impl Win16State {
                 receipt.retained = owners_in_request(&request)?;
             }
         }
-        self.mci.quiescence_causes.extend(receipt.causes.iter().cloned());
+        self.mci
+            .quiescence_causes
+            .extend(receipt.causes.iter().cloned());
         Err(quiescence_failure(receipt))
     }
 
     pub(super) fn mci_quiesce_request(&self) -> Result<Win16HostMciQuiesceRequest, RuntimeError> {
         let mut request = Win16HostMciQuiesceRequest::default();
-        request.devices.try_reserve_exact(
-            self.mci.devices.len()
-                .saturating_add(self.mci.orphan_devices.len())
-                .saturating_add(self.mci.active.len().saturating_mul(5))
-                .saturating_add(self.mci.pending_cleanup.len().saturating_mul(5))
-                .saturating_add(self.mci.completed_yields.len())
-                .saturating_add(self.mci.retired_yield_sources.len())
-                .saturating_add(usize::from(self.mci.pending_begin.is_some()).saturating_mul(2)),
-        ).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve exact Win16 MCI task device identities before quiescence",
-            error,
-        ))?;
-        request.registrations.try_reserve_exact(
-            self.mci.yield_procedures.len()
-                .saturating_add(self.mci.active.len().saturating_mul(4))
-                // A pending continuation can retain its current and next
-                // registrations, a mismatched host yield, and an opened
-                // device's registration from the exact cached result.
-                .saturating_add(self.mci.pending_cleanup.len().saturating_mul(4))
-                .saturating_add(self.mci.retired_yield_sources.len())
-                .saturating_add(usize::from(self.mci.pending_begin.is_some())),
-        ).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact Win16 MCI yield registrations before quiescence",
-                error,
+        request
+            .devices
+            .try_reserve_exact(
+                self.mci
+                    .devices
+                    .len()
+                    .saturating_add(self.mci.orphan_devices.len())
+                    .saturating_add(self.mci.active.len().saturating_mul(5))
+                    .saturating_add(self.mci.pending_cleanup.len().saturating_mul(5))
+                    .saturating_add(self.mci.completed_yields.len())
+                    .saturating_add(self.mci.retired_yield_sources.len())
+                    .saturating_add(
+                        usize::from(self.mci.pending_begin.is_some()).saturating_mul(2),
+                    ),
             )
-        })?;
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact Win16 MCI task device identities before quiescence",
+                    error,
+                )
+            })?;
+        request
+            .registrations
+            .try_reserve_exact(
+                self.mci
+                    .yield_procedures
+                    .len()
+                    .saturating_add(self.mci.active.len().saturating_mul(4))
+                    // A pending continuation can retain its current and next
+                    // registrations, a mismatched host yield, and an opened
+                    // device's registration from the exact cached result.
+                    .saturating_add(self.mci.pending_cleanup.len().saturating_mul(4))
+                    .saturating_add(self.mci.retired_yield_sources.len())
+                    .saturating_add(usize::from(self.mci.pending_begin.is_some())),
+            )
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact Win16 MCI yield registrations before quiescence",
+                    error,
+                )
+            })?;
         request
             .pending_begins
             .try_reserve_exact(usize::from(self.mci.pending_begin.is_some()))
@@ -367,18 +405,23 @@ impl Win16State {
                     error,
                 )
             })?;
-        request.active_yields.try_reserve_exact(
-            self.mci
-                .active
-                .len()
-                .saturating_mul(3)
-                .saturating_add(self.mci.pending_cleanup.len().saturating_mul(3))
-                .saturating_add(usize::from(self.mci.pending_begin.is_some())),
-        ).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "reserve exact Win16 MCI active-yield identities before quiescence",
-            error,
-        ))?;
+        request
+            .active_yields
+            .try_reserve_exact(
+                self.mci
+                    .active
+                    .len()
+                    .saturating_mul(3)
+                    .saturating_add(self.mci.pending_cleanup.len().saturating_mul(3))
+                    .saturating_add(usize::from(self.mci.pending_begin.is_some())),
+            )
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact Win16 MCI active-yield identities before quiescence",
+                    error,
+                )
+            })?;
         let returned_yield_capacity = self
             .mci
             .active
@@ -389,26 +432,24 @@ impl Win16State {
                     .len()
                     .saturating_add(usize::from(continuation.unexpected_step.is_some()))
             })
-            .chain(
-                self.mci
-                    .pending_cleanup
-                    .iter()
-                    .map(|pending| {
-                        pending
-                            .continuation
-                            .returned_yields
-                            .len()
-                            .saturating_add(usize::from(pending.unexpected_step.is_some()))
-                    }),
-            )
+            .chain(self.mci.pending_cleanup.iter().map(|pending| {
+                pending
+                    .continuation
+                    .returned_yields
+                    .len()
+                    .saturating_add(usize::from(pending.unexpected_step.is_some()))
+            }))
             .fold(self.mci.completed_yields.len(), usize::saturating_add);
-        request.returned_yields.try_reserve_exact(returned_yield_capacity).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact returned MCI yield proofs before quiescence",
-                error,
-            )
-        })?;
+        request
+            .returned_yields
+            .try_reserve_exact(returned_yield_capacity)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact returned MCI yield proofs before quiescence",
+                    error,
+                )
+            })?;
         request
             .completed_operations
             .try_reserve_exact(
@@ -501,10 +542,7 @@ impl Win16State {
                 }
             }
             if let Some(unexpected) = &pending.unexpected_step {
-                if !request
-                    .returned_yields
-                    .contains(&unexpected.returned_yield)
-                {
+                if !request.returned_yields.contains(&unexpected.returned_yield) {
                     request.returned_yields.push(unexpected.returned_yield);
                 }
                 match &unexpected.step {
@@ -547,7 +585,10 @@ impl Win16State {
             });
         }
         for continuation in self.mci.active.iter().chain(
-            self.mci.pending_cleanup.iter().map(|pending| &pending.continuation),
+            self.mci
+                .pending_cleanup
+                .iter()
+                .map(|pending| &pending.continuation),
         ) {
             if !request.devices.contains(&continuation.event.device) {
                 request.devices.push(continuation.event.device);
@@ -624,13 +665,12 @@ impl Win16State {
                             request.devices.push(*device);
                         }
                         if let Some((device, _)) = opened {
-                            let registration = self
-                                .mci
-                                .yield_procedures
-                                .get(device)
-                                .map(|procedure| Win16HostMciYieldRegistration {
-                                    device: *device,
-                                    registration: procedure.registration,
+                            let registration =
+                                self.mci.yield_procedures.get(device).map(|procedure| {
+                                    Win16HostMciYieldRegistration {
+                                        device: *device,
+                                        registration: procedure.registration,
+                                    }
                                 });
                             if let Some(registration) = registration
                                 && !request.registrations.contains(&registration)
@@ -724,9 +764,7 @@ impl Win16State {
                                     request.devices.push(*device);
                                 }
                             }
-                            crate::Win16HostMciOutput::StringCommand {
-                                opened, closed, ..
-                            } => {
+                            crate::Win16HostMciOutput::StringCommand { opened, closed, .. } => {
                                 if let Some((device, _)) = opened
                                     && !request.devices.contains(device)
                                 {

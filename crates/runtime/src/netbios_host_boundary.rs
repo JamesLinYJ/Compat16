@@ -51,10 +51,7 @@ pub trait RuntimeNetbiosHost {
 
     /// Release a completed source after guest projection and any verified
     /// continuation cleanup. `false` keeps the exact owner live for retry.
-    fn win16_netbios_ack(
-        &mut self,
-        id: crate::Win16HostNetbiosId,
-    ) -> Result<bool, RuntimeError> {
+    fn win16_netbios_ack(&mut self, id: crate::Win16HostNetbiosId) -> Result<bool, RuntimeError> {
         Ok(id.0 == 0)
     }
 
@@ -104,9 +101,7 @@ pub trait RuntimeNetbiosHost {
     }
 }
 
-fn result_without_provider(
-    call: &crate::Win16HostNetbiosCall,
-) -> crate::Win16HostNetbiosResult {
+fn result_without_provider(call: &crate::Win16HostNetbiosCall) -> crate::Win16HostNetbiosResult {
     let mut result = crate::Win16HostNetbiosResult::status(0xfb);
     result.lsn = call.lsn;
     result.num = call.num;

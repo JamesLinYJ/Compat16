@@ -1,4 +1,6 @@
 //! Checked CPU ownership for loader operations and each DLL entry invocation.
+use crate::invocation::GuestExecution;
+
 use super::super::far_callback::Win16FarCallbackFrame;
 use super::*;
 use x86_cpu::{CallEffectPolicy, CallResumeBoundary};
@@ -182,7 +184,11 @@ impl Win16State {
             .expect("exact DLL source retained through final retirement");
         // A failed startup must stop at this callback boundary, before the
         // execute loop can poll or enter another queued guest callback.
-        if startup { self.check_program_modules() } else { Ok(()) }
+        if startup {
+            self.check_program_modules()
+        } else {
+            Ok(())
+        }
     }
 
     pub(in crate::win16_runtime) fn cancel_module_callback_for_teardown(
@@ -209,9 +215,7 @@ impl Win16State {
                 ended,
                 CallbackKind::Module,
                 id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut call,
             );
             self.module_callbacks

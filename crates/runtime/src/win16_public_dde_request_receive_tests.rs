@@ -246,8 +246,7 @@ fn response_setup(proof: Option<Bind>, flags: u8) -> (Runtime, QueueHost, u32) {
         .record(
             crate::win16_host_message_calls::DdeScalarPost::Request,
             state.tasks.current().unwrap(),
-            CLIENT,
-            SERVER,
+            (CLIENT, SERVER),
             ITEM,
             1,
             ID,

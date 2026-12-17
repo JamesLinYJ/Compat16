@@ -55,10 +55,8 @@ pub use dialog_init::private_dialog_init_program;
 #[path = "image/registry.rs"]
 mod registry;
 pub use registry::{
-    registry_cursor_program,
-    registry_expand_program,
-    registry_aliases_program,
-    registry_buffer_program, registry_optional_length_program, registry_program,
+    registry_aliases_program, registry_buffer_program, registry_cursor_program,
+    registry_expand_program, registry_optional_length_program, registry_program,
     registry_query_program, registry_roots_program,
 };
 
@@ -161,10 +159,10 @@ fn parent_program(command: &[u8], expected: Option<u16>, check_child: bool, show
     code.emit(&[0x1e]); // Preserve DS while editing the live guest env.
     code.call(131);
     code.emit(&[0x8e, 0xda]); // DS = returned environment selector in DX.
-    for (index, pair) in ENVIRONMENT.chunks_exact(2).enumerate() {
+    for (index, pair) in ENVIRONMENT.as_chunks::<2>().0.iter().enumerate() {
         code.emit(&[0xc7, 0x06]);
         code.word((index * 2) as u16);
-        code.word(u16::from_le_bytes(pair.try_into().unwrap()));
+        code.word(u16::from_le_bytes(*pair));
     }
     code.emit(&[0x1f, 0x1e]); // Restore DS; push command far pointer segment.
     code.immediate(0x68, 64); // Offset.
@@ -274,8 +272,13 @@ fn ne_with_exports(
 ) -> Vec<u8> {
     // Microsoft NE layout: two segment records, counted resident/module
     // strings, and eight-byte additive imported-ordinal relocation records.
-    let code_end = 0x200 + code.bytes.len()
-        + if code.imports.is_empty() { 0 } else { 2 + code.imports.len() * 8 };
+    let code_end = 0x200
+        + code.bytes.len()
+        + if code.imports.is_empty() {
+            0
+        } else {
+            2 + code.imports.len() * 8
+        };
     let data_offset = code_end.next_multiple_of(16).max(0x600);
     let mut bytes = vec![0_u8; data_offset + data.len()];
     bytes[..2].copy_from_slice(b"MZ");

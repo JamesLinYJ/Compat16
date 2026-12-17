@@ -107,14 +107,24 @@ fn runtime_selector_equate(
     match declaration.ordinal {
         173 if name.eq_ignore_ascii_case("__ROMBIOS") => Some(Win16RuntimeSelectorEquate::RomBios),
         174 if name.eq_ignore_ascii_case("__A000H") => Some(Win16RuntimeSelectorEquate::VideoA000),
-        179 if name.eq_ignore_ascii_case("__D000H") => Some(Win16RuntimeSelectorEquate::OptionRomD000),
+        179 if name.eq_ignore_ascii_case("__D000H") => {
+            Some(Win16RuntimeSelectorEquate::OptionRomD000)
+        }
         181 if name.eq_ignore_ascii_case("__B000H") => Some(Win16RuntimeSelectorEquate::VideoB000),
         182 if name.eq_ignore_ascii_case("__B800H") => Some(Win16RuntimeSelectorEquate::VideoB800),
-        183 if name.eq_ignore_ascii_case("__0000H") => Some(Win16RuntimeSelectorEquate::ConventionalZero),
-        190 if name.eq_ignore_ascii_case("__E000H") => Some(Win16RuntimeSelectorEquate::OptionRomE000),
+        183 if name.eq_ignore_ascii_case("__0000H") => {
+            Some(Win16RuntimeSelectorEquate::ConventionalZero)
+        }
+        190 if name.eq_ignore_ascii_case("__E000H") => {
+            Some(Win16RuntimeSelectorEquate::OptionRomE000)
+        }
         193 if name.eq_ignore_ascii_case("__0040H") => Some(Win16RuntimeSelectorEquate::BiosData),
-        194 if name.eq_ignore_ascii_case("__F000H") => Some(Win16RuntimeSelectorEquate::BiosRomF000),
-        195 if name.eq_ignore_ascii_case("__C000H") => Some(Win16RuntimeSelectorEquate::OptionRomC000),
+        194 if name.eq_ignore_ascii_case("__F000H") => {
+            Some(Win16RuntimeSelectorEquate::BiosRomF000)
+        }
+        195 if name.eq_ignore_ascii_case("__C000H") => {
+            Some(Win16RuntimeSelectorEquate::OptionRomC000)
+        }
         454 if name.eq_ignore_ascii_case("__FLATCS") => Some(Win16RuntimeSelectorEquate::FlatCode),
         455 if name.eq_ignore_ascii_case("__FLATDS") => Some(Win16RuntimeSelectorEquate::FlatData),
         _ => None,

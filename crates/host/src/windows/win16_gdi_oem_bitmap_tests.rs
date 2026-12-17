@@ -103,7 +103,9 @@ fn pixels(dc: HDC, bitmap: HBITMAP) -> (i32, i32, Vec<[u8; 3]>) {
     );
     // BI_RGB's unused alpha byte is not a pixel-color contract.
     let rgb = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|pixel| [pixel[0], pixel[1], pixel[2]])
         .collect();
     (object.bmWidth, object.bmHeight, rgb)

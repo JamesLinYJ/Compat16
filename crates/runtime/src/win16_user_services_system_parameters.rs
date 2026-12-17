@@ -5,8 +5,8 @@
 
 use guest_core::memory::Memory;
 use win16_abi::{
-    SegmentedPointer, SelectorTable, user_service_abi::{LogFont16, MouseParameters16},
-    Win16SystemParametersInfoRequest,
+    SegmentedPointer, SelectorTable, Win16SystemParametersInfoRequest,
+    user_service_abi::{LogFont16, MouseParameters16},
 };
 
 use super::Win16State;
@@ -18,7 +18,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum OutputKind { Bool, Word, Mouse, LanguageDriver, LogFont }
+enum OutputKind {
+    Bool,
+    Word,
+    Mouse,
+    LanguageDriver,
+    LogFont,
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Win16SpiContinuation {
@@ -39,47 +45,69 @@ impl Win16SpiContinuation {
         }
         let Some(kind) = self.kind else {
             if result.value != HostValue::None {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "Win16 SPI setter returned a value for a no-output request"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 SPI setter returned a value for a no-output request",
+                ));
             }
             return Ok((u32::from(result.succeeded), None));
         };
-        let range = self.output.as_ref().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "SystemParametersInfo output kind lost its entry-captured range",
-        ))?;
+        let range = self.output.as_ref().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "SystemParametersInfo output kind lost its entry-captured range",
+            )
+        })?;
         let bytes = match (kind, &result.value) {
             (OutputKind::Bool, HostValue::Bool(value)) => {
-                if !result.succeeded { return Ok((0, None)); }
+                if !result.succeeded {
+                    return Ok((0, None));
+                }
                 let encoded = (if *value { 1_u16 } else { 0 }).to_le_bytes();
                 copy_output_bytes(&encoded)?
             }
             (OutputKind::Word, HostValue::Word(value)) => {
-                if !result.succeeded { return Ok((0, None)); }
+                if !result.succeeded {
+                    return Ok((0, None));
+                }
                 copy_output_bytes(&value.to_le_bytes())?
             }
             (OutputKind::Mouse, HostValue::Mouse(values)) => {
-                if !result.succeeded { return Ok((0, None)); }
+                if !result.succeeded {
+                    return Ok((0, None));
+                }
                 copy_output_bytes(&MouseParameters16(*values).encode())?
             }
             (OutputKind::LanguageDriver, HostValue::LanguageDriver(bytes)) => {
-                if !result.succeeded { return Ok((0, None)); }
+                if !result.succeeded {
+                    return Ok((0, None));
+                }
                 if bytes.len() > usize::from(self.capacity) {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 SPI language-driver result exceeds its checked buffer"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 SPI language-driver result exceeds its checked buffer",
+                    ));
                 }
                 copy_output_bytes(bytes)?
             }
             (OutputKind::LogFont, HostValue::LogFont(font)) => {
-                if !result.succeeded { return Ok((0, None)); }
+                if !result.succeeded {
+                    return Ok((0, None));
+                }
                 copy_output_bytes(&logfont_from_host(font.clone()).encode())?
             }
-            _ => return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 SPI host result does not match its action")),
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "Win16 SPI host result does not match its action",
+                ));
+            }
         };
         if bytes.len() > range.length() {
-            return Err(RuntimeError::new(Kind::InternalInvariant,
-                "Win16 SPI output exceeds its entry-captured guest range"));
+            return Err(RuntimeError::new(
+                Kind::InternalInvariant,
+                "Win16 SPI output exceeds its entry-captured guest range",
+            ));
         }
         Ok((1, Some(bytes)))
     }
@@ -90,13 +118,13 @@ impl Win16SpiContinuation {
         memory: &mut Memory,
         bytes: &[u8],
     ) -> Result<(), RuntimeError> {
-        let range = self.output.as_ref().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "SystemParametersInfo output commit lost its captured range",
-        ))?;
-        super::guest_ranges::commit_guest_output_with_selectors(
-            selectors, memory, range, bytes,
-        )
+        let range = self.output.as_ref().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "SystemParametersInfo output commit lost its captured range",
+            )
+        })?;
+        super::guest_ranges::commit_guest_output_with_selectors(selectors, memory, range, bytes)
     }
 }
 
@@ -115,7 +143,8 @@ impl Win16State {
         pointer: SegmentedPointer,
         length: usize,
     ) -> Result<GuestOutputRange, RuntimeError> {
-        self.selectors.translate(pointer, win16_abi::Access::Write, length, memory)
+        self.selectors
+            .translate(pointer, win16_abi::Access::Write, length, memory)
             .map_err(crate::runtime_error)?;
         GuestOutputRange::capture(self, memory, pointer, length)
     }
@@ -137,8 +166,11 @@ impl Win16State {
             kind: None,
         };
         let prepared = match request.action {
-            SPI_GETBEEP | SPI_GETSCREENSAVEACTIVE | SPI_GETICONTITLEWRAP
-            | SPI_GETMENUDROPALIGNMENT | SPI_GETFASTTASKSWITCH => {
+            SPI_GETBEEP
+            | SPI_GETSCREENSAVEACTIVE
+            | SPI_GETICONTITLEWRAP
+            | SPI_GETMENUDROPALIGNMENT
+            | SPI_GETFASTTASKSWITCH => {
                 let Some(pointer) = self.spi_data_pointer(request.data)? else {
                     return Ok(Prepared::Immediate(0));
                 };
@@ -146,15 +178,21 @@ impl Win16State {
                 continuation.kind = Some(OutputKind::Bool);
                 HostRequest::GetBool(request.action)
             }
-            SPI_SETBEEP | SPI_SETSCREENSAVEACTIVE | SPI_SETICONTITLEWRAP
-            | SPI_SETMENUDROPALIGNMENT | SPI_SETMOUSEBUTTONSWAP
+            SPI_SETBEEP
+            | SPI_SETSCREENSAVEACTIVE
+            | SPI_SETICONTITLEWRAP
+            | SPI_SETMENUDROPALIGNMENT
+            | SPI_SETMOUSEBUTTONSWAP
             | SPI_SETFASTTASKSWITCH => HostRequest::SetBool {
                 action: request.action,
                 value: request.param != 0,
                 flags: request.flags,
             },
-            SPI_GETBORDER | SPI_GETKEYBOARDSPEED | SPI_GETSCREENSAVETIMEOUT
-            | SPI_GETGRIDGRANULARITY | SPI_GETKEYBOARDDELAY => {
+            SPI_GETBORDER
+            | SPI_GETKEYBOARDSPEED
+            | SPI_GETSCREENSAVETIMEOUT
+            | SPI_GETGRIDGRANULARITY
+            | SPI_GETKEYBOARDDELAY => {
                 let Some(pointer) = self.spi_data_pointer(request.data)? else {
                     return Ok(Prepared::Immediate(0));
                 };
@@ -162,9 +200,14 @@ impl Win16State {
                 continuation.kind = Some(OutputKind::Word);
                 HostRequest::GetWord(request.action)
             }
-            SPI_SETBORDER | SPI_SETKEYBOARDSPEED | SPI_SETSCREENSAVETIMEOUT
-            | SPI_SETGRIDGRANULARITY | SPI_SETKEYBOARDDELAY | SPI_SETDOUBLECLKWIDTH
-            | SPI_SETDOUBLECLKHEIGHT | SPI_SETDOUBLECLICKTIME => HostRequest::SetWord {
+            SPI_SETBORDER
+            | SPI_SETKEYBOARDSPEED
+            | SPI_SETSCREENSAVETIMEOUT
+            | SPI_SETGRIDGRANULARITY
+            | SPI_SETKEYBOARDDELAY
+            | SPI_SETDOUBLECLKWIDTH
+            | SPI_SETDOUBLECLKHEIGHT
+            | SPI_SETDOUBLECLICKTIME => HostRequest::SetWord {
                 action: request.action,
                 value: request.param,
                 flags: request.flags,
@@ -189,7 +232,9 @@ impl Win16State {
                     return Ok(Prepared::Immediate(0));
                 };
                 continuation.output = Some(self.capture_spi_fixed_output(
-                    memory, pointer, MouseParameters16::SIZE,
+                    memory,
+                    pointer,
+                    MouseParameters16::SIZE,
                 )?);
                 continuation.kind = Some(OutputKind::Mouse);
                 HostRequest::GetMouse
@@ -200,8 +245,10 @@ impl Win16State {
                 };
                 let bytes = self.read_text_bytes(memory, pointer, MouseParameters16::SIZE)?;
                 let encoded: [u8; MouseParameters16::SIZE] = bytes.try_into().map_err(|_| {
-                    RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 SPI mouse input has an invalid byte count")
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 SPI mouse input has an invalid byte count",
+                    )
                 })?;
                 HostRequest::SetMouse {
                     values: MouseParameters16::decode(&encoded).0,
@@ -213,28 +260,42 @@ impl Win16State {
                     return Ok(Prepared::Immediate(0));
                 };
                 continuation.output = Some(GuestOutputRange::capture(
-                    self, memory, pointer, usize::from(request.param),
+                    self,
+                    memory,
+                    pointer,
+                    usize::from(request.param),
                 )?);
                 continuation.capacity = request.param;
                 continuation.kind = Some(OutputKind::LanguageDriver);
-                HostRequest::GetLanguageDriver { capacity: request.param }
+                HostRequest::GetLanguageDriver {
+                    capacity: request.param,
+                }
             }
             SPI_SETDESKWALLPAPER => {
-                if request.data == 0 { return Ok(Prepared::Immediate(0)); }
+                if request.data == 0 {
+                    return Ok(Prepared::Immediate(0));
+                }
                 let path = win16_abi::strings::read_ansi_z(
-                    &self.selectors, memory, request.data,
+                    &self.selectors,
+                    memory,
+                    request.data,
                     win16_abi::exports::MAX_WIN16_STRING_BYTES,
-                ).map_err(crate::runtime_error)?;
-                HostRequest::SetDesktopWallpaper { path, flags: request.flags }
+                )
+                .map_err(crate::runtime_error)?;
+                HostRequest::SetDesktopWallpaper {
+                    path,
+                    flags: request.flags,
+                }
             }
-            SPI_SETDESKPATTERN => HostRequest::SetDesktopPattern { flags: request.flags },
+            SPI_SETDESKPATTERN => HostRequest::SetDesktopPattern {
+                flags: request.flags,
+            },
             SPI_GETICONTITLELOGFONT => {
                 let Some(pointer) = self.spi_data_pointer(request.data)? else {
                     return Ok(Prepared::Immediate(0));
                 };
-                continuation.output = Some(self.capture_spi_fixed_output(
-                    memory, pointer, LogFont16::SIZE,
-                )?);
+                continuation.output =
+                    Some(self.capture_spi_fixed_output(memory, pointer, LogFont16::SIZE)?);
                 continuation.kind = Some(OutputKind::LogFont);
                 HostRequest::GetIconTitleLogFont
             }
@@ -244,11 +305,16 @@ impl Win16State {
                 };
                 let bytes = self.read_text_bytes(memory, pointer, LogFont16::SIZE)?;
                 let encoded: [u8; LogFont16::SIZE] = bytes.try_into().map_err(|_| {
-                    RuntimeError::new(Kind::InternalInvariant,
-                        "Win16 SPI LOGFONT input has an invalid byte count")
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "Win16 SPI LOGFONT input has an invalid byte count",
+                    )
                 })?;
                 let font = logfont_to_host(LogFont16::decode(&encoded));
-                HostRequest::SetIconTitleLogFont { font, flags: request.flags }
+                HostRequest::SetIconTitleLogFont {
+                    font,
+                    flags: request.flags,
+                }
             }
             action => {
                 host.report_diagnostic(&Diagnostic::warning(
@@ -258,7 +324,10 @@ impl Win16State {
                 return Ok(Prepared::Immediate(0));
             }
         };
-        Ok(Prepared::Host { request: prepared, continuation })
+        Ok(Prepared::Host {
+            request: prepared,
+            continuation,
+        })
     }
 
     /// Decode `pvParam` only after the selected action requires it. Ignored
@@ -268,7 +337,8 @@ impl Win16State {
         if far == 0 {
             Ok(None)
         } else {
-            self.selectors.pointer_from_far(far)
+            self.selectors
+                .pointer_from_far(far)
                 .map(Some)
                 .map_err(crate::runtime_error)
         }
@@ -290,9 +360,13 @@ impl Win16State {
 
 fn copy_output_bytes(bytes: &[u8]) -> Result<Vec<u8>, RuntimeError> {
     let mut copy = Vec::new();
-    copy.try_reserve_exact(bytes.len()).map_err(|error|
-        RuntimeError::with_source(Kind::ResourceExhausted,
-            "retain Win16 SPI output bytes", error))?;
+    copy.try_reserve_exact(bytes.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "retain Win16 SPI output bytes",
+            error,
+        )
+    })?;
     copy.extend_from_slice(bytes);
     Ok(copy)
 }

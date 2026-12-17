@@ -1,5 +1,12 @@
 //! Native DDEML callback argument projection and host-handle staging.
 
+type DdeCallbackHandles = (
+    Option<Win16HostDdeConversation>,
+    Option<Win16HostDdeString>,
+    Option<Win16HostDdeString>,
+    Option<Win16HostDdeData>,
+);
+
 use super::*;
 use windows_sys::Win32::Foundation::ERROR_NO_UNICODE_TRANSLATION;
 use windows_sys::Win32::System::DataExchange::{XCLASS_NOTIFICATION, XTYPF_NOBLOCK};
@@ -12,15 +19,19 @@ const XTYP_ERROR: u32 = XCLASS_NOTIFICATION | XTYPF_NOBLOCK;
 pub(super) fn callback_call(
     context: &WorkerContext,
     callback_slot: u16,
-    transaction_type: u32,
-    format: u32,
-    conversation: HCONV,
-    string_1: HSZ,
-    string_2: HSZ,
-    data: HDDEDATA,
-    data_1: usize,
-    data_2: usize,
+    args: DdeCallbackArgs,
 ) -> Result<CallbackProjection, RuntimeError> {
+    let DdeCallbackArgs {
+        transaction_type,
+        format,
+        conversation,
+        string_1,
+        string_2,
+        data,
+        data_1,
+        data_2,
+    } = args;
+
     let (host_instance, callback_route) = {
         let state = context.state.borrow();
         let registration = state
@@ -195,12 +206,12 @@ fn publish_initializing_instance(
         ));
     }
     let mut state = context.state.borrow_mut();
-    if let Some(owner) = state.instances_by_native.get(&native) {
-        if *owner != instance {
-            return Err(protocol_error(
-                "provisional DDE instance ID aliases another live instance",
-            ));
-        }
+    if let Some(owner) = state.instances_by_native.get(&native)
+        && *owner != instance
+    {
+        return Err(protocol_error(
+            "provisional DDE instance ID aliases another live instance",
+        ));
     }
     let record = state.instances.get_mut(&instance).ok_or_else(|| {
         protocol_error("provisional DDE instance disappeared during its callback")
@@ -223,15 +234,7 @@ fn intern_callback_handles(
     string_2: HSZ,
     data: Option<(HDDEDATA, u16, bool)>,
     data_uses_item: bool,
-) -> Result<
-    (
-        Option<Win16HostDdeConversation>,
-        Option<Win16HostDdeString>,
-        Option<Win16HostDdeString>,
-        Option<Win16HostDdeData>,
-    ),
-    RuntimeError,
-> {
+) -> Result<DdeCallbackHandles, RuntimeError> {
     let conversation_was_known = conversation.is_null()
         || state
             .conversations_by_native
@@ -244,9 +247,8 @@ fn intern_callback_handles(
         || state
             .strings_by_native
             .contains_key(&(instance, string_2 as usize));
-    let data_was_known = data.map_or(true, |(native, _, _)| {
-        state.data_by_native.contains_key(&(native as usize))
-    });
+    let data_was_known =
+        data.is_none_or(|(native, _, _)| state.data_by_native.contains_key(&(native as usize)));
     let result = (|| {
         let host_conversation = state.intern_conversation(instance, conversation)?;
         let host_string_1 = state.intern_string(instance, string_1)?;
@@ -303,10 +305,10 @@ fn intern_callback_handles(
                 )
             })?;
         }
-        if let Some(token) = host_data {
-            if let Some(record) = state.data.get_mut(&token) {
-                record.callback_references += 1;
-            }
+        if let Some(token) = host_data
+            && let Some(record) = state.data.get_mut(&token)
+        {
+            record.callback_references += 1;
         }
         for token in callback_strings {
             if let Some(record) = state.strings.get_mut(&token) {
@@ -318,55 +320,50 @@ fn intern_callback_handles(
     match result {
         Err(primary) => {
             let mut failure = primary;
-            if !data_was_known {
-                if let Some((native, _, native_owned)) = data {
-                    if let Some(token) = state.data_by_native.get(&(native as usize)).copied() {
-                        if let Err(cleanup) = state.remove_data(token) {
-                            failure = super::super::super::errors::combine_cleanup_errors(
-                                failure,
-                                cleanup,
-                                "DDE callback projection and data rollback both failed",
-                            );
-                        }
-                    // SAFETY: DdeFreeDataHandle releases a data handle this instance owns.
-                    } else if native_owned && unsafe { DdeFreeDataHandle(native) } == 0 {
+            if !data_was_known && let Some((native, _, native_owned)) = data {
+                if let Some(token) = state.data_by_native.get(&(native as usize)).copied() {
+                    if let Err(cleanup) = state.remove_data(token) {
                         failure = super::super::super::errors::combine_cleanup_errors(
                             failure,
-                            RuntimeError::new(
-                                Kind::HostFailure,
-                                "release an unindexed translated DDE execute payload",
-                            ),
-                            "DDE callback projection and unindexed data rollback both failed",
+                            cleanup,
+                            "DDE callback projection and data rollback both failed",
                         );
                     }
+                // SAFETY: DdeFreeDataHandle releases a data handle this instance owns.
+                } else if native_owned && unsafe { DdeFreeDataHandle(native) } == 0 {
+                    failure = super::super::super::errors::combine_cleanup_errors(
+                        failure,
+                        RuntimeError::new(
+                            Kind::HostFailure,
+                            "release an unindexed translated DDE execute payload",
+                        ),
+                        "DDE callback projection and unindexed data rollback both failed",
+                    );
                 }
             }
-            if !string_2_was_known {
-                if let Some(token) = state
+            if !string_2_was_known
+                && let Some(token) = state
                     .strings_by_native
                     .get(&(instance, string_2 as usize))
                     .copied()
-                {
-                    state.discard_unreferenced_string(token);
-                }
+            {
+                state.discard_unreferenced_string(token);
             }
-            if !string_1_was_known {
-                if let Some(token) = state
+            if !string_1_was_known
+                && let Some(token) = state
                     .strings_by_native
                     .get(&(instance, string_1 as usize))
                     .copied()
-                {
-                    state.discard_unreferenced_string(token);
-                }
+            {
+                state.discard_unreferenced_string(token);
             }
-            if !conversation_was_known {
-                if let Some(token) = state
+            if !conversation_was_known
+                && let Some(token) = state
                     .conversations_by_native
                     .get(&(conversation as usize))
                     .copied()
-                {
-                    state.remove_conversation(token);
-                }
+            {
+                state.remove_conversation(token);
             }
             Err(failure)
         }
@@ -382,7 +379,12 @@ fn translated_execute_data(
     source: HDDEDATA,
 ) -> Result<Option<HDDEDATA>, RuntimeError> {
     let bytes = super::data::snapshot_transaction_data(source)?;
-    let Some(terminator) = bytes.chunks_exact(2).position(|unit| unit == [0, 0]) else {
+    let Some(terminator) = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|unit| *unit == [0, 0])
+    else {
         return Ok(None);
     };
     if bytes.len() % 2 != 0 {
@@ -398,10 +400,12 @@ fn translated_execute_data(
     })?;
     wide.extend(
         bytes[..terminator * 2]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]])),
     );
-    let encoded = match context.guest_ansi_codec.from_wide(&wide) {
+    let encoded = match context.guest_ansi_codec.encode_from_utf16(&wide) {
         Ok(encoded) => encoded,
         Err(error) if is_guest_text_error(&error) => return Ok(None),
         Err(error) => return Err(error),

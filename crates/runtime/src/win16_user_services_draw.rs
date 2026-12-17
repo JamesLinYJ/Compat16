@@ -37,15 +37,28 @@ impl Win16State {
         match request {
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Drawing(
                 win16_abi::Win16UserDrawingRequest::TabbedTextOut {
-                    dc, x, y, text, count, tab_count, tab_stops, tab_origin,
+                    dc,
+                    x,
+                    y,
+                    text,
+                    count,
+                    tab_count,
+                    tab_stops,
+                    tab_origin,
                 },
             )) => {
                 let Some(tab_stops) = tabbed_text_stops(&text, count, tab_count, tab_stops)? else {
                     return Ok(0);
                 };
-                let Some(dc) = self.guest_gdi.dc(dc) else { return Ok(0); };
+                let Some(dc) = self.guest_gdi.dc(dc) else {
+                    return Ok(0);
+                };
                 match host.win16_gdi(Operation::UserTabbedTextOut {
-                    dc, x: i32::from(x), y: i32::from(y), text, tab_stops,
+                    dc,
+                    x: i32::from(x),
+                    y: i32::from(y),
+                    text,
+                    tab_stops,
                     tab_origin: i32::from(tab_origin),
                 })? {
                     HostResult::PackedTextExtent(value) => Ok(value),
@@ -54,14 +67,24 @@ impl Win16State {
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Drawing(
                 win16_abi::Win16UserDrawingRequest::GetTabbedTextExtent {
-                    dc, text, count, tab_count, tab_stops,
+                    dc,
+                    text,
+                    count,
+                    tab_count,
+                    tab_stops,
                 },
             )) => {
                 let Some(tab_stops) = tabbed_text_stops(&text, count, tab_count, tab_stops)? else {
                     return Ok(0);
                 };
-                let Some(dc) = self.guest_gdi.dc(dc) else { return Ok(0); };
-                match host.win16_gdi(Operation::UserGetTabbedTextExtent { dc, text, tab_stops })? {
+                let Some(dc) = self.guest_gdi.dc(dc) else {
+                    return Ok(0);
+                };
+                match host.win16_gdi(Operation::UserGetTabbedTextExtent {
+                    dc,
+                    text,
+                    tab_stops,
+                })? {
                     HostResult::PackedTextExtent(value) => Ok(value),
                     _ => Err(wrong_result("GetTabbedTextExtent")),
                 }
@@ -297,9 +320,13 @@ fn tabbed_text_stops(
         ));
     }
     let mut native = Vec::new();
-    native.try_reserve_exact(stops.len()).map_err(|error| RuntimeError::with_source(
-        Kind::ResourceExhausted, "reserve Win16 tabbed text stops", error,
-    ))?;
+    native.try_reserve_exact(stops.len()).map_err(|error| {
+        RuntimeError::with_source(
+            Kind::ResourceExhausted,
+            "reserve Win16 tabbed text stops",
+            error,
+        )
+    })?;
     native.extend(stops.into_iter().map(i32::from));
     Ok(Some(native))
 }

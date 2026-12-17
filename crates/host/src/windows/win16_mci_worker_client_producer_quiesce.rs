@@ -23,11 +23,11 @@ impl Win16MciWorker {
                     .and_then(|result| result.as_ref().err())
                     .cloned()
                     .ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "unknown MCI producer-barrier outcome lost its typed cause",
-                    )
-                })?;
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "unknown MCI producer-barrier outcome lost its typed cause",
+                        )
+                    })?;
                 self.completed_producer_quiescence = Some(completed);
                 return Err(RuntimeError::with_source(
                     error.kind(),
@@ -40,7 +40,11 @@ impl Win16MciWorker {
                 // gate is closed. Retry that exact request, carrying forward
                 // both the original failure and any earlier wake failure.
                 let error = Arc::clone(error);
-                if !completed.prior_causes.iter().any(|cause| Arc::ptr_eq(cause, &error)) {
+                if !completed
+                    .prior_causes
+                    .iter()
+                    .any(|cause| Arc::ptr_eq(cause, &error))
+                {
                     if let Err(reserve_error) = completed.prior_causes.try_reserve(1) {
                         self.completed_producer_quiescence = Some(completed);
                         return Err(RuntimeError::with_source(
@@ -51,10 +55,7 @@ impl Win16MciWorker {
                     }
                     completed.prior_causes.push(Arc::clone(&error));
                 }
-                prior_cause = completed
-                    .first_cause
-                    .clone()
-                    .or_else(|| Some(error));
+                prior_cause = completed.first_cause.clone().or_else(|| Some(error));
                 prior_causes = completed.prior_causes;
             } else {
                 let Some(Ok(receipt)) = completed.result.as_mut() else {
@@ -68,9 +69,10 @@ impl Win16MciWorker {
                     self.completed_producer_quiescence = Some(completed);
                     return Err(error);
                 }
-                let Ok(receipt) = completed.result.take().expect(
-                    "successful MCI producer receipt remains cached until it is delivered",
-                )
+                let Ok(receipt) = completed
+                    .result
+                    .take()
+                    .expect("successful MCI producer receipt remains cached until it is delivered")
                 else {
                     unreachable!("successful MCI producer receipt remained successful")
                 };
@@ -97,27 +99,22 @@ impl Win16MciWorker {
         })?;
         match self.wake_owner() {
             Ok(()) => match receive.recv() {
-                Ok(result) => self.deliver_producer_quiescence(
-                    request,
-                    result,
-                    prior_cause,
-                    prior_causes,
-                ),
+                Ok(result) => {
+                    self.deliver_producer_quiescence(request, result, prior_cause, prior_causes)
+                }
                 Err(error) => {
                     let error = Arc::new(RuntimeError::with_source(
                         Kind::HostFailure,
                         "receive MCI producer-barrier result; its native outcome is unknown",
                         error,
                     ));
-                    self.completed_producer_quiescence = Some(
-                        CompletedMciProducerQuiescence {
-                            request,
-                            result: Some(Err(Arc::clone(&error))),
-                            first_cause: prior_cause.or(Some(Arc::clone(&error))),
-                            prior_causes,
-                            outcome_unknown: true,
-                        },
-                    );
+                    self.completed_producer_quiescence = Some(CompletedMciProducerQuiescence {
+                        request,
+                        result: Some(Err(Arc::clone(&error))),
+                        first_cause: prior_cause.or(Some(Arc::clone(&error))),
+                        prior_causes,
+                        outcome_unknown: true,
+                    });
                     Err(RuntimeError::with_source(
                         error.kind(),
                         "MCI producer barrier retains its exact request after response loss",
@@ -197,15 +194,13 @@ impl Win16MciWorker {
                             "receive retained MCI producer-barrier response; native outcome is unknown",
                             error,
                         ));
-                        self.completed_producer_quiescence = Some(
-                            CompletedMciProducerQuiescence {
-                                request: pending.request,
-                                result: Some(Err(Arc::clone(&error))),
-                                first_cause: pending.first_cause.or(Some(Arc::clone(&error))),
-                                prior_causes: pending.prior_causes,
-                                outcome_unknown: true,
-                            },
-                        );
+                        self.completed_producer_quiescence = Some(CompletedMciProducerQuiescence {
+                            request: pending.request,
+                            result: Some(Err(Arc::clone(&error))),
+                            first_cause: pending.first_cause.or(Some(Arc::clone(&error))),
+                            prior_causes: pending.prior_causes,
+                            outcome_unknown: true,
+                        });
                         Err(RuntimeError::with_source(
                             error.kind(),
                             "MCI producer barrier retains its exact request after response loss",
@@ -244,11 +239,9 @@ impl Win16MciWorker {
                         error,
                     ));
                 }
-                if let Err(error) = append_producer_causes(
-                    &mut receipt,
-                    first_cause.as_ref(),
-                    &prior_causes,
-                ) {
+                if let Err(error) =
+                    append_producer_causes(&mut receipt, first_cause.as_ref(), &prior_causes)
+                {
                     self.completed_producer_quiescence = Some(CompletedMciProducerQuiescence {
                         request,
                         result: Some(Ok(receipt)),
@@ -298,20 +291,31 @@ fn append_producer_causes(
     prior_causes: &[Arc<RuntimeError>],
 ) -> Result<(), RuntimeError> {
     let mut missing = 0usize;
-    for cause in prior_causes.iter().chain(first_cause.into_iter()) {
-        if !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause)) {
+    for cause in prior_causes.iter().chain(first_cause) {
+        if !receipt
+            .resolved_causes
+            .iter()
+            .any(|existing| Arc::ptr_eq(existing, cause))
+        {
             missing = missing.saturating_add(1);
         }
     }
-    receipt.resolved_causes.try_reserve(missing).map_err(|error| {
-        RuntimeError::with_source(
-            Kind::ResourceExhausted,
-            "retain prior MCI producer-barrier failure and wake causes",
-            error,
-        )
-    })?;
-    for cause in prior_causes.iter().chain(first_cause.into_iter()) {
-        if !receipt.resolved_causes.iter().any(|existing| Arc::ptr_eq(existing, cause)) {
+    receipt
+        .resolved_causes
+        .try_reserve(missing)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "retain prior MCI producer-barrier failure and wake causes",
+                error,
+            )
+        })?;
+    for cause in prior_causes.iter().chain(first_cause) {
+        if !receipt
+            .resolved_causes
+            .iter()
+            .any(|existing| Arc::ptr_eq(existing, cause))
+        {
             receipt.resolved_causes.push(Arc::clone(cause));
         }
     }
@@ -323,33 +327,94 @@ fn try_clone_producer_request(
 ) -> Result<Win16HostMciProducerQuiescenceRequest, RuntimeError> {
     let source = &request.owners;
     let mut owners = Win16HostMciQuiesceRequest::default();
-    owners.devices.try_reserve_exact(source.devices.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer device owners", error)
-    })?;
-    owners.registrations.try_reserve_exact(source.registrations.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer registrations", error)
-    })?;
-    owners.pending_begins.try_reserve_exact(source.pending_begins.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer Begin owners", error)
-    })?;
-    owners.active_yields.try_reserve_exact(source.active_yields.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer active yields", error)
-    })?;
-    owners.returned_yields.try_reserve_exact(source.returned_yields.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer returned yields", error)
-    })?;
-    owners.completed_operations.try_reserve_exact(source.completed_operations.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer completions", error)
-    })?;
-    owners.resolved_causes.try_reserve_exact(source.resolved_causes.len()).map_err(|error| {
-        RuntimeError::with_source(Kind::ResourceExhausted, "copy MCI producer cause history", error)
-    })?;
+    owners
+        .devices
+        .try_reserve_exact(source.devices.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer device owners",
+                error,
+            )
+        })?;
+    owners
+        .registrations
+        .try_reserve_exact(source.registrations.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer registrations",
+                error,
+            )
+        })?;
+    owners
+        .pending_begins
+        .try_reserve_exact(source.pending_begins.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer Begin owners",
+                error,
+            )
+        })?;
+    owners
+        .active_yields
+        .try_reserve_exact(source.active_yields.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer active yields",
+                error,
+            )
+        })?;
+    owners
+        .returned_yields
+        .try_reserve_exact(source.returned_yields.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer returned yields",
+                error,
+            )
+        })?;
+    owners
+        .completed_operations
+        .try_reserve_exact(source.completed_operations.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer completions",
+                error,
+            )
+        })?;
+    owners
+        .resolved_causes
+        .try_reserve_exact(source.resolved_causes.len())
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "copy MCI producer cause history",
+                error,
+            )
+        })?;
     owners.devices.extend_from_slice(&source.devices);
-    owners.registrations.extend_from_slice(&source.registrations);
-    owners.pending_begins.extend_from_slice(&source.pending_begins);
-    owners.active_yields.extend_from_slice(&source.active_yields);
-    owners.returned_yields.extend_from_slice(&source.returned_yields);
-    owners.completed_operations.extend_from_slice(&source.completed_operations);
-    owners.resolved_causes.extend(source.resolved_causes.iter().cloned());
+    owners
+        .registrations
+        .extend_from_slice(&source.registrations);
+    owners
+        .pending_begins
+        .extend_from_slice(&source.pending_begins);
+    owners
+        .active_yields
+        .extend_from_slice(&source.active_yields);
+    owners
+        .returned_yields
+        .extend_from_slice(&source.returned_yields);
+    owners
+        .completed_operations
+        .extend_from_slice(&source.completed_operations);
+    owners
+        .resolved_causes
+        .extend(source.resolved_causes.iter().cloned());
     Ok(Win16HostMciProducerQuiescenceRequest { owners })
 }

@@ -1,4 +1,6 @@
 //! Publish loader ownership before CPU capture, discovery or guest entry.
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -46,14 +48,25 @@ impl Win16State {
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        self.begin_load_library_image(name, None, cpu, dos, memory, host, return_to)
+        self.begin_load_library_image(
+            name,
+            None,
+            GuestExecution { cpu, dos, memory },
+            host,
+            return_to,
+        )
     }
 
     pub(super) fn begin_load_library_image(
-        &mut self, name: &[u8], image: Option<crate::Win16ModuleImage>,
-        cpu: &mut Cpu, dos: &mut DosKernel, memory: &mut Memory,
-        host: &mut impl RuntimeHost, return_to: (u16, u16, u32),
+        &mut self,
+        name: &[u8],
+        image: Option<crate::Win16ModuleImage>,
+        execution: GuestExecution<'_>,
+        host: &mut impl RuntimeHost,
+        return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.publish_module_call(
             cpu,
             ModuleAction::Discover {
@@ -121,16 +134,28 @@ impl Win16State {
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
-        self.begin_release_module(input, false, cpu, dos, memory, host, return_to)
+        self.begin_release_module(
+            input,
+            false,
+            GuestExecution { cpu, dos, memory },
+            host,
+            return_to,
+        )
     }
 
     pub(in crate::win16_runtime) fn begin_free_module(
-        &mut self, input: u16, cpu: &mut Cpu, dos: &mut DosKernel,
-        memory: &mut Memory, host: &mut impl RuntimeHost, return_to: (u16, u16, u32),
+        &mut self,
+        input: u16,
+        cpu: &mut Cpu,
+        dos: &mut DosKernel,
+        memory: &mut Memory,
+        host: &mut impl RuntimeHost,
+        return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
         if let Some(handle) = self.modules.by_handle(input)
             && let Some(record) = self.modules.records.get(&handle)
-            && record.state == ModuleState::Ready && record.explicit_refs == 1
+            && record.state == ModuleState::Ready
+            && record.explicit_refs == 1
         {
             let process = match record.external_application.as_ref().map(|external| &external.state) {
                 Some(super::super::external_application::ExternalApplicationState::ProcessStarted { process }) => Some(Some(*process)),
@@ -138,18 +163,43 @@ impl Win16State {
                 _ => None,
             };
             if let Some(process) = process {
-                return self.dispatch_owned_window_call(cpu, dos, memory, host, |state, cpu, memory, host| {
-                    state.begin_external_module_release(handle, process, &mut cpu.regs, memory, host, return_to)
-                });
+                return self.dispatch_owned_window_call(
+                    cpu,
+                    dos,
+                    memory,
+                    host,
+                    |state, cpu, memory, host| {
+                        state.begin_external_module_release(
+                            handle,
+                            process,
+                            &mut cpu.regs,
+                            memory,
+                            host,
+                            return_to,
+                        )
+                    },
+                );
             }
         }
-        self.begin_release_module(input, true, cpu, dos, memory, host, return_to)
+        self.begin_release_module(
+            input,
+            true,
+            GuestExecution { cpu, dos, memory },
+            host,
+            return_to,
+        )
     }
 
     fn begin_release_module(
-        &mut self, input: u16, boolean_result: bool, cpu: &mut Cpu, dos: &mut DosKernel,
-        memory: &mut Memory, host: &mut impl RuntimeHost, return_to: (u16, u16, u32),
+        &mut self,
+        input: u16,
+        boolean_result: bool,
+        execution: GuestExecution<'_>,
+        host: &mut impl RuntimeHost,
+        return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.publish_module_call(
             cpu,
             ModuleAction::Unload {
@@ -161,19 +211,21 @@ impl Win16State {
             return_to,
         )?;
         let mut released = false;
-        if let Some(handle) = self.modules.by_handle(input) {
-            if let Some(record) = self.modules.records.get_mut(&handle) {
-                // Pinning is a physical-lifetime root, not an exemption from
-                // balancing successful LoadModule/LoadLibrary references.
-                let baseline = u16::from(handle == self.modules.main);
-                if record.external_application.is_none() && record.explicit_refs > baseline {
-                    record.explicit_refs -= 1;
-                    released = true;
-                }
+        if let Some(handle) = self.modules.by_handle(input)
+            && let Some(record) = self.modules.records.get_mut(&handle)
+        {
+            // Pinning is a physical-lifetime root, not an exemption from
+            // balancing successful LoadModule/LoadLibrary references.
+            let baseline = u16::from(handle == self.modules.main);
+            if record.external_application.is_none() && record.explicit_refs > baseline {
+                record.explicit_refs -= 1;
+                released = true;
             }
         }
         if boolean_result {
-            self.module_callbacks.last_mut().expect("published module release owner")
+            self.module_callbacks
+                .last_mut()
+                .expect("published module release owner")
                 .unload_result = Some(u16::from(released));
         }
         self.module_reap_pending = true;
@@ -211,7 +263,10 @@ impl Win16State {
         order.into()
     }
 
-    pub(super) fn prepare_module_unload(&mut self, order: VecDeque<u16>) -> Result<(), RuntimeError> {
+    pub(super) fn prepare_module_unload(
+        &mut self,
+        order: VecDeque<u16>,
+    ) -> Result<(), RuntimeError> {
         let frame = self.module_callbacks.last_mut().ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -219,11 +274,15 @@ impl Win16State {
             )
         })?;
         let modules = match &frame.action {
-            ModuleAction::Unload { modules, .. } | ModuleAction::TaskExit { modules, .. } => modules,
-            _ => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "DLL unload preparation has a different loader action",
-            )),
+            ModuleAction::Unload { modules, .. } | ModuleAction::TaskExit { modules, .. } => {
+                modules
+            }
+            _ => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DLL unload preparation has a different loader action",
+                ));
+            }
         };
         for handle in modules {
             let record = self.modules.records.get_mut(handle).ok_or_else(|| {

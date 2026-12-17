@@ -7,10 +7,7 @@ use crate::string_format::{
 };
 use crate::{ArgumentKind, Win16Argument, Win16CallingConvention};
 
-const WSPRINTF_FIXED_ARGUMENTS: [ArgumentKind; 2] = [
-    ArgumentKind::Dword,
-    ArgumentKind::Dword,
-];
+const WSPRINTF_FIXED_ARGUMENTS: [ArgumentKind; 2] = [ArgumentKind::Dword, ArgumentKind::Dword];
 
 /// Decode USER.420's CDECL call after its format string determines the
 /// guest-side vararg slot widths. The caller still owns all argument cleanup.
@@ -45,21 +42,10 @@ pub(super) fn decode_wsprintf(
             FormatArgumentKind::Dword | FormatArgumentKind::FarString => ArgumentKind::Dword,
         });
     }
-    let decoded_arguments = frame.decode_arguments(
-        selectors,
-        memory,
-        Win16CallingConvention::Cdecl,
-        &signature,
-    )?;
+    let decoded_arguments =
+        frame.decode_arguments(selectors, memory, Win16CallingConvention::Cdecl, &signature)?;
     let values = raw_arguments(&decoded_arguments[2..], plan.arguments())?;
-    let request = make_request(
-        output_far,
-        &format,
-        &plan,
-        &values,
-        selectors,
-        memory,
-    )?;
+    let request = make_request(output_far, &format, &plan, &values, selectors, memory)?;
     let stack_cleanup = frame.cleanup(Win16CallingConvention::Cdecl, &signature)?;
     Ok(DecodedWin16Call {
         export: descriptor.id,
@@ -80,15 +66,10 @@ pub(super) fn decode_wvsprintf(
     let format = read_format(format_far, selectors, memory)?;
     let plan = FormatPlan::parse(&format)?;
     let values = read_argument_list(list_far, &plan, selectors, memory)?;
-    let request = make_request(
-        output_far,
-        &format,
-        &plan,
-        &values,
-        selectors,
-        memory,
-    )?;
-    Ok(Win16ApiRequest::User(Win16UserRequest::StringFormat(request)))
+    let request = make_request(output_far, &format, &plan, &values, selectors, memory)?;
+    Ok(Win16ApiRequest::User(Win16UserRequest::StringFormat(
+        request,
+    )))
 }
 
 fn read_format(
@@ -96,22 +77,34 @@ fn read_format(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Vec<u8>, Win16Error> {
-    crate::strings::read_ansi_z(selectors, memory, far_pointer, crate::MAX_WIN16_STRING_BYTES)
+    crate::strings::read_ansi_z(
+        selectors,
+        memory,
+        far_pointer,
+        crate::MAX_WIN16_STRING_BYTES,
+    )
 }
 
 fn raw_arguments(
     values: &[Win16Argument],
     kinds: &[FormatArgumentKind],
 ) -> Result<Vec<RawFormatArgument>, Win16Error> {
-    if values.len() != kinds.len() { return Err(Win16Error::InvalidRange); }
+    if values.len() != kinds.len() {
+        return Err(Win16Error::InvalidRange);
+    }
     let mut result = Vec::new();
-    result.try_reserve_exact(values.len()).map_err(|_| Win16Error::OutOfMemory)?;
+    result
+        .try_reserve_exact(values.len())
+        .map_err(|_| Win16Error::OutOfMemory)?;
     for (value, kind) in values.iter().copied().zip(kinds) {
         match (value, kind) {
             (Win16Argument::Word(value), FormatArgumentKind::Word) => {
                 result.push(RawFormatArgument::Word(value));
             }
-            (Win16Argument::Dword(value), FormatArgumentKind::Dword | FormatArgumentKind::FarString) => {
+            (
+                Win16Argument::Dword(value),
+                FormatArgumentKind::Dword | FormatArgumentKind::FarString,
+            ) => {
                 result.push(RawFormatArgument::Dword(value));
             }
             _ => return Err(Win16Error::InvalidRange),
@@ -126,10 +119,14 @@ fn read_argument_list(
     selectors: &SelectorTable,
     memory: &impl GuestMemory,
 ) -> Result<Vec<RawFormatArgument>, Win16Error> {
-    if plan.arguments().is_empty() { return Ok(Vec::new()); }
+    if plan.arguments().is_empty() {
+        return Ok(Vec::new());
+    }
     let start = selectors.pointer_from_far(far_pointer)?;
     let mut values = Vec::new();
-    values.try_reserve_exact(plan.arguments().len()).map_err(|_| Win16Error::OutOfMemory)?;
+    values
+        .try_reserve_exact(plan.arguments().len())
+        .map_err(|_| Win16Error::OutOfMemory)?;
     let mut byte_offset = 0_u32;
     for kind in plan.arguments() {
         let width = match kind {
@@ -141,7 +138,9 @@ fn read_argument_list(
             .ok_or(Win16Error::InvalidRange)?;
         // A Win16 stack/list has at most one 64-KiB offset window. Do not let
         // malformed format input wrap a 16-bit list cursor into earlier words.
-        if end > 0x1_0000 { return Err(Win16Error::InvalidRange); }
+        if end > 0x1_0000 {
+            return Err(Win16Error::InvalidRange);
+        }
         let pointer = selectors.add_bytes(start, byte_offset)?;
         let mut bytes = [0_u8; 4];
         read_guest_bytes(selectors, memory, pointer, &mut bytes[..width])?;
@@ -173,7 +172,9 @@ fn read_guest_bytes(
             .and_then(|length| usize::try_from(length).ok())
             .ok_or(Win16Error::InvalidRange)?;
         let chunk = available.min(output.len() - written);
-        if chunk == 0 { return Err(Win16Error::InvalidRange); }
+        if chunk == 0 {
+            return Err(Win16Error::InvalidRange);
+        }
         selectors.read(memory, pointer, &mut output[written..written + chunk])?;
         written += chunk;
         if written < output.len() {
@@ -203,5 +204,9 @@ fn make_request(
         return Err(Win16Error::InvalidRange);
     }
     let output = checked_output_buffer(output_far, capacity, selectors, memory)?;
-    Ok(Win16UserStringFormatRequest { output, bytes, return_length })
+    Ok(Win16UserStringFormatRequest {
+        output,
+        bytes,
+        return_length,
+    })
 }

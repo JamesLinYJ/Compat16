@@ -47,7 +47,7 @@ pub const TASK_DATABASE_MAGIC_OFFSET: usize = 0xFA;
 
 /// Historical little-endian `TD` task-database signature used by the external
 /// compatibility comparison. This does not imply support for other TDB fields.
-pub const TASK_DATABASE_MAGIC: u16 = u16::from_le_bytes([b'T', b'D']);
+pub const TASK_DATABASE_MAGIC: u16 = u16::from_le_bytes(*b"TD");
 
 /// Zero-initialized guest bytes for the fields modeled by this compatibility
 /// layer. Unmodeled positions stay zero and are never host pointers.
@@ -59,7 +59,9 @@ pub struct TaskDatabase {
 impl TaskDatabase {
     /// Creates a zero-initialized task-database prefix.
     pub const fn new() -> Self {
-        Self { bytes: [0; TASK_DATABASE_PREFIX_SIZE] }
+        Self {
+            bytes: [0; TASK_DATABASE_PREFIX_SIZE],
+        }
     }
 
     /// Returns the complete fixed-size guest prefix for checked guest-memory

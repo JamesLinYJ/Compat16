@@ -7,17 +7,17 @@ use win16_abi::GlobalHandle;
 mod callbacks;
 #[path = "win16_dde_data_handles.rs"]
 mod data_handles;
-#[path = "win16_dde_handles.rs"]
-mod handles;
 #[path = "win16_dde_guest_block_retirement.rs"]
 mod guest_block_retirement;
-pub(crate) use guest_block_retirement::{
-    Win16DdeGuestBlockRetirementPhase, Win16DdeRetiredGuestBlock,
-};
+#[path = "win16_dde_handles.rs"]
+mod handles;
 use crate::win16_host_dde::{
     Win16DdeCallbackCall, Win16DdeCallbackReply, Win16HostDdeCallbackData,
     Win16HostDdeConversation, Win16HostDdeConversationList, Win16HostDdeData, Win16HostDdeInstance,
     Win16HostDdeString,
+};
+pub(crate) use guest_block_retirement::{
+    Win16DdeGuestBlockRetirementPhase, Win16DdeRetiredGuestBlock,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,7 +204,10 @@ impl Win16DdeState {
         self.has_callback_owners()
             || !self.retired_callback_tokens.is_empty()
             || !self.data_transfer_guards.is_empty()
-            || self.callback_data.values().any(|snapshots| !snapshots.is_empty())
+            || self
+                .callback_data
+                .values()
+                .any(|snapshots| !snapshots.is_empty())
             || !self.callback_string_references.is_empty()
     }
 
@@ -441,7 +444,9 @@ impl Win16DdeState {
     }
 
     pub fn callback_retirement_count_bound(&self) -> usize {
-        self.callback_routes.len().saturating_add(self.retired_callback_tokens.len())
+        self.callback_routes
+            .len()
+            .saturating_add(self.retired_callback_tokens.len())
     }
 
     pub fn access_block_count(&self) -> usize {
@@ -472,9 +477,9 @@ impl Win16DdeState {
         self.pending_initializations.retain(|route, pending| {
             if pending.guest_instance == instance {
                 self.reserved_instance_tokens.remove(&instance);
-                self.callback_routes
-                    .get_mut(route)
-                    .map(|route| route.active = false);
+                if let Some(route) = self.callback_routes.get_mut(route) {
+                    route.active = false;
+                }
                 false
             } else {
                 true
@@ -636,14 +641,13 @@ impl Win16DdeState {
         strings: &BTreeSet<u32>,
         data: Option<u32>,
     ) {
-        if let Some(conversation) = conversation {
-            if self
+        if let Some(conversation) = conversation
+            && self
                 .conversations
                 .get(&conversation)
                 .is_some_and(|record| record.instance == instance)
-            {
-                self.remove_conversation(conversation);
-            }
+        {
+            self.remove_conversation(conversation);
         }
         for string in strings {
             if self
@@ -654,14 +658,13 @@ impl Win16DdeState {
                 self.remove_string(*string);
             }
         }
-        if let Some(data) = data {
-            if self
+        if let Some(data) = data
+            && self
                 .data
                 .get(&data)
                 .is_some_and(|record| record.instance == instance)
-            {
-                self.remove_data(data);
-            }
+        {
+            self.remove_data(data);
         }
     }
 

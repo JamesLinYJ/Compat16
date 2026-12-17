@@ -1,5 +1,7 @@
 //! Win16 VARIANT and SAFEARRAY ownership transitions.
 
+use crate::invocation::{AutomationStorage, AutomationView, ReleaseVisits};
+
 use std::collections::BTreeSet;
 
 use compat_services::automation::{
@@ -69,12 +71,16 @@ pub(super) fn variant_clear(
     preflight_variant_release(
         state,
         value,
-        selectors,
-        memory,
-        owner,
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
-        &mut BTreeSet::new(),
-        &mut BTreeSet::new(),
+        ReleaseVisits {
+            arrays: &mut BTreeSet::new(),
+            bstrs: &mut BTreeSet::new(),
+        },
         0,
         true,
     )?;
@@ -82,10 +88,12 @@ pub(super) fn variant_clear(
     release_variant(
         state,
         value,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
         &mut released,
     )
@@ -108,12 +116,16 @@ pub(super) fn variant_copy(
     destination: u32,
     source: u32,
     indirect: bool,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     validate_writable_range(selectors, memory, destination, 16).map_err(AutomationFailure::from)?;
     if destination == source && !indirect {
         return Ok(());
@@ -124,12 +136,16 @@ pub(super) fn variant_copy(
     preflight_variant_release(
         state,
         destination_value,
-        selectors,
-        memory,
-        owner,
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
-        &mut BTreeSet::new(),
-        &mut BTreeSet::new(),
+        ReleaseVisits {
+            arrays: &mut BTreeSet::new(),
+            bstrs: &mut BTreeSet::new(),
+        },
         0,
         true,
     )?;
@@ -138,10 +154,12 @@ pub(super) fn variant_copy(
             state,
             source_value,
             source,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             0,
         )?
@@ -149,10 +167,12 @@ pub(super) fn variant_copy(
         clone_variant(
             state,
             source_value,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             0,
         )?
@@ -160,10 +180,12 @@ pub(super) fn variant_copy(
     if let Err(error) = release_variant(
         state,
         destination_value,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
         &mut BTreeSet::new(),
     ) {
@@ -201,12 +223,16 @@ pub(super) fn safe_array_copy(
     state: &mut Win16AutomationState,
     source: u32,
     output: u32,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     if output == 0 {
         return Err(AutomationFailure::HResult(E_POINTER));
     }
@@ -219,10 +245,12 @@ pub(super) fn safe_array_copy(
         state,
         source,
         expected,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
         0,
     )?;
@@ -252,14 +280,17 @@ pub(super) fn safe_array_destroy(
 ) -> Result<(), AutomationFailure> {
     preflight_safe_array_release(
         state,
-        far,
-        None,
-        selectors,
-        memory,
-        owner,
+        (far, None),
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
-        &mut BTreeSet::new(),
-        &mut BTreeSet::new(),
+        ReleaseVisits {
+            arrays: &mut BTreeSet::new(),
+            bstrs: &mut BTreeSet::new(),
+        },
         0,
         true,
     )?;
@@ -271,10 +302,12 @@ pub(super) fn safe_array_destroy(
         release_array_contents(
             state,
             &descriptor,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             &mut released,
         )
@@ -350,14 +383,17 @@ pub(super) fn safe_array_destroy_data(
         .map_err(AutomationFailure::from)?;
     preflight_safe_array_release(
         state,
-        far,
-        None,
-        selectors,
-        memory,
-        owner,
+        (far, None),
+        AutomationView {
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
-        &mut BTreeSet::new(),
-        &mut BTreeSet::new(),
+        ReleaseVisits {
+            arrays: &mut BTreeSet::new(),
+            bstrs: &mut BTreeSet::new(),
+        },
         0,
         true,
     )?;
@@ -366,10 +402,12 @@ pub(super) fn safe_array_destroy_data(
     release_array_contents(
         state,
         &descriptor,
-        heap,
-        selectors,
-        memory,
-        owner,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         reject_interface,
         &mut released,
     )
@@ -404,13 +442,17 @@ pub(super) fn safe_array_destroy_data(
 pub(super) fn clone_variant(
     state: &mut Win16AutomationState,
     source: Variant16,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     depth: usize,
 ) -> Result<Variant16, AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     validate_vartype_bits(source.vt)?;
     let base = source.vt & VT_TYPEMASK;
     if source.vt & VT_BYREF != 0 {
@@ -434,10 +476,12 @@ pub(super) fn clone_variant(
             state,
             source_array,
             expected,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             depth + 1,
         )?;
@@ -476,22 +520,28 @@ fn indirect_variant(
     state: &mut Win16AutomationState,
     source: Variant16,
     _source_far: u32,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &mut Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &mut Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     depth: usize,
 ) -> Result<Variant16, AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     validate_vartype_bits(source.vt)?;
     if source.vt & VT_BYREF == 0 {
         return clone_variant(
             state,
             source,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             depth,
         );
@@ -511,10 +561,12 @@ fn indirect_variant(
             state,
             nested,
             source_pointer,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             depth + 1,
         );
@@ -537,10 +589,12 @@ fn indirect_variant(
             state,
             array_far,
             expected,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             depth + 1,
         )?;
@@ -592,13 +646,17 @@ fn indirect_variant(
 pub(super) fn release_variant(
     state: &mut Win16AutomationState,
     value: Variant16,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     released: &mut BTreeSet<u32>,
 ) -> Result<(), AutomationFailure> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+
     validate_vartype_bits(value.vt)?;
     let base = value.vt & VT_TYPEMASK;
     if value.vt & VT_BYREF != 0 {
@@ -625,10 +683,12 @@ pub(super) fn release_variant(
             state,
             far,
             expected,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
             released,
         );

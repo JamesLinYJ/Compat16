@@ -1,5 +1,7 @@
 //! Guest call entry, unload order and retained rollback recovery.
 
+use crate::invocation::Pe32Execution;
+
 use std::{error::Error, fmt};
 
 use guest_core::memory::Memory;
@@ -117,7 +119,17 @@ impl Pe32ThunkDispatcher {
                 Err(primary) => return Err(cancel_prepared(&mut self.registry, &lease, primary)),
             };
         let frame = begin_pe32_call(&mut self.registry, cpu, memory, lease, environment)?;
-        self.execute_frame(cpu, memory, imports, host, frame, stack_top, module_owner)
+        self.execute_frame(
+            Pe32Execution {
+                cpu,
+                memory,
+                imports,
+                host,
+            },
+            frame,
+            stack_top,
+            module_owner,
+        )
     }
 
     pub(super) fn drain_retiring(

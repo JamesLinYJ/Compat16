@@ -47,9 +47,7 @@ impl runtime::RuntimeMidiHost for WindowsHost {
         runtime_host_multimedia::midi_get_mixer_id(self, device, expected)
     }
 
-    fn win16_midi_close_all(
-        &mut self,
-    ) -> Result<runtime::Win16HostMidiCloseAll, RuntimeError> {
+    fn win16_midi_close_all(&mut self) -> Result<runtime::Win16HostMidiCloseAll, RuntimeError> {
         runtime_host_multimedia::midi_close_all(self)
     }
 

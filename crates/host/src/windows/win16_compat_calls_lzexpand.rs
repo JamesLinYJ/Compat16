@@ -1,9 +1,5 @@
 //! Native Windows LZEXPAND services for the checked Win16 HFILE bridge.
 
-use super::bindings::{
-    LZClose, LZCopy, LZDone, LZInit, LZRead, LZSeek, LZStart, OF_CREATE, OF_DELETE, OF_EXIST,
-    OF_PARSE, OF_READ, OF_READWRITE, OF_WRITE,
-};
 use runtime::{
     DiagnosticKind as Kind, RuntimeError, Win16HostFile, Win16HostFileClose, Win16HostLzInit,
     Win16HostLzRead,
@@ -14,6 +10,10 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_BEGIN, FILE_CURRENT, FILE_END, ReadFile, SetFilePointerEx,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    LZClose, LZCopy, LZDone, LZInit, LZRead, LZSeek, LZStart, OF_CREATE, OF_DELETE, OF_EXIST,
+    OF_PARSE, OF_READ, OF_READWRITE, OF_WRITE,
 };
 
 use super::win16::{Win16Files, Win16LzNative, Win16NativeFile};
@@ -373,11 +373,11 @@ fn signed_lz_result(result: i32) -> Result<i16, RuntimeError> {
     })
 }
 
-fn is_action_only_style(style: i32) -> bool {
+fn is_action_only_style(style: u16) -> bool {
     style & (OF_DELETE | OF_EXIST | OF_PARSE) != 0
 }
 
-pub(super) fn is_lz_read_style(style: i32) -> bool {
+pub(super) fn is_lz_read_style(style: u16) -> bool {
     let access = style & (OF_READ | OF_WRITE | OF_READWRITE);
     access == OF_READ && style & OF_CREATE == 0 && !is_action_only_style(style)
 }

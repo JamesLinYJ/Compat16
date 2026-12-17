@@ -124,11 +124,11 @@ pub(super) fn build_snapshot(
     } else {
         printer_info.name
     };
-    let guest_name = codec.from_wide(&printer_name)?.bytes;
+    let guest_name = codec.encode_from_utf16(&printer_name)?.bytes;
     let guest_comment = printer_info
         .comment
         .as_deref()
-        .map(|text| codec.from_wide(text).map(|encoding| encoding.bytes))
+        .map(|text| codec.encode_from_utf16(text).map(|encoding| encoding.bytes))
         .transpose()?;
 
     // Finish every fallible text conversion before opening per-job printer
@@ -148,12 +148,12 @@ pub(super) fn build_snapshot(
             username: job
                 .username
                 .as_deref()
-                .map(|text| codec.from_wide(text).map(|encoding| encoding.bytes))
+                .map(|text| codec.encode_from_utf16(text).map(|encoding| encoding.bytes))
                 .transpose()?,
             parameters: job
                 .parameters
                 .as_deref()
-                .map(|text| codec.from_wide(text).map(|encoding| encoding.bytes))
+                .map(|text| codec.encode_from_utf16(text).map(|encoding| encoding.bytes))
                 .transpose()?,
             position: job.position,
             status: map_job_status(job.status, printer_info.status),
@@ -165,7 +165,7 @@ pub(super) fn build_snapshot(
             comment: job
                 .comment
                 .as_deref()
-                .map(|text| codec.from_wide(text).map(|encoding| encoding.bytes))
+                .map(|text| codec.encode_from_utf16(text).map(|encoding| encoding.bytes))
                 .transpose()?,
         });
     }
@@ -403,7 +403,7 @@ fn copy_count(
     let address = pointer as usize;
     let (base, end) = checked_buffer_range(storage, used_bytes)?;
     if address < base
-        || address % align_of::<DEVMODEW>() != 0
+        || !address.is_multiple_of(align_of::<DEVMODEW>())
         || address
             .checked_add(size_of::<DEVMODEW>())
             .is_none_or(|after| after > end)
@@ -486,17 +486,17 @@ fn copy_wide_string(
     Ok(Some(copy))
 }
 
-fn wide_string_in_buffer<'a>(
+fn wide_string_in_buffer(
     pointer: *const u16,
-    storage: &'a [usize],
+    storage: &[usize],
     used_bytes: usize,
-) -> Result<Option<&'a [u16]>, RuntimeError> {
+) -> Result<Option<&[u16]>, RuntimeError> {
     if pointer.is_null() {
         return Ok(None);
     }
     let (base, end) = checked_buffer_range(storage, used_bytes)?;
     let address = pointer as usize;
-    if address < base || address >= end || address % align_of::<u16>() != 0 {
+    if address < base || address >= end || !address.is_multiple_of(align_of::<u16>()) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "Windows printer API returned a string outside its output buffer",
@@ -604,7 +604,7 @@ fn grow_required(current: u32, reported: u32) -> Result<u32, RuntimeError> {
     let next = if reported > current {
         reported
     } else {
-        current.checked_mul(2).unwrap_or(u32::MAX)
+        current.saturating_mul(2)
     };
     if next <= current {
         return Err(RuntimeError::new(

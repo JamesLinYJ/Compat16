@@ -16,31 +16,132 @@ macro_rules! labels {
 }
 
 labels!(architecture, ExportArchitecture, Win16, Win32Only, Unknown);
-labels!(entry_kind, ExportEntryKind, Function, Stub, Variable, Equate, Extern, Forward, Unknown);
+labels!(
+    entry_kind,
+    ExportEntryKind,
+    Function,
+    Stub,
+    Variable,
+    Equate,
+    Extern,
+    Forward,
+    Unknown
+);
 labels!(signature, ExportSignatureKind, Known, Unknown);
-labels!(declaration_type, ExportDeclarationType,
-    Variable, Pascal, Equate, Stub, Stdcall, Cdecl, Varargs, Thiscall, Extern, Unknown);
-labels!(convention, ExportCallingConvention, Pascal, Stdcall, Cdecl, Varargs, Thiscall, Unknown);
-labels!(argument_type, ExportArgumentType,
-    Word, SignedWord, SegmentedPointer, SegmentedString, Long, Pointer, String,
-    WideString, Int64, Int128, Float, Double, Unknown);
-labels!(return_modifier, ExportReturnModifier, Void, Unspecified, Ret16, Ret64, Ret16AndRet64, Unknown);
+labels!(
+    declaration_type,
+    ExportDeclarationType,
+    Variable,
+    Pascal,
+    Equate,
+    Stub,
+    Stdcall,
+    Cdecl,
+    Varargs,
+    Thiscall,
+    Extern,
+    Unknown
+);
+labels!(
+    convention,
+    ExportCallingConvention,
+    Pascal,
+    Stdcall,
+    Cdecl,
+    Varargs,
+    Thiscall,
+    Unknown
+);
+labels!(
+    argument_type,
+    ExportArgumentType,
+    Word,
+    SignedWord,
+    SegmentedPointer,
+    SegmentedString,
+    Long,
+    Pointer,
+    String,
+    WideString,
+    Int64,
+    Int128,
+    Float,
+    Double,
+    Unknown
+);
+labels!(
+    return_modifier,
+    ExportReturnModifier,
+    Void,
+    Unspecified,
+    Ret16,
+    Ret64,
+    Ret16AndRet64,
+    Unknown
+);
 labels!(ordinal_source, ExportOrdinalSource, Explicit, Assigned);
 labels!(argument_kind, ArgumentKind, Byte, Word, Dword);
-labels!(parameter_type, Win16ParameterType,
-    Scalar, SignedScalar, FarString, FarPointer, FarStringOrChar, ResourceName,
-    AtomName, ClassName, NullableFarString, FarBuffer, FarOutputBuffer);
-labels!(return_kind, Win16ReturnKind, Word, Dword, FarPointer, RegisterContext, Void);
-labels!(abi_kind, Win16ExportAbiKind, Stack, VariableStack, RegisterContext);
-labels!(runtime_state, Win16VariableRuntimeState, InitialWords, Unspecified);
-labels!(selector_equate, Win16RuntimeSelectorEquate,
-    RomBios, VideoA000, OptionRomC000, OptionRomD000, VideoB000, VideoB800,
-    ConventionalZero, OptionRomE000, BiosData, BiosRomF000, FlatCode, FlatData);
+labels!(
+    parameter_type,
+    Win16ParameterType,
+    Scalar,
+    SignedScalar,
+    FarString,
+    FarPointer,
+    FarStringOrChar,
+    ResourceName,
+    AtomName,
+    ClassName,
+    NullableFarString,
+    FarBuffer,
+    FarOutputBuffer
+);
+labels!(
+    return_kind,
+    Win16ReturnKind,
+    Word,
+    Dword,
+    FarPointer,
+    RegisterContext,
+    Void
+);
+labels!(
+    abi_kind,
+    Win16ExportAbiKind,
+    Stack,
+    VariableStack,
+    RegisterContext
+);
+labels!(
+    runtime_state,
+    Win16VariableRuntimeState,
+    InitialWords,
+    Unspecified
+);
+labels!(
+    selector_equate,
+    Win16RuntimeSelectorEquate,
+    RomBios,
+    VideoA000,
+    OptionRomC000,
+    OptionRomD000,
+    VideoB000,
+    VideoB800,
+    ConventionalZero,
+    OptionRomE000,
+    BiosData,
+    BiosRomF000,
+    FlatCode,
+    FlatData
+);
 
 fn data_source(declaration: &'static ExportMetadata) -> Value {
     match lookup_data_export_source(declaration) {
         None => Value::Null,
-        Some(Win16DataExportSource::VariableWords { words, runtime_state: state }) => json!({
+        Some(Win16DataExportSource::VariableWords {
+            words,
+            runtime_state: state,
+        }) => json!({
             "kind": "VariableWords", "words": words, "runtime_state": runtime_state(state),
         }),
         Some(Win16DataExportSource::Equate(source)) => match source {
@@ -79,7 +180,12 @@ fn descriptor_value(descriptor: &Win16ExportDescriptor) -> Value {
 
 fn declaration_value(declaration: &'static ExportMetadata) -> Value {
     let descriptor = (declaration.architecture == ExportArchitecture::Win16)
-        .then(|| lookup_export(declaration.module.as_bytes(), ExportLookupTarget::Ordinal(declaration.ordinal)))
+        .then(|| {
+            lookup_export(
+                declaration.module.as_bytes(),
+                ExportLookupTarget::Ordinal(declaration.ordinal),
+            )
+        })
         .flatten();
     json!({
         "module": declaration.module, "source_module": declaration.source_module,
@@ -114,19 +220,29 @@ fn assert_resolution(
     module: &str,
     target: ExportLookupTarget<'_>,
 ) {
-    assert_eq!(lookup_export_metadata(module.as_bytes(), target), Some(declaration),
-        "metadata lookup differs for {module} {target:?}");
-    assert_eq!(lookup_export(module.as_bytes(), target), descriptor,
-        "descriptor lookup differs for {module} {target:?}");
-    assert_eq!(resolve_export(module.as_bytes(), target), Some(ExportResolution {
-        declaration,
+    assert_eq!(
+        lookup_export_metadata(module.as_bytes(), target),
+        Some(declaration),
+        "metadata lookup differs for {module} {target:?}"
+    );
+    assert_eq!(
+        lookup_export(module.as_bytes(), target),
         descriptor,
-        state: if descriptor.is_some() {
-            ExportImplementationState::BoundToRequest
-        } else {
-            ExportImplementationState::DeclaredOnly
-        },
-    }), "joined resolution differs for {module} {target:?}");
+        "descriptor lookup differs for {module} {target:?}"
+    );
+    assert_eq!(
+        resolve_export(module.as_bytes(), target),
+        Some(ExportResolution {
+            declaration,
+            descriptor,
+            state: if descriptor.is_some() {
+                ExportImplementationState::BoundToRequest
+            } else {
+                ExportImplementationState::DeclaredOnly
+            },
+        }),
+        "joined resolution differs for {module} {target:?}"
+    );
 }
 
 fn module_spellings(declaration: &ExportMetadata) -> BTreeSet<String> {
@@ -135,10 +251,16 @@ fn module_spellings(declaration: &ExportMetadata) -> BTreeSet<String> {
     // particular KERNEL also accepts krnl386, and driver modules accept .DRV.
     let suffixes = [".EXE", ".DLL", ".DRV", ".MOD"];
     let source = declaration.source_module;
-    let source_stem = suffixes.iter().find_map(|suffix| {
-        let start = source.len().checked_sub(suffix.len())?;
-        source.get(start..)?.eq_ignore_ascii_case(suffix).then(|| &source[..start])
-    }).unwrap_or(source);
+    let source_stem = suffixes
+        .iter()
+        .find_map(|suffix| {
+            let start = source.len().checked_sub(suffix.len())?;
+            source
+                .get(start..)?
+                .eq_ignore_ascii_case(suffix)
+                .then(|| &source[..start])
+        })
+        .unwrap_or(source);
     let mut spellings = BTreeSet::from([source.to_owned(), source.to_ascii_lowercase()]);
     for stem in [declaration.module, source_stem] {
         for suffix in ["", ".EXE", ".DLL", ".DRV", ".MOD"] {
@@ -151,32 +273,41 @@ fn module_spellings(declaration: &ExportMetadata) -> BTreeSet<String> {
 }
 
 fn expected_named_declaration(module: &str, name: &str) -> Option<&'static ExportMetadata> {
-    let selected = declarations::NAME_RESOLUTIONS.iter()
+    let selected = declarations::NAME_RESOLUTIONS
+        .iter()
         .find(|&&(candidate, alias, _)| candidate == module && alias.eq_ignore_ascii_case(name))
         .map(|&(_, _, ordinal)| ordinal);
-    WIN16_EXPORTS.iter().flat_map(|group| group.iter()).find(|candidate| {
-        candidate.architecture == ExportArchitecture::Win16
-            && candidate.module == module
-            && match selected {
-                Some(ordinal) => candidate.ordinal == ordinal,
-                None => candidate.name.is_some_and(|candidate_name| candidate_name.eq_ignore_ascii_case(name)),
-            }
-    })
+    WIN16_EXPORTS
+        .iter()
+        .flat_map(|group| group.iter())
+        .find(|candidate| {
+            candidate.architecture == ExportArchitecture::Win16
+                && candidate.module == module
+                && match selected {
+                    Some(ordinal) => candidate.ordinal == ordinal,
+                    None => candidate
+                        .name
+                        .is_some_and(|candidate_name| candidate_name.eq_ignore_ascii_case(name)),
+                }
+        })
 }
 
 // Normalize only container order and the two intentional provenance changes.
 // All semantic fields, including enum discriminants, remain in the comparison.
 fn comparable_baseline(mut document: Value) -> Value {
-    let declarations = document["declarations"].as_array_mut()
+    let declarations = document["declarations"]
+        .as_array_mut()
         .expect("baseline declarations must be an array");
     for declaration in declarations.iter_mut() {
-        let source = declaration["source"].as_object_mut()
+        let source = declaration["source"]
+            .as_object_mut()
             .expect("baseline declaration source must be an object");
         source.remove("spec_path");
         source.remove("line");
     }
     declarations.sort_by_cached_key(Value::to_string);
-    document["descriptors"].as_array_mut()
+    document["descriptors"]
+        .as_array_mut()
         .expect("baseline descriptors must be an array")
         .sort_by_cached_key(Value::to_string);
     document
@@ -196,14 +327,39 @@ fn baseline_comparison_ignores_only_provenance_and_top_level_order() {
     reordered["declarations"].as_array_mut().unwrap().reverse();
     reordered["descriptors"].as_array_mut().unwrap().reverse();
     reordered["declarations"][0]["source"] = json!({"spec_path": "groups/new.toml", "line": 0});
-    assert_eq!(comparable_baseline(original.clone()), comparable_baseline(reordered));
+    assert_eq!(
+        comparable_baseline(original.clone()),
+        comparable_baseline(reordered)
+    );
     for changed in [
-        { let mut value = original.clone(); value["declarations"][0]["flags"] = json!(0); value },
-        { let mut value = original.clone(); value["descriptors"][0]["id_value"] = json!(3); value },
-        { let mut value = original.clone(); value["descriptors"][0]["parameters"].as_array_mut().unwrap().reverse(); value },
-        { let mut value = original.clone(); value["counts"]["declarations"] = json!(3); value },
+        {
+            let mut value = original.clone();
+            value["declarations"][0]["flags"] = json!(0);
+            value
+        },
+        {
+            let mut value = original.clone();
+            value["descriptors"][0]["id_value"] = json!(3);
+            value
+        },
+        {
+            let mut value = original.clone();
+            value["descriptors"][0]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+            value
+        },
+        {
+            let mut value = original.clone();
+            value["counts"]["declarations"] = json!(3);
+            value
+        },
     ] {
-        assert_ne!(comparable_baseline(original.clone()), comparable_baseline(changed));
+        assert_ne!(
+            comparable_baseline(original.clone()),
+            comparable_baseline(changed)
+        );
     }
 }
 
@@ -216,33 +372,73 @@ fn baseline_comparison_ignores_only_provenance_and_top_level_order() {
 fn capture_compiled_abi_baseline() {
     let output = std::env::var_os("ABI_BASELINE_PATH")
         .expect("set ABI_BASELINE_PATH to the output JSON file");
-    let mut declarations: Vec<_> = WIN16_EXPORTS.iter().flat_map(|group| group.iter()).collect();
-    declarations.sort_by_key(|entry| (entry.module, entry.ordinal, entry.source_module, entry.source.line));
-    assert_eq!(declarations.len(), 3196, "pre-migration declaration count changed");
+    let mut declarations: Vec<_> = WIN16_EXPORTS
+        .iter()
+        .flat_map(|group| group.iter())
+        .collect();
+    declarations.sort_by_key(|entry| {
+        (
+            entry.module,
+            entry.ordinal,
+            entry.source_module,
+            entry.source.line,
+        )
+    });
+    assert_eq!(
+        declarations.len(),
+        3196,
+        "pre-migration declaration count changed"
+    );
     let mut descriptors: Vec<_> = export_descriptors().iter().collect();
     descriptors.sort_by_key(|entry| (entry.module(), entry.ordinal()));
     let mut identities = BTreeSet::new();
     for descriptor in &descriptors {
-        assert!(identities.insert((descriptor.module(), descriptor.ordinal())), "duplicate descriptor identity");
-        assert_eq!(lookup_export(descriptor.module().as_bytes(), ExportLookupTarget::Ordinal(descriptor.ordinal())), Some(*descriptor));
+        assert!(
+            identities.insert((descriptor.module(), descriptor.ordinal())),
+            "duplicate descriptor identity"
+        );
+        assert_eq!(
+            lookup_export(
+                descriptor.module().as_bytes(),
+                ExportLookupTarget::Ordinal(descriptor.ordinal())
+            ),
+            Some(*descriptor)
+        );
         let named_declaration = expected_named_declaration(descriptor.module(), descriptor.name());
         let named_descriptor = named_declaration.and_then(|declaration| {
             export_descriptors().iter().find(|candidate| {
-                candidate.module() == declaration.module && candidate.ordinal() == declaration.ordinal
+                candidate.module() == declaration.module
+                    && candidate.ordinal() == declaration.ordinal
             })
         });
-        assert_eq!(lookup_export_metadata(descriptor.module().as_bytes(), ExportLookupTarget::Name(descriptor.name().as_bytes())), named_declaration);
-        assert_eq!(lookup_export(descriptor.module().as_bytes(), ExportLookupTarget::Name(descriptor.name().as_bytes())), named_descriptor);
+        assert_eq!(
+            lookup_export_metadata(
+                descriptor.module().as_bytes(),
+                ExportLookupTarget::Name(descriptor.name().as_bytes())
+            ),
+            named_declaration
+        );
+        assert_eq!(
+            lookup_export(
+                descriptor.module().as_bytes(),
+                ExportLookupTarget::Name(descriptor.name().as_bytes())
+            ),
+            named_descriptor
+        );
     }
     let mut active_identities = BTreeSet::new();
     let mut spelling_checked_modules = BTreeSet::new();
     for declaration in &declarations {
         if declaration.architecture == ExportArchitecture::Win16 {
-            assert!(active_identities.insert((declaration.module, declaration.ordinal)), "duplicate active declaration identity");
+            assert!(
+                active_identities.insert((declaration.module, declaration.ordinal)),
+                "duplicate active declaration identity"
+            );
             // Select the expected descriptor independently from the enumerated
             // catalog. None must stay None for every unbound declaration.
             let expected = export_descriptors().iter().find(|descriptor| {
-                descriptor.module() == declaration.module && descriptor.ordinal() == declaration.ordinal
+                descriptor.module() == declaration.module
+                    && descriptor.ordinal() == declaration.ordinal
             });
             // Name collisions use the catalog's explicit choice, independently
             // of physical TOML grouping and sorted artifact order.
@@ -260,14 +456,31 @@ fn capture_compiled_abi_baseline() {
                 BTreeSet::from([declaration.module.to_owned()])
             };
             for module in spellings {
-                assert_resolution(declaration, expected, &module, ExportLookupTarget::Ordinal(declaration.ordinal));
-                if let (Some(name), Some(named_declaration)) = (declaration.name, named_declaration) {
+                assert_resolution(
+                    declaration,
+                    expected,
+                    &module,
+                    ExportLookupTarget::Ordinal(declaration.ordinal),
+                );
+                if let (Some(name), Some(named_declaration)) = (declaration.name, named_declaration)
+                {
                     let named_descriptor = export_descriptors().iter().find(|descriptor| {
-                        descriptor.module() == named_declaration.module && descriptor.ordinal() == named_declaration.ordinal
+                        descriptor.module() == named_declaration.module
+                            && descriptor.ordinal() == named_declaration.ordinal
                     });
-                    assert_resolution(named_declaration, named_descriptor, &module, ExportLookupTarget::Name(name.as_bytes()));
+                    assert_resolution(
+                        named_declaration,
+                        named_descriptor,
+                        &module,
+                        ExportLookupTarget::Name(name.as_bytes()),
+                    );
                     let lower_name = name.to_ascii_lowercase();
-                    assert_resolution(named_declaration, named_descriptor, &module, ExportLookupTarget::Name(lower_name.as_bytes()));
+                    assert_resolution(
+                        named_declaration,
+                        named_descriptor,
+                        &module,
+                        ExportLookupTarget::Name(lower_name.as_bytes()),
+                    );
                 }
             }
         }
@@ -275,27 +488,49 @@ fn capture_compiled_abi_baseline() {
     // Explicit compatibility aliases in the current public lookup contract.
     // Check both metadata and descriptor resolution so this is not a guessed
     // relationship inferred from declaration text or spelling.
-    let aliases = [("GDI", 104, "RectVisibleOld"), ("GDI", 181, "RectInRegionOld")];
+    let aliases = [
+        ("GDI", 104, "RectVisibleOld"),
+        ("GDI", 181, "RectInRegionOld"),
+    ];
     for &(module, ordinal, name) in &aliases {
-        let metadata = lookup_export_metadata(module.as_bytes(), ExportLookupTarget::Name(name.as_bytes())).unwrap();
+        let metadata =
+            lookup_export_metadata(module.as_bytes(), ExportLookupTarget::Name(name.as_bytes()))
+                .unwrap();
         assert_eq!((metadata.module, metadata.ordinal), (module, ordinal));
-        let expected = export_descriptors().iter().find(|descriptor| {
-            descriptor.module() == module && descriptor.ordinal() == ordinal
-        });
+        let expected = export_descriptors()
+            .iter()
+            .find(|descriptor| descriptor.module() == module && descriptor.ordinal() == ordinal);
         for spelling in module_spellings(metadata) {
-            assert_resolution(metadata, expected, &spelling, ExportLookupTarget::Name(name.as_bytes()));
-            assert_resolution(metadata, expected, &spelling, ExportLookupTarget::Name(name.to_ascii_lowercase().as_bytes()));
+            assert_resolution(
+                metadata,
+                expected,
+                &spelling,
+                ExportLookupTarget::Name(name.as_bytes()),
+            );
+            assert_resolution(
+                metadata,
+                expected,
+                &spelling,
+                ExportLookupTarget::Name(name.to_ascii_lowercase().as_bytes()),
+            );
         }
-        assert_eq!(lookup_export_metadata(b"USER", ExportLookupTarget::Name(name.as_bytes())), None,
-            "GDI compatibility aliases must remain module-scoped");
+        assert_eq!(
+            lookup_export_metadata(b"USER", ExportLookupTarget::Name(name.as_bytes())),
+            None,
+            "GDI compatibility aliases must remain module-scoped"
+        );
     }
     // Preserve the actual compiled result, including known differences from
     // old spec hints. Never "correct" a descriptor using declaration modifiers.
     let close_window = lookup_export(b"USER", ExportLookupTarget::Name(b"CloseWindow")).unwrap();
     assert_eq!(close_window.return_kind, Win16ReturnKind::Void);
-    let declaration_only_count = declarations.iter().filter(|entry| {
-        entry.architecture == ExportArchitecture::Win16 && !identities.contains(&(entry.module, entry.ordinal))
-    }).count();
+    let declaration_only_count = declarations
+        .iter()
+        .filter(|entry| {
+            entry.architecture == ExportArchitecture::Win16
+                && !identities.contains(&(entry.module, entry.ordinal))
+        })
+        .count();
     let document = json!({
         "schema_version": 1,
         "scope": "Compiled declaration and request-descriptor contracts; not runtime implementation coverage",
@@ -311,12 +546,19 @@ fn capture_compiled_abi_baseline() {
     });
     if let Some(reference) = std::env::var_os("ABI_BASELINE_REFERENCE") {
         let reference = std::fs::File::open(reference).expect("open retained ABI baseline");
-        let expected: Value = serde_json::from_reader(reference).expect("read retained ABI baseline");
-        assert_eq!(comparable_baseline(document.clone()), comparable_baseline(expected),
-            "compiled ABI changed beyond catalog provenance and collection order");
+        let expected: Value =
+            serde_json::from_reader(reference).expect("read retained ABI baseline");
+        assert_eq!(
+            comparable_baseline(document.clone()),
+            comparable_baseline(expected),
+            "compiled ABI changed beyond catalog provenance and collection order"
+        );
     }
     let path = std::path::PathBuf::from(output);
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent).expect("create baseline artifact directory");
     }
     let mut file = std::fs::File::create(path).expect("create ABI baseline artifact");

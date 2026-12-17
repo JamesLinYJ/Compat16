@@ -1,10 +1,12 @@
 //! COM owner safe-point driver for typed OLE1 creation.
 
-use super::*;
+use crate::invocation::{GuestExecution, ReturnSite};
+
 use super::validation::{
     hresult_failure, iid_iadvise_sink, iid_ole_object, owned_interface, protocol_error,
     status_runtime,
 };
+use super::*;
 
 impl Win16State {
     pub(in crate::win16_runtime) fn service_pending_ole1_com_work(
@@ -38,12 +40,11 @@ impl Win16State {
             (None, Some(_)) => true,
             _ => false,
         };
-        if service_method_first {
-            if let Some(index) = method_index {
-                if self.service_pending_ole1_object_method(index, cpu, dos, memory, host)? {
-                    return Ok(true);
-                }
-            }
+        if service_method_first
+            && let Some(index) = method_index
+            && self.service_pending_ole1_object_method(index, cpu, dos, memory, host)?
+        {
+            return Ok(true);
         }
         let Some(index) = creation_index else {
             if let Some(index) = method_index {
@@ -102,16 +103,15 @@ impl Win16State {
             | super::super::super::com_operations::Progress::CallbackResuming { .. } => Ok(true),
             super::super::super::com_operations::Progress::Callback { step, .. } => {
                 let step = (*step).clone();
-                if let Err(primary) =
-                    self.begin_ole1_com_advise_callback(cpu, dos, memory, &step)
-                {
+                if let Err(primary) = self.begin_ole1_com_advise_callback(cpu, dos, memory, &step) {
                     let resume = crate::Win16ComHostResume {
                         frame: step.frame,
                         parent: step.parent,
                         owner: step.owner,
                         outcome: crate::Win16ComHostCallbackOutcome::Failed(
                             crate::Win16ComHostCallbackFailure {
-                                kind: crate::Win16ComHostCallbackFailureKind::CallbackImplementation,
+                                kind:
+                                    crate::Win16ComHostCallbackFailureKind::CallbackImplementation,
                                 context: primary.to_string(),
                             },
                         ),
@@ -123,7 +123,13 @@ impl Win16State {
             }
             super::super::super::com_operations::Progress::Terminal { step, .. } => {
                 let step = (*step).clone();
-                self.consume_creation_terminal(index, current, &step, cpu, dos, memory, host)
+                self.consume_creation_terminal(
+                    index,
+                    current,
+                    &step,
+                    GuestExecution { cpu, dos, memory },
+                    host,
+                )
             }
             super::super::super::com_operations::Progress::StartFailed { failure, .. } => {
                 let failure = RuntimeError::new(failure.kind(), failure.to_string());
@@ -137,12 +143,12 @@ impl Win16State {
                     format!("OLE1 guest callback failed: {}", failure.context),
                 ))
             }
-            super::super::super::com_operations::Progress::GuestReturned { .. } => Err(
-                RuntimeError::new(
+            super::super::super::com_operations::Progress::GuestReturned { .. } => {
+                Err(RuntimeError::new(
                     Kind::InternalInvariant,
                     "OLE1 create sequence retained an already returned COM operation",
-                ),
-            ),
+                ))
+            }
         }
     }
 
@@ -219,11 +225,7 @@ impl Win16State {
                 )
             })?;
         let _record_id = record.id;
-        let Some(sequence) = self
-            .ole1_client_documents
-            .pending_creations
-            .get_mut(index)
-        else {
+        let Some(sequence) = self.ole1_client_documents.pending_creations.get_mut(index) else {
             return Err(RuntimeError::new(
                 Kind::InternalInvariant,
                 "OLE1 create disappeared during checked proxy publication",
@@ -239,11 +241,11 @@ impl Win16State {
         index: usize,
         current: super::super::super::com_operations::Win16ComGuestOperationId,
         step: &Win16ComHostStep,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let stage = self.ole1_client_documents.pending_creations[index].stage;
         let result = match step {
             Win16ComHostStep::Complete(completion) if completion.operation == current.host => {
@@ -264,7 +266,11 @@ impl Win16State {
                 let context = execution_failure
                     .as_ref()
                     .map(|failure| failure.context.clone())
-                    .or_else(|| failures.first().map(|failure| failure.failure.context.clone()))
+                    .or_else(|| {
+                        failures
+                            .first()
+                            .map(|failure| failure.failure.context.clone())
+                    })
                     .unwrap_or_else(|| "native COM operation failed".to_string());
                 let mut primary = RuntimeError::new(
                     execution_failure
@@ -273,10 +279,8 @@ impl Win16State {
                     format!("OLE1 create {stage:?}: {context}"),
                 );
                 if let Err(cleanup) = self.acknowledge_com_guest_terminal(current, host) {
-                    primary = primary.with_cleanup(
-                        "acknowledging failed OLE1 creation terminal",
-                        cleanup,
-                    );
+                    primary = primary
+                        .with_cleanup("acknowledging failed OLE1 creation terminal", cleanup);
                     self.ole1_client_documents.pending_creations[index].stranded_failure =
                         Some(primary.to_string());
                     return Err(primary);
@@ -305,11 +309,10 @@ impl Win16State {
                 return Err(failure);
             }
         };
-        self.ole1_client_documents.pending_creations[index].stranded_result =
-            Some(match step {
-                Win16ComHostStep::Complete(completion) => completion.result.clone(),
-                _ => unreachable!(),
-            });
+        self.ole1_client_documents.pending_creations[index].stranded_result = Some(match step {
+            Win16ComHostStep::Complete(completion) => completion.result.clone(),
+            _ => unreachable!(),
+        });
         if let Win16ComHostResult::Ole(reply) = &result {
             let guest_status = match stage {
                 CreateStage::Clsid if (reply.status as i32) < 0 => {
@@ -325,7 +328,7 @@ impl Win16State {
                     Kind::HostFailure,
                     format!(
                         "OLE1 creation stage {stage:?} returned HRESULT {:#010x}; returning guest OLE status {guest_status}",
-                        reply.status as u32
+                        { reply.status }
                     ),
                 ));
             }
@@ -393,8 +396,7 @@ impl Win16State {
         if stage == CreateStage::Advise {
             let returned = (|| -> Result<(), RuntimeError> {
                 let (saved, return_to, return_kind, frame) = {
-                    let continuation =
-                        self.checked_creation_com_continuation(index, current)?;
+                    let continuation = self.checked_creation_com_continuation(index, current)?;
                     (
                         continuation.saved_registers.clone(),
                         continuation.return_to,
@@ -417,8 +419,7 @@ impl Win16State {
                     .map_err(|error| {
                         error.with_context("publish checked OleCreate object output")
                     })?;
-                let operation_id =
-                    self.ole1_client_documents.pending_creations[index].operation_id;
+                let operation_id = self.ole1_client_documents.pending_creations[index].operation_id;
                 self.ole1_client_documents.finish_operation(operation_id);
                 let target = super::super::super::call_return::checked_return_target(
                     &saved,
@@ -447,9 +448,7 @@ impl Win16State {
             }
             return Ok(true);
         }
-        if let Err(primary) =
-            self.retire_acknowledged_creation_step(index, current, dos, memory)
-        {
+        if let Err(primary) = self.retire_acknowledged_creation_step(index, current, dos, memory) {
             self.ole1_client_documents.pending_creations[index].stranded_failure =
                 Some(primary.to_string());
             return Err(primary);
@@ -492,8 +491,7 @@ impl Win16State {
                 };
                 if object.owner != sequence.owner
                     || object.iid != iid_ole_object()
-                    || object.disposition
-                        != compat_services::com::ReferenceDisposition::Owned
+                    || object.disposition != compat_services::com::ReferenceDisposition::Owned
                 {
                     return Err(protocol_error(
                         "CoCreateInstance returned an unowned or mismatched IOleObject",
@@ -531,16 +529,17 @@ impl Win16State {
             }
             (CreateStage::Storage, Win16ComHostResult::Storage(reply)) => {
                 if (reply.hresult as i32) < 0 {
-                    return Err(hresult_failure("StgCreateDocfileOnILockBytes", reply.hresult));
+                    return Err(hresult_failure(
+                        "StgCreateDocfileOnILockBytes",
+                        reply.hresult,
+                    ));
                 }
                 let Some(storage) = reply.storage else {
-                    return Err(protocol_error("memory docfile creation returned no IStorage"));
+                    return Err(protocol_error(
+                        "memory docfile creation returned no IStorage",
+                    ));
                 };
-                if !owned_interface(
-                    storage,
-                    sequence.owner,
-                    compat_services::com::IID_ISTORAGE,
-                ) {
+                if !owned_interface(storage, sequence.owner, compat_services::com::IID_ISTORAGE) {
                     return Err(protocol_error(
                         "memory docfile creation returned an unowned or mismatched IStorage",
                     ));
@@ -669,13 +668,21 @@ impl Win16State {
             ),
             CreateStage::SetClientSite => (
                 Win16ComHostRequest::InterfaceCall {
-                    object: sequence.object.ok_or_else(|| {
-                        protocol_error("OleCreate lost the IOleObject before setting its site")
-                    })?.object,
+                    object: sequence
+                        .object
+                        .ok_or_else(|| {
+                            protocol_error("OleCreate lost the IOleObject before setting its site")
+                        })?
+                        .object,
                     call: crate::Win16ComHostInterfaceCall::OleSetClientSite {
-                        site: Some(sequence.client_site.ok_or_else(|| {
-                            protocol_error("OleCreate lost its owned IOleClientSite")
-                        })?.object),
+                        site: Some(
+                            sequence
+                                .client_site
+                                .ok_or_else(|| {
+                                    protocol_error("OleCreate lost its owned IOleClientSite")
+                                })?
+                                .object,
+                        ),
                     },
                 },
                 super::super::super::com_operations::Win16ComOperationOrigin::Ole1Creation {
@@ -684,9 +691,14 @@ impl Win16State {
             ),
             CreateStage::SetHostNames => (
                 Win16ComHostRequest::InterfaceCall {
-                    object: sequence.object.ok_or_else(|| {
-                        protocol_error("OleCreate lost the IOleObject before setting host names")
-                    })?.object,
+                    object: sequence
+                        .object
+                        .ok_or_else(|| {
+                            protocol_error(
+                                "OleCreate lost the IOleObject before setting host names",
+                            )
+                        })?
+                        .object,
                     call: crate::Win16ComHostInterfaceCall::OleSetHostNames {
                         application: sequence.host_application.clone(),
                         document: sequence.host_document.clone(),
@@ -698,13 +710,17 @@ impl Win16State {
             ),
             CreateStage::InitializeStorage => (
                 Win16ComHostRequest::InterfaceCall {
-                    object: sequence.object.ok_or_else(|| {
-                        protocol_error("OleCreate lost the IOleObject before storage init")
-                    })?.object,
+                    object: sequence
+                        .object
+                        .ok_or_else(|| {
+                            protocol_error("OleCreate lost the IOleObject before storage init")
+                        })?
+                        .object,
                     call: crate::Win16ComHostInterfaceCall::PersistStorageInitNew {
-                        storage: sequence.storage.ok_or_else(|| {
-                            protocol_error("OleCreate lost its owned IStorage")
-                        })?.object,
+                        storage: sequence
+                            .storage
+                            .ok_or_else(|| protocol_error("OleCreate lost its owned IStorage"))?
+                            .object,
                     },
                 },
                 super::super::super::com_operations::Win16ComOperationOrigin::Ole1Creation {
@@ -713,13 +729,17 @@ impl Win16State {
             ),
             CreateStage::Advise => (
                 Win16ComHostRequest::InterfaceCall {
-                    object: sequence.object.ok_or_else(|| {
-                        protocol_error("OleCreate lost the IOleObject before advising")
-                    })?.object,
+                    object: sequence
+                        .object
+                        .ok_or_else(|| {
+                            protocol_error("OleCreate lost the IOleObject before advising")
+                        })?
+                        .object,
                     call: crate::Win16ComHostInterfaceCall::OleAdvise {
-                        sink: sequence.advise_sink.ok_or_else(|| {
-                            protocol_error("OleCreate lost its owned IAdviseSink")
-                        })?.object,
+                        sink: sequence
+                            .advise_sink
+                            .ok_or_else(|| protocol_error("OleCreate lost its owned IAdviseSink"))?
+                            .object,
                     },
                 },
                 super::super::super::com_operations::Win16ComOperationOrigin::Ole1Creation {
@@ -740,13 +760,13 @@ impl Win16State {
             sequence.return_kind,
         );
         let operation = self.reserve_com_guest_operation(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             owner,
             route,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             origin,
             request,
         )?;

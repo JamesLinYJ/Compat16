@@ -4,9 +4,8 @@ use guest_core::memory::Memory;
 
 use super::{CallbackKind, Win16MciFinishPhase, Win16MciPendingCleanup, Win16State};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciActiveYield,
-    Win16HostMciResume, Win16HostMciResumeReceipt, Win16HostMciStep,
-    Win16HostMciYieldReturn,
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostMciActiveYield, Win16HostMciResume,
+    Win16HostMciResumeReceipt, Win16HostMciStep, Win16HostMciYieldReturn,
 };
 
 pub(super) fn progress(
@@ -36,8 +35,9 @@ pub(super) fn progress(
             resume_native(state, host)?;
             transfer_acknowledged_owner(state)?;
         }
-        Win16MciFinishPhase::EnterNextCallback
-        | Win16MciFinishPhase::CompleteGuestCall => transfer_acknowledged_owner(state)?,
+        Win16MciFinishPhase::EnterNextCallback | Win16MciFinishPhase::CompleteGuestCall => {
+            transfer_acknowledged_owner(state)?
+        }
         Win16MciFinishPhase::UnexpectedHostStep => {
             return Err(retained_active_error(state));
         }
@@ -52,10 +52,7 @@ pub(super) fn progress(
     super::retry::retry_pending(state, cpu, memory, host)
 }
 
-fn restore_caller(
-    state: &mut Win16State,
-    cpu: &mut x86_cpu::Cpu,
-) -> Result<(), RuntimeError> {
+fn restore_caller(state: &mut Win16State, cpu: &mut x86_cpu::Cpu) -> Result<(), RuntimeError> {
     let (callback_id, context) = state
         .mci
         .active
@@ -85,10 +82,7 @@ fn restore_caller(
     Ok(())
 }
 
-fn resume_native(
-    state: &mut Win16State,
-    host: &mut impl RuntimeHost,
-) -> Result<(), RuntimeError> {
+fn resume_native(state: &mut Win16State, host: &mut impl RuntimeHost) -> Result<(), RuntimeError> {
     let (callback_id, operation, event, guest_return, next_callback_id, has_failure, returned_len) = {
         let continuation = state
             .mci
@@ -159,14 +153,12 @@ fn resume_native(
             error,
         ));
     }
-    if has_failure {
-        if let Err(error) = state.mci.resolved_finish_causes.try_reserve(1) {
-            return Err(record_reserve_failure(
-                state,
-                "reserve resolved MCI failure evidence before retrying native resume",
-                error,
-            ));
-        }
+    if has_failure && let Err(error) = state.mci.resolved_finish_causes.try_reserve(1) {
+        return Err(record_reserve_failure(
+            state,
+            "reserve resolved MCI failure evidence before retrying native resume",
+            error,
+        ));
     }
     if next_callback_id.is_none() {
         let id = match state.reserve_callback_frame_id() {
@@ -189,7 +181,10 @@ fn resume_native(
         Ok(receipt) => receipt,
         Err(cause) => return Err(super::retry::record_active_failure(state, cause)),
     };
-    let Win16HostMciResumeReceipt { returned_yield, step } = receipt;
+    let Win16HostMciResumeReceipt {
+        returned_yield,
+        step,
+    } = receipt;
     let expected_return = Win16HostMciYieldReturn {
         owner: Win16HostMciActiveYield {
             operation,
@@ -301,7 +296,10 @@ fn transfer_acknowledged_owner(state: &mut Win16State) -> Result<(), RuntimeErro
                 "acknowledged MCI callback lost its active continuation",
             )
         })?;
-    if !matches!(phase, Win16MciFinishPhase::EnterNextCallback | Win16MciFinishPhase::CompleteGuestCall) {
+    if !matches!(
+        phase,
+        Win16MciFinishPhase::EnterNextCallback | Win16MciFinishPhase::CompleteGuestCall
+    ) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "MCI callback LIFO retirement was attempted before an exact native ACK",

@@ -90,20 +90,19 @@ impl Win16State {
                 let cleanup =
                     self.release_unentered_toolhelp_callback_stack(&mut stack, cpu, memory);
                 if let Err(cleanup_error) = cleanup {
-                    if let Some(event) = resume.take() {
-                        if let Err(retain) =
+                    if let Some(event) = resume.take()
+                        && let Err(retain) =
                             self.retain_stopped_toolhelp_event(origin.clone(), event)
-                        {
-                            return Err(error
-                                .with_cleanup(
-                                    "release unentered ToolHelp stack after callback-entry failure",
-                                    cleanup_error,
-                                )
-                                .with_cleanup(
-                                    "retain original ToolHelp event after stack cleanup failure",
-                                    retain,
-                                ));
-                        }
+                    {
+                        return Err(error
+                            .with_cleanup(
+                                "release unentered ToolHelp stack after callback-entry failure",
+                                cleanup_error,
+                            )
+                            .with_cleanup(
+                                "retain original ToolHelp event after stack cleanup failure",
+                                retain,
+                            ));
                     }
                     return Err(error.with_cleanup(
                         "release unentered ToolHelp stack after callback-entry failure",
@@ -200,16 +199,16 @@ impl Win16State {
         if let Err(failure) = cpu.resume_deferred_event(event, memory, &segments) {
             let (error, deferred) = failure.into_parts();
             let primary = crate::runtime_error(error);
-            if let Some(deferred) = deferred {
-                if let Err(retain) = self.retain_stopped_toolhelp_event(
+            if let Some(deferred) = deferred
+                && let Err(retain) = self.retain_stopped_toolhelp_event(
                     origin,
                     Win16ToolhelpInterruptResume::Cpu(deferred),
-                ) {
-                    return Err(primary.with_cleanup(
-                        "retain deferred event after checked event-delivery rejection",
-                        retain,
-                    ));
-                }
+                )
+            {
+                return Err(primary.with_cleanup(
+                    "retain deferred event after checked event-delivery rejection",
+                    retain,
+                ));
             }
             return Err(primary);
         }
@@ -280,15 +279,14 @@ impl Win16State {
                 let cleanup =
                     self.release_unentered_toolhelp_callback_stack(&mut stack, cpu, memory);
                 if !super::toolhelp_preflight_declines(&error) {
-                    if let Some(event) = resume.take() {
-                        if let Err(retain) =
+                    if let Some(event) = resume.take()
+                        && let Err(retain) =
                             self.retain_stopped_toolhelp_event(origin.clone(), event)
-                        {
-                            return Err(error.with_cleanup(
-                                "retain software interrupt after ToolHelp entry failure",
-                                retain,
-                            ));
-                        }
+                    {
+                        return Err(error.with_cleanup(
+                            "retain software interrupt after ToolHelp entry failure",
+                            retain,
+                        ));
                     }
                     return match cleanup {
                         Ok(()) => Err(error),
@@ -453,6 +451,7 @@ impl Win16State {
             )),
             Some(CpuExecutionMode::RealAddress | CpuExecutionMode::Protected) => self
                 .capture_toolhelp_architectural_owner(cpu, dos, memory, &origin, deferred_event)
+                .map(Box::new)
                 .map(Win16ToolhelpInterruptCallOwner::Architectural),
             None => self
                 .capture_legacy_cpu_call_frame(cpu, dos, memory)
@@ -589,10 +588,8 @@ impl Win16State {
                         memory_len: memory.len(),
                     };
                     cpu.enter_guest_16bit_callback_on_stack(
-                        callback_code_selector,
-                        callback.offset(),
-                        stack.selector,
-                        callback_sp,
+                        (callback_code_selector, callback.offset()),
+                        (stack.selector, callback_sp),
                         CpuGuest16BitReturnFrame {
                             code_segment: return_cs,
                             instruction_pointer: return_ip,
@@ -610,32 +607,31 @@ impl Win16State {
         match setup {
             Ok(()) => {}
             Err(primary) => {
-                if callback_binding_pushed {
-                    if let Err(cleanup) =
+                if callback_binding_pushed
+                    && let Err(cleanup) =
                         self.retire_callback_binding(CallbackKind::ToolhelpInterrupt, callback_id)
-                    {
-                        self.toolhelp_interrupt_frames
-                            .push(Win16ToolhelpInterruptFrame {
-                                callback_id,
-                                callback,
-                                registration_handle,
-                                event_vector,
-                                origin,
-                                callback_stack_selector: stack.selector,
-                                callback_stack_pointer: callback_sp,
-                                callback_return_sp,
-                                fault_stack_frame,
-                                private_stack: stack.private.take(),
-                                cpu_owner: Some(owner),
-                                cpu_restored: false,
-                                event_handled: false,
-                                resume: resume.take(),
-                            });
-                        return Err(primary.with_cleanup(
+                {
+                    self.toolhelp_interrupt_frames
+                        .push(Win16ToolhelpInterruptFrame {
+                            callback_id,
+                            callback,
+                            registration_handle,
+                            event_vector,
+                            origin,
+                            callback_stack_selector: stack.selector,
+                            callback_stack_pointer: callback_sp,
+                            callback_return_sp,
+                            fault_stack_frame,
+                            private_stack: stack.private.take(),
+                            cpu_owner: Some(owner),
+                            cpu_restored: false,
+                            event_handled: false,
+                            resume: resume.take(),
+                        });
+                    return Err(primary.with_cleanup(
                             "retain the exact ToolHelp observer owner after callback-stack rollback failed",
                             cleanup,
                         ));
-                    }
                 }
                 let frame_cleanup = if callback_frame_written {
                     match callback_stack_pointer {
@@ -680,11 +676,10 @@ impl Win16State {
                 if cleanup.is_err() {
                     if let Win16ToolhelpInterruptCallOwner::Architectural(architectural) =
                         &mut owner
+                        && let Some(roots) = architectural.selector_roots.take()
                     {
-                        if let Some(roots) = architectural.selector_roots.take() {
-                            self.toolhelp_interrupt_retained_selector_owners
-                                .push(Win16ToolhelpRetainedSelectorOwner { task, owner: roots });
-                        }
+                        self.toolhelp_interrupt_retained_selector_owners
+                            .push(Win16ToolhelpRetainedSelectorOwner { task, owner: roots });
                     }
                     if let Some(allocation) = stack.private.take() {
                         self.toolhelp_interrupt_retained_stacks

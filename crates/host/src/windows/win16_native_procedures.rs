@@ -327,8 +327,8 @@ pub(super) fn call_static_icon(
         .class_entries
         .get(&procedure)
         .map(|entry| entry.kind);
-    if let Some(family) = family {
-        if family != runtime::Win16HostSystemClass::Static
+    if let Some(family) = family
+        && (family != runtime::Win16HostSystemClass::Static
             || !prepare_class_call(
                 state,
                 procedure,
@@ -339,10 +339,9 @@ pub(super) fn call_static_icon(
                     w_param: 0,
                     l_param: 0,
                 },
-            )?
-        {
-            return Ok(Win16HostStaticIconResult::Untranslated);
-        }
+            )?)
+    {
+        return Ok(Win16HostStaticIconResult::Untranslated);
     }
     let Some((key, _hwnd)) = resolve_call_target(state, procedure, window)? else {
         return Ok(Win16HostStaticIconResult::Icon(None));

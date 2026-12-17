@@ -1,19 +1,25 @@
 //! Checked guest DLGPROC entry setup for native dialog callbacks.
 
+use crate::invocation::{Win16Call, WindowCallbackTarget};
+
 use super::*;
 
 impl Win16State {
     pub(in crate::win16_runtime) fn begin_dialog_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         operation_id: crate::Win16HostWindowOperationId,
         callback: Win16HostCallback,
         native_window: Win16HostWindow,
         message: Win16HostDialogMessage,
         source: crate::Win16NativeCallbackSource,
     ) -> Result<bool, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let is_init = matches!(&message, Win16HostDialogMessage::Init { .. });
         let focus_native = match &message {
             Win16HostDialogMessage::Init { focus, .. } => *focus,
@@ -24,19 +30,24 @@ impl Win16State {
             _ => Vec::new(),
         };
         let notification_alias = match &message {
-            Win16HostDialogMessage::Message(
-                crate::Win16HostMessage::GuestNotification(notification),
-            ) => match notification.target {
+            Win16HostDialogMessage::Message(crate::Win16HostMessage::GuestNotification(
+                notification,
+            )) => match notification.target {
                 crate::Win16GuestNotificationTarget::Window { window, guest_hwnd }
                     if window == native_window
                         && self.window_handles.get(&guest_hwnd) == Some(&window) =>
-                            Some(guest_hwnd),
+                {
+                    Some(guest_hwnd)
+                }
                 _ => return Ok(false),
             },
             _ => None,
         };
-        let mapped_window = notification_alias.or_else(|| self.window_handles.iter()
-            .find_map(|(guest, native)| (*native == native_window).then_some(*guest)));
+        let mapped_window = notification_alias.or_else(|| {
+            self.window_handles
+                .iter()
+                .find_map(|(guest, native)| (*native == native_window).then_some(*guest))
+        });
         let pending_route = if is_init || mapped_window.is_none() {
             self.pending_dialog_procedure_for(native_window)
         } else {
@@ -78,29 +89,52 @@ impl Win16State {
                 .copied()
                 .or(pending_procedure)
         };
-        let known_null_procedure = pending_route.is_some_and(|(procedure, _, _)| procedure.is_none())
-            || self.dialog_procedures.get(&window)
+        let known_null_procedure = pending_route
+            .is_some_and(|(procedure, _, _)| procedure.is_none())
+            || self
+                .dialog_procedures
+                .get(&window)
                 .is_some_and(|(procedure, _)| *procedure == 0);
-        let dialog_instance = pending_route.map(|(_, instance, _)| instance)
-            .or_else(|| self.dialog_procedures.get(&window).map(|(_, instance)| *instance));
+        let dialog_instance = pending_route.map(|(_, instance, _)| instance).or_else(|| {
+            self.dialog_procedures
+                .get(&window)
+                .map(|(_, instance)| *instance)
+        });
         let source_root = WindowClassRoot::from_native_message(source, native_window);
         let existing_root = self.window_class_root(window);
         let pending_root = pending_route.map_or(WindowClassRoot::Unresolved, |(_, _, root)| root);
         let valid_root = source_root != WindowClassRoot::Unresolved
-            && [existing_root, pending_root].into_iter().all(|root|
-                root == WindowClassRoot::Unresolved || root == source_root);
-        let class_root = if valid_root { source_root } else { WindowClassRoot::Unresolved };
+            && [existing_root, pending_root]
+                .into_iter()
+                .all(|root| root == WindowClassRoot::Unresolved || root == source_root);
+        let class_root = if valid_root {
+            source_root
+        } else {
+            WindowClassRoot::Unresolved
+        };
         let Some((address, instance)) = procedure.filter(|(address, _)| *address != 0) else {
             let owner = if self.has_pending_window_parent_mutation() {
                 Some(self.retain_default_dialog_parent_callback(
-                    registers, operation_id, callback, native_window, window,
-                    class_root, source, is_destroy,
+                    registers,
+                    WindowCallbackTarget {
+                        operation_id,
+                        callback,
+                        native_window,
+                        window,
+                    },
+                    class_root,
+                    source,
+                    is_destroy,
                 )?)
-            } else { None };
+            } else {
+                None
+            };
             let setup = (|| {
                 if !valid_root {
-                    return Err(RuntimeError::new(Kind::InternalInvariant,
-                        "native DLGPROC source differs from its exact dialog class provenance"));
+                    return Err(RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "native DLGPROC source differs from its exact dialog class provenance",
+                    ));
                 }
                 if let Some(instance) = dialog_instance {
                     self.initialize_dialog_window_data(window, instance)?;
@@ -132,7 +166,10 @@ impl Win16State {
                 });
             }
             if owner.is_some() {
-                let frame = self.window_callbacks.last_mut().expect("default dialog owner retained");
+                let frame = self
+                    .window_callbacks
+                    .last_mut()
+                    .expect("default dialog owner retained");
                 frame.payload_cleaned = true;
                 frame.window_tree_retired = is_destroy;
             }
@@ -141,9 +178,9 @@ impl Win16State {
 
         let callback_id = self.reserve_window_callback_frame()?;
         let guest_notification = match &message {
-            Win16HostDialogMessage::Message(
-                crate::Win16HostMessage::GuestNotification(notification),
-            ) => Some(*notification),
+            Win16HostDialogMessage::Message(crate::Win16HostMessage::GuestNotification(
+                notification,
+            )) => Some(*notification),
             _ => None,
         };
         self.publish_window_callback_frame(WindowCallbackFrame {
@@ -195,8 +232,10 @@ impl Win16State {
         let setup = (|| {
             self.refresh_pending_window_parents(host)?;
             if !valid_root {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "native DLGPROC source differs from its exact dialog class provenance"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native DLGPROC source differs from its exact dialog class provenance",
+                ));
             }
             if is_destroy {
                 self.mark_pending_dialog_destroyed(native_window);
@@ -231,10 +270,12 @@ impl Win16State {
                 self.record_native_command_parent(&payload)
             };
             {
-                let frame = self.window_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "pre-entry DLGPROC frame disappeared during payload preparation",
-                ))?;
+                let frame = self.window_callbacks.last_mut().ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "pre-entry DLGPROC frame disappeared during payload preparation",
+                    )
+                })?;
                 debug_assert_eq!(frame.callback_id, callback_id);
                 frame.payload_allocation_locked = payload.allocation.is_some();
                 frame.payload = payload;
@@ -277,8 +318,11 @@ impl Win16State {
                 }
             })();
             link_result?;
-            let retained_payload = &self.window_callbacks.last()
-                .expect("pre-entry DLGPROC payload retained").payload;
+            let retained_payload = &self
+                .window_callbacks
+                .last()
+                .expect("pre-entry DLGPROC payload retained")
+                .payload;
             self.write_window_callback_stack(registers, window, retained_payload, memory)?;
             self.record_preparing_window_callback_phase(
                 callback_id,
@@ -300,10 +344,12 @@ impl Win16State {
             );
         }
         let data_selector = self.callback_instance_selector(instance);
-        let frame = self.window_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "pre-entry DLGPROC frame disappeared before guest entry",
-        ))?;
+        let frame = self.window_callbacks.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "pre-entry DLGPROC frame disappeared before guest entry",
+            )
+        })?;
         debug_assert_eq!(frame.callback_id, callback_id);
         frame.entry_phase = WindowCallbackEntryPhase::GuestCallback;
         frame.guest_drop_global = None;

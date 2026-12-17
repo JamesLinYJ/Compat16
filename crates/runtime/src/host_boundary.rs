@@ -1,5 +1,39 @@
 //! Owned host identities and services consumed by the runtime.
 
+/// Inputs for the Win16 VERSION calls. Both directories are guest-encoded.
+pub struct Win16VersionSearch<'a> {
+    pub flags: u16,
+    pub file: &'a [u8],
+    pub windows_dir: &'a [u8],
+    pub app_dir: &'a [u8],
+    pub current: Win16VersionBuffer,
+    pub destination: Win16VersionBuffer,
+}
+
+/// A buffer retains its caller-supplied bytes on truncated native writes.
+pub struct Win16VersionBuffer {
+    pub bytes: Vec<u8>,
+    pub capacity: u16,
+}
+
+pub struct Win16VersionSearchResult {
+    pub status: u32,
+    pub current: Vec<u8>,
+    pub current_length: u16,
+    pub destination: Vec<u8>,
+    pub destination_length: u16,
+}
+
+pub struct Win16VersionInstall<'a> {
+    pub flags: u16,
+    pub source: &'a [u8],
+    pub destination: &'a [u8],
+    pub source_dir: &'a [u8],
+    pub destination_dir: &'a [u8],
+    pub current_dir: &'a [u8],
+    pub scratch: Win16VersionBuffer,
+}
+
 #[path = "win16_host_injected_input.rs"]
 mod injected_input;
 pub use injected_input::{Win16InjectedKey, Win16InjectedMouse};
@@ -70,8 +104,8 @@ pub enum Win16HostCommLine {
 /// Serial parameters applied with the host's device-control call.
 ///
 /// Baud is the numeric rate. Win16 `CBR_*` constants are translated before
-/// they reach the host. Fields the host API cannot store are rejected by the
-/// runtime and never appear here.
+/// they reach the host. Timeout words stay in the guest DCB and are checked
+/// against `Win16HostCommLines` before a write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Win16HostCommConfig {
     pub baud_rate: u32,
@@ -116,6 +150,15 @@ pub enum Win16HostCommControl {
 pub enum Win16HostCommQueue {
     Transmit,
     Receive,
+}
+
+/// CTS, DSR, and RLSD as observed by the host. A low line with a non-zero
+/// Win16 timeout fails `WriteComm` with the matching `CE_*TO` error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Win16HostCommLines {
+    pub cts: bool,
+    pub dsr: bool,
+    pub rlsd: bool,
 }
 
 /// An initialized stream identity in the host's common file table.
@@ -335,7 +378,10 @@ pub enum Win16SelectObjectResult {
     Recorded,
     Object(Win16HostGdiObject),
     /// A private bitmap valid only while the exact native callback DC is live.
-    CallbackBitmap { object: Win16HostGdiObject, dc: Win16HostDc },
+    CallbackBitmap {
+        object: Win16HostGdiObject,
+        dc: Win16HostDc,
+    },
     RegionComplexity(u16),
 }
 
@@ -495,14 +541,16 @@ pub trait RuntimeHost:
                     capabilities: None,
                 })
             }
-            crate::Win16HostAuxOperation::GetVolume { .. } => Ok(crate::Win16HostAuxResult::Volume {
-                result: crate::MMSYSERR_BADDEVICEID,
-                value: None,
-            }),
-            crate::Win16HostAuxOperation::SetVolume { .. }
-            | crate::Win16HostAuxOperation::OutMessage { .. } => {
-                Ok(crate::Win16HostAuxResult::Status(crate::MMSYSERR_BADDEVICEID))
+            crate::Win16HostAuxOperation::GetVolume { .. } => {
+                Ok(crate::Win16HostAuxResult::Volume {
+                    result: crate::MMSYSERR_BADDEVICEID,
+                    value: None,
+                })
             }
+            crate::Win16HostAuxOperation::SetVolume { .. }
+            | crate::Win16HostAuxOperation::OutMessage { .. } => Ok(
+                crate::Win16HostAuxResult::Status(crate::MMSYSERR_BADDEVICEID),
+            ),
         }
     }
     fn win16_media_io(
@@ -791,7 +839,9 @@ pub trait RuntimeHost:
         Ok(None)
     }
     /// Hosts without a readiness source retain deadline-driven polling.
-    fn win16_scheduler_readiness(&self) -> Option<Win16SchedulerReadiness> { None }
+    fn win16_scheduler_readiness(&self) -> Option<Win16SchedulerReadiness> {
+        None
+    }
     /// Native producers receive an opaque channel endpoint, never a guest FAR.
     fn win16_guest_callback_sender(&self) -> Option<crate::Win16GuestCallbackSender> {
         None
@@ -972,8 +1022,10 @@ pub trait RuntimeHost:
         &mut self,
         _input: &crate::Win16HostProgramLoadInput,
     ) -> Result<Result<Win16ModuleImage, u16>, RuntimeError> {
-        Err(RuntimeError::new(DiagnosticKind::CompatibilityGap,
-            "host task-aware program image loading is unavailable"))
+        Err(RuntimeError::new(
+            DiagnosticKind::CompatibilityGap,
+            "host task-aware program image loading is unavailable",
+        ))
     }
     /// KERNEL loader search with a path resolved in the calling Win16 task.
     /// `path` includes the default DLL extension when the name omitted one;
@@ -993,6 +1045,16 @@ pub trait RuntimeHost:
     /// Reports an informational or recoverable condition without changing
     /// guest registers or execution flow. Normal guest error codes stay quiet.
     fn report_diagnostic(&mut self, _diagnostic: &Diagnostic) {}
+    /// Observe one protected-mode INT 31h request. A switched service
+    /// completes later through the real-mode return gate.
+    fn observe_dpmi_service(
+        &mut self,
+        _count: u64,
+        _before: &GuestRegisters,
+        _after: &GuestRegisters,
+        _switched: bool,
+    ) {
+    }
     /// Observe a completed DOS INT 21h service using copied guest register
     /// state. Implementations must not use this callback to alter execution.
     fn observe_dos_service(
@@ -1439,7 +1501,8 @@ pub trait RuntimeHost:
     /// Probe a one-to-four-byte prefix using the fixed Win16 guest ANSI page.
     /// Missing bytes are not NUL; unsupported encodings must return an error.
     fn win16_ansi_next_probe(
-        &mut self, _source: &[u8],
+        &mut self,
+        _source: &[u8],
     ) -> Result<Win16AnsiNextProbe, RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,
@@ -1483,8 +1546,10 @@ pub trait RuntimeHost:
         _style: u16,
         _previous_ofstruct: Vec<u8>,
     ) -> Result<Win16HostOpenFile, RuntimeError> {
-        Err(RuntimeError::new(DiagnosticKind::CompatibilityGap,
-            "host Win16 OpenFile forwarding is unavailable"))
+        Err(RuntimeError::new(
+            DiagnosticKind::CompatibilityGap,
+            "host Win16 OpenFile forwarding is unavailable",
+        ))
     }
     fn win16_file_read(
         &mut self,
@@ -1532,16 +1597,17 @@ pub trait RuntimeHost:
         &mut self,
         _file: Win16HostFile,
     ) -> Result<dos_kernel::DosIoctlObjectInfo, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// Commit the same owned open object without moving its cursor or
     /// changing access/sharing. A proven read-only disk open has no writes
     /// to commit; a backend must never reopen a pathname to obtain rights.
-    fn win16_file_commit(
-        &mut self,
-        _file: Win16HostFile,
-    ) -> Result<(), dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+    fn win16_file_commit(&mut self, _file: Win16HostFile) -> Result<(), dos_kernel::DosHostError> {
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// Return (packed DOS local time, packed DOS local date) for the owned
     /// open object, including read-only files. No guest pointer crosses here.
@@ -1549,7 +1615,9 @@ pub trait RuntimeHost:
         &mut self,
         _file: Win16HostFile,
     ) -> Result<(u16, u16), dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// Update only last-write time through the retained object and its
     /// existing rights. Validate DOS calendar fields and local-zone rules.
@@ -1559,7 +1627,9 @@ pub trait RuntimeHost:
         _time: u16,
         _date: u16,
     ) -> Result<(), dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// Query the owned open mode before DOS inspects a caller buffer. This
     /// is authoritative host state, never a guest-writable SFT projection.
@@ -1567,7 +1637,9 @@ pub trait RuntimeHost:
         &mut self,
         _file: Win16HostFile,
     ) -> Result<dos_kernel::DosFileAccess, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// DOS transfers borrow host-owned buffers, never guest addresses. Keep
     /// short reads/writes, and validate access even for a zero-byte transfer.
@@ -1576,7 +1648,9 @@ pub trait RuntimeHost:
         _file: Win16HostFile,
         _output: &mut [u8],
     ) -> Result<usize, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// Empty disk writes truncate/extend at the current position. Empty
     /// character-device writes do not apply disk truncation semantics.
@@ -1585,7 +1659,9 @@ pub trait RuntimeHost:
         _file: Win16HostFile,
         _input: &[u8],
     ) -> Result<usize, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     /// DOS Start offsets use all 32 bits; Current/End offsets are signed.
     /// Reject an unrepresentable target before changing the shared cursor.
@@ -1595,13 +1671,17 @@ pub trait RuntimeHost:
         _offset: i32,
         _origin: dos_kernel::DosSeekOrigin,
     ) -> Result<u32, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     fn win16_dos_file_close(
         &mut self,
         _file: Win16HostFile,
     ) -> Result<Win16HostFileClose, dos_kernel::DosHostError> {
-        Err(dos_kernel::DosHostError::new(dos_kernel::DosErrorCode::InvalidFunction))
+        Err(dos_kernel::DosHostError::new(
+            dos_kernel::DosErrorCode::InvalidFunction,
+        ))
     }
     fn win16_lz_start(&mut self) -> Result<i16, RuntimeError> {
         Err(RuntimeError::new(
@@ -1730,34 +1810,18 @@ pub trait RuntimeHost:
             "host version information read is unavailable",
         ))
     }
-    #[allow(clippy::too_many_arguments)]
     fn win16_ver_find_file(
         &mut self,
-        _flags: u16,
-        _file: &[u8],
-        _windows_dir: &[u8],
-        _app_dir: &[u8],
-        _dir_buffer: Vec<u8>,
-        _dir_capacity: u16,
-        _file_buffer: Vec<u8>,
-        _file_capacity: u16,
-    ) -> Result<(u32, Vec<u8>, u16, Vec<u8>, u16), RuntimeError> {
+        _request: Win16VersionSearch<'_>,
+    ) -> Result<Win16VersionSearchResult, RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,
             "host version file search is unavailable",
         ))
     }
-    #[allow(clippy::too_many_arguments)]
     fn win16_ver_install_file(
         &mut self,
-        _flags: u16,
-        _source: &[u8],
-        _destination: &[u8],
-        _source_dir: &[u8],
-        _destination_dir: &[u8],
-        _current_dir: &[u8],
-        _scratch: Vec<u8>,
-        _capacity: u16,
+        _request: Win16VersionInstall<'_>,
     ) -> Result<(u32, Vec<u8>, u16), RuntimeError> {
         Err(RuntimeError::new(
             DiagnosticKind::CompatibilityGap,
@@ -2135,6 +2199,18 @@ pub trait RuntimeHost:
             "host Win16 communications flush is unavailable",
         ))
     }
+
+    /// Report CTS, DSR, and RLSD for one open serial device.
+    fn win16_comm_lines(
+        &mut self,
+        _port: Win16HostCommPort,
+    ) -> Result<Win16HostCommLines, RuntimeError> {
+        Err(RuntimeError::new(
+            DiagnosticKind::CompatibilityGap,
+            "host Win16 communications modem status is unavailable",
+        ))
+    }
+
     /// Store opaque profile bytes through the same private-profile file as the
     /// string APIs. `data` is not text. A null data slice is a null structure.
     fn win16_profile_struct_write(

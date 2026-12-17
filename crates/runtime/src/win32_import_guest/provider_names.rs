@@ -32,8 +32,11 @@ impl SystemProviderQueryName {
 }
 
 fn ansi_provider_query_name(value: &[u8]) -> Result<(Vec<u8>, Vec<u8>), RuntimeError> {
-    if value.is_empty() || value.contains(&0)
-        || value.iter().any(|unit| matches!(*unit, b'/' | b'\\' | b':'))
+    if value.is_empty()
+        || value.contains(&0)
+        || value
+            .iter()
+            .any(|unit| matches!(*unit, b'/' | b'\\' | b':'))
     {
         return Err(invalid_query());
     }
@@ -47,32 +50,42 @@ fn ansi_provider_query_name(value: &[u8]) -> Result<(Vec<u8>, Vec<u8>), RuntimeE
     let identity_len = value.len() - if remove_marker { 1 } else { 0 };
     let extension_len = if append_extension { 4 } else { 0 };
     let identity_capacity = identity_len.checked_add(extension_len).ok_or_else(|| {
-        RuntimeError::new(Kind::ResourceExhausted, "system-provider identity length overflowed")
-    })?;
-    let mut identity = Vec::new();
-    identity.try_reserve_exact(identity_capacity).map_err(|error| {
-        RuntimeError::with_source(
+        RuntimeError::new(
             Kind::ResourceExhausted,
-            "reserve system-provider query identity",
-            error,
+            "system-provider identity length overflowed",
         )
     })?;
+    let mut identity = Vec::new();
+    identity
+        .try_reserve_exact(identity_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve system-provider query identity",
+                error,
+            )
+        })?;
     identity.extend(value[..identity_len].iter().map(u8::to_ascii_lowercase));
     if append_extension {
         identity.extend_from_slice(b".dll");
     }
 
     let native_capacity = value.len().checked_add(extension_len).ok_or_else(|| {
-        RuntimeError::new(Kind::ResourceExhausted, "native provider query length overflowed")
-    })?;
-    let mut native_query = Vec::new();
-    native_query.try_reserve_exact(native_capacity).map_err(|error| {
-        RuntimeError::with_source(
+        RuntimeError::new(
             Kind::ResourceExhausted,
-            "reserve native system-provider query spelling",
-            error,
+            "native provider query length overflowed",
         )
     })?;
+    let mut native_query = Vec::new();
+    native_query
+        .try_reserve_exact(native_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve native system-provider query spelling",
+                error,
+            )
+        })?;
     native_query.extend_from_slice(value);
     if append_extension {
         native_query.extend_from_slice(b".dll");
@@ -81,7 +94,8 @@ fn ansi_provider_query_name(value: &[u8]) -> Result<(Vec<u8>, Vec<u8>), RuntimeE
 }
 
 fn wide_provider_query_name(value: &[u16]) -> Result<(Vec<u16>, Vec<u16>), RuntimeError> {
-    if value.is_empty() || value.contains(&0)
+    if value.is_empty()
+        || value.contains(&0)
         || value.iter().any(|unit| matches!(*unit, 0x2f | 0x5c | 0x3a))
     {
         return Err(invalid_query());
@@ -96,16 +110,21 @@ fn wide_provider_query_name(value: &[u16]) -> Result<(Vec<u16>, Vec<u16>), Runti
     let identity_len = value.len() - if remove_marker { 1 } else { 0 };
     let extension_len = if append_extension { 4 } else { 0 };
     let identity_capacity = identity_len.checked_add(extension_len).ok_or_else(|| {
-        RuntimeError::new(Kind::ResourceExhausted, "system-provider identity length overflowed")
-    })?;
-    let mut identity = Vec::new();
-    identity.try_reserve_exact(identity_capacity).map_err(|error| {
-        RuntimeError::with_source(
+        RuntimeError::new(
             Kind::ResourceExhausted,
-            "reserve system-provider query identity",
-            error,
+            "system-provider identity length overflowed",
         )
     })?;
+    let mut identity = Vec::new();
+    identity
+        .try_reserve_exact(identity_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve system-provider query identity",
+                error,
+            )
+        })?;
     identity.extend(value[..identity_len].iter().map(|unit| {
         if (b'A' as u16..=b'Z' as u16).contains(unit) {
             *unit + 0x20
@@ -118,16 +137,21 @@ fn wide_provider_query_name(value: &[u16]) -> Result<(Vec<u16>, Vec<u16>), Runti
     }
 
     let native_capacity = value.len().checked_add(extension_len).ok_or_else(|| {
-        RuntimeError::new(Kind::ResourceExhausted, "native provider query length overflowed")
-    })?;
-    let mut native_query = Vec::new();
-    native_query.try_reserve_exact(native_capacity).map_err(|error| {
-        RuntimeError::with_source(
+        RuntimeError::new(
             Kind::ResourceExhausted,
-            "reserve native system-provider query spelling",
-            error,
+            "native provider query length overflowed",
         )
     })?;
+    let mut native_query = Vec::new();
+    native_query
+        .try_reserve_exact(native_capacity)
+        .map_err(|error| {
+            RuntimeError::with_source(
+                Kind::ResourceExhausted,
+                "reserve native system-provider query spelling",
+                error,
+            )
+        })?;
     native_query.extend_from_slice(value);
     if append_extension {
         native_query.extend([b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16]);
@@ -171,9 +195,8 @@ impl ResolvedSystemProviderPath {
             .iter()
             .rposition(|unit| *unit == b'.')
             .is_some_and(|dot| dot != 0 && dot + 1 < leaf.len());
-        let add_suppression_marker = !has_extension
-            && leaf.last() != Some(&b'.')
-            && ordinary_ascii_drive_path(path);
+        let add_suppression_marker =
+            !has_extension && leaf.last() != Some(&b'.') && ordinary_ascii_drive_path(path);
         let mut identity_basename = copy_bytes(leaf)?;
         identity_basename.make_ascii_lowercase();
         let native_length = path
@@ -186,13 +209,15 @@ impl ResolvedSystemProviderPath {
                 )
             })?;
         let mut native_path = Vec::new();
-        native_path.try_reserve_exact(native_length).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve native resolved System32 provider path",
-                error,
-            )
-        })?;
+        native_path
+            .try_reserve_exact(native_length)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve native resolved System32 provider path",
+                    error,
+                )
+            })?;
         native_path.extend_from_slice(path);
         if add_suppression_marker {
             native_path.push(b'.');

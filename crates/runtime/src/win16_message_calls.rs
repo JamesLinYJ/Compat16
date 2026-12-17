@@ -4,6 +4,8 @@
 //! installed as native Windows function pointers. Native queue/timer ownership
 //! remains with the USER worker; this module owns only the Win16 ABI mapping.
 
+use crate::invocation::{GuestMessage, Win16Call};
+
 use std::collections::BTreeMap;
 
 use guest_core::{Registers, memory::Memory};
@@ -13,30 +15,28 @@ use super::{Win16State, guest_ranges::GuestOutputRange, windows::WindowReturn};
 use crate::win16_host_message_calls::Win16MessageCallContinuation;
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16HostClass, Win16HostWindow,
-    Win16MessageCall, Win16MessageParam, Win16ScalarMessage,
-    Win16WindowInputMessage, Win16WindowOperation,
+    Win16MessageCall, Win16MessageParam, Win16ScalarMessage, Win16WindowInputMessage,
+    Win16WindowOperation,
 };
 
+#[path = "win16_message_calls/broadcast.rs"]
+mod broadcast;
 #[path = "win16_dialog_item_messages.rs"]
 mod dialog_item_messages;
-#[path = "win16_message_calls/send_message.rs"]
-mod send_message;
+#[path = "win16_message_calls/registered.rs"]
+mod registered;
 #[cfg(test)]
 #[path = "win16_scroll_message_tests.rs"]
 mod scroll_message_tests;
-#[path = "win16_message_calls/broadcast.rs"]
-mod broadcast;
-#[path = "win16_message_calls/registered.rs"]
-mod registered;
+#[path = "win16_message_calls/send_message.rs"]
+mod send_message;
 #[path = "win16_message_calls/timers.rs"]
 mod timers;
 pub(super) use timers::{Win16TimerRegistration, Win16TimerRegistrations};
 #[path = "win16_message_calls/dialog.rs"]
 mod dialog;
 pub(in crate::win16_runtime) use dialog_item_messages::prepare_dialog_item_send_message;
-pub(in crate::win16_runtime) use send_message::{
-    prepare_send_message, SendMessagePreparation,
-};
+pub(in crate::win16_runtime) use send_message::{SendMessagePreparation, prepare_send_message};
 
 const WM_COMMAND: u16 = 0x0111;
 const WM_ACTIVATEAPP: u16 = 0x001c;
@@ -71,7 +71,19 @@ impl Win16State {
                     l_param,
                 },
             )) => self.begin_dialog_item_message(
-                registers, memory, host, dialog, id, message, w_param, l_param, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                dialog,
+                id,
+                GuestMessage {
+                    message,
+                    w_param,
+                    l_param,
+                },
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::SendMessage {
@@ -81,11 +93,9 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                match prepare_send_message(
-                    self, window, message, w_param, l_param, memory, host,
-                )? {
-                    SendMessagePreparation::Immediate { value, return_kind } =>
-                        self.complete_return(
+                match prepare_send_message(self, window, message, w_param, l_param, memory, host)? {
+                    SendMessagePreparation::Immediate { value, return_kind } => self
+                        .complete_return(
                             registers,
                             return_to.0,
                             return_to.1,
@@ -93,10 +103,14 @@ impl Win16State {
                             value,
                             return_kind,
                         ),
-                    SendMessagePreparation::Prepared { operation, continuation } =>
-                        self.begin_window_operation(
-                            registers, memory, host, operation, continuation, return_to,
-                        ),
+                    SendMessagePreparation::Prepared(prepared) => self.begin_window_operation(
+                        registers,
+                        memory,
+                        host,
+                        prepared.operation,
+                        prepared.continuation,
+                        return_to,
+                    ),
                 }
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
@@ -107,26 +121,56 @@ impl Win16State {
                     l_param,
                 },
             )) => {
-                if matches!(message, crate::WM_DDE_DATA | crate::WM_DDE_POKE | crate::WM_DDE_ADVISE | crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE) {
+                if matches!(
+                    message,
+                    crate::WM_DDE_DATA
+                        | crate::WM_DDE_POKE
+                        | crate::WM_DDE_ADVISE
+                        | crate::WM_DDE_REQUEST
+                        | crate::WM_DDE_UNADVISE
+                ) {
                     let post = match message {
                         crate::WM_DDE_REQUEST | crate::WM_DDE_UNADVISE => {
                             use crate::win16_host_message_calls::DdeScalarPost;
-                            let kind = if message == crate::WM_DDE_REQUEST { DdeScalarPost::Request } else { DdeScalarPost::Unadvise };
+                            let kind = if message == crate::WM_DDE_REQUEST {
+                                DdeScalarPost::Request
+                            } else {
+                                DdeScalarPost::Unadvise
+                            };
                             self.prepare_public_dde_scalar_post(kind, window, w_param, l_param)
                         }
-                        crate::WM_DDE_POKE => self.prepare_public_dde_poke_post(window, w_param, l_param, memory)?,
-                        crate::WM_DDE_DATA => self.prepare_public_dde_data_post(window, w_param, l_param, memory)?,
-                        _ => self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?,
+                        crate::WM_DDE_POKE => {
+                            self.prepare_public_dde_poke_post(window, w_param, l_param, memory)?
+                        }
+                        crate::WM_DDE_DATA => {
+                            self.prepare_public_dde_data_post(window, w_param, l_param, memory)?
+                        }
+                        _ => {
+                            self.prepare_public_dde_advise_post(window, w_param, l_param, memory)?
+                        }
                     };
                     let Some((call, continuation)) = post else {
-                        return self.complete_return(registers, return_to.0, return_to.1, return_to.2,
-                            0, Win16ReturnKind::Word);
+                        return self.complete_return(
+                            registers,
+                            return_to.0,
+                            return_to.1,
+                            return_to.2,
+                            0,
+                            Win16ReturnKind::Word,
+                        );
                     };
-                    return self.begin_message_call(registers, memory, host, call, continuation, return_to);
+                    return self.begin_message_call(
+                        registers,
+                        memory,
+                        host,
+                        call,
+                        continuation,
+                        return_to,
+                    );
                 }
-                let call = if let Some(call) = self.registered_message_call(
-                    window, message, w_param, l_param, true,
-                ) {
+                let call = if let Some(call) =
+                    self.registered_message_call(window, message, w_param, l_param, true)
+                {
                     Some(call)
                 } else if message == crate::WM_DDE_ACK {
                     self.public_dde_item_ack_post(window, w_param, l_param)
@@ -136,28 +180,56 @@ impl Win16State {
                     broadcast::prepare_broadcast_call(self, message, w_param, l_param, host, false)
                 } else {
                     self.prepare_message_call(window, message, w_param, l_param, host, false)?
-                        .map(|(window, l_param, guest_class)| Win16MessageCall::PostMessage {
-                            window, message, w_param, l_param, guest_class,
-                        })
+                        .map(
+                            |(window, l_param, guest_class)| Win16MessageCall::PostMessage {
+                                window,
+                                message,
+                                w_param,
+                                l_param,
+                                guest_class,
+                            },
+                        )
                 };
                 let Some(call) = call else {
                     return self.complete_return(
-                        registers, return_to.0, return_to.1, return_to.2, 0, Win16ReturnKind::Word,
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
                     );
                 };
-                let continuation = if let Win16MessageCall::PostMessage { window, l_param, .. } = &call
+                let continuation = if let Win16MessageCall::PostMessage {
+                    window, l_param, ..
+                } = &call
                     && let Some(ack) = l_param.dde_item_ack()
                 {
                     Win16MessageCallContinuation::DdeItemAckPost {
-                        owner: self.tasks.current().ok_or_else(|| RuntimeError::new(Kind::InternalInvariant, "posted item ACK lost its task"))?,
-                        recipient: *window, ack,
+                        owner: self.tasks.current().ok_or_else(|| {
+                            RuntimeError::new(
+                                Kind::InternalInvariant,
+                                "posted item ACK lost its task",
+                            )
+                        })?,
+                        recipient: *window,
+                        ack,
                     }
                 } else if let Win16MessageCall::PostMessage {
-                    window: recipient, l_param: Win16MessageParam::DdeTerminate { peer: sender }, ..
-                } = &call {
-                    Win16MessageCallContinuation::DdeTerminatePost { sender: *sender, recipient: *recipient, guest_peer: window }
+                    window: recipient,
+                    l_param: Win16MessageParam::DdeTerminate { peer: sender },
+                    ..
+                } = &call
+                {
+                    Win16MessageCallContinuation::DdeTerminatePost {
+                        sender: *sender,
+                        recipient: *recipient,
+                        guest_peer: window,
+                    }
                 } else {
-                    Win16MessageCallContinuation::Boolean { return_kind: Win16ReturnKind::Word }
+                    Win16MessageCallContinuation::Boolean {
+                        return_kind: Win16ReturnKind::Word,
+                    }
                 };
                 self.begin_message_call(registers, memory, host, call, continuation, return_to)
             }
@@ -190,29 +262,48 @@ impl Win16State {
                         Win16ReturnKind::Word,
                     );
                 }
-                let Some((owner, bound_task, generation, queue)) = self.user_task_queue
+                let Some((owner, bound_task, generation, queue)) = self
+                    .user_task_queue
                     .filter(|(_, bound_task, _, _)| *bound_task == task)
                 else {
-                    return self.complete_return(registers, return_to.0, return_to.1,
-                        return_to.2, 0, Win16ReturnKind::Word);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        Win16ReturnKind::Word,
+                    );
                 };
                 let sequence = self.next_app_notification_sequence;
-                self.next_app_notification_sequence = sequence.checked_add(1).ok_or_else(||
-                    RuntimeError::new(Kind::ResourceExhausted,
-                        "Win16 PostAppMessage source sequence is exhausted"))?;
-                self.begin_post_guest_notification(registers, memory, host,
+                self.next_app_notification_sequence = sequence.checked_add(1).ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::ResourceExhausted,
+                        "Win16 PostAppMessage source sequence is exhausted",
+                    )
+                })?;
+                self.begin_post_guest_notification(
+                    registers,
+                    memory,
+                    host,
                     crate::Win16GuestNotification {
                         target: crate::Win16GuestNotificationTarget::Task {
-                            owner, guest_htask: bound_task,
-                            task_selector_generation: generation, queue,
+                            owner,
+                            guest_htask: bound_task,
+                            task_selector_generation: generation,
+                            queue,
                         },
                         source: crate::Win16GuestNotificationSource {
                             id: crate::WIN16_APP_MESSAGE_NOTIFICATION_SOURCE_ID,
                             generation,
                             sequence,
                         },
-                        message, w_param, l_param,
-                    }, return_to)
+                        message,
+                        w_param,
+                        l_param,
+                    },
+                    return_to,
+                )
             }
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::WaitMessage,
@@ -234,7 +325,16 @@ impl Win16State {
                     callback,
                 },
             )) => self.begin_user_timer(
-                registers, memory, host, window, timer_id, interval, callback, false, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, timer_id),
+                interval,
+                callback,
+                false,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::SetSystemTimer {
@@ -244,17 +344,42 @@ impl Win16State {
                     callback,
                 },
             )) => self.begin_user_timer(
-                registers, memory, host, window, timer_id, interval, callback, true, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, timer_id),
+                interval,
+                callback,
+                true,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::KillTimer { window, timer_id },
             )) => self.begin_user_kill_timer(
-                registers, memory, host, window, timer_id, false, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                window,
+                timer_id,
+                false,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::KillSystemTimer { window, timer_id },
             )) => self.begin_user_kill_timer(
-                registers, memory, host, window, timer_id, true, return_to,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                window,
+                timer_id,
+                true,
+                return_to,
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::SetFocus { window },
@@ -353,10 +478,15 @@ impl Win16State {
                 let output = if message == 0 {
                     None
                 } else {
-                    let pointer = self.selectors.pointer_from_far(message)
+                    let pointer = self
+                        .selectors
+                        .pointer_from_far(message)
                         .map_err(crate::runtime_error)?;
                     Some(GuestOutputRange::capture(
-                        self, memory, pointer, win16_abi::Msg16::SIZE,
+                        self,
+                        memory,
+                        pointer,
+                        win16_abi::Msg16::SIZE,
                     )?)
                 };
                 self.begin_message_call(
@@ -412,19 +542,17 @@ impl Win16State {
             ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::GetKeyboardState { output },
-            )) => {
-                self.begin_message_call(
-                    registers,
-                    memory,
-                    host,
-                    Win16MessageCall::GetKeyboardState,
-                    Win16MessageCallContinuation::GetKeyboardState {
-                        output_far: output,
-                        output_range: None,
-                    },
-                    return_to,
-                )
-            }
+            )) => self.begin_message_call(
+                registers,
+                memory,
+                host,
+                Win16MessageCall::GetKeyboardState,
+                Win16MessageCallContinuation::GetKeyboardState {
+                    output_far: output,
+                    output_range: None,
+                },
+                return_to,
+            ),
             Win16ApiRequest::User(win16_abi::Win16UserRequest::Messages(
                 win16_abi::Win16UserMessagesRequest::SetKeyboardState { state },
             )) => self.begin_message_call(
@@ -448,7 +576,18 @@ impl Win16State {
                 // Execute the FAR procedure on the guest CPU using the checked
                 // reentrant WndProc stack contract.
                 self.begin_call_window_proc(
-                    registers, memory, host, procedure, window, message, w_param, l_param,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
+                    procedure,
+                    window,
+                    GuestMessage {
+                        message,
+                        w_param,
+                        l_param,
+                    },
                     return_to,
                 )
             }
@@ -478,8 +617,10 @@ impl Win16State {
         if message == super::messages::WM_PAINT && w_param != 0 && !send {
             // Posting a borrowed drawing context needs an asynchronous lease;
             // the synchronous paint bridge cannot promise that lifetime.
-            host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                "Win16 PostMessage with a paint HDC requires an asynchronous drawing-context lease"));
+            host.report_diagnostic(&Diagnostic::warning(
+                Kind::CompatibilityGap,
+                "Win16 PostMessage with a paint HDC requires an asynchronous drawing-context lease",
+            ));
             return Ok(None);
         }
         let Some(&window) = self
@@ -504,9 +645,9 @@ impl Win16State {
                 // scalar SendMessage host path.
                 return Ok(None);
             }
-            let Some(queued) = self.prepare_guest_dispatch_mdi_message(
-                guest_window, message, w_param, l_param,
-            )? else {
+            let Some(queued) =
+                self.prepare_guest_dispatch_mdi_message(guest_window, message, w_param, l_param)?
+            else {
                 host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                     format!("Win16 PostMessage MDI message 0x{message:04X} has invalid endpoint or guest parameters")));
                 return Ok(None);
@@ -554,8 +695,10 @@ impl Win16State {
             let other_task_queue = match self.activation_queue_for_task(l_param as u16) {
                 Ok(queue) => queue,
                 Err(error) => {
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                        format!("Win16 WM_ACTIVATEAPP task identity was not mapped: {error}")));
+                    host.report_diagnostic(&Diagnostic::warning(
+                        Kind::CompatibilityGap,
+                        format!("Win16 WM_ACTIVATEAPP task identity was not mapped: {error}"),
+                    ));
                     return Ok(None);
                 }
             };
@@ -567,13 +710,18 @@ impl Win16State {
             let notification = match self.parent_notification_from_guest(w_param, l_param) {
                 Ok(notification) => notification,
                 Err(error) => {
-                    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                        format!("Win16 WM_PARENTNOTIFY layout was not mapped: {error}")));
+                    host.report_diagnostic(&Diagnostic::warning(
+                        Kind::CompatibilityGap,
+                        format!("Win16 WM_PARENTNOTIFY layout was not mapped: {error}"),
+                    ));
                     return Ok(None);
                 }
             };
-            if !send && matches!(notification.data,
-                crate::Win16HostParentNotificationData::Child { .. })
+            if !send
+                && matches!(
+                    notification.data,
+                    crate::Win16HostParentNotificationData::Child { .. }
+                )
             {
                 host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
                     "Win16 PostMessage WM_PARENTNOTIFY child HWND needs a lifetime-bound asynchronous lease"));
@@ -582,11 +730,15 @@ impl Win16State {
             Win16MessageParam::ParentNotification(notification)
         } else if message == WM_CTLCOLOR {
             if send {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "synchronous WM_CTLCOLOR bypassed its typed HDC lease and HBRUSH result route"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "synchronous WM_CTLCOLOR bypassed its typed HDC lease and HBRUSH result route",
+                ));
             }
-            host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-                "Win16 PostMessage WM_CTLCOLOR cannot retain its HDC lease until dequeue"));
+            host.report_diagnostic(&Diagnostic::warning(
+                Kind::CompatibilityGap,
+                "Win16 PostMessage WM_CTLCOLOR cannot retain its HDC lease until dequeue",
+            ));
             return Ok(None);
         } else if Win16ScalarMessage::is_timer_message(message) && !send {
             // The host queues this through an opaque WPARAM token and its
@@ -612,16 +764,19 @@ impl Win16State {
 
     fn begin_user_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        window: u16,
-        timer_id: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        (window, timer_id): (u16, u16),
         interval: u16,
         callback: u32,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let Some(native_window) = self
             .window_handles
             .get(&window)
@@ -639,18 +794,26 @@ impl Win16State {
                 );
             }
             return self.begin_set_timer(
-                registers, memory, host, window, None, timer_id, interval, callback, system,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                (window, None),
+                (timer_id, interval),
+                callback,
+                system,
                 return_to,
             );
         };
         self.begin_set_timer(
-            registers,
-            memory,
-            host,
-            window,
-            Some(native_window),
-            timer_id,
-            interval,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            (window, Some(native_window)),
+            (timer_id, interval),
             callback,
             system,
             return_to,
@@ -659,14 +822,18 @@ impl Win16State {
 
     fn begin_user_kill_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         window: u16,
         timer_id: u16,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         let Some(registration) = self.timers.get(window, timer_id, system) else {
             return self.complete_return(
                 registers,
@@ -707,17 +874,19 @@ impl Win16State {
 
     fn begin_set_timer(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        guest_window: u16,
-        native_window: Option<crate::Win16HostWindow>,
-        requested_id: u16,
-        interval: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        (guest_window, native_window): (u16, Option<crate::Win16HostWindow>),
+        (requested_id, interval): (u16, u16),
         callback: u32,
         system: bool,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+
         if callback != 0 {
             self.check_guest_procedure(callback, memory)?;
         }
@@ -727,8 +896,12 @@ impl Win16State {
         // window-bound ID, retain the existing allocation behavior rather
         // than rejecting applications that depend on it.
         let needs_id = requested_id == 0
-            || (!system && guest_window == 0
-                && self.timers.get(guest_window, requested_id, system).is_none());
+            || (!system
+                && guest_window == 0
+                && self
+                    .timers
+                    .get(guest_window, requested_id, system)
+                    .is_none());
         let guest_timer_id = if needs_id {
             let Some(id) = self.timers.allocate_guest_id(guest_window, system) else {
                 host.report_diagnostic(&Diagnostic::warning(
@@ -810,7 +983,9 @@ impl Win16State {
                 );
             };
             if focus {
-                Win16MessageCall::SetFocus { window: Some(window) }
+                Win16MessageCall::SetFocus {
+                    window: Some(window),
+                }
             } else {
                 Win16MessageCall::SetCapture { window }
             }
@@ -846,10 +1021,8 @@ impl Win16State {
             }
             _ => None,
         };
-        if let (
-            Win16MessageCallContinuation::GetKeyboardState { output_range, .. },
-            Some(range),
-        ) = (&mut continuation, keyboard_state_output)
+        if let (Win16MessageCallContinuation::GetKeyboardState { output_range, .. }, Some(range)) =
+            (&mut continuation, keyboard_state_output)
         {
             *output_range = Some(range);
         }
@@ -881,7 +1054,12 @@ impl Win16State {
                 super::windows::WindowCallbackContinuation::GuestProcedureCall {
                     forwarded: Some(source),
                 } => {
-                    return Some((source.window, source.message, source.w_param, source.l_param));
+                    return Some((
+                        source.window,
+                        source.message,
+                        source.w_param,
+                        source.l_param,
+                    ));
                 }
                 _ => {}
             }

@@ -18,13 +18,13 @@ use crate::{
 };
 
 use super::super::win16_ole1_server_registration::validate_server_registration;
+use super::super::win16_ole1_server_state::Ole1ServerState;
 use super::super::win16_ole1_server_state::{
     OLE_ERROR_ADDRESS, OLE_ERROR_CLASS, OLE_ERROR_COMMAND, OLE_ERROR_HANDLE, OLE_ERROR_MEMORY,
     OLE_ERROR_NAME, OLE_ERROR_OBJECT, OLE_ERROR_PROTOCOL, OLE_ERROR_TERMINATE, OLE_OK,
     OLE_WAIT_FOR_RELEASE, Ole1ReleasePhase, Ole1ReleaseTarget, Ole1ServerHandle, Ole1ServerUse,
 };
 use super::super::win16_ole1_server_wire::{Ole1ServerWireError, selector_error};
-use super::super::win16_ole1_server_state::Ole1ServerState;
 use super::Win16State;
 
 fn wire_status_or_runtime(error: Ole1ServerWireError) -> Result<u16, RuntimeError> {
@@ -117,12 +117,14 @@ pub(super) fn post_termination_exact(
     let result = post_termination_host_call(state, owner, post.target, post.binding, host);
     match result {
         Ok(()) => {
-            state.mark_termination_posted(owner, post.target, post.binding).map_err(|status| {
-                RuntimeError::new(
-                    crate::DiagnosticKind::InternalInvariant,
-                    format!("cannot commit exact OLE1 TERMINATE receipt ({status})"),
-                )
-            })?;
+            state
+                .mark_termination_posted(owner, post.target, post.binding)
+                .map_err(|status| {
+                    RuntimeError::new(
+                        crate::DiagnosticKind::InternalInvariant,
+                        format!("cannot commit exact OLE1 TERMINATE receipt ({status})"),
+                    )
+                })?;
             state.acknowledge_committed_sync_source(host);
             Ok(())
         }

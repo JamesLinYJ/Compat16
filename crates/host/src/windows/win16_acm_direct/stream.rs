@@ -1,3 +1,15 @@
+pub(super) struct StreamHeader {
+    pub header_token: u64,
+    pub flags: u32,
+    pub status: u32,
+    pub user: u32,
+    pub source_user: u32,
+    pub destination_user: u32,
+    pub source: Vec<u8>,
+    pub destination: Vec<u8>,
+    pub reserved: [u32; GUEST_RESERVED_DWORDS],
+}
+
 use std::collections::HashMap;
 use std::ptr;
 
@@ -400,16 +412,20 @@ pub(super) fn size(
 pub(super) fn prepare(
     host: &mut Win16AcmHost,
     handle: Handle,
-    header_token: u64,
-    flags: u32,
-    status: u32,
-    user: u32,
-    source_user: u32,
-    destination_user: u32,
-    source: Vec<u8>,
-    destination: Vec<u8>,
-    _reserved: [u32; GUEST_RESERVED_DWORDS],
+    header: StreamHeader,
 ) -> Result<ResultValue, RuntimeError> {
+    let StreamHeader {
+        header_token,
+        flags,
+        status,
+        user,
+        source_user,
+        destination_user,
+        source,
+        destination,
+        reserved: _reserved,
+    } = header;
+
     let Some(header) = NativeHeader::new(
         status,
         user,

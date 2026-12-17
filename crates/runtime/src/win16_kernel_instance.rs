@@ -203,13 +203,12 @@ impl Win16State {
     ) -> Option<NeSegmentInfo> {
         let module_handle = (procedure_or_module_segment >> 16) as u16;
         let segment_number = procedure_or_module_segment as u16;
-        if let Some(record) = self.modules.records.get(&module_handle) {
-            if record.handle == module_handle
-                && record.external_application.is_none()
-                && !matches!(record.state, ModuleState::Unloading | ModuleState::Retired)
-            {
-                return self.ne_segment_by_number(record.handle, segment_number);
-            }
+        if let Some(record) = self.modules.records.get(&module_handle)
+            && record.handle == module_handle
+            && record.external_application.is_none()
+            && !matches!(record.state, ModuleState::Unloading | ModuleState::Retired)
+        {
+            return self.ne_segment_by_number(record.handle, segment_number);
         }
 
         let procedure = self
@@ -293,11 +292,25 @@ impl Win16State {
             None => 0,
         };
         let cb_segment = size_word(segment.file_size)?;
-        let allocation = record
+        // Library segments live in GlobalHeap. The task image keeps its
+        // segments in the reserved arena, so there is no heap allocation to
+        // size; the loaded segment's memory size is the allocated length.
+        let cb_alloc = match record
             .allocations
             .iter()
-            .find(|allocation| allocation.selector.raw().0 == selector)?;
-        let cb_alloc = size_word(self.heap.reserved_capacity(allocation.handle).ok()?)?;
+            .find(|allocation| allocation.selector.raw().0 == selector)
+        {
+            Some(allocation) => size_word(self.heap.reserved_capacity(allocation.handle).ok()?)?,
+            None => {
+                let resident = record
+                    .loaded
+                    .as_ref()?
+                    .segments
+                    .iter()
+                    .find(|segment| segment.selector.0 == selector)?;
+                size_word(resident.memory_size)?
+            }
+        };
         let handle = *self.loaded_segment_handles.get(&selector)?;
         Some(NeSegmentInfo {
             handle,

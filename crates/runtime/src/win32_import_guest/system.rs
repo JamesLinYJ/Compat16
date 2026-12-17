@@ -1,6 +1,6 @@
 //! Task LastError and system-query structure codecs for PE32 services.
 
-use guest_core::{memory::Memory, GuestMemory};
+use guest_core::{GuestMemory, memory::Memory};
 use x86_cpu::Cpu;
 use zerocopy::IntoBytes;
 use zerocopy::byteorder::{U16, U32};
@@ -11,26 +11,44 @@ use wire::{
     PROCESSOR_ARCHITECTURE_INTEL, PROCESSOR_INTEL_486, PROCESSOR_INTEL_PENTIUM, SystemInfo32,
 };
 
-use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win32HostImportValue as V,
-    Win32HostServiceOperation as O, Win32HostSystemCall as C, Win32ImportTextEncoding as E};
 use crate::win32_import_catalog::Win32ImportService as A;
 use crate::win32_import_state::{Win32ImportState, Win32ServiceGate};
+use crate::{
+    DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win32HostImportValue as V,
+    Win32HostServiceOperation as O, Win32HostSystemCall as C, Win32ImportTextEncoding as E,
+};
 
-use super::{Win32GuestReturn, expect_dword, invariant, invoke};
 use super::memory::{self, GuestOutput};
+use super::{Win32GuestReturn, expect_dword, invariant, invoke};
 
-pub(super) fn runtime_service(state: &mut Win32ImportState, service: A, a: &[u32])
-    -> Result<Win32GuestReturn, RuntimeError> {
+pub(super) fn runtime_service(
+    state: &mut Win32ImportState,
+    service: A,
+    a: &[u32],
+) -> Result<Win32GuestReturn, RuntimeError> {
     match service {
         A::GetLastError => Ok(ret(state.last_error())),
-        A::SetLastError => { state.set_last_error(a[0]); Ok(Win32GuestReturn { eax: None, edx: None }) }
-        _ => Err(invariant("runtime dispatcher received a non-runtime service")),
+        A::SetLastError => {
+            state.set_last_error(a[0]);
+            Ok(Win32GuestReturn {
+                eax: None,
+                edx: None,
+            })
+        }
+        _ => Err(invariant(
+            "runtime dispatcher received a non-runtime service",
+        )),
     }
 }
 
-pub(super) fn dispatch(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu: &Cpu,
-    memory: &mut Memory, host: &mut impl RuntimeHost, a: &[u32])
-    -> Result<Win32GuestReturn, RuntimeError> {
+pub(super) fn dispatch(
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    cpu: &Cpu,
+    memory: &mut Memory,
+    host: &mut impl RuntimeHost,
+    a: &[u32],
+) -> Result<Win32GuestReturn, RuntimeError> {
     match gate.service {
         A::GetVersion | A::GetTickCount | A::GetCurrentProcessId | A::GetCurrentThreadId => {
             let call = match gate.service {
@@ -40,7 +58,12 @@ pub(super) fn dispatch(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu
                 A::GetCurrentThreadId => C::ThreadId,
                 _ => return Err(invariant("invalid scalar system service")),
             };
-            Ok(ret(expect_dword(invoke(state, gate, host, O::System(call))?)?))
+            Ok(ret(expect_dword(invoke(
+                state,
+                gate,
+                host,
+                O::System(call),
+            )?)?))
         }
         A::GetVersionExA | A::GetVersionExW => version_info(state, gate, memory, host, a[0]),
         A::GetSystemTime | A::GetLocalTime => {
@@ -49,41 +72,65 @@ pub(super) fn dispatch(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu
             let mut output = GuestOutput::new(memory, a[0], 16)?;
             let local = gate.service == A::GetLocalTime;
             let value = invoke(state, gate, host, O::System(C::SystemTime { local }))?;
-            let V::SystemTime(fields) = value else { return Err(invariant("system time DTO mismatch")); };
+            let V::SystemTime(fields) = value else {
+                return Err(invariant("system time DTO mismatch"));
+            };
             let mut bytes = [0_u8; 16];
             for (index, field) in fields.into_iter().enumerate() {
                 bytes[index * 2..index * 2 + 2].copy_from_slice(&field.to_le_bytes());
             }
             output.set(&bytes)?;
             memory::commit(memory, std::slice::from_mut(&mut output))?;
-            Ok(Win32GuestReturn { eax: None, edx: None })
+            Ok(Win32GuestReturn {
+                eax: None,
+                edx: None,
+            })
         }
         A::GetSystemTimeAsFileTime => {
             let mut output = GuestOutput::new(memory, a[0], 8)?;
             let value = invoke(state, gate, host, O::System(C::SystemTimeAsFileTime))?;
-            let V::FileTime(value) = value else { return Err(invariant("FILETIME DTO mismatch")); };
+            let V::FileTime(value) = value else {
+                return Err(invariant("FILETIME DTO mismatch"));
+            };
             output.set(&value.to_le_bytes())?;
             memory::commit(memory, std::slice::from_mut(&mut output))?;
-            Ok(Win32GuestReturn { eax: None, edx: None })
+            Ok(Win32GuestReturn {
+                eax: None,
+                edx: None,
+            })
         }
         A::QueryPerformanceCounter | A::QueryPerformanceFrequency => {
             let mut output = GuestOutput::new(memory, a[0], 8)?;
             let frequency = gate.service == A::QueryPerformanceFrequency;
-            let value = invoke(state, gate, host, O::System(C::QueryPerformance { frequency }))?;
+            let value = invoke(
+                state,
+                gate,
+                host,
+                O::System(C::QueryPerformance { frequency }),
+            )?;
             let V::ScalarQuery { success, value } = value else {
                 return Err(invariant("performance query DTO mismatch"));
             };
-            if success { output.set(&value.to_le_bytes())?; }
+            if success {
+                output.set(&value.to_le_bytes())?;
+            }
             memory::commit(memory, std::slice::from_mut(&mut output))?;
             Ok(ret(u32::from(success)))
         }
-        A::GetSystemInfo | A::GetNativeSystemInfo => system_info(state, gate, cpu, memory, host, a[0]),
+        A::GetSystemInfo | A::GetNativeSystemInfo => {
+            system_info(state, gate, cpu, memory, host, a[0])
+        }
         _ => Err(invariant("system dispatcher received a non-system service")),
     }
 }
 
-fn version_info(state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &mut Memory,
-    host: &mut impl RuntimeHost, pointer: u32) -> Result<Win32GuestReturn, RuntimeError> {
+fn version_info(
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    memory: &mut Memory,
+    host: &mut impl RuntimeHost,
+    pointer: u32,
+) -> Result<Win32GuestReturn, RuntimeError> {
     // These fixed PE32 records are encoded field-by-field because the host
     // windows-sys structs use native pointer width/alignment; the guest wire
     // contract is little-endian with 32-bit fields and guest-owned extents.
@@ -99,17 +146,35 @@ fn version_info(state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &m
     }
     let length = usize::try_from(size).map_err(|_| super::exhausted("OSVERSIONINFO"))?;
     let mut output = GuestOutput::new(memory, pointer, length)?;
-    let value = invoke(state, gate, host, O::System(C::VersionInfo {
-        encoding: if wide { E::Wide } else { E::Ansi }, extended: size == extended_size,
-    }))?;
-    let V::VersionInfo { success, major, minor, build, platform, service_pack,
-        service_pack_major, service_pack_minor, suite_mask, product_type } = value else {
+    let value = invoke(
+        state,
+        gate,
+        host,
+        O::System(C::VersionInfo {
+            encoding: if wide { E::Wide } else { E::Ansi },
+            extended: size == extended_size,
+        }),
+    )?;
+    let V::VersionInfo {
+        success,
+        major,
+        minor,
+        build,
+        platform,
+        service_pack,
+        service_pack_major,
+        service_pack_minor,
+        suite_mask,
+        product_type,
+    } = value
+    else {
         return Err(invariant("GetVersionEx returned an incompatible DTO"));
     };
     if success {
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length).map_err(|error| RuntimeError::with_source(
-            Kind::ResourceExhausted, "stage guest OSVERSIONINFO", error))?;
+        bytes.try_reserve_exact(length).map_err(|error| {
+            RuntimeError::with_source(Kind::ResourceExhausted, "stage guest OSVERSIONINFO", error)
+        })?;
         bytes.resize(length, 0);
         bytes[..4].copy_from_slice(&size.to_le_bytes());
         bytes[4..8].copy_from_slice(&major.to_le_bytes());
@@ -118,11 +183,15 @@ fn version_info(state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &m
         bytes[16..20].copy_from_slice(&platform.to_le_bytes());
         match (service_pack, wide) {
             (crate::Win32ImportString::Ansi(text), false) => {
-                if text.len() >= 128 { return Err(invariant("native service-pack string exceeds guest field")); }
+                if text.len() >= 128 {
+                    return Err(invariant("native service-pack string exceeds guest field"));
+                }
                 bytes[20..20 + text.len()].copy_from_slice(&text);
             }
             (crate::Win32ImportString::Wide(text), true) => {
-                if text.len() >= 128 { return Err(invariant("native service-pack string exceeds guest field")); }
+                if text.len() >= 128 {
+                    return Err(invariant("native service-pack string exceeds guest field"));
+                }
                 for (index, unit) in text.into_iter().enumerate() {
                     bytes[20 + index * 2..22 + index * 2].copy_from_slice(&unit.to_le_bytes());
                 }
@@ -130,9 +199,12 @@ fn version_info(state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &m
             _ => return Err(invariant("GetVersionEx text encoding changed")),
         }
         if size == extended_size {
-            bytes[base_size as usize..base_size as usize + 2].copy_from_slice(&service_pack_major.to_le_bytes());
-            bytes[base_size as usize + 2..base_size as usize + 4].copy_from_slice(&service_pack_minor.to_le_bytes());
-            bytes[base_size as usize + 4..base_size as usize + 6].copy_from_slice(&suite_mask.to_le_bytes());
+            bytes[base_size as usize..base_size as usize + 2]
+                .copy_from_slice(&service_pack_major.to_le_bytes());
+            bytes[base_size as usize + 2..base_size as usize + 4]
+                .copy_from_slice(&service_pack_minor.to_le_bytes());
+            bytes[base_size as usize + 4..base_size as usize + 6]
+                .copy_from_slice(&suite_mask.to_le_bytes());
             bytes[base_size as usize + 6] = product_type;
         }
         output.set(&bytes)?;
@@ -141,24 +213,45 @@ fn version_info(state: &mut Win32ImportState, gate: Win32ServiceGate, memory: &m
     Ok(ret(u32::from(success)))
 }
 
-fn system_info(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu: &Cpu,
-    memory: &mut Memory, host: &mut impl RuntimeHost, pointer: u32)
-    -> Result<Win32GuestReturn, RuntimeError> {
+fn system_info(
+    state: &mut Win32ImportState,
+    gate: Win32ServiceGate,
+    cpu: &Cpu,
+    memory: &mut Memory,
+    host: &mut impl RuntimeHost,
+    pointer: u32,
+) -> Result<Win32GuestReturn, RuntimeError> {
     // Native SYSTEM_INFO has host-width pointers. Project owned scalar data
     // into the fixed little-endian PE32 wire; never copy the native layout.
     let mut output = GuestOutput::new(memory, pointer, SystemInfo32::BYTE_LEN)?;
     let native = gate.service == A::GetNativeSystemInfo;
     let wire = if native {
         let value = invoke(state, gate, host, O::System(C::SystemInfo { native: true }))?;
-        let V::SystemInfo { architecture, page_size, minimum_address, maximum_address,
-            active_processor_mask, processor_count, processor_type, allocation_granularity,
-            processor_level, processor_revision } = value else {
-                return Err(invariant("GetNativeSystemInfo returned an incompatible DTO"));
-            };
-        if minimum_address > u64::from(u32::MAX) || maximum_address > u64::from(u32::MAX)
-            || active_processor_mask > u64::from(u32::MAX) {
-            return Err(RuntimeError::new(Kind::CompatibilityGap,
-                "native SYSTEM_INFO contains values not representable by PE32 pointers"));
+        let V::SystemInfo {
+            architecture,
+            page_size,
+            minimum_address,
+            maximum_address,
+            active_processor_mask,
+            processor_count,
+            processor_type,
+            allocation_granularity,
+            processor_level,
+            processor_revision,
+        } = value
+        else {
+            return Err(invariant(
+                "GetNativeSystemInfo returned an incompatible DTO",
+            ));
+        };
+        if minimum_address > u64::from(u32::MAX)
+            || maximum_address > u64::from(u32::MAX)
+            || active_processor_mask > u64::from(u32::MAX)
+        {
+            return Err(RuntimeError::new(
+                Kind::CompatibilityGap,
+                "native SYSTEM_INFO contains values not representable by PE32 pointers",
+            ));
         }
         SystemInfo32 {
             architecture: U16::new(architecture),
@@ -181,7 +274,10 @@ fn system_info(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu: &Cpu,
             5 | 6 => PROCESSOR_INTEL_PENTIUM,
             _ => return Err(invariant("unsupported guest CPU family for SYSTEM_INFO")),
         };
-        let end = memory.len().checked_sub(1).ok_or_else(|| invariant("guest RAM is empty"))?;
+        let end = memory
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| invariant("guest RAM is empty"))?;
         SystemInfo32 {
             architecture: U16::new(PROCESSOR_ARCHITECTURE_INTEL),
             reserved: U16::new(0),
@@ -198,7 +294,15 @@ fn system_info(state: &mut Win32ImportState, gate: Win32ServiceGate, cpu: &Cpu,
     };
     output.set(wire.as_bytes())?;
     memory::commit(memory, std::slice::from_mut(&mut output))?;
-    Ok(Win32GuestReturn { eax: None, edx: None })
+    Ok(Win32GuestReturn {
+        eax: None,
+        edx: None,
+    })
 }
 
-fn ret(eax: u32) -> Win32GuestReturn { Win32GuestReturn { eax: Some(eax), edx: None } }
+fn ret(eax: u32) -> Win32GuestReturn {
+    Win32GuestReturn {
+        eax: Some(eax),
+        edx: None,
+    }
+}

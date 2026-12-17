@@ -86,8 +86,7 @@ unsafe extern "system" fn probe(hwnd: HWND, message: u32, w: usize, l: isize) ->
                 l,
                 w,
                 Some((window, hwnd)),
-                None,
-                None,
+                (None, None),
                 &reply,
             );
             assert!(written);
@@ -113,8 +112,7 @@ unsafe extern "system" fn probe(hwnd: HWND, message: u32, w: usize, l: isize) ->
                 l,
                 w,
                 Some((window, hwnd)),
-                input.original_position,
-                input.original_position_high_flags,
+                (input.original_position, input.original_position_high_flags),
                 &result
             ));
             return Some(result.value as isize);
@@ -145,8 +143,7 @@ unsafe extern "system" fn probe(hwnd: HWND, message: u32, w: usize, l: isize) ->
                 l,
                 w,
                 Some((window, hwnd)),
-                None,
-                Some(input.native_high_flags),
+                (None, Some(input.native_high_flags)),
                 &result
             ));
             return Some(result.value as isize);

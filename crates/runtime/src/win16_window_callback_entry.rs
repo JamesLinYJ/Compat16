@@ -1,5 +1,13 @@
 //! Publish exact callback owners before entering fallible guest setup.
 
+use crate::invocation::{Win16Call, WindowCallbackTarget};
+
+pub(super) struct ProcedureBinding {
+    pub address: u32,
+    pub instance: u16,
+    pub procedure_source: WindowProcedureSource,
+}
+
 use std::sync::Arc;
 
 use super::*;
@@ -38,35 +46,74 @@ impl Win16State {
 
     pub(in crate::win16_runtime) fn begin_host_window_callback(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback,
-        native_window: Win16HostWindow,
-        window: u16,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        target: WindowCallbackTarget,
         procedure: WindowProcedure,
         message: Win16HostMessage,
         creation: Option<&WindowCreateRequest>,
-        source: crate::Win16NativeCallbackSource,
-        destroyed: bool,
+        (source, destroyed): (crate::Win16NativeCallbackSource, bool),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let WindowCallbackTarget {
+            operation_id,
+            callback,
+            native_window,
+            window,
+        } = target;
+
         self.begin_host_procedure_callback(
-            registers, memory, host, operation_id, callback, native_window,
-            window, procedure.address, procedure.instance,
-            WindowProcedureSource::RegisteredClass(procedure.class), message, creation, source, destroyed,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
+            WindowCallbackTarget {
+                operation_id,
+                callback,
+                native_window,
+                window,
+            },
+            ProcedureBinding {
+                address: procedure.address,
+                instance: procedure.instance,
+                procedure_source: WindowProcedureSource::RegisteredClass(procedure.class),
+            },
+            message,
+            creation,
+            (source, destroyed),
         )
     }
 
     pub(super) fn begin_host_procedure_callback(
-        &mut self, registers: &mut Registers, memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback, native_window: Win16HostWindow,
-        window: u16, address: u32, instance: u16, procedure_source: WindowProcedureSource,
-        message: Win16HostMessage, creation: Option<&WindowCreateRequest>,
-        source: crate::Win16NativeCallbackSource, destroyed: bool,
+        &mut self,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
+        target: WindowCallbackTarget,
+        binding: ProcedureBinding,
+        message: Win16HostMessage,
+        creation: Option<&WindowCreateRequest>,
+        (source, destroyed): (crate::Win16NativeCallbackSource, bool),
     ) -> Result<(), RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let WindowCallbackTarget {
+            operation_id,
+            callback,
+            native_window,
+            window,
+        } = target;
+        let ProcedureBinding {
+            address,
+            instance,
+            procedure_source,
+        } = binding;
+
         let guest_notification = match &message {
             Win16HostMessage::GuestNotification(notification) => Some(*notification),
             _ => None,
@@ -79,7 +126,10 @@ impl Win16State {
         let (expected_root, source_valid) = match procedure_source {
             WindowProcedureSource::RegisteredClass(class) => {
                 let root = WindowClassRoot::Class(class);
-                (root, WindowClassRoot::from_native_message(source, native_window) == root)
+                (
+                    root,
+                    WindowClassRoot::from_native_message(source, native_window) == root,
+                )
             }
             WindowProcedureSource::NativeSubclass(root) => {
                 let valid = matches!(source, crate::Win16NativeCallbackSource::WindowMessage {
@@ -93,7 +143,11 @@ impl Win16State {
         };
         // Unresolved is legitimate provenance for an existing native control;
         // it is not evidence that callback source validation failed.
-        let class_root = if source_valid { expected_root } else { WindowClassRoot::Unresolved };
+        let class_root = if source_valid {
+            expected_root
+        } else {
+            WindowClassRoot::Unresolved
+        };
         let frame = WindowCallbackFrame {
             callback_id,
             saved: registers.clone(),
@@ -144,8 +198,10 @@ impl Win16State {
         let setup = (|| {
             self.refresh_pending_window_parents(host)?;
             if !source_valid {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "native WndProc source differs from its exact selected procedure owner"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "native WndProc source differs from its exact selected procedure owner",
+                ));
             }
             self.record_window_class_root(window, native_window, class_root)?;
             self.check_window_callback(registers, address, memory)?;
@@ -153,17 +209,18 @@ impl Win16State {
                 callback_id,
                 WindowCallbackSetupPhase::ProcedureValidated,
             );
-            let payload = self.prepare_window_payload(
-                message, Some(window), creation, memory, host,
-            )?;
+            let payload =
+                self.prepare_window_payload(message, Some(window), creation, memory, host)?;
             let callback_message = payload.message;
             // Save any command-parent validation failure until the owned
             // payload is installed in its already-published callback frame.
             let command_parent = self.record_native_command_parent(&payload);
-            let retained = self.window_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant,
-                "pre-entry WndProc frame disappeared during payload retention",
-            ))?;
+            let retained = self.window_callbacks.last_mut().ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "pre-entry WndProc frame disappeared during payload retention",
+                )
+            })?;
             debug_assert_eq!(retained.callback_id, callback_id);
             retained.payload_allocation_locked = payload.allocation.is_some();
             retained.payload = payload;
@@ -176,8 +233,11 @@ impl Win16State {
                 callback_id,
                 WindowCallbackSetupPhase::CommandParentResolved,
             );
-            let retained_payload = &self.window_callbacks.last()
-                .expect("pre-entry WndProc payload retained").payload;
+            let retained_payload = &self
+                .window_callbacks
+                .last()
+                .expect("pre-entry WndProc payload retained")
+                .payload;
             self.write_window_callback_stack(registers, window, retained_payload, memory)?;
             self.record_preparing_window_callback_phase(
                 callback_id,
@@ -192,10 +252,12 @@ impl Win16State {
             }
         };
         let data_selector = self.callback_instance_selector(instance);
-        let frame = self.window_callbacks.last_mut().ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "pre-entry WndProc frame disappeared before guest entry",
-        ))?;
+        let frame = self.window_callbacks.last_mut().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "pre-entry WndProc frame disappeared before guest entry",
+            )
+        })?;
         debug_assert_eq!(frame.callback_id, callback_id);
         frame.entry_phase = WindowCallbackEntryPhase::GuestCallback;
         // The callback now owns the HGLOBAL through its WM_DROPFILES wParam;
@@ -228,14 +290,18 @@ impl Win16State {
     pub(super) fn retain_default_dialog_parent_callback(
         &mut self,
         registers: &Registers,
-        operation_id: crate::Win16HostWindowOperationId,
-        callback: Win16HostCallback,
-        native_window: Win16HostWindow,
-        window: u16,
+        target: WindowCallbackTarget,
         class_root: WindowClassRoot,
         source: crate::Win16NativeCallbackSource,
         destroyed: bool,
     ) -> Result<CallbackFrameId, RuntimeError> {
+        let WindowCallbackTarget {
+            operation_id,
+            callback,
+            native_window,
+            window,
+        } = target;
+
         let callback_id = self.reserve_window_callback_frame()?;
         self.publish_window_callback_frame(WindowCallbackFrame {
             callback_id,
@@ -285,9 +351,7 @@ impl Win16State {
         Ok(callback_id)
     }
 
-    pub(in crate::win16_runtime) fn preparing_window_callback_id(
-        &self,
-    ) -> Option<CallbackFrameId> {
+    pub(in crate::win16_runtime) fn preparing_window_callback_id(&self) -> Option<CallbackFrameId> {
         let frame = self.window_callbacks.last()?;
         (frame.entry_phase == WindowCallbackEntryPhase::Preparing).then_some(frame.callback_id)
     }
@@ -299,7 +363,9 @@ impl Win16State {
         locked: bool,
         selector: Option<win16_abi::SelectorRef>,
     ) {
-        let frame = self.window_callbacks.last_mut()
+        let frame = self
+            .window_callbacks
+            .last_mut()
             .expect("pre-entry USER callback frame retained during payload allocation");
         debug_assert_eq!(frame.callback_id, callback_id);
         debug_assert_eq!(frame.entry_phase, WindowCallbackEntryPhase::Preparing);
@@ -318,7 +384,9 @@ impl Win16State {
         callback_id: CallbackFrameId,
         phase: WindowCallbackSetupPhase,
     ) {
-        let frame = self.window_callbacks.last_mut()
+        let frame = self
+            .window_callbacks
+            .last_mut()
             .expect("pre-entry USER callback frame retained during setup");
         debug_assert_eq!(frame.callback_id, callback_id);
         debug_assert_eq!(frame.entry_phase, WindowCallbackEntryPhase::Preparing);
@@ -329,7 +397,9 @@ impl Win16State {
         &mut self,
         callback_id: CallbackFrameId,
     ) {
-        let frame = self.window_callbacks.last_mut()
+        let frame = self
+            .window_callbacks
+            .last_mut()
             .expect("pre-entry DLGPROC frame retained during focus linking");
         debug_assert_eq!(frame.callback_id, callback_id);
         debug_assert_eq!(frame.entry_phase, WindowCallbackEntryPhase::Preparing);
@@ -342,7 +412,9 @@ impl Win16State {
         callback_id: CallbackFrameId,
         error: RuntimeError,
     ) -> RuntimeError {
-        let frame = self.window_callbacks.last_mut()
+        let frame = self
+            .window_callbacks
+            .last_mut()
             .expect("pre-entry USER callback frame retained after payload setup error");
         debug_assert_eq!(frame.callback_id, callback_id);
         debug_assert_eq!(frame.entry_phase, WindowCallbackEntryPhase::Preparing);
@@ -359,7 +431,9 @@ impl Win16State {
         callback_id: CallbackFrameId,
         error: RuntimeError,
     ) -> RuntimeError {
-        let frame = self.window_callbacks.last_mut()
+        let frame = self
+            .window_callbacks
+            .last_mut()
             .expect("pre-entry USER callback frame retained after setup failure");
         debug_assert_eq!(frame.callback_id, callback_id);
         debug_assert_eq!(frame.entry_phase, WindowCallbackEntryPhase::Preparing);

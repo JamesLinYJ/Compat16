@@ -10,6 +10,7 @@ use crate::{
     Win16HostClassicDdeStep,
 };
 
+use super::ole1::Ole1ServerShutdownPending;
 use super::ole1::Win16Ole1ClientDdeDisposition;
 use super::{
     CallbackFrameId,
@@ -22,8 +23,8 @@ use super::{
     win16_ole1_server_state::Ole1UnpublishedCleanupId,
 };
 use crate::Win16HostClassicDdeResume;
-use super::ole1::Ole1ServerShutdownPending;
 
+#[derive(Default)]
 pub(super) struct ClassicDdeRuntimeState {
     pub(super) event_tracker: Win16ClassicDdeEventTracker,
     /// One empty, fully retired owner poll gives other sources a polling turn.
@@ -51,25 +52,6 @@ pub(super) struct ClassicDdeRuntimeState {
     pub(super) owner_shutdown: Option<ClassicDdeOwnerShutdown>,
 }
 
-impl Default for ClassicDdeRuntimeState {
-    fn default() -> Self {
-        Self {
-            event_tracker: Win16ClassicDdeEventTracker::default(),
-            empty_poll_owner: None,
-            operations: Vec::new(),
-            pending_begins: Vec::new(),
-            callbacks: Vec::new(),
-            atoms: super::classic_dde_atoms::ClassicDdeAtomLeases::default(),
-            guest_globals: Vec::new(),
-            deferred_sync: Vec::new(),
-            queued_events: Vec::new(),
-            pending_endpoint_polls: Vec::new(),
-            deferred_queued_events: Vec::new(),
-            owner_shutdown: None,
-        }
-    }
-}
-
 impl ClassicDdeRuntimeState {
     pub(super) fn needs_scheduler_progress(&self) -> bool {
         self.event_tracker.pending().next().is_some()
@@ -90,7 +72,9 @@ impl ClassicDdeRuntimeState {
 pub(super) enum ClassicDdeOperationOwner {
     /// A bounded mailbox poll. Its result is either no event or one exact
     /// queued event; it does not complete an OLE API or USER wait.
-    PollOwner { owner: guest_core::OwnerId },
+    PollOwner {
+        owner: guest_core::OwnerId,
+    },
     PollEndpoint {
         owner: guest_core::OwnerId,
         endpoint: crate::Win16HostClassicDdeEndpoint,
@@ -122,7 +106,9 @@ pub(super) enum ClassicDdeOperationOwner {
     },
     /// Separate host EventId retirement after a queued protocol ACK was
     /// posted. It is not the DDE wire WM_DDE_ACK itself.
-    ServerProtocolResultEventAcknowledgement { event: Win16HostClassicDdeEvent },
+    ServerProtocolResultEventAcknowledgement {
+        event: Win16HostClassicDdeEvent,
+    },
     UnpublishedCleanupEvent {
         cleanup_id: Ole1UnpublishedCleanupId,
         event: Win16HostClassicDdeEvent,
@@ -158,18 +144,36 @@ pub(super) struct ClassicDdeOwnerShutdown {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum ClassicDdeOwnerRuntimePending {
-    HostOperation { count: usize },
-    PendingBegin { count: usize },
-    QueuedEvent { count: usize },
-    DeferredEvent { count: usize },
-    GuestCallback { count: usize },
-    GuestGlobal { count: usize },
-    EndpointPoll { count: usize },
+    HostOperation {
+        count: usize,
+    },
+    PendingBegin {
+        count: usize,
+    },
+    QueuedEvent {
+        count: usize,
+    },
+    DeferredEvent {
+        count: usize,
+    },
+    GuestCallback {
+        count: usize,
+    },
+    GuestGlobal {
+        count: usize,
+    },
+    EndpointPoll {
+        count: usize,
+    },
     AtomLease,
     /// Exact OLESVR CloseDocument callbacks remain pending until their DDE
     /// ACK Post reaches the protocol terminal path.
-    ServerCloseDocumentProof { count: usize },
-    ServerEndpoint { count: usize },
+    ServerCloseDocumentProof {
+        count: usize,
+    },
+    ServerEndpoint {
+        count: usize,
+    },
     /// The native worker still reports exact endpoints or operations after
     /// server/document OLE shutdown. `latest_snapshot` retains their full
     /// host identities; this count records the explicit client/other endpoint
@@ -178,7 +182,9 @@ pub(super) enum ClassicDdeOwnerRuntimePending {
         endpoints: usize,
         active_operations: usize,
     },
-    ClientDdeOwnerPending { count: usize },
+    ClientDdeOwnerPending {
+        count: usize,
+    },
 }
 
 pub(super) struct ClassicDdePendingEndpointPoll {
@@ -219,7 +225,10 @@ pub(super) struct ClassicDdeOperationFrame {
     /// An accepted callback reply is a retained fact until the host's
     /// matching callback/source retirement is consumed. Parked USER waits may
     /// return Started before their terminal receipt can be collected.
-    pub(super) accepted_callbacks: Vec<(crate::Win16ClassicDdeCallbackSource, Win16HostClassicDdeCallbackReply)>,
+    pub(super) accepted_callbacks: Vec<(
+        crate::Win16ClassicDdeCallbackSource,
+        Win16HostClassicDdeCallbackReply,
+    )>,
     /// Exact local cleanup phases after the host accepted a synchronous
     /// callback reply. Keep this journal through guest GlobalFree and atom
     /// deletion failures so a terminal operation cannot be popped while either

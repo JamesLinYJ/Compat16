@@ -1,5 +1,7 @@
 //! Checked guest-call continuations for task-local USER hooks.
 
+use crate::invocation::GuestExecution;
+
 use dos_kernel::DosKernel;
 use guest_core::{Registers, memory::Memory};
 use win16_abi::Win16ReturnKind;
@@ -168,14 +170,14 @@ impl super::super::Win16State {
     /// bits remain guest values; no pointer is interpreted by the host.
     pub(super) fn begin_hook_callback(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         entry: super::HookRegistration,
         arguments: &[HookArgument],
         return_to: (u16, u16, u32),
         continuation: HookCallbackReturn,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.user_hooks.callbacks.reserve_frame()?;
         let callback_id = self.reserve_callback_frame_id()?;
         self.push_callback_kind(super::super::CallbackKind::UserHook, callback_id)?;
@@ -187,9 +189,7 @@ impl super::super::Win16State {
             continuation,
         ));
         let call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             entry.procedure,
             arguments,
             super::super::far_callback::Win16FarCallbackConvention::Pascal,
@@ -315,9 +315,7 @@ impl super::super::Win16State {
                 ended,
                 super::super::CallbackKind::UserHook,
                 callback_id,
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 &mut active,
             ) {
                 self.user_hooks.callbacks.restore_active_call(active)?;

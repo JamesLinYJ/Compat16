@@ -11,14 +11,16 @@ pub(super) fn decode(
 ) -> Result<Win16ApiRequest, Win16Error> {
     Ok(match export {
         Win16ExportId::UserWNetGetCaps => Win16ApiRequest::User(super::Win16UserRequest::Runtime(
-            super::Win16UserRuntimeRequest::WNetGetCaps { index: word_argument(arguments, 0)? },
+            super::Win16UserRuntimeRequest::WNetGetCaps {
+                index: word_argument(arguments, 0)?,
+            },
         )),
         Win16ExportId::UserGetTickCount => Win16ApiRequest::User(super::Win16UserRequest::Runtime(
             super::Win16UserRuntimeRequest::GetTickCount,
         )),
-        Win16ExportId::UserGetTimerResolution => Win16ApiRequest::User(super::Win16UserRequest::Runtime(
-            super::Win16UserRuntimeRequest::GetTimerResolution,
-        )),
+        Win16ExportId::UserGetTimerResolution => Win16ApiRequest::User(
+            super::Win16UserRequest::Runtime(super::Win16UserRuntimeRequest::GetTimerResolution),
+        ),
         Win16ExportId::UserGetCurrentTime => Win16ApiRequest::User(
             super::Win16UserRequest::Runtime(super::Win16UserRuntimeRequest::GetCurrentTime),
         ),

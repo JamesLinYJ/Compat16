@@ -1,9 +1,7 @@
 //! Decoding for the known Win16 CTL3D and CTL3DV2 exports.
 
 use super::Win16ExportDescriptor;
-use super::request::{
-    Win16ApiRequest, Win16Ctl3dArgument, Win16Ctl3dModule, Win16Ctl3dRequest,
-};
+use super::request::{Win16ApiRequest, Win16Ctl3dArgument, Win16Ctl3dModule, Win16Ctl3dRequest};
 use crate::{Win16Argument, Win16Error};
 
 #[derive(Clone, Copy)]
@@ -49,12 +47,8 @@ pub(super) fn decode_ctl3d_arguments(
         .map_err(|_| Win16Error::OutOfMemory)?;
     for (width, argument) in widths.iter().zip(arguments.iter()) {
         let value = match (*width, *argument) {
-            (SlotWidth::Word, Win16Argument::Word(value)) => {
-                Win16Ctl3dArgument::Word(value)
-            }
-            (SlotWidth::Dword, Win16Argument::Dword(value)) => {
-                Win16Ctl3dArgument::Dword(value)
-            }
+            (SlotWidth::Word, Win16Argument::Word(value)) => Win16Ctl3dArgument::Word(value),
+            (SlotWidth::Dword, Win16Argument::Dword(value)) => Win16Ctl3dArgument::Dword(value),
             _ => return Ok(None),
         };
         decoded.push(value);

@@ -218,7 +218,7 @@ pub(super) fn encode_profile_output(
         let (end, has_entry_nul) =
             relative_end.map_or((source.len(), false), |offset| (start + offset, true));
         let remaining = data_capacity.saturating_sub(position);
-        let encoded = codec.from_wide_bounded(&source[start..end], remaining)?;
+        let encoded = codec.encode_from_utf16_bounded(&source[start..end], remaining)?;
         buffer[position..position + encoded.bytes.len()].copy_from_slice(&encoded.bytes);
         position += encoded.bytes.len();
         if encoded.truncated {
@@ -348,7 +348,7 @@ fn guest_text_failure(error: &RuntimeError) -> bool {
 }
 
 fn valid_optional_string(value: Option<&[u8]>) -> bool {
-    value.map_or(true, valid_string)
+    value.is_none_or(valid_string)
 }
 
 fn valid_string(value: &[u8]) -> bool {

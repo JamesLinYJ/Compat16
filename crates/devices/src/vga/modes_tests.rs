@@ -45,7 +45,10 @@ fn text_mode_reset_programs_registers_and_initializes_text_pages() {
     assert_eq!(state.bios_mode, 0x03);
     assert_eq!(state.sequencer, [0x03, 0x00, 0x03, 0x00, 0x02]);
     assert_eq!(state.misc_output, 0x67);
-    assert_eq!(&state.vram[..8], &[b' ', 0x07, 0xaa, 0xaa, b' ', 0x07, 0xaa, 0xaa]);
+    assert_eq!(
+        &state.vram[..8],
+        &[b' ', 0x07, 0xaa, 0xaa, b' ', 0x07, 0xaa, 0xaa]
+    );
     assert_eq!(state.vram[0x1000 * 4], b' ');
     assert_eq!(state.vram[0x1000 * 4 + 1], 0x07);
     assert_eq!(state.vram[(0x1000 * 4) + 2], 0xaa);

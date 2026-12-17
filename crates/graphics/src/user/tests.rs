@@ -1,6 +1,6 @@
 use super::{
-    HostAction, HostEvent, MessageQueue, MouseButton, UserError, WindowDescription,
-    WindowMessage, WindowSystem, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT,
+    HostAction, HostEvent, MessageQueue, MouseButton, UserError, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_PAINT, WindowDescription, WindowMessage, WindowSystem,
 };
 use crate::{Rect, WindowHandle};
 
@@ -17,26 +17,35 @@ fn description(title: &str, parent: Option<WindowHandle>) -> WindowDescription {
 fn creates_shows_moves_and_destroys_with_host_actions() {
     let mut user = WindowSystem::new();
     let (parent, action) = user.create_window(description("parent", None)).unwrap();
-    assert_eq!(action, HostAction::CreateWindow {
-        handle: parent,
-        class_name: "TEST".to_owned(),
-        title: "parent".to_owned(),
-        parent: None,
-        rect: Rect::new(0, 0, 100, 50),
-    });
-    assert_eq!(user.show_window(parent, true).unwrap().0, false);
+    assert_eq!(
+        action,
+        HostAction::CreateWindow {
+            handle: parent,
+            class_name: "TEST".to_owned(),
+            title: "parent".to_owned(),
+            parent: None,
+            rect: Rect::new(0, 0, 100, 50),
+        }
+    );
+    assert!(!user.show_window(parent, true).unwrap().0);
     assert!(user.window(parent).unwrap().visible);
-    assert_eq!(user.enable_window(parent, false).unwrap().0, true);
+    assert!(user.enable_window(parent, false).unwrap().0);
     assert!(!user.window(parent).unwrap().enabled);
     user.move_window(parent, Rect::new(5, 6, 20, 30)).unwrap();
-    let (child, _) = user.create_window(description("child", Some(parent))).unwrap();
-    user.post_message(WindowMessage::new(Some(child), WM_CLOSE, 0, 0)).unwrap();
+    let (child, _) = user
+        .create_window(description("child", Some(parent)))
+        .unwrap();
+    user.post_message(WindowMessage::new(Some(child), WM_CLOSE, 0, 0))
+        .unwrap();
     let actions = user.destroy_window(parent).unwrap();
 
-    assert_eq!(actions, vec![
-        HostAction::DestroyWindow { handle: child },
-        HostAction::DestroyWindow { handle: parent },
-    ]);
+    assert_eq!(
+        actions,
+        vec![
+            HostAction::DestroyWindow { handle: child },
+            HostAction::DestroyWindow { handle: parent },
+        ]
+    );
     assert_eq!(user.window(parent), Err(UserError::InvalidWindow(parent)));
     assert_eq!(user.window(child), Err(UserError::InvalidWindow(child)));
     assert_eq!(user.pending_message_count(), 0);
@@ -50,17 +59,29 @@ fn translates_host_input_and_preserves_paint_damage_fifo() {
     let mut user = WindowSystem::new();
     let (window, _) = user.create_window(description("input", None)).unwrap();
     let damage = Rect::new(1, 2, 30, 40);
-    user.dispatch_host_event(HostEvent::Paint { window, damage }).unwrap();
-    user.dispatch_host_event(HostEvent::KeyDown { window, key: 65, repeat_count: 3 }).unwrap();
+    user.dispatch_host_event(HostEvent::Paint { window, damage })
+        .unwrap();
+    user.dispatch_host_event(HostEvent::KeyDown {
+        window,
+        key: 65,
+        repeat_count: 3,
+    })
+    .unwrap();
     user.dispatch_host_event(HostEvent::Character {
         window,
         character: 0x4e2d,
         scan: 0x32,
         repeat_count: 2,
-    }).unwrap();
+    })
+    .unwrap();
     user.dispatch_host_event(HostEvent::MouseButton {
-        window, button: MouseButton::Left, down: true, x: -2, y: 4,
-    }).unwrap();
+        window,
+        button: MouseButton::Left,
+        down: true,
+        x: -2,
+        y: 4,
+    })
+    .unwrap();
 
     let paint = user.get_message().unwrap();
     assert_eq!(paint.message, WM_PAINT);
@@ -83,7 +104,10 @@ fn translates_host_input_and_preserves_paint_damage_fifo() {
 fn invalid_windows_and_rectangles_are_explicit_errors() {
     let mut user = WindowSystem::new();
     let stale = WindowHandle::from_raw(9).unwrap();
-    assert_eq!(user.post_message(WindowMessage::new(Some(stale), 1, 0, 0)), Err(UserError::InvalidWindow(stale)));
+    assert_eq!(
+        user.post_message(WindowMessage::new(Some(stale), 1, 0, 0)),
+        Err(UserError::InvalidWindow(stale))
+    );
     let bad = WindowDescription {
         rect: Rect::new(2, 0, 1, 1),
         ..description("bad", None)

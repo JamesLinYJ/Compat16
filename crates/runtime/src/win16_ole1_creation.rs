@@ -6,6 +6,8 @@
 //! only after every typed COM call has completed and its exact terminal has
 //! been acknowledged.
 
+use crate::invocation::{GuestExecution, ReturnSite};
+
 #[path = "win16_ole1_creation_safe_point.rs"]
 mod safe_point;
 #[path = "win16_ole1_creation_validation.rs"]
@@ -160,13 +162,16 @@ impl Win16State {
     pub(super) fn begin_ole1_creation(
         &mut self,
         request: Win16Ole1Request,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let output_far = match &request {
             Win16Ole1Request::Create { object_output, .. }
             | Win16Ole1Request::CreateFromFile { object_output, .. }
@@ -380,18 +385,22 @@ impl Win16State {
                 )
             })?;
             return self.begin_dde_ole1_creation(
-                owner,
-                document_handle,
-                client,
-                output,
-                return_to,
-                return_kind,
-                resolved.application_name,
-                resolved.class_name,
-                item_name.unwrap_or_default(),
-                cpu,
-                dos,
-                memory,
+                super::creation_dde::OleCreationClient {
+                    owner,
+                    document: document_handle,
+                    client_far: client,
+                    output,
+                },
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+                super::creation_dde::OleCreationNames {
+                    server_application: resolved.application_name,
+                    class_name: resolved.class_name,
+                    object_name: item_name.unwrap_or_default(),
+                },
+                GuestExecution { cpu, dos, memory },
                 host,
             );
         }
@@ -423,14 +432,17 @@ impl Win16State {
         self.ole1_client_documents
             .begin_pending_creation(
                 document_handle,
-                operation_id,
-                None,
-                None,
-                super::Win16Ole1SourceProbePolicy::ProbeCreateAsync,
-                None,
-                None,
-                client,
-                super::Win16Ole1ReleaseMethodExpectation::FromNotification,
+                super::client::PendingCreation {
+                    operation_id,
+                    initiating_callback_id: None,
+                    source_object: None,
+                    source_probe_policy: super::Win16Ole1SourceProbePolicy::ProbeCreateAsync,
+                    proxy_id: None,
+                    async_busy_command_on_return: None,
+                    client_far: client,
+                    expected_release_method:
+                        super::Win16Ole1ReleaseMethodExpectation::FromNotification,
+                },
             )
             .map_err(status_runtime)?;
         let (_client_proxy_far, client_proxy_id) =
@@ -446,10 +458,12 @@ impl Win16State {
             };
         let client_proxy_allocation = self
             .ole1_client_proxy(client_proxy_id)
-            .ok_or_else(|| RuntimeError::new(
-                Kind::InternalInvariant,
-                "new OLE1 client proxy disappeared before creation journaling",
-            ))?
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "new OLE1 client proxy disappeared before creation journaling",
+                )
+            })?
             .allocation;
         if let Err(status) = self
             .ole1_client_documents
@@ -472,13 +486,13 @@ impl Win16State {
             code_page: host.win16_ansi_code_page(),
         });
         let current = match self.reserve_com_guest_operation(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             host_owner,
             route,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             super::super::com_operations::Win16ComOperationOrigin::Ole1Creation {
                 client_operation: operation_id.0,
             },

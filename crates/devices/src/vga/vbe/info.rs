@@ -1,12 +1,16 @@
-//! VBE 1.2 controller and mode information blocks.
+//! Banked VBE information and extended blocks for a mapped linear framebuffer.
 
+use crate::vga::{
+    SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES,
+    svga::{self, SvgaMode},
+};
 use guest_core::Selector;
-use crate::vga::{svga::{self, SvgaMode}, SVGA_BANK_BYTES, VIDEO_MEMORY_BYTES};
 
 const CONTROLLER_BLOCK_BYTES: usize = 256;
 const MODE_INFO_BLOCK_BYTES: usize = 256;
 
 const VBE_VERSION_1_2: u16 = 0x0102;
+const VBE_VERSION_2_0: u16 = 0x0200;
 const OEM_STRING_OFFSET: usize = 64;
 const OEM_DESCRIPTION: &[u8] = b"Emulated VGA\0";
 const MODE_LIST_OFFSET: usize = 96;
@@ -18,21 +22,45 @@ const MODE_ATTR_SUPPORTED: u16 = 1 << 0;
 const MODE_ATTR_INFO_AVAILABLE: u16 = 1 << 1;
 const MODE_ATTR_COLOR: u16 = 1 << 3;
 const MODE_ATTR_GRAPHICS: u16 = 1 << 4;
-const MODE_ATTRIBUTES: u16 = MODE_ATTR_SUPPORTED
-    | MODE_ATTR_INFO_AVAILABLE
-    | MODE_ATTR_COLOR
-    | MODE_ATTR_GRAPHICS;
+const MODE_ATTRIBUTES: u16 =
+    MODE_ATTR_SUPPORTED | MODE_ATTR_INFO_AVAILABLE | MODE_ATTR_COLOR | MODE_ATTR_GRAPHICS;
 
 const WINDOW_A_RELOCATABLE: u8 = 1 << 0;
 const WINDOW_A_READABLE: u8 = 1 << 1;
 const WINDOW_A_WRITABLE: u8 = 1 << 2;
-const WINDOW_A_ATTRIBUTES: u8 =
-    WINDOW_A_RELOCATABLE | WINDOW_A_READABLE | WINDOW_A_WRITABLE;
+const WINDOW_A_ATTRIBUTES: u8 = WINDOW_A_RELOCATABLE | WINDOW_A_READABLE | WINDOW_A_WRITABLE;
 
 const MODE_LIST_TERMINATOR: u16 = 0xffff;
 
 pub(super) fn controller_block(buffer_address: u32) -> Option<[u8; CONTROLLER_BLOCK_BYTES]> {
-    build_controller_block(|delta| normalized_far_pointer(buffer_address.checked_add(delta as u32)?))
+    build_controller_block(|delta| {
+        normalized_far_pointer(buffer_address.checked_add(delta as u32)?)
+    })
+}
+
+/// Only a caller that supplied the VBE2 signature has reserved 512 bytes.
+/// Keep all real-mode pointers within the returned block so a protected
+/// client can rebase the strings after copying it out of a DOS buffer.
+pub(super) fn extended_controller_block(buffer: u32) -> Option<[u8; 512]> {
+    let mut block = [0; 512];
+    block[..256].copy_from_slice(&controller_block(buffer)?);
+    block[OEM_STRING_OFFSET..MODE_LIST_OFFSET].fill(0);
+    put_u16(&mut block, 4, VBE_VERSION_2_0);
+    put_u16(&mut block, 20, 0x0100);
+    let strings: [(usize, &[u8]); 4] = [
+        (6, b"Compat16 VBE\0"),
+        (22, b"Compat16\0"),
+        (26, b"Virtual VGA\0"),
+        (30, b"1.0\0"),
+    ];
+    let mut delta = 256;
+    for (field, text) in strings {
+        let (segment, offset) = normalized_far_pointer(buffer.checked_add(delta as u32)?)?;
+        put_far_pointer(&mut block, field, segment, offset);
+        block[delta..delta + text.len()].copy_from_slice(text);
+        delta += text.len();
+    }
+    Some(block)
 }
 
 /// The OEM string and mode list live in the caller's own ES:DI block.
@@ -77,6 +105,13 @@ pub fn mode_info_block(mode_number: u16) -> Option<[u8; MODE_INFO_BLOCK_BYTES]> 
     Some(build_mode_info(mode))
 }
 
+pub(super) fn linear_mode_info(mode: u16, base: u32) -> Option<[u8; MODE_INFO_BLOCK_BYTES]> {
+    let mut block = mode_info_block(mode & !0xc000)?;
+    block[0] |= 1 << 7;
+    block[40..44].copy_from_slice(&base.to_le_bytes());
+    Some(block)
+}
+
 fn build_mode_info(mode: SvgaMode) -> [u8; MODE_INFO_BLOCK_BYTES] {
     let mut block = [0; MODE_INFO_BLOCK_BYTES];
     put_u16(&mut block, 0, MODE_ATTRIBUTES);
@@ -85,7 +120,11 @@ fn build_mode_info(mode: SvgaMode) -> [u8; MODE_INFO_BLOCK_BYTES] {
     put_u16(&mut block, 4, BANK_WINDOW_KIB);
     put_u16(&mut block, 6, BANK_WINDOW_KIB);
     put_u16(&mut block, 8, WINDOW_A_SEGMENT);
-    put_u16(&mut block, 16, mode.default_stride * u16::from(mode.bytes_per_pixel));
+    put_u16(
+        &mut block,
+        16,
+        mode.default_stride * u16::from(mode.bytes_per_pixel),
+    );
     put_u16(&mut block, 18, mode.width);
     put_u16(&mut block, 20, mode.height);
     block[22] = 8; // Largest supported BIOS character cell width.

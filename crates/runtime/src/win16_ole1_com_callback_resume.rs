@@ -1,5 +1,7 @@
 //! Exact COM callback-frame routing and acknowledgement for OLE1 client calls.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -23,15 +25,13 @@ impl Win16State {
         }
         let procedure = match self.ole1_client_callback_address(call.client_far, memory) {
             Ok(procedure) => procedure,
-            Err(error) => match error.status_or_runtime() {
-                Ok(status) => {
-                    return Err(RuntimeError::new(
-                        Kind::GuestFault,
-                        format!("OLE1 COM callback target is not callable (status {status})"),
-                    ));
-                }
-                Err(error) => return Err(error),
-            },
+            Err(error) => {
+                let status = error.status_or_runtime()?;
+                return Err(RuntimeError::new(
+                    Kind::GuestFault,
+                    format!("OLE1 COM callback target is not callable (status {status})"),
+                ));
+            }
         };
         self.ole1_callbacks.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(
@@ -79,9 +79,7 @@ impl Win16State {
             },
         ];
         if self.enter_ole1_client_proxy_guest_call(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             callback_id,
             Win16Ole1CallbackStage::ClientComAdviseNotification { call, callback },
             procedure,
@@ -125,13 +123,15 @@ impl Win16State {
                 ))
             };
         }
-        self.ole1_com_callback_resumes.try_reserve(1).map_err(|error| {
-            RuntimeError::with_source(
-                Kind::ResourceExhausted,
-                "reserve exact OLE1 COM callback outcome",
-                error,
-            )
-        })?;
+        self.ole1_com_callback_resumes
+            .try_reserve(1)
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    Kind::ResourceExhausted,
+                    "reserve exact OLE1 COM callback outcome",
+                    error,
+                )
+            })?;
         self.ole1_com_callback_resumes.push(resume);
         Ok(())
     }
@@ -183,8 +183,7 @@ impl Win16State {
                 && *parent == resume.parent
                 && *owner == resume.owner
                 && *route == expected_route
-                && *failure == *expected_failure
-                => {}
+                && *failure == *expected_failure => {}
             _ => {
                 return Err(RuntimeError::new(
                     Kind::InternalInvariant,
@@ -194,7 +193,9 @@ impl Win16State {
         }
         self.ole1_com_callback_resumes.remove(0);
         self.ole1_com_callback_resume_failures
-            .retain(|(owner, failed_frame)| *owner != resume.owner || *failed_frame != resume.frame);
+            .retain(|(owner, failed_frame)| {
+                *owner != resume.owner || *failed_frame != resume.frame
+            });
         Ok(())
     }
 
@@ -227,15 +228,14 @@ impl Win16State {
                 )
             })?;
         let step = if let Some(parent) = resume.parent {
-            let operation = self
-                .com_guest_operation_for_host(parent)?
-                .ok_or_else(|| {
-                    RuntimeError::new(
-                        Kind::CompatibilityGap,
-                        "OLE1 COM callback parent has no registered guest continuation",
-                    )
-                })?;
-            let disposition = match self.resume_com_guest_callback(operation, resume.clone(), host) {
+            let operation = self.com_guest_operation_for_host(parent)?.ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::CompatibilityGap,
+                    "OLE1 COM callback parent has no registered guest continuation",
+                )
+            })?;
+            let disposition = match self.resume_com_guest_callback(operation, resume.clone(), host)
+            {
                 Ok(disposition) => disposition,
                 Err(primary) => {
                     self.ole1_com_callback_resume_failures
@@ -298,13 +298,19 @@ impl Win16State {
         &self,
         resume: &crate::Win16ComHostResume,
     ) -> Result<crate::Win16ComHostCallbackRoute, RuntimeError> {
-        let mut routes = self.ole1_callbacks.iter().filter_map(|frame| match frame.stage {
-            super::Win16Ole1CallbackStage::ClientComAdviseNotification { callback, .. }
-                if callback.frame == resume.frame
-                    && callback.parent == resume.parent
-                    && callback.owner == resume.owner => Some(callback.route),
-            _ => None,
-        });
+        let mut routes = self
+            .ole1_callbacks
+            .iter()
+            .filter_map(|frame| match frame.stage {
+                super::Win16Ole1CallbackStage::ClientComAdviseNotification { callback, .. }
+                    if callback.frame == resume.frame
+                        && callback.parent == resume.parent
+                        && callback.owner == resume.owner =>
+                {
+                    Some(callback.route)
+                }
+                _ => None,
+            });
         let route = routes.next().ok_or_else(|| {
             RuntimeError::new(
                 Kind::InternalInvariant,
@@ -319,5 +325,4 @@ impl Win16State {
         }
         Ok(route)
     }
-
 }

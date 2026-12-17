@@ -1,8 +1,8 @@
 //! Shared checked argument, string, and output-buffer decoders.
 
 use super::super::{
-    Win16AnsiCaseTarget, Win16AtomName, Win16ModuleReference, Win16OutputBuffer,
-    Win16ProcReference, MAX_WIN16_STRING_BYTES,
+    MAX_WIN16_STRING_BYTES, Win16AnsiCaseTarget, Win16AtomName, Win16ModuleReference,
+    Win16OutputBuffer, Win16ProcReference,
 };
 use crate::{
     Access, SelectorTable, StackCleanup, Win16Argument, Win16CallFrame, Win16CallingConvention,
@@ -68,14 +68,20 @@ pub(super) fn decode_fixed_stack_frame(
     Ok((arguments, stack_cleanup))
 }
 
-pub(in crate::exports) fn word_argument(arguments: &[Win16Argument], index: usize) -> Result<u16, Win16Error> {
+pub(in crate::exports) fn word_argument(
+    arguments: &[Win16Argument],
+    index: usize,
+) -> Result<u16, Win16Error> {
     match arguments.get(index) {
         Some(Win16Argument::Word(value)) => Ok(*value),
         _ => Err(Win16Error::InvalidRange),
     }
 }
 
-pub(in crate::exports) fn dword_argument(arguments: &[Win16Argument], index: usize) -> Result<u32, Win16Error> {
+pub(in crate::exports) fn dword_argument(
+    arguments: &[Win16Argument],
+    index: usize,
+) -> Result<u32, Win16Error> {
     match arguments.get(index) {
         Some(Win16Argument::Dword(value)) => Ok(*value),
         _ => Err(Win16Error::InvalidRange),
@@ -151,7 +157,9 @@ pub(super) fn read_far_bytes(
         return Ok(Vec::new());
     }
     let mut output = Vec::new();
-    output.try_reserve_exact(remaining).map_err(|_| Win16Error::OutOfMemory)?;
+    output
+        .try_reserve_exact(remaining)
+        .map_err(|_| Win16Error::OutOfMemory)?;
     output.resize(remaining, 0);
     let mut pointer = selectors.pointer_from_far(far)?;
     let mut offset = 0_usize;
@@ -238,5 +246,8 @@ pub(in crate::exports) fn checked_output_buffer(
             )?;
         }
     }
-    Ok(Win16OutputBuffer { pointer: start, capacity })
+    Ok(Win16OutputBuffer {
+        pointer: start,
+        capacity,
+    })
 }

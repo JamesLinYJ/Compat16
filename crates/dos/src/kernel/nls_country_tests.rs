@@ -26,15 +26,20 @@ fn install_uppercase_table(dos: &mut DosKernel, memory: &mut TestMemory) {
         .expect("valid guest uppercase pointer");
 }
 
-fn call_21(dos: &mut DosKernel, regs: &mut Registers, memory: &mut TestMemory, host: &mut TestHost)
-    -> Result<DosAction, DosError>
-{
+fn call_21(
+    dos: &mut DosKernel,
+    regs: &mut Registers,
+    memory: &mut TestMemory,
+    host: &mut TestHost,
+) -> Result<DosAction, DosError> {
     dos.interrupt(0x21, regs, memory, host)
 }
 
 fn read(memory: &TestMemory, segment: u16, offset: u16, length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
-    memory.read(real_address(segment, offset), &mut bytes).expect("test memory range is valid");
+    memory
+        .read(real_address(segment, offset), &mut bytes)
+        .expect("test memory range is valid");
     bytes
 }
 
@@ -57,18 +62,18 @@ fn microsoft_us437_uppercase_table_has_the_documented_length_and_source_values()
     assert_eq!(
         &table[2..50],
         &[
-            128, 154, 69, 65, 142, 65, 143, 128,
-            69, 69, 69, 73, 73, 73, 142, 143,
-            144, 146, 146, 79, 153, 79, 85, 85,
-            89, 153, 154, 155, 156, 157, 158, 159,
-            65, 73, 79, 85, 165, 165, 166, 167,
-            168, 169, 170, 171, 172, 173, 174, 175,
+            128, 154, 69, 65, 142, 65, 143, 128, 69, 69, 69, 73, 73, 73, 142, 143, 144, 146, 146,
+            79, 153, 79, 85, 85, 89, 153, 154, 155, 156, 157, 158, 159, 65, 73, 79, 85, 165, 165,
+            166, 167, 168, 169, 170, 171, 172, 173, 174, 175,
         ]
     );
     for byte in 0xb0_u8..=0xff {
         assert_eq!(table[usize::from(byte - 0x80) + 2], byte);
     }
-    assert_eq!(upper_case_table(CodePage::Cp936).unwrap()[2..], (128..=255).collect::<Vec<u8>>());
+    assert_eq!(
+        upper_case_table(CodePage::Cp936).unwrap()[2..],
+        (128..=255).collect::<Vec<u8>>()
+    );
 }
 
 #[test]
@@ -104,7 +109,10 @@ fn ah6501_returns_full_us437_record_and_truncates_the_declared_size() {
         (TABLE_SEGMENT >> 8) as u8,
     ]);
     expected[29] = b',';
-    assert_eq!(read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(), &expected);
+    assert_eq!(
+        read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(),
+        &expected
+    );
 
     let mut short = country_request(0x01, 5);
     memory.put(real_address(OUTPUT_SEGMENT, OUTPUT_OFFSET).0, &[0xcc; 41]);
@@ -125,14 +133,20 @@ fn ah6501_returns_full_us437_record_and_truncates_the_declared_size() {
     assert_eq!(too_short.cx(), 4);
     assert!(too_short.carry());
     assert_eq!(too_short.eflags & !1, before_flags & !1);
-    assert_eq!(read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(), &[0xcc; 41]);
+    assert_eq!(
+        read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(),
+        &[0xcc; 41]
+    );
 
     let mut unsupported_page = country_request(0x01, 41);
     unsupported_page.set_bx(936);
     call_21(&mut dos, &mut unsupported_page, &mut memory, &mut host).unwrap();
     assert_eq!(unsupported_page.ax(), DosErrorCode::FileNotFound as u16);
     assert!(unsupported_page.carry());
-    assert_eq!(read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(), &[0xcc; 41]);
+    assert_eq!(
+        read(&memory, OUTPUT_SEGMENT, OUTPUT_OFFSET, 41).as_slice(),
+        &[0xcc; 41]
+    );
 }
 
 #[test]
@@ -182,10 +196,38 @@ fn ah38_get_country_returns_microsoft_old_country_size_and_leaves_tail_untouched
     assert_eq!(
         read(&memory, BUFFER_SEGMENT, BUFFER_OFFSET, 32).as_slice(),
         &[
-            0x00, 0x00, b'$', 0, 0, 0, 0, b',', 0, b'.', 0, b'-', 0, b':', 0,
-            0, 2, 0, CASE_MAP_OFFSET as u8, (CASE_MAP_OFFSET >> 8) as u8,
-            TABLE_SEGMENT as u8, (TABLE_SEGMENT >> 8) as u8, b',', 0,
-            0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+            0x00,
+            0x00,
+            b'$',
+            0,
+            0,
+            0,
+            0,
+            b',',
+            0,
+            b'.',
+            0,
+            b'-',
+            0,
+            b':',
+            0,
+            0,
+            2,
+            0,
+            CASE_MAP_OFFSET as u8,
+            (CASE_MAP_OFFSET >> 8) as u8,
+            TABLE_SEGMENT as u8,
+            (TABLE_SEGMENT >> 8) as u8,
+            b',',
+            0,
+            0xcc,
+            0xcc,
+            0xcc,
+            0xcc,
+            0xcc,
+            0xcc,
+            0xcc,
+            0xcc,
         ],
     );
 }
@@ -215,7 +257,10 @@ fn ah38_explicit_get_works_and_set_or_unknown_country_returns_ax2_without_writes
     call_21(&mut dos, &mut set, &mut memory, &mut host).unwrap();
     assert_eq!(set.ax(), DosErrorCode::FileNotFound as u16);
     assert!(set.carry());
-    assert_eq!(read(&memory, BUFFER_SEGMENT, BUFFER_OFFSET, 32).as_slice(), &[0xcc; 32]);
+    assert_eq!(
+        read(&memory, BUFFER_SEGMENT, BUFFER_OFFSET, 32).as_slice(),
+        &[0xcc; 32]
+    );
 
     let mut unknown = Registers::default();
     unknown.set_ax(0x3802);
@@ -224,7 +269,10 @@ fn ah38_explicit_get_works_and_set_or_unknown_country_returns_ax2_without_writes
     call_21(&mut dos, &mut unknown, &mut memory, &mut host).unwrap();
     assert_eq!(unknown.ax(), DosErrorCode::FileNotFound as u16);
     assert!(unknown.carry());
-    assert_eq!(read(&memory, BUFFER_SEGMENT, BUFFER_OFFSET, 32).as_slice(), &[0xcc; 32]);
+    assert_eq!(
+        read(&memory, BUFFER_SEGMENT, BUFFER_OFFSET, 32).as_slice(),
+        &[0xcc; 32]
+    );
 }
 
 #[test]
@@ -245,7 +293,10 @@ fn country_queries_report_guest_memory_faults_without_register_or_memory_mutatio
         call_21(&mut dos, &mut extended, &mut memory, &mut host),
         Err(DosError::Memory(_))
     ));
-    assert_eq!((extended.ax(), extended.cx(), extended.eflags), (before_ax, before_cx, before_flags));
+    assert_eq!(
+        (extended.ax(), extended.cx(), extended.eflags),
+        (before_ax, before_cx, before_flags)
+    );
 
     let mut legacy = Registers::default();
     legacy.set_ax(0x3800);

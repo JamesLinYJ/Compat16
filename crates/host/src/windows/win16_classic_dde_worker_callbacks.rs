@@ -563,8 +563,7 @@ pub(super) fn bind_conversation(
     peer: Win16HostClassicDdePeer,
     source_operation: Win16ClassicDdeOperationIdentity,
     initiate_event_id: Win16ClassicDdeEventId,
-    application: Option<&Win16ClassicDdeAtom>,
-    topic: Option<&Win16ClassicDdeAtom>,
+    (application, topic): (Option<&Win16ClassicDdeAtom>, Option<&Win16ClassicDdeAtom>),
 ) -> Result<runtime::Win16HostClassicDdeConversationReceipt, RuntimeError> {
     if source_operation.owner != owner {
         return Err(invariant(

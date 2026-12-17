@@ -11,7 +11,8 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
     FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FileBasicInfo, SetFileInformationByHandle, SetFileTime,
+    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FileBasicInfo, SetFileInformationByHandle,
+    SetFileTime,
 };
 
 use crate::windows::{encode, invalid, os_error};
@@ -30,7 +31,10 @@ pub(super) const fn file_has_unread_bytes(position: u64, length: u64) -> bool {
 }
 
 impl Filesystem {
-    pub(super) fn file_short_name(&mut self, path: &std::path::Path) -> Result<[u8; 11], DosHostError> {
+    pub(super) fn file_short_name(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<[u8; 11], DosHostError> {
         let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
         let name = path
             .file_name()
@@ -159,14 +163,24 @@ impl Filesystem {
             .checked_add(1)
             .ok_or_else(|| invalid(DosErrorCode::TooManyOpenFiles))?;
         let path = self.resolve_path(path, false).map_err(|error| {
-            if exclusive { create_new_path_error(error) } else { error }
+            if exclusive {
+                create_new_path_error(error)
+            } else {
+                error
+            }
         })?;
         // Exclusive creation operates on the directory entry itself, so even
         // a dangling final symlink counts as existing. Confine its parent and
         // let the capability-rooted atomic create decide whether it exists.
-        let path = self.confined_path(&path, !exclusive, true).map_err(|error| {
-            if exclusive { create_new_path_error(error) } else { error }
-        })?;
+        let path = self
+            .confined_path(&path, !exclusive, true)
+            .map_err(|error| {
+                if exclusive {
+                    create_new_path_error(error)
+                } else {
+                    error
+                }
+            })?;
         let native = if attributes == 0 {
             FILE_ATTRIBUTE_NORMAL
         } else {
@@ -184,10 +198,13 @@ impl Filesystem {
             // Match file_open's documented local compatibility-mode policy.
             options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
         }
-        let file = self
-            .root
-            .open_with(&path, &options)
-            .map_err(|error| if exclusive { create_new_error(error) } else { os_error(error) })?;
+        let file = self.root.open_with(&path, &options).map_err(|error| {
+            if exclusive {
+                create_new_error(error)
+            } else {
+                os_error(error)
+            }
+        })?;
         let short_name = self.file_short_name(&path)?;
         self.insert_file(Arc::new(Mutex::new(OpenFile::new(
             file,
@@ -209,7 +226,9 @@ impl Filesystem {
             .open_with(&path, &open_options(access, sharing))
             .map_err(os_error)?;
         let short_name = self.file_short_name(&path)?;
-        self.insert_file(Arc::new(Mutex::new(OpenFile::new(file, access, short_name))))
+        self.insert_file(Arc::new(Mutex::new(OpenFile::new(
+            file, access, short_name,
+        ))))
     }
 
     pub(crate) fn file_duplicate(
@@ -358,7 +377,8 @@ impl Filesystem {
                 std::ptr::null(),
                 &write_time,
             )
-        } == 0 {
+        } == 0
+        {
             return Err(os_error(io::Error::last_os_error()));
         }
         // Like DOS4's cleared SFT clean bit, this includes successful metadata
@@ -472,22 +492,43 @@ mod create_new_error_tests {
             (32, DosErrorCode::SharingViolation),
             (112, DosErrorCode::DiskFull),
         ] {
-            assert_eq!(create_new_error(io::Error::from_raw_os_error(code)).code, expected);
+            assert_eq!(
+                create_new_error(io::Error::from_raw_os_error(code)).code,
+                expected
+            );
         }
-        assert_eq!(os_error(io::Error::from_raw_os_error(80)).code, DosErrorCode::AccessDenied);
-        assert_eq!(os_error(io::Error::from_raw_os_error(2)).code, DosErrorCode::FileNotFound);
-        assert_eq!(create_new_error(io::Error::from(io::ErrorKind::NotFound)).code, DosErrorCode::PathNotFound);
+        assert_eq!(
+            os_error(io::Error::from_raw_os_error(80)).code,
+            DosErrorCode::AccessDenied
+        );
+        assert_eq!(
+            os_error(io::Error::from_raw_os_error(2)).code,
+            DosErrorCode::FileNotFound
+        );
+        assert_eq!(
+            create_new_error(io::Error::from(io::ErrorKind::NotFound)).code,
+            DosErrorCode::PathNotFound
+        );
     }
 
     #[test]
     fn create_new_path_error_retains_native_cause_and_other_dos_codes() {
         let error = create_new_path_error(os_error(io::Error::from_raw_os_error(2)));
         assert_eq!(error.code, DosErrorCode::PathNotFound);
-        let cause = std::error::Error::source(&error).unwrap().downcast_ref::<io::Error>().unwrap();
+        let cause = std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<io::Error>()
+            .unwrap();
         assert_eq!(cause.raw_os_error(), Some(2));
-        for code in [DosErrorCode::PathNotFound, DosErrorCode::FileExists,
-            DosErrorCode::AccessDenied, DosErrorCode::SharingViolation,
-            DosErrorCode::InvalidData, DosErrorCode::UnknownUnit, DosErrorCode::DiskFull] {
+        for code in [
+            DosErrorCode::PathNotFound,
+            DosErrorCode::FileExists,
+            DosErrorCode::AccessDenied,
+            DosErrorCode::SharingViolation,
+            DosErrorCode::InvalidData,
+            DosErrorCode::UnknownUnit,
+            DosErrorCode::DiskFull,
+        ] {
             assert_eq!(create_new_path_error(DosHostError::new(code)).code, code);
         }
     }

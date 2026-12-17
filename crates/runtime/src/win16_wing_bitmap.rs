@@ -439,10 +439,10 @@ impl Win16State {
                 )
             })?;
         self.preflight_wing_bitmap(&snapshot, memory)?;
-        if snapshot.phase == Phase::Live || snapshot.phase == Phase::Provisioning {
-            if !self.hide_wing_bitmap_selector(index, &snapshot, host)? {
-                return Ok(0);
-            }
+        if (snapshot.phase == Phase::Live || snapshot.phase == Phase::Provisioning)
+            && !self.hide_wing_bitmap_selector(index, &snapshot, host)?
+        {
+            return Ok(0);
         }
         let snapshot = self
             .wing_bitmaps
@@ -536,9 +536,14 @@ impl Win16State {
         match self.free_runtime_global_on_teardown(allocation)? {
             GlobalTeardownResult::Freed => {}
             retained @ GlobalTeardownResult::Retained { .. } => {
-                return Err(retained.retained_error("WinG DIB allocation")
-                    .unwrap_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                        "WinG DIB teardown lost its retained allocation cause")));
+                return Err(retained
+                    .retained_error("WinG DIB allocation")
+                    .unwrap_or_else(|| {
+                        RuntimeError::new(
+                            Kind::InternalInvariant,
+                            "WinG DIB teardown lost its retained allocation cause",
+                        )
+                    }));
             }
         }
         self.wing_bitmaps.records[index].allocation = None;

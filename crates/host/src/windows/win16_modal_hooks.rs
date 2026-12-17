@@ -140,28 +140,26 @@ impl ModalWorkerHooks {
                 true
             }
         });
-        if get_message_removed {
-            if let Err(error) = drain_private_wakes(&self.control) {
-                merge_failure(
-                    &mut failure,
-                    error,
-                    "Win16 modal worker queue cleanup failed",
-                );
-            }
+        if get_message_removed && let Err(error) = drain_private_wakes(&self.control) {
+            merge_failure(
+                &mut failure,
+                error,
+                "Win16 modal worker queue cleanup failed",
+            );
         }
-        if let Some(hook) = self.cbt.take() {
-            if (crate::windows::win32_safe::unhook_windows_hook(hook)) == 0 {
-                let error = crate::windows::win32_safe::last_error();
-                merge_failure(
-                    &mut failure,
-                    RuntimeError::with_source(
-                        Kind::HostFailure,
-                        "remove a Win16 USER worker CBT hook",
-                        std::io::Error::from_raw_os_error(error as i32),
-                    ),
-                    "Win16 modal hook cleanup failed",
-                );
-            }
+        if let Some(hook) = self.cbt.take()
+            && (crate::windows::win32_safe::unhook_windows_hook(hook)) == 0
+        {
+            let error = crate::windows::win32_safe::last_error();
+            merge_failure(
+                &mut failure,
+                RuntimeError::with_source(
+                    Kind::HostFailure,
+                    "remove a Win16 USER worker CBT hook",
+                    std::io::Error::from_raw_os_error(error as i32),
+                ),
+                "Win16 modal hook cleanup failed",
+            );
         }
         clear_worker_control(&self.control);
         self.control.flush_ingress_failure_after_native_return();
@@ -206,15 +204,15 @@ unsafe extern "system" fn modal_get_message_proc(
             let message = unsafe { &mut *(l_param as *mut MSG) };
             handle_worker_message(message);
         }));
-        if result.is_err() {
-            if let Some(control) = current_control() {
-                control.record_callback_failure(RuntimeError::new(
-                    Kind::HostFailure,
-                    "Win16 owner-thread message hook panicked",
-                ));
-                if control.terminal_requested() {
-                    (crate::windows::win32_safe::post_quit_message(0));
-                }
+        if result.is_err()
+            && let Some(control) = current_control()
+        {
+            control.record_callback_failure(RuntimeError::new(
+                Kind::HostFailure,
+                "Win16 owner-thread message hook panicked",
+            ));
+            if control.terminal_requested() {
+                (crate::windows::win32_safe::post_quit_message(0));
             }
         }
     }
@@ -463,10 +461,8 @@ fn record_frame_failure(control: &Arc<ModalWorkerControl>, token: ModalToken, er
         );
         true
     });
-    if !recorded {
-        if let Some(error) = pending {
-            control.record_callback_failure(error);
-        }
+    if !recorded && let Some(error) = pending {
+        control.record_callback_failure(error);
     }
 }
 
@@ -481,13 +477,13 @@ unsafe extern "system" fn modal_cbt_proc(code: i32, w_param: usize, l_param: isi
             }
         }
     }));
-    if result.is_err() {
-        if let Some(control) = current_control() {
-            control.record_callback_failure(RuntimeError::new(
-                Kind::HostFailure,
-                "Win16 modal CBT hook panicked",
-            ));
-        }
+    if result.is_err()
+        && let Some(control) = current_control()
+    {
+        control.record_callback_failure(RuntimeError::new(
+            Kind::HostFailure,
+            "Win16 modal CBT hook panicked",
+        ));
     }
     // SAFETY: CallNextHookEx forwards the hook arguments Windows passed into this callback.
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) }

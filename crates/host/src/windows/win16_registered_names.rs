@@ -131,7 +131,7 @@ pub(super) fn clipboard_format_name_prefix(
         ));
     }
 
-    let encoded = codec.from_wide_bounded(&wide[..copied], capacity - 1)?;
+    let encoded = codec.encode_from_utf16_bounded(&wide[..copied], capacity - 1)?;
     let copied = u16::try_from(encoded.bytes.len()).map_err(|error| {
         RuntimeError::with_source(
             Kind::InternalInvariant,

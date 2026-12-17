@@ -3,8 +3,8 @@
 use guest_core::memory::Memory;
 use win16_abi::{Access, SegmentedPointer, window_geometry::WindowPos16};
 
-use super::{CallbackOutput, GuestWindowPayload};
 use super::super::Win16State;
+use super::{CallbackOutput, GuestWindowPayload};
 use crate::{
     DiagnosticKind as Kind, RuntimeError, Win16HostMessageOutput, Win16HostWindow,
     Win16HostWindowPos, Win16WindowInsertAfter,
@@ -34,21 +34,37 @@ pub(in crate::win16_runtime) fn prepare_guest_message(
     if l_param == 0 {
         return Ok(None);
     }
-    let pointer = state.selectors.pointer_from_far(l_param).map_err(crate::runtime_error)?;
-    state.selectors.translate(pointer, Access::Read, WindowPos16::SIZE, memory)
+    let pointer = state
+        .selectors
+        .pointer_from_far(l_param)
+        .map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .translate(pointer, Access::Read, WindowPos16::SIZE, memory)
         .map_err(crate::runtime_error)?;
     if changing {
-        state.selectors.translate(pointer, Access::Write, WindowPos16::SIZE, memory)
+        state
+            .selectors
+            .translate(pointer, Access::Write, WindowPos16::SIZE, memory)
             .map_err(crate::runtime_error)?;
     }
     let mut bytes = [0; WindowPos16::SIZE];
-    state.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .read(memory, pointer, &mut bytes)
+        .map_err(crate::runtime_error)?;
     match host_position(state, WindowPos16::decode(&bytes)) {
-        Ok(position) => Ok(Some((position, changing.then_some(MessageOutput {
-            range: super::super::guest_ranges::GuestOutputRange::capture(
-                state, memory, pointer, WindowPos16::SIZE,
-            )?,
-        })))),
+        Ok(position) => Ok(Some((
+            position,
+            changing.then_some(MessageOutput {
+                range: super::super::guest_ranges::GuestOutputRange::capture(
+                    state,
+                    memory,
+                    pointer,
+                    WindowPos16::SIZE,
+                )?,
+            }),
+        ))),
         Err(error) if error.kind() == Kind::InvalidInput => Ok(None),
         Err(error) => Err(error),
     }
@@ -64,7 +80,10 @@ pub(in crate::win16_runtime) fn write_guest_result(
 ) -> Result<(), RuntimeError> {
     let bytes = guest_wire_position(state, position)?.encode();
     super::super::guest_ranges::commit_guest_output_with_selectors(
-        &state.selectors, memory, &output.range, &bytes,
+        &state.selectors,
+        memory,
+        &output.range,
+        &bytes,
     )
 }
 
@@ -82,7 +101,11 @@ pub(in crate::win16_runtime) fn prepare_callback_payload(
         return Err(state.cleanup_after_error(allocation, crate::runtime_error(error)));
     }
     Ok(GuestWindowPayload {
-        message: if changing { WM_WINDOWPOSCHANGING } else { WM_WINDOWPOSCHANGED },
+        message: if changing {
+            WM_WINDOWPOSCHANGING
+        } else {
+            WM_WINDOWPOSCHANGED
+        },
         w_param,
         l_param: pointer.far_value(),
         allocation: Some(allocation),
@@ -108,11 +131,16 @@ pub(in crate::win16_runtime) fn finish_callback_payload(
     if (dialog_proc && value == 0) || !changing {
         return Ok(Win16HostMessageOutput::None);
     }
-    let (pointer, _) = output.filter(|(pointer, size)| {
-        pointer.far_value() == l_param && usize::from(*size) == WindowPos16::SIZE
-    }).ok_or_else(|| invariant("Win16 WINDOWPOSCHANGING callback has no owned buffer"))?;
+    let (pointer, _) = output
+        .filter(|(pointer, size)| {
+            pointer.far_value() == l_param && usize::from(*size) == WindowPos16::SIZE
+        })
+        .ok_or_else(|| invariant("Win16 WINDOWPOSCHANGING callback has no owned buffer"))?;
     let mut bytes = [0; WindowPos16::SIZE];
-    state.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .read(memory, pointer, &mut bytes)
+        .map_err(crate::runtime_error)?;
     match host_position(state, WindowPos16::decode(&bytes)) {
         Ok(position) => Ok(Win16HostMessageOutput::WindowPosition(position)),
         Err(error) if error.kind() == Kind::InvalidInput => Ok(Win16HostMessageOutput::None),
@@ -168,8 +196,10 @@ pub(super) fn host_position(
         HWND_TOPMOST => Win16WindowInsertAfter::Topmost,
         HWND_NOTOPMOST => Win16WindowInsertAfter::NotTopmost,
         handle => Win16WindowInsertAfter::Window(host_window(state, handle)?.ok_or_else(|| {
-            RuntimeError::new(Kind::InvalidInput,
-                "Win16 WINDOWPOS hwndInsertAfter is null where a window token is required")
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "Win16 WINDOWPOS hwndInsertAfter is null where a window token is required",
+            )
         })?),
     };
     Ok(Win16HostWindowPos {
@@ -187,10 +217,17 @@ fn host_window(state: &Win16State, guest: u16) -> Result<Option<Win16HostWindow>
     if guest == 0 {
         Ok(None)
     } else {
-        state.window_handles.get(&guest).copied().map(Some).ok_or_else(|| {
-            RuntimeError::new(Kind::InvalidInput,
-                format!("Win16 WINDOWPOS refers to unmapped HWND 0x{guest:04X}"))
-        })
+        state
+            .window_handles
+            .get(&guest)
+            .copied()
+            .map(Some)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InvalidInput,
+                    format!("Win16 WINDOWPOS refers to unmapped HWND 0x{guest:04X}"),
+                )
+            })
     }
 }
 

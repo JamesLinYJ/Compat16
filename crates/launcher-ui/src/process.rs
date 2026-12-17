@@ -51,8 +51,8 @@ pub(crate) fn launch(request: Prepared, root: &Path, events: Sender<Event>) -> R
                 if let Some(trace) = trace {
                     command.arg("--trace-file").arg(trace);
                 }
-                // Do not use CREATE_NO_WINDOW or a valid NUL stdin handle: DOS
-                // programs must still be able to allocate their own console.
+                // The GUI launcher owns the DOS display. Preserve explicit stream
+                // redirection for callers and keep diagnostics in the run log.
                 let mut child = command
                     .args(&request.arguments)
                     .current_dir(&request.directory)

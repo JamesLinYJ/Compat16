@@ -1,5 +1,7 @@
 //! Runtime request arms owned by the Libraries service group.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use guest_core::Registers;
 use guest_core::memory::Memory;
 use win16_abi::{Win16ApiRequest, Win16ExportDescriptor};
@@ -33,7 +35,8 @@ impl Win16State {
                 ordinal,
             }) => self.library_remainder(ordinal, descriptor, host)?,
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::IsEqualGuid {
-                left, right,
+                left,
+                right,
             }) => u32::from(left == right),
             Win16ApiRequest::PrintQueue(request) => self.print_queue_api(request),
             Win16ApiRequest::Ole1(request) => self.ole1_client_document_api(request, memory),
@@ -48,11 +51,15 @@ impl Win16State {
                 })?;
                 return self.begin_mci_request(
                     request,
-                    registers,
-                    memory,
-                    host,
-                    (return_selector, return_offset, return_sp),
-                    descriptor.return_kind,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
+                    ReturnSite {
+                        return_to: (return_selector, return_offset, return_sp),
+                        return_kind: descriptor.return_kind,
+                    },
                     callback_context,
                 );
             }
@@ -77,7 +84,11 @@ impl Win16State {
                         caller_registers.cs = return_selector;
                         caller_registers.set_ip(return_offset);
                         self.toolhelp_stack_trace_first(
-                            output, task, &caller_registers, memory, host,
+                            output,
+                            task,
+                            &caller_registers,
+                            memory,
+                            host,
                         )?
                     }
                     Request::StackTraceCsipFirst {
@@ -120,14 +131,22 @@ impl Win16State {
                     descriptor.return_kind,
                 );
             }
-            Win16ApiRequest::Printer(request @ win16_abi::Win16PrinterRequest::ExtDeviceMode { .. }) => {
-                return self.begin_ext_device_mode(request, registers, memory, host,
-                    (return_selector, return_offset, return_sp), descriptor.return_kind);
+            Win16ApiRequest::Printer(
+                request @ win16_abi::Win16PrinterRequest::ExtDeviceMode { .. },
+            ) => {
+                return self.begin_ext_device_mode(
+                    request,
+                    registers,
+                    memory,
+                    host,
+                    (return_selector, return_offset, return_sp),
+                    descriptor.return_kind,
+                );
             }
             Win16ApiRequest::Printer(request) => self.printer(request, memory, host)?,
-            Win16ApiRequest::Driver(request) => self.driver_call(
-                request, descriptor.module(), descriptor.ordinal(), host,
-            )?,
+            Win16ApiRequest::Driver(request) => {
+                self.driver_call(request, descriptor.module(), descriptor.ordinal(), host)?
+            }
             Win16ApiRequest::ShellIcon(request) => self.shell_icon_api(request, memory, host)?,
             Win16ApiRequest::ShellExecution(request) => {
                 return self.begin_shell_execution_request(
@@ -141,8 +160,12 @@ impl Win16State {
             }
             Win16ApiRequest::ShellDrop(request) => {
                 return self.begin_shell_drop_request(
-                    request, registers, memory, host,
-                    (return_selector, return_offset, return_sp), descriptor.return_kind,
+                    request,
+                    registers,
+                    memory,
+                    host,
+                    (return_selector, return_offset, return_sp),
+                    descriptor.return_kind,
                 );
             }
             Win16ApiRequest::ShellDrive(request) => self.shell_drive_type(request.drive, host)?,
@@ -150,12 +173,17 @@ impl Win16State {
                 self.shell_registry_api(request, memory, host)?
             }
             Win16ApiRequest::Ole2Nls(request) => self.ole2nls_api(request, memory, host)?,
-            Win16ApiRequest::Winnls(request @ (
-                win16_abi::Win16WinnlsRequest::EnableIme { .. }
-                    | win16_abi::Win16WinnlsRequest::GetEnableStatus { .. }
-            )) => {
+            Win16ApiRequest::Winnls(
+                request @ (win16_abi::Win16WinnlsRequest::EnableIme { .. }
+                | win16_abi::Win16WinnlsRequest::GetEnableStatus { .. }),
+            ) => {
                 return self.begin_winnls_ime_control(
-                    request, registers, memory, host, return_to, descriptor.return_kind,
+                    request,
+                    registers,
+                    memory,
+                    host,
+                    return_to,
+                    descriptor.return_kind,
                 );
             }
             Win16ApiRequest::Winnls(request) => self.winnls_api(request, memory, host)?,
@@ -171,10 +199,12 @@ impl Win16State {
             Win16ApiRequest::Mixer(request) => self.mixer_api(request, memory, host)?,
             Win16ApiRequest::MediaIo(request) => self.media_io_api(request, memory, host)?,
             Win16ApiRequest::Midi(request) => self.midi_api(request, memory, host)?,
-            Win16ApiRequest::Multimedia(_) => return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "MSACM request bypassed the CPU-owned callback dispatch boundary",
-            )),
+            Win16ApiRequest::Multimedia(_) => {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "MSACM request bypassed the CPU-owned callback dispatch boundary",
+                ));
+            }
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Wave(request)) => {
                 self.wave_api(request, memory, host)?
             }
@@ -225,10 +255,10 @@ impl Win16State {
             )) => u32::from(self.toolhelp_global_handle_to_sel(handle)),
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Toolhelp(
                 win16_abi::Win16LibraryToolhelpRequest::ToolhelpGlobalFirst { output, flags },
-            )) => u32::from(self.toolhelp_global_first(output, flags, memory)?),
+            )) => u32::from(self.toolhelp_global_first(output, flags, return_selector, memory)?),
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Toolhelp(
                 win16_abi::Win16LibraryToolhelpRequest::ToolhelpGlobalNext { output, flags },
-            )) => u32::from(self.toolhelp_global_next(output, flags, memory)?),
+            )) => u32::from(self.toolhelp_global_next(output, flags, return_selector, memory)?),
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Toolhelp(
                 win16_abi::Win16LibraryToolhelpRequest::ToolhelpGlobalInfo { output },
             )) => u32::from(self.toolhelp_global_info(output, memory)?),
@@ -237,14 +267,25 @@ impl Win16State {
                     output,
                     handle,
                 },
-            )) => u32::from(self.toolhelp_global_entry_handle(output, handle, memory)?),
+            )) => u32::from(self.toolhelp_global_entry_handle(
+                output,
+                handle,
+                return_selector,
+                memory,
+            )?),
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Toolhelp(
                 win16_abi::Win16LibraryToolhelpRequest::ToolhelpGlobalEntryModule {
                     output,
                     module,
                     segment,
                 },
-            )) => u32::from(self.toolhelp_global_entry_module(output, module, segment, memory)?),
+            )) => u32::from(self.toolhelp_global_entry_module(
+                output,
+                module,
+                segment,
+                return_selector,
+                memory,
+            )?),
             Win16ApiRequest::Libraries(win16_abi::Win16LibraryRequest::Interrupts(
                 win16_abi::Win16LibraryInterruptsRequest::InterruptRegister {
                     task_handle,

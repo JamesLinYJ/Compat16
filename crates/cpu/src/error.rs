@@ -271,10 +271,9 @@ impl std::fmt::Display for CpuError {
                 f,
                 "x86 bounds-range fault (#BR) at instruction pointer 0x{ip:08X}"
             ),
-            Self::DebugFault { ip } => write!(
-                f,
-                "x86 debug fault (#DB) at instruction pointer 0x{ip:08X}"
-            ),
+            Self::DebugFault { ip } => {
+                write!(f, "x86 debug fault (#DB) at instruction pointer 0x{ip:08X}")
+            }
             Self::InstructionBreakpointFault { ip } => write!(
                 f,
                 "x86 instruction breakpoint (#DB) at instruction pointer 0x{ip:08X}"
@@ -283,7 +282,11 @@ impl std::fmt::Display for CpuError {
                 f,
                 "x86 exception delivery failed after {original}: {delivery}"
             ),
-            Self::ProcessorShutdown { original, delivery, double_fault } => write!(
+            Self::ProcessorShutdown {
+                original,
+                delivery,
+                double_fault,
+            } => write!(
                 f,
                 "x86 processor shutdown after {original}, {delivery}, and failed #DF delivery: {double_fault}"
             ),

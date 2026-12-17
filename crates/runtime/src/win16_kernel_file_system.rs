@@ -9,7 +9,8 @@ use super::{
 };
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 use dos_kernel::{
-    DosAction, DosCallAddressSpace, DosError, DosErrorCode, DosKernel, DosPointerAccess, DosSpanPolicy,
+    DosAction, DosCallAddressSpace, DosError, DosErrorCode, DosKernel, DosPointerAccess,
+    DosSpanPolicy,
 };
 use owner::{guest_api_failure, invariant};
 
@@ -52,7 +53,7 @@ impl Win16State {
         let owner = self.current_task_owner()?;
         self.kernel_file_system.ensure_owner(owner)?;
         let path = self.kernel_file_system.current_directory_canonical(owner)?;
-        host.activate_win16_dos_directory(owner, &path)
+        host.activate_win16_dos_directory(owner, path)
     }
 
     /// Intercept DOS drive and cwd services whose state must be scoped to the
@@ -129,7 +130,10 @@ impl Win16State {
                                         crate::runtime_error(DosError::HostOperation(rollback)),
                                     ));
                                 }
-                                dos.complete_service_failure(regs, DosErrorCode::PathNotFound as u16);
+                                dos.complete_service_failure(
+                                    regs,
+                                    DosErrorCode::PathNotFound as u16,
+                                );
                                 return Ok(Some(DosAction::Continue));
                             };
                             self.kernel_file_system
@@ -721,9 +725,7 @@ impl Win16State {
         let directory = host.win16_file_system(Win16HostFileSystemCall {
             owner,
             ansi_code_page,
-            operation: Win16HostFileSystemOperation::QueryDirectory {
-                path: path.clone(),
-            },
+            operation: Win16HostFileSystemOperation::QueryDirectory { path: path.clone() },
         })?;
         let Win16HostFileSystemResult::Completed(is_directory) = directory else {
             return Err(invariant("host directory query returned the wrong result"));
@@ -779,7 +781,10 @@ impl Win16State {
             Err(error) if guest_api_failure(&error) => return Ok(0),
             Err(error) => return Err(error),
         };
-        let resolved = match self.kernel_file_system.resolve_kernel_path_text(owner, &text, false) {
+        let resolved = match self
+            .kernel_file_system
+            .resolve_kernel_path_text(owner, &text, false)
+        {
             Ok(path) => path,
             Err(error) if guest_api_failure(&error) => return Ok(0),
             Err(error) => return Err(error),
@@ -795,13 +800,18 @@ impl Win16State {
         let Win16HostFileSystemResult::ShortPath(path) = result else {
             return Err(invariant("host short-path query returned the wrong result"));
         };
-        let Some(path) = path else { return Ok(0); };
+        let Some(path) = path else {
+            return Ok(0);
+        };
         if path.is_empty() || path.contains(&0) {
             return Err(invariant("host short path is not a plain ANSI path"));
         }
-        let required = path.len().checked_add(1).ok_or_else(|| RuntimeError::new(
-            Kind::ResourceExhausted, "Win16 short-path length overflow"))?;
-        let Ok(required_word) = u16::try_from(required) else { return Ok(0); };
+        let required = path.len().checked_add(1).ok_or_else(|| {
+            RuntimeError::new(Kind::ResourceExhausted, "Win16 short-path length overflow")
+        })?;
+        let Ok(required_word) = u16::try_from(required) else {
+            return Ok(0);
+        };
         if usize::from(capacity) < required {
             return Ok(u32::from(required_word));
         }
@@ -879,10 +889,10 @@ fn normalize_guest_path(
     })?;
     match result {
         Win16HostFileSystemResult::NormalizedPath(canonical) => {
-            if let Some(canonical) = &canonical {
-                if canonical.drive != path.drive {
-                    return Err(invariant("normalized host path changed its drive"));
-                }
+            if let Some(canonical) = &canonical
+                && canonical.drive != path.drive
+            {
+                return Err(invariant("normalized host path changed its drive"));
             }
             Ok(canonical)
         }

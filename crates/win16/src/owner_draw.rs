@@ -26,8 +26,8 @@
 //! `WM_MEASUREITEM`, only `itemWidth` and `itemHeight` are outputs, so use
 //! [`MeasureItemStruct16::write_outputs`] to preserve every input field.
 
-use crate::window_geometry::Rect16;
 use crate::Win16Error;
+use crate::window_geometry::Rect16;
 use zerocopy::byteorder::little_endian::{U16, U32};
 
 #[path = "owner_draw/wire.rs"]
@@ -296,11 +296,18 @@ pub struct VKeyToItem16 {
 impl VKeyToItem16 {
     pub fn decode(w_param: u16, l_param: u32) -> Self {
         let (list_box_hwnd, caret_index) = decode_list_box_l_param(l_param);
-        Self { virtual_key: w_param, list_box_hwnd, caret_index }
+        Self {
+            virtual_key: w_param,
+            list_box_hwnd,
+            caret_index,
+        }
     }
 
     pub fn encode(self) -> (u16, u32) {
-        (self.virtual_key, encode_list_box_l_param(self.list_box_hwnd, self.caret_index))
+        (
+            self.virtual_key,
+            encode_list_box_l_param(self.list_box_hwnd, self.caret_index),
+        )
     }
 }
 
@@ -317,11 +324,18 @@ pub struct CharToItem16 {
 impl CharToItem16 {
     pub fn decode(w_param: u16, l_param: u32) -> Self {
         let (list_box_hwnd, caret_index) = decode_list_box_l_param(l_param);
-        Self { character: w_param, list_box_hwnd, caret_index }
+        Self {
+            character: w_param,
+            list_box_hwnd,
+            caret_index,
+        }
     }
 
     pub fn encode(self) -> (u16, u32) {
-        (self.character, encode_list_box_l_param(self.list_box_hwnd, self.caret_index))
+        (
+            self.character,
+            encode_list_box_l_param(self.list_box_hwnd, self.caret_index),
+        )
     }
 }
 

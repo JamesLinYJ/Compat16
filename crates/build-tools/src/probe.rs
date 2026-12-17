@@ -69,15 +69,17 @@ fn assemble_probe(origin: u16, segment_setup: &[u8]) -> Result<AssembledProbe, P
 
     code.emit_address(origin, "file_contents")?; // mov dx, file_contents
     code.emit(&[0xb9]); // mov cx, expected byte count
-    code.emit_word(u16::try_from(PROBE_FILE_CONTENTS.len()).map_err(|_| {
-        build_error("proof contents do not fit the DOS write byte count")
-    })?);
+    code.emit_word(
+        u16::try_from(PROBE_FILE_CONTENTS.len())
+            .map_err(|_| build_error("proof contents do not fit the DOS write byte count"))?,
+    );
     code.emit(&[0xb4, 0x40, 0xcd, 0x21]); // write BX/CX bytes from DS:DX
     code.branch(0x72, "fail_write"); // jc fail_write
     code.emit(&[0x3d]); // cmp ax, expected byte count
-    code.emit_word(u16::try_from(PROBE_FILE_CONTENTS.len()).map_err(|_| {
-        build_error("proof contents do not fit the DOS write byte count")
-    })?);
+    code.emit_word(
+        u16::try_from(PROBE_FILE_CONTENTS.len())
+            .map_err(|_| build_error("proof contents do not fit the DOS write byte count"))?,
+    );
     code.branch(0x75, "fail_write"); // jne fail_write
 
     code.emit(&[0xb4, 0x3e, 0xcd, 0x21]); // close BX
@@ -119,7 +121,11 @@ fn assemble_probe(origin: u16, segment_setup: &[u8]) -> Result<AssembledProbe, P
     })
 }
 
-fn emit_print(code: &mut CodeBuilder, origin: u16, message: &'static str) -> Result<(), ProbeBuildError> {
+fn emit_print(
+    code: &mut CodeBuilder,
+    origin: u16,
+    message: &'static str,
+) -> Result<(), ProbeBuildError> {
     code.emit_address(origin, message)?; // mov dx, message
     code.emit(&[0xb4, 0x09, 0xcd, 0x21]); // DOS print `$`-terminated DS:DX
     Ok(())
@@ -196,7 +202,11 @@ impl CodeBuilder {
         self.bytes.extend_from_slice(&word.to_le_bytes());
     }
 
-    pub(super) fn emit_address(&mut self, origin: u16, label: &'static str) -> Result<(), ProbeBuildError> {
+    pub(super) fn emit_address(
+        &mut self,
+        origin: u16,
+        label: &'static str,
+    ) -> Result<(), ProbeBuildError> {
         self.bytes.push(0xba); // mov dx, imm16
         self.emit_offset(origin, label)
     }

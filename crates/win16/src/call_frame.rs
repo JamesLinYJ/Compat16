@@ -162,12 +162,19 @@ pub struct Win16CallFrame {
 impl Win16CallFrame {
     /// `entry_stack` points to the first byte of the return address on entry.
     pub const fn new(entry_stack: SegmentedPointer, return_address: ReturnAddressWidth) -> Self {
-        Self { entry_stack, return_address }
+        Self {
+            entry_stack,
+            return_address,
+        }
     }
 
-    pub const fn entry_stack(self) -> SegmentedPointer { self.entry_stack }
+    pub const fn entry_stack(self) -> SegmentedPointer {
+        self.entry_stack
+    }
 
-    pub const fn return_address_width(self) -> ReturnAddressWidth { self.return_address }
+    pub const fn return_address_width(self) -> ReturnAddressWidth {
+        self.return_address
+    }
 
     /// Reads the declared arguments and returns them in source/declaration order.
     ///
@@ -202,7 +209,9 @@ impl Win16CallFrame {
         I: Iterator<Item = ArgumentKind> + Clone + ExactSizeIterator + DoubleEndedIterator,
     {
         let argument_bytes = argument_bytes(signature.clone())?;
-        let frame_bytes = self.return_address.bytes()
+        let frame_bytes = self
+            .return_address
+            .bytes()
             .checked_add(argument_bytes)
             .ok_or(Win16Error::InvalidRange)?;
         self.check_stack_range(frame_bytes)?;
@@ -219,9 +228,8 @@ impl Win16CallFrame {
         match convention {
             Win16CallingConvention::Pascal => {
                 for (index, kind) in signature.enumerate().rev() {
-                    decoded[index] = Some(self.read_argument(
-                        selectors, memory, kind, stack_offset,
-                    )?);
+                    decoded[index] =
+                        Some(self.read_argument(selectors, memory, kind, stack_offset)?);
                     stack_offset = stack_offset
                         .checked_add(kind.slot_bytes() as u32)
                         .ok_or(Win16Error::InvalidRange)?;
@@ -229,7 +237,8 @@ impl Win16CallFrame {
             }
             Win16CallingConvention::Cdecl => {
                 for (index, kind) in signature.enumerate() {
-                    decoded[index] = Some(self.read_argument(selectors, memory, kind, stack_offset)?);
+                    decoded[index] =
+                        Some(self.read_argument(selectors, memory, kind, stack_offset)?);
                     stack_offset = stack_offset
                         .checked_add(kind.slot_bytes() as u32)
                         .ok_or(Win16Error::InvalidRange)?;
@@ -237,7 +246,10 @@ impl Win16CallFrame {
             }
         }
 
-        decoded.into_iter().collect::<Option<Vec<_>>>().ok_or(Win16Error::InvalidRange)
+        decoded
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Win16Error::InvalidRange)
     }
 
     /// Computes which side removes the argument slots after this call returns.
@@ -260,14 +272,22 @@ impl Win16CallFrame {
         convention: Win16CallingConvention,
         argument_bytes: u32,
     ) -> Result<StackCleanup, Win16Error> {
-        let frame_bytes = self.return_address.bytes()
+        let frame_bytes = self
+            .return_address
+            .bytes()
             .checked_add(argument_bytes)
             .ok_or(Win16Error::InvalidRange)?;
         self.check_stack_range(frame_bytes)?;
         let bytes = u16::try_from(argument_bytes).map_err(|_| Win16Error::InvalidRange)?;
         Ok(match convention {
-            Win16CallingConvention::Pascal => StackCleanup { callee_pop_bytes: bytes, caller_pop_bytes: 0 },
-            Win16CallingConvention::Cdecl => StackCleanup { callee_pop_bytes: 0, caller_pop_bytes: bytes },
+            Win16CallingConvention::Pascal => StackCleanup {
+                callee_pop_bytes: bytes,
+                caller_pop_bytes: 0,
+            },
+            Win16CallingConvention::Cdecl => StackCleanup {
+                callee_pop_bytes: 0,
+                caller_pop_bytes: bytes,
+            },
         })
     }
 
@@ -315,7 +335,9 @@ impl Win16CallFrame {
 
 fn argument_bytes(mut signature: impl Iterator<Item = ArgumentKind>) -> Result<u32, Win16Error> {
     signature.try_fold(0_u32, |bytes, kind| {
-        bytes.checked_add(kind.slot_bytes() as u32).ok_or(Win16Error::InvalidRange)
+        bytes
+            .checked_add(kind.slot_bytes() as u32)
+            .ok_or(Win16Error::InvalidRange)
     })
 }
 

@@ -48,8 +48,7 @@ fn timers() -> std::sync::MutexGuard<'static, BTreeMap<u64, TimerSlot>> {
 pub(super) fn set_event(
     owned: &mut BTreeMap<u32, OwnedTimer>,
     sender: &Win16GuestCallbackSender,
-    delay: u16,
-    resolution: u16,
+    (delay, resolution): (u16, u16),
     user: u32,
     periodic: bool,
     callback: Win16GuestCallbackToken,
@@ -150,13 +149,11 @@ pub(super) fn retire_events(
     let natives: Vec<_> = owned.keys().copied().collect();
     for native in natives {
         let result = kill_event(owned, native);
-        if result != 0 {
-            if first_error.is_none() {
-                *first_error = Some(RuntimeError::new(
-                    Kind::HostFailure,
-                    format!("native timeKillEvent failed during host teardown (0x{result:08X})"),
-                ));
-            }
+        if result != 0 && first_error.is_none() {
+            *first_error = Some(RuntimeError::new(
+                Kind::HostFailure,
+                format!("native timeKillEvent failed during host teardown (0x{result:08X})"),
+            ));
         }
     }
 }

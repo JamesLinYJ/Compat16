@@ -3,6 +3,8 @@
 //! The visited sets protect teardown from guest-written SAFEARRAY aliases
 //! and cycles. Unsupported guest COM proxies are diagnosed before cleanup.
 
+use crate::invocation::{AutomationStorage, AutomationView, ReleaseVisits};
+
 use std::collections::BTreeSet;
 
 use compat_services::automation::{
@@ -12,7 +14,7 @@ use compat_services::automation::{
 };
 use guest_core::OwnerId;
 use guest_core::memory::Memory;
-use win16_abi::{GlobalHeap, SelectorTable};
+use win16_abi::SelectorTable;
 
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
@@ -46,14 +48,17 @@ pub(in crate::win16_automation) fn preflight_owner_array_contents(
         }
         preflight_safe_array_release(
             state,
-            far,
-            None,
-            selectors,
-            memory,
-            owner,
+            (far, None),
+            AutomationView {
+                selectors,
+                memory,
+                owner,
+            },
             reject_interface,
-            &mut visited_arrays,
-            &mut visited_bstrs,
+            ReleaseVisits {
+                arrays: &mut visited_arrays,
+                bstrs: &mut visited_bstrs,
+            },
             0,
             false,
         )
@@ -64,25 +69,36 @@ pub(in crate::win16_automation) fn preflight_owner_array_contents(
 
 pub(in crate::win16_automation) fn release_owner_array_contents(
     state: &mut Win16AutomationState,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     far: u32,
-    visited_arrays: &mut BTreeSet<u32>,
-    visited_bstrs: &mut BTreeSet<u32>,
+    visits: ReleaseVisits<'_>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
 ) -> Result<(), RuntimeError> {
-    release_array_contents(
-        state,
+    let AutomationStorage {
         heap,
         selectors,
         memory,
         owner,
+    } = storage;
+    let ReleaseVisits {
+        arrays: visited_arrays,
+        bstrs: visited_bstrs,
+    } = visits;
+
+    release_array_contents(
+        state,
+        AutomationStorage {
+            heap,
+            selectors,
+            memory,
+            owner,
+        },
         far,
         None,
-        visited_arrays,
-        visited_bstrs,
+        ReleaseVisits {
+            arrays: visited_arrays,
+            bstrs: visited_bstrs,
+        },
         reject_interface,
         0,
     )
@@ -90,17 +106,24 @@ pub(in crate::win16_automation) fn release_owner_array_contents(
 
 fn release_array_contents(
     state: &mut Win16AutomationState,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     far: u32,
     expected: Option<u16>,
-    visited_arrays: &mut BTreeSet<u32>,
-    visited_bstrs: &mut BTreeSet<u32>,
+    visits: ReleaseVisits<'_>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     depth: usize,
 ) -> Result<(), RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+    let ReleaseVisits {
+        arrays: visited_arrays,
+        bstrs: visited_bstrs,
+    } = visits;
+
     if !visited_arrays.insert(far) {
         return Ok(());
     }
@@ -125,41 +148,30 @@ fn release_array_contents(
     let mut first_error = None;
     match element_type {
         Some(VT_BSTR) => {
-            for chunk in data.chunks_exact(4) {
-                let string = u32::from_le_bytes(chunk.try_into().map_err(|_| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 SAFEARRAY BSTR slot has an invalid width",
-                    )
-                })?);
-                if string != 0 && visited_bstrs.insert(string) {
-                    if let Err(error) = state.release_bstr(heap, selectors, owner, string) {
-                        if first_error.is_none() {
-                            first_error = Some(error);
-                        }
-                    }
+            for chunk in data.as_chunks::<4>().0 {
+                let string = u32::from_le_bytes(*chunk);
+                if string != 0
+                    && visited_bstrs.insert(string)
+                    && let Err(error) = state.release_bstr(heap, selectors, owner, string)
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
                 }
             }
         }
         Some(VT_DISPATCH) | Some(VT_UNKNOWN) => {
-            for chunk in data.chunks_exact(4) {
-                let interface = u32::from_le_bytes(chunk.try_into().map_err(|_| {
-                    RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "Win16 SAFEARRAY interface slot has an invalid width",
-                    )
-                })?);
-                if interface != 0 {
-                    if let Err(error) = reject_interface(LeaseAction::Release, interface) {
-                        if first_error.is_none() {
-                            first_error = Some(error);
-                        }
-                    }
+            for chunk in data.as_chunks::<4>().0 {
+                let interface = u32::from_le_bytes(*chunk);
+                if interface != 0
+                    && let Err(error) = reject_interface(LeaseAction::Release, interface)
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
                 }
             }
         }
         Some(VT_VARIANT) => {
-            for chunk in data.chunks_exact(16) {
+            for chunk in data.as_chunks::<16>().0 {
                 let value = match Variant16::decode(chunk) {
                     Ok(value) => value,
                     Err(_) => {
@@ -174,19 +186,22 @@ fn release_array_contents(
                 };
                 if let Err(error) = release_variant_contents(
                     state,
-                    heap,
-                    selectors,
-                    memory,
-                    owner,
+                    AutomationStorage {
+                        heap,
+                        selectors,
+                        memory,
+                        owner,
+                    },
                     value,
-                    visited_arrays,
-                    visited_bstrs,
+                    ReleaseVisits {
+                        arrays: visited_arrays,
+                        bstrs: visited_bstrs,
+                    },
                     reject_interface,
                     depth + 1,
-                ) {
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
+                ) && first_error.is_none()
+                {
+                    first_error = Some(error);
                 }
             }
         }
@@ -197,16 +212,23 @@ fn release_array_contents(
 
 fn release_variant_contents(
     state: &mut Win16AutomationState,
-    heap: &mut GlobalHeap,
-    selectors: &mut SelectorTable,
-    memory: &Memory,
-    owner: OwnerId,
+    storage: AutomationStorage<'_, &Memory>,
     value: Variant16,
-    visited_arrays: &mut BTreeSet<u32>,
-    visited_bstrs: &mut BTreeSet<u32>,
+    visits: ReleaseVisits<'_>,
     reject_interface: &mut impl FnMut(LeaseAction, u32) -> Result<(), RuntimeError>,
     depth: usize,
 ) -> Result<(), RuntimeError> {
+    let AutomationStorage {
+        heap,
+        selectors,
+        memory,
+        owner,
+    } = storage;
+    let ReleaseVisits {
+        arrays: visited_arrays,
+        bstrs: visited_bstrs,
+    } = visits;
+
     validate_vartype_bits(value.vt).map_err(failure_to_runtime)?;
     let base = value.vt & VT_TYPEMASK;
     if value.vt & VT_BYREF != 0 {
@@ -225,14 +247,18 @@ fn release_variant_contents(
         }
         return release_array_contents(
             state,
-            heap,
-            selectors,
-            memory,
-            owner,
+            AutomationStorage {
+                heap,
+                selectors,
+                memory,
+                owner,
+            },
             far,
             Some(base),
-            visited_arrays,
-            visited_bstrs,
+            ReleaseVisits {
+                arrays: visited_arrays,
+                bstrs: visited_bstrs,
+            },
             reject_interface,
             depth,
         );

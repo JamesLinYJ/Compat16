@@ -1,5 +1,7 @@
 //! Classic DDE executor support for terminal receipts and continuations.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -8,11 +10,11 @@ impl Win16State {
         identity: Win16ClassicDdeOperationIdentity,
         owner: ClassicDdeOperationOwner,
         step: Win16HostClassicDdeStep,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
     ) -> Result<bool, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         // An EventId ACK is a delivery operation with its own exact retry
         // path. A started failure retires only this operation/source; it must
         // put the same call back in the begin journal and return the event to
@@ -36,9 +38,7 @@ impl Win16State {
                 })
             });
             if let Some((call, operation_owner, resume_parent)) = protocol_retry {
-                if failure.operation != identity
-                    || failure.source_retired.operation != identity
-                {
+                if failure.operation != identity || failure.source_retired.operation != identity {
                     return Err(dde_invariant(
                         "failed server protocol Post changed its exact source operation",
                     ));
@@ -168,11 +168,13 @@ impl Win16State {
                     ));
                 }
                 let result = terminal_result(&step)?;
-                let parked = self.classic_dde.operations.last().and_then(|operation|
-                    operation.accepted_callbacks.iter().find(|(source, _)|
-                        *source == Win16ClassicDdeCallbackSource::ParkedUserWait));
+                let parked = self.classic_dde.operations.last().and_then(|operation| {
+                    operation.accepted_callbacks.iter().find(|(source, _)| {
+                        *source == Win16ClassicDdeCallbackSource::ParkedUserWait
+                    })
+                });
                 let event = match (result, parked) {
-                    (Win16HostClassicDdeResult::Event(event), None) => event.as_ref(),
+                    (Win16HostClassicDdeResult::Event(event), None) => event.as_deref(),
                     (Win16HostClassicDdeResult::CallbackResumed(_), Some((_, reply))) => {
                         super::super::win16_ole1_server_callback::validate_ole1_server_callback_resume(
                             &crate::Win16HostClassicDdeResume { operation: identity, reply: Some(reply.clone()) },
@@ -180,12 +182,18 @@ impl Win16State {
                         )?;
                         None
                     }
-                    _ => return Err(dde_invariant("classic DDE poll returned the wrong source result")),
+                    _ => {
+                        return Err(dde_invariant(
+                            "classic DDE poll returned the wrong source result",
+                        ));
+                    }
                 };
                 let (retired_owner, resume_parent) =
                     self.consume_classic_dde_source_retirement(identity, host)?;
                 if retired_owner != poll_owner || resume_parent.is_some() {
-                    return Err(dde_invariant("classic DDE poll changed its operation owner"));
+                    return Err(dde_invariant(
+                        "classic DDE poll changed its operation owner",
+                    ));
                 }
                 if let Some(event) = event {
                     if let ClassicDdeOperationOwner::PollEndpoint {
@@ -193,21 +201,22 @@ impl Win16State {
                         endpoint: expected_endpoint,
                         expected_event_ids,
                     } = &poll_owner
-                    {
-                        if event.owner != *expected_owner
+                        && (event.owner != *expected_owner
                             || event.endpoint != *expected_endpoint
-                            || !expected_event_ids.contains(&event.event_id)
-                        {
-                            return Err(dde_invariant(
-                                "endpoint release poll returned an event outside its exact pending set",
-                            ));
-                        }
+                            || !expected_event_ids.contains(&event.event_id))
+                    {
+                        return Err(dde_invariant(
+                            "endpoint release poll returned an event outside its exact pending set",
+                        ));
                     }
                     self.publish_classic_dde_queued_event(event.clone(), cpu, dos, memory, host)?;
                     Ok(true)
                 } else {
                     if matches!(poll_owner, ClassicDdeOperationOwner::PollOwner { .. }) {
-                        if let Some(shutdown) = self.classic_dde.owner_shutdown.as_mut()
+                        if let Some(shutdown) = self
+                            .classic_dde
+                            .owner_shutdown
+                            .as_mut()
                             .filter(|shutdown| shutdown.owner == identity.owner)
                         {
                             // An empty bounded poll is not an owner proof.
@@ -283,9 +292,7 @@ impl Win16State {
                     operation,
                     resume_parent,
                     disposition,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 )
             }
@@ -328,9 +335,7 @@ impl Win16State {
                     client_owner,
                     client_operation,
                     event.event_id,
-                    cpu,
-                    dos,
-                    memory,
+                    GuestExecution { cpu, dos, memory },
                     host,
                 )? {
                     self.apply_client_terminal_disposition_ready(
@@ -384,35 +389,36 @@ impl Win16State {
                     .filter(|frame| frame.identity == identity)
                     .is_some_and(|frame| frame.server_initiate_receipt_committed)
                 {
-                    if let Win16HostClassicDdeStep::Complete { result, .. } = &step {
-                        if let Win16HostClassicDdeResult::InitiateReplied(receipt) = result {
-                            if receipt.accepted {
-                                let conversation = receipt.conversation.ok_or_else(|| dde_invariant(
-                                    "accepted server INITIATE omitted its conversation identity"))?;
-                                let (event, peer, endpoint, generation) = match continuation {
-                                    Ole1ServerInitiateContinuation::Reply { step, .. } => (
-                                        &step.event,
-                                        step.event.peer,
-                                        step.endpoint,
-                                        step.worker_generation,
-                                    ),
-                                    Ole1ServerInitiateContinuation::Forward { .. } => {
-                                        return Err(dde_invariant(
-                                            "forwarded INITIATE returned a parent-side conversation",
-                                        ));
-                                    }
-                                };
-                                self.bind_classic_dde_initiate_atoms(
-                                    event.owner,
-                                    endpoint,
-                                    generation,
-                                    event.event_id,
-                                    peer,
-                                    conversation,
-                                    result,
-                                )?;
+                    if let Win16HostClassicDdeStep::Complete { result, .. } = &step
+                        && let Win16HostClassicDdeResult::InitiateReplied(receipt) = result
+                        && receipt.accepted
+                    {
+                        let conversation = receipt.conversation.ok_or_else(|| {
+                            dde_invariant(
+                                "accepted server INITIATE omitted its conversation identity",
+                            )
+                        })?;
+                        let (event, peer, endpoint, generation) = match continuation {
+                            Ole1ServerInitiateContinuation::Reply { step, .. } => (
+                                &step.event,
+                                step.event.peer,
+                                step.endpoint,
+                                step.worker_generation,
+                            ),
+                            Ole1ServerInitiateContinuation::Forward { .. } => {
+                                return Err(dde_invariant(
+                                    "forwarded INITIATE returned a parent-side conversation",
+                                ));
                             }
-                        }
+                        };
+                        self.bind_classic_dde_initiate_atoms(
+                            event.owner,
+                            (endpoint, generation),
+                            event.event_id,
+                            peer,
+                            conversation,
+                            result,
+                        )?;
                     }
                     self.classic_dde
                         .operations
@@ -482,22 +488,21 @@ impl Win16State {
                     finish
                 };
                 if let Some((owner, endpoint, worker_generation, event_id)) =
-                    server_execute_guest_global_key(&continuation)
-                {
-                    if matches!(
+                    server_execute_guest_global_key(continuation)
+                    && matches!(
                         &step,
                         Win16HostClassicDdeStep::Complete {
                             result: Win16HostClassicDdeResult::Posted(_),
                             ..
                         }
-                    ) {
-                        self.retire_classic_dde_guest_global_key(
-                            owner,
-                            endpoint,
-                            worker_generation,
-                            event_id,
-                        )?;
-                    }
+                    )
+                {
+                    self.retire_classic_dde_guest_global_key(
+                        owner,
+                        endpoint,
+                        worker_generation,
+                        event_id,
+                    )?;
                 }
                 self.retire_classic_dde_terminal_operation(identity)?;
                 self.apply_server_finish(follow_up, cpu, dos, memory, host)
@@ -521,8 +526,9 @@ impl Win16State {
                     .last()
                     .filter(|frame| frame.identity == identity)
                     .map(|frame| frame.call.clone())
-                    .ok_or_else(|| dde_invariant(
-                        "server protocol ACK/result lost its exact posted call"))?;
+                    .ok_or_else(|| {
+                        dde_invariant("server protocol ACK/result lost its exact posted call")
+                    })?;
                 if frame_call != expected_call {
                     return Err(dde_invariant(
                         "server protocol ACK/result host call changed its exact DDEACK/transfer",
@@ -590,15 +596,21 @@ impl Win16State {
                         Win16ClassicDdeMessage::Execute { global } => global.guest_global,
                         _ => None,
                     }
-                    .ok_or_else(|| dde_invariant(
-                        "server protocol ACK/result lost its runtime Execute HGLOBAL lease"))?;
+                    .ok_or_else(|| {
+                        dde_invariant(
+                            "server protocol ACK/result lost its runtime Execute HGLOBAL lease",
+                        )
+                    })?;
                     self.retire_classic_dde_guest_global_for_event(event, guest_global)?;
                     self.classic_dde
                         .operations
                         .last_mut()
                         .filter(|frame| frame.identity == identity)
-                        .ok_or_else(|| dde_invariant(
-                            "server protocol ACK/result lost its cleanup operation frame"))?
+                        .ok_or_else(|| {
+                            dde_invariant(
+                                "server protocol ACK/result lost its cleanup operation frame",
+                            )
+                        })?
                         .server_protocol_result_global_retired = true;
                 }
                 self.retire_classic_dde_terminal_operation(identity)?;
@@ -626,10 +638,9 @@ impl Win16State {
                     Ok(false)
                 }
             }
-            ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement {
-                ref event,
-            } => {
-                let Win16HostClassicDdeResult::EventAcknowledged(event_id) = terminal_result(&step)?
+            ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement { ref event } => {
+                let Win16HostClassicDdeResult::EventAcknowledged(event_id) =
+                    terminal_result(&step)?
                 else {
                     return Err(dde_invariant(
                         "server protocol ACK/result EventId call completed without exact acknowledgement",
@@ -647,7 +658,8 @@ impl Win16State {
                     ClassicDdeOperationOwner::ServerProtocolResultEventAcknowledgement {
                         event: retired_event,
                     } if &retired_event == event,
-                ) || resume_parent.is_some() {
+                ) || resume_parent.is_some()
+                {
                     return Err(dde_invariant(
                         "server protocol ACK/result EventId acknowledgement changed owner",
                     ));
@@ -744,7 +756,8 @@ impl Win16State {
                         cleanup_id: retired_cleanup_id,
                         event: retired_event,
                     } if retired_cleanup_id == cleanup_id && &retired_event == event,
-                ) || resume_parent.is_some() {
+                ) || resume_parent.is_some()
+                {
                     return Err(dde_invariant(
                         "unpublished cleanup Event ACK changed its exact owner",
                     ));
@@ -754,15 +767,8 @@ impl Win16State {
                 let _ = self.drive_one_unpublished_cleanup(event.owner, host)?;
                 Ok(false)
             }
-            shutdown_owner @ ClassicDdeOperationOwner::ClassicDdeOwnerShutdown { owner } => {
-                self.consume_classic_dde_owner_quiescence(
-                    identity,
-                    shutdown_owner,
-                    owner,
-                    step,
-                    host,
-                )
-            }
+            shutdown_owner @ ClassicDdeOperationOwner::ClassicDdeOwnerShutdown { owner } => self
+                .consume_classic_dde_owner_quiescence(identity, shutdown_owner, owner, step, host),
         }
     }
 }

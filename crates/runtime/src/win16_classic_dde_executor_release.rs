@@ -1,5 +1,7 @@
 //! Classic DDE executor support for endpoint and API release waits.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 impl Win16State {
@@ -89,9 +91,9 @@ impl Win16State {
                     wait.owner,
                     wait.target,
                     wait.receipt_revision,
-                    cpu,
+                    GuestExecution { cpu,
                     dos,
-                    memory,
+                    memory },
                     host,
                 )? {
                     super::super::win16_ole1_server_dde::Ole1PendingServerReleaseRetry::Completed => {

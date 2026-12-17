@@ -1,5 +1,12 @@
 //! Native GDI objects owned behind opaque host identities.
 
+struct DeviceOptions<'a> {
+    driver: Option<&'a [u8]>,
+    device: Option<&'a [u8]>,
+    output: Option<&'a [u8]>,
+    devmode: Option<&'a Win16HostDevMode>,
+}
+
 #[path = "win16_gdi_cleanup.rs"]
 mod cleanup;
 #[path = "win16_gdi_dc_lease.rs"]
@@ -309,10 +316,12 @@ impl Win16DcState {
     ) -> Result<Option<Win16HostDc>, RuntimeError> {
         self.create_device_dc(
             codec,
-            driver,
-            device,
-            output,
-            devmode,
+            DeviceOptions {
+                driver,
+                device,
+                output,
+                devmode,
+            },
             false,
             |driver, device, output, mode| {
                 // SAFETY: The UTF-16 strings and converted native DEVMODE stay
@@ -332,10 +341,12 @@ impl Win16DcState {
     ) -> Result<Option<Win16HostDc>, RuntimeError> {
         self.create_device_dc(
             codec,
-            driver,
-            device,
-            output,
-            devmode,
+            DeviceOptions {
+                driver,
+                device,
+                output,
+                devmode,
+            },
             true,
             |driver, device, output, mode| {
                 // SAFETY: The UTF-16 strings and converted native DEVMODE stay
@@ -348,13 +359,17 @@ impl Win16DcState {
     fn create_device_dc(
         &mut self,
         codec: GuestTextCodec,
-        driver: Option<&[u8]>,
-        device: Option<&[u8]>,
-        output: Option<&[u8]>,
-        devmode: Option<&Win16HostDevMode>,
+        options: DeviceOptions<'_>,
         information_context: bool,
         create: impl FnOnce(*const u16, *const u16, *const u16, *const DEVMODEW) -> HDC,
     ) -> Result<Option<Win16HostDc>, RuntimeError> {
+        let DeviceOptions {
+            driver,
+            device,
+            output,
+            devmode,
+        } = options;
+
         if devmode.is_some_and(|mode| !mode.has_mapped_fields()) {
             return Ok(None);
         }
@@ -601,20 +616,18 @@ impl Drop for Win16DcState {
     fn drop(&mut self) {
         for (_, native) in std::mem::take(&mut self.objects) {
             // SAFETY: This table recorded the matching acquisition operation.
-            {
-                match native.origin {
-                    DcOrigin::Compatible | DcOrigin::Information | DcOrigin::Created => {
-                        crate::windows::win32_safe::delete_dc(native.handle());
-                    }
-                    DcOrigin::Metafile => {
-                        metafile::discard(native.handle());
-                    }
-                    DcOrigin::Screen => {
-                        crate::windows::win32_safe::release_dc(ptr::null_mut(), native.handle());
-                    }
-                    // A borrowed window HDC must be released by its USER worker.
-                    DcOrigin::Window { .. } | DcOrigin::FunctionCallback { .. } => {}
+            match native.origin {
+                DcOrigin::Compatible | DcOrigin::Information | DcOrigin::Created => {
+                    crate::windows::win32_safe::delete_dc(native.handle());
                 }
+                DcOrigin::Metafile => {
+                    metafile::discard(native.handle());
+                }
+                DcOrigin::Screen => {
+                    crate::windows::win32_safe::release_dc(ptr::null_mut(), native.handle());
+                }
+                // A borrowed window HDC must be released by its USER worker.
+                DcOrigin::Window { .. } | DcOrigin::FunctionCallback { .. } => {}
             };
         }
     }

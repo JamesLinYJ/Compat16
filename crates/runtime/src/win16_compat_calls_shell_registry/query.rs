@@ -55,8 +55,11 @@ impl Win16State {
             key,
             subkey,
             output: policy,
-            view: if win31 { crate::Win16RegistryQueryView::Win31Strings }
-                else { crate::Win16RegistryQueryView::Native },
+            view: if win31 {
+                crate::Win16RegistryQueryView::Win31Strings
+            } else {
+                crate::Win16RegistryQueryView::Native
+            },
         })?;
         let Win16HostRegistryResult::QueryValue {
             status,
@@ -99,12 +102,12 @@ impl Win16State {
         }
         // Native query failures leave lpcbData unchanged. Only success and
         // MORE_DATA return a size; optional length pointers are never written.
-        if matches!(status, 0 | 234) {
-            if let Some(pointer) = size_pointer {
-                self.selectors
-                    .write(memory, pointer, &required_bytes.to_le_bytes())
-                    .map_err(crate::runtime_error)?;
-            }
+        if matches!(status, 0 | 234)
+            && let Some(pointer) = size_pointer
+        {
+            self.selectors
+                .write(memory, pointer, &required_bytes.to_le_bytes())
+                .map_err(crate::runtime_error)?;
         }
         Ok(status)
     }

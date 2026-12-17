@@ -3,11 +3,10 @@
 use zerocopy::FromBytes;
 
 use super::netbios_wire::{
-    AdapterStatus16Wire, FindNameHeader16Wire, Ncb16Wire, SessionStatusHeader16Wire,
-    FINDNAMEBUF16_BYTES, FINDNAMEHDR16_BYTES, NAMEBUF16_BYTES,
-    NCBLISTEN, NCBASTAT, NCBENUM, NCBFINDNAME, NCBSSTAT, NCBSEND, NCBDGSEND,
-    NCBDGSENDBC, NCBSENDNA, NCBRECV, NCBRECVANY, NCBDGRECV, NCBDGRECVBC, NCBACTION,
-    SESSBUF16_BYTES, SESSBUFHDR16_BYTES, NRC_PENDING,
+    AdapterStatus16Wire, FINDNAMEBUF16_BYTES, FINDNAMEHDR16_BYTES, FindNameHeader16Wire,
+    NAMEBUF16_BYTES, NCBACTION, NCBASTAT, NCBDGRECV, NCBDGRECVBC, NCBDGSEND, NCBDGSENDBC, NCBENUM,
+    NCBFINDNAME, NCBLISTEN, NCBRECV, NCBRECVANY, NCBSEND, NCBSENDNA, NCBSSTAT, NRC_PENDING,
+    Ncb16Wire, SESSBUF16_BYTES, SESSBUFHDR16_BYTES, SessionStatusHeader16Wire,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError};
 
@@ -55,7 +54,10 @@ enum NetbiosPayloadShape {
 }
 
 impl NetbiosCallValidation {
-    pub(super) fn from_call(call: &crate::Win16HostNetbiosCall, buffer_capacity: Option<u16>) -> Self {
+    pub(super) fn from_call(
+        call: &crate::Win16HostNetbiosCall,
+        buffer_capacity: Option<u16>,
+    ) -> Self {
         let payload = match &call.payload {
             crate::Win16HostNetbiosPayload::None => NetbiosPayloadShape::None,
             crate::Win16HostNetbiosPayload::Bytes { access, .. } => {
@@ -122,15 +124,14 @@ pub(super) fn validate_result(
         }
         NetbiosResultClass::NcbCompletion => {}
     }
-    if let Some(capacity) = call.buffer_capacity {
-        if result.length > capacity
-            && !(call.command == NCBFINDNAME && result.function_return == NRC_BUFLEN)
-        {
-            return Err(RuntimeError::new(
-                Kind::InternalInvariant,
-                "NetBIOS host returned an NCB length larger than the guest capacity",
-            ));
-        }
+    if let Some(capacity) = call.buffer_capacity
+        && result.length > capacity
+        && !(call.command == NCBFINDNAME && result.function_return == NRC_BUFLEN)
+    {
+        return Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "NetBIOS host returned an NCB length larger than the guest capacity",
+        ));
     }
     let data_completed = result.function_return == result.retcode
         && matches!(result.retcode, NRC_GOODRET | NRC_INCOMP);
@@ -184,33 +185,43 @@ pub(super) fn validate_result(
             validate_partial_session_status(bytes, *capacity, result.length)?;
             Ok(())
         }
-        (NetbiosPayloadShape::FindName { capacity }, crate::Win16HostNetbiosOutput::FindName { bytes })
-            if successful =>
-        {
+        (
+            NetbiosPayloadShape::FindName { capacity },
+            crate::Win16HostNetbiosOutput::FindName { bytes },
+        ) if successful => {
             validate_find_name(bytes, *capacity)?;
             Ok(())
         }
         (NetbiosPayloadShape::FindName { .. }, crate::Win16HostNetbiosOutput::None)
-            if !successful => Ok(()),
-        (NetbiosPayloadShape::LanaEnum { capacity }, crate::Win16HostNetbiosOutput::LanaEnum { bytes })
-            if successful =>
+            if !successful =>
         {
+            Ok(())
+        }
+        (
+            NetbiosPayloadShape::LanaEnum { capacity },
+            crate::Win16HostNetbiosOutput::LanaEnum { bytes },
+        ) if successful => {
             validate_lana_enum(bytes, *capacity)?;
             Ok(())
         }
         (NetbiosPayloadShape::LanaEnum { .. }, crate::Win16HostNetbiosOutput::None)
-            if !successful => Ok(()),
+            if !successful =>
+        {
+            Ok(())
+        }
         (
             NetbiosPayloadShape::AdapterStatus { .. } | NetbiosPayloadShape::SessionStatus { .. },
             crate::Win16HostNetbiosOutput::None,
         ) if !successful => {
-            if let NetbiosPayloadShape::SessionStatus { capacity } = call.payload {
-                if call.command == NCBSSTAT && result.retcode == NRC_INCOMP && capacity >= 4 {
-                    return Err(RuntimeError::new(
-                        Kind::InternalInvariant,
-                        "NCBSSTAT incomplete completion omitted its available status header",
-                    ));
-                }
+            if let NetbiosPayloadShape::SessionStatus { capacity } = call.payload
+                && call.command == NCBSSTAT
+                && result.retcode == NRC_INCOMP
+                && capacity >= 4
+            {
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "NCBSSTAT incomplete completion omitted its available status header",
+                ));
             }
             Ok(())
         }
@@ -313,18 +324,22 @@ fn validate_find_name(bytes: &[u8], capacity: u16) -> Result<(), RuntimeError> {
             "NCBFINDNAME output does not fit the guest buffer",
         ));
     }
-    let header = FindNameHeader16Wire::read_from_bytes(&bytes[..FINDNAMEHDR16_BYTES])
-        .map_err(|_| RuntimeError::new(
-            Kind::InternalInvariant,
-            "NCBFINDNAME output has a malformed fixed header",
-        ))?;
+    let header =
+        FindNameHeader16Wire::read_from_bytes(&bytes[..FINDNAMEHDR16_BYTES]).map_err(|_| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "NCBFINDNAME output has a malformed fixed header",
+            )
+        })?;
     let expected = usize::from(header.node_count.get())
         .checked_mul(FINDNAMEBUF16_BYTES)
         .and_then(|length| length.checked_add(FINDNAMEHDR16_BYTES))
-        .ok_or_else(|| RuntimeError::new(
-            Kind::InternalInvariant,
-            "NCBFINDNAME node count overflows its output length",
-        ))?;
+        .ok_or_else(|| {
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "NCBFINDNAME node count overflows its output length",
+            )
+        })?;
     if bytes.len() != expected {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
@@ -442,7 +457,7 @@ fn validate_partial_session_status(
         ));
     }
     let records_bytes = bytes.len() - SESSBUFHDR16_BYTES;
-    if records_bytes % SESSBUF16_BYTES != 0 {
+    if !records_bytes.is_multiple_of(SESSBUF16_BYTES) {
         return Err(RuntimeError::new(
             Kind::InternalInvariant,
             "NCBSSTAT partial output ends inside a session record",

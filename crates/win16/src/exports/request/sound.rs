@@ -13,20 +13,52 @@ pub enum Win16SoundPlayApi {
 pub enum Win16SoundRequest {
     Open,
     Close,
-    SetVoiceQueueSize { voice: i16, bytes: i16 },
-    SetVoiceNote { voice: i16, value: i16, length: i16, dots: i16 },
-    SetVoiceAccent { voice: i16, tempo: i16, volume: i16, mode: i16, pitch: i16 },
-    SetVoiceEnvelope { voice: i16, shape: i16, repeat: i16 },
-    SetSoundNoise { source: i16, duration: i16 },
-    SetVoiceSound { voice: i16, frequency_16_16: u32, duration: i16 },
+    SetVoiceQueueSize {
+        voice: i16,
+        bytes: i16,
+    },
+    SetVoiceNote {
+        voice: i16,
+        value: i16,
+        length: i16,
+        dots: i16,
+    },
+    SetVoiceAccent {
+        voice: i16,
+        tempo: i16,
+        volume: i16,
+        mode: i16,
+        pitch: i16,
+    },
+    SetVoiceEnvelope {
+        voice: i16,
+        shape: i16,
+        repeat: i16,
+    },
+    SetSoundNoise {
+        source: i16,
+        duration: i16,
+    },
+    SetVoiceSound {
+        voice: i16,
+        frequency_16_16: u32,
+        duration: i16,
+    },
     Start,
     Stop,
-    WaitState { state: i16 },
+    WaitState {
+        state: i16,
+    },
     SyncAllVoices,
-    CountVoiceNotes { voice: i16 },
+    CountVoiceNotes {
+        voice: i16,
+    },
     GetThresholdEvent,
     GetThresholdStatus,
-    SetVoiceThreshold { voice: i16, notes: i16 },
+    SetVoiceThreshold {
+        voice: i16,
+        notes: i16,
+    },
     Play {
         api: Win16SoundPlayApi,
         sound_name: u32,

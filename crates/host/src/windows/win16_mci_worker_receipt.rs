@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::super::combine_failure_kind;
-use super::*;
 use super::MciWorkerShutdownReceipt;
+use super::*;
 
 impl Win16MciWorkerState {
     pub(super) fn receipt_blocker(&self, wake_error: Option<RuntimeError>) -> RuntimeError {
@@ -24,7 +24,10 @@ impl Win16MciWorkerState {
                 ),
                 DeferredWorkerReceipt::Quiesce { request, .. } => format!(
                     "MCI quiescence for {} device(s), {} yield registration(s), {} pending Begin(s), and {} active yield frame(s) still has an enqueued receipt",
-                    request.devices.len(), request.registrations.len(), request.pending_begins.len(), request.active_yields.len()
+                    request.devices.len(),
+                    request.registrations.len(),
+                    request.pending_begins.len(),
+                    request.active_yields.len()
                 ),
             }
         } else if let Some(operation) = self.unclaimed.first() {
@@ -43,29 +46,36 @@ impl Win16MciWorkerState {
                 UnclaimedMciOutcome::Step(MciWorkerStep {
                     step: Win16HostMciStep::Complete(_),
                     ..
-                }) => {
-                    "terminal native result is retained without its original guest return path".to_owned()
-                }
+                }) => "terminal native result is retained without its original guest return path"
+                    .to_owned(),
                 UnclaimedMciOutcome::UnexpectedBeginStep { error, .. } => format!(
                     "native begin returned an unexpected step and retains its typed failure: {error}"
                 ),
-                UnclaimedMciOutcome::UnexpectedStep { expected, error, .. } => format!(
+                UnclaimedMciOutcome::UnexpectedStep {
+                    expected, error, ..
+                } => format!(
                     "native response for operation {} frame {} returned an unexpected step and retains its typed failure: {error}",
                     expected.owner.operation.0, expected.owner.frame.0
                 ),
-                UnclaimedMciOutcome::Failure { frame: Some(frame), .. } => format!(
+                UnclaimedMciOutcome::Failure {
+                    frame: Some(frame), ..
+                } => format!(
                     "terminal native failure from frame {} is retained without its original guest return path",
                     frame.0
                 ),
                 UnclaimedMciOutcome::Failure { frame: None, .. } => {
-                    "terminal native failure is retained without its original guest return path".to_owned()
+                    "terminal native failure is retained without its original guest return path"
+                        .to_owned()
                 }
             };
             format!("MCI operation {} {phase}", operation.operation.0)
         } else if let Some(receipt) = self.completed_quiescences.first() {
             format!(
                 "MCI quiescence result for {} exact requested owner(s) remains unreconciled",
-                receipt.request.devices.len()
+                receipt
+                    .request
+                    .devices
+                    .len()
                     .saturating_add(receipt.request.registrations.len())
                     .saturating_add(receipt.request.active_yields.len())
             )

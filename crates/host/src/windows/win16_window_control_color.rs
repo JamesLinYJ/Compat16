@@ -3,13 +3,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime::{DiagnosticKind as Kind, RuntimeError, Win16HostControlColor,
-    Win16HostMessageOutput, Win16HostMessageResult};
+use runtime::{
+    DiagnosticKind as Kind, RuntimeError, Win16HostControlColor, Win16HostMessageOutput,
+    Win16HostMessageResult,
+};
 use windows_sys::Win32::Foundation::HWND;
 
+use super::ControlColorReturnSlot;
 use super::win16_window_default::{MessageInvocation, invoke_native_message};
 use super::win16_window_worker::WorkerState;
-use super::ControlColorReturnSlot;
 
 pub(super) fn invoke(
     state: &Rc<RefCell<WorkerState>>,
@@ -19,13 +21,17 @@ pub(super) fn invoke(
     control_color_return: Option<&ControlColorReturnSlot>,
 ) -> Result<Option<Win16HostMessageResult>, RuntimeError> {
     if input.kind > 6 {
-        return Err(RuntimeError::new(Kind::InvalidInput,
-            "Win16 control-color type is outside the seven SDK classes"));
+        return Err(RuntimeError::new(
+            Kind::InvalidInput,
+            "Win16 control-color type is outside the seven SDK classes",
+        ));
     }
-    let return_slot = control_color_return.ok_or_else(|| RuntimeError::new(
-        Kind::InternalInvariant,
-        "typed Win16 control-color native call has no host-only result slot",
-    ))?;
+    let return_slot = control_color_return.ok_or_else(|| {
+        RuntimeError::new(
+            Kind::InternalInvariant,
+            "typed Win16 control-color native call has no host-only result slot",
+        )
+    })?;
     let child = match input.control {
         Some(child) => match super::win16_window_identity::resolve_user_window(state, child) {
             Some(child) => child,
@@ -35,8 +41,10 @@ pub(super) fn invoke(
     };
     let dc_use = match input.dc {
         Some(dc) => Some(state.borrow().dcs.lease_dc(dc)?.ok_or_else(|| {
-            RuntimeError::new(Kind::InvalidInput,
-                "Win16 control-color HDC lease is no longer live")
+            RuntimeError::new(
+                Kind::InvalidInput,
+                "Win16 control-color HDC lease is no longer live",
+            )
         })?),
         None => None,
     };

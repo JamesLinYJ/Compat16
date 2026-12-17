@@ -9,16 +9,16 @@
 //! unvalidated alternate guest FAR pointer crosses this module boundary.
 
 use guest_core::memory::Memory;
-use win16_abi::{Access, SegmentedPointer};
 use win16_abi::window_geometry::{Rect16, WindowPos16};
 use win16_abi::window_nonclient::NonClientCalcSize16;
+use win16_abi::{Access, SegmentedPointer};
 
-use super::{CallbackOutput, GuestWindowPayload};
-use super::window_position_payloads::{guest_wire_position, host_position};
 use super::super::{Win16State, guest_ranges::GuestOutputRange};
+use super::window_position_payloads::{guest_wire_position, host_position};
+use super::{CallbackOutput, GuestWindowPayload};
 use crate::{
-    DiagnosticKind as Kind, RuntimeError, Win16HostMessageOutput,
-    Win16HostNonClientCalcSize, Win16HostRect,
+    DiagnosticKind as Kind, RuntimeError, Win16HostMessageOutput, Win16HostNonClientCalcSize,
+    Win16HostRect,
 };
 
 pub(in crate::win16_runtime) const WM_NCCALCSIZE: u16 = 0x0083;
@@ -29,7 +29,9 @@ const NCCALC_WITH_POSITION_SIZE: usize = NonClientCalcSize16::SIZE + WindowPos16
 /// before result bytes are written.
 #[derive(Clone, Debug)]
 pub(in crate::win16_runtime) enum MessageOutput {
-    Rect { rect: GuestOutputRange },
+    Rect {
+        rect: GuestOutputRange,
+    },
     ValidRects {
         params: GuestOutputRange,
         position: Option<GuestOutputRange>,
@@ -49,7 +51,10 @@ pub(in crate::win16_runtime) fn prepare_guest_message(
     if w_param == 0 {
         preflight(state, outer, Rect16::SIZE, memory)?;
         let mut bytes = [0; Rect16::SIZE];
-        state.selectors.read(memory, outer, &mut bytes).map_err(crate::runtime_error)?;
+        state
+            .selectors
+            .read(memory, outer, &mut bytes)
+            .map_err(crate::runtime_error)?;
         let rect = Rect16::decode(&bytes);
         let output = GuestOutputRange::capture(state, memory, outer, Rect16::SIZE)?;
         return Ok(Some((
@@ -60,7 +65,10 @@ pub(in crate::win16_runtime) fn prepare_guest_message(
 
     preflight(state, outer, NonClientCalcSize16::SIZE, memory)?;
     let mut bytes = [0; NonClientCalcSize16::SIZE];
-    state.selectors.read(memory, outer, &mut bytes).map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .read(memory, outer, &mut bytes)
+        .map_err(crate::runtime_error)?;
     let params = NonClientCalcSize16::decode(&bytes).map_err(crate::runtime_error)?;
     let position_pointer = if params.lppos == 0 {
         None
@@ -70,13 +78,16 @@ pub(in crate::win16_runtime) fn prepare_guest_message(
         Some(pointer)
     };
     let params_output = GuestOutputRange::capture(state, memory, outer, NonClientCalcSize16::SIZE)?;
-    let position_output = position_pointer.map(|pointer|
-        GuestOutputRange::capture(state, memory, pointer, WindowPos16::SIZE))
+    let position_output = position_pointer
+        .map(|pointer| GuestOutputRange::capture(state, memory, pointer, WindowPos16::SIZE))
         .transpose()?;
     let position = match position_pointer {
         Some(pointer) => {
             let mut bytes = [0; WindowPos16::SIZE];
-            state.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+            state
+                .selectors
+                .read(memory, pointer, &mut bytes)
+                .map_err(crate::runtime_error)?;
             match host_position(state, WindowPos16::decode(&bytes)) {
                 Ok(position) => Some(position),
                 // Invalid embedded HWNDs are ordinary API input failures.
@@ -113,12 +124,22 @@ pub(in crate::win16_runtime) fn write_guest_result(
     match (output, data) {
         (MessageOutput::Rect { rect: output }, Win16HostNonClientCalcSize::Rect(rect)) => {
             super::super::guest_ranges::commit_guest_output(
-                state, memory, &output, &guest_rect(rect).encode(),
+                state,
+                memory,
+                &output,
+                &guest_rect(rect).encode(),
             )
         }
         (
-            MessageOutput::ValidRects { params, position, original_lppos },
-            Win16HostNonClientCalcSize::ValidRects { rects, position: host_position },
+            MessageOutput::ValidRects {
+                params,
+                position,
+                original_lppos,
+            },
+            Win16HostNonClientCalcSize::ValidRects {
+                rects,
+                position: host_position,
+            },
         ) => {
             if position.is_some() != host_position.is_some()
                 || (original_lppos == 0) != position.is_none()
@@ -129,17 +150,21 @@ pub(in crate::win16_runtime) fn write_guest_result(
             }
 
             if params.length() != NonClientCalcSize16::SIZE
-                || position.as_ref().is_some_and(|range| range.length() != WindowPos16::SIZE)
+                || position
+                    .as_ref()
+                    .is_some_and(|range| range.length() != WindowPos16::SIZE)
             {
                 return Err(invariant("captured NCCALCSIZE output extent changed"));
             }
-            let position_bytes = host_position.map(|position| guest_wire_position(state, position))
+            let position_bytes = host_position
+                .map(|position| guest_wire_position(state, position))
                 .transpose()?
                 .map(WindowPos16::encode);
             let params_bytes = NonClientCalcSize16 {
                 rgrc: rects.map(guest_rect),
                 lppos: original_lppos,
-            }.encode();
+            }
+            .encode();
 
             // Re-translate retained SelectorRefs after the native call. The
             // outer record restores the original lppos bits, and any aliased
@@ -148,9 +173,15 @@ pub(in crate::win16_runtime) fn write_guest_result(
                 params.ensure_compatible_output(&params_bytes, position, bytes)?;
             }
             let mut writes = Vec::new();
-            writes.try_reserve_exact(if position_bytes.is_some() { 2 } else { 1 })
-                .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted,
-                    "retain WM_NCCALCSIZE output transaction", error))?;
+            writes
+                .try_reserve_exact(if position_bytes.is_some() { 2 } else { 1 })
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "retain WM_NCCALCSIZE output transaction",
+                        error,
+                    )
+                })?;
             writes.push((params.try_clone()?, params_bytes.to_vec()));
             if let (Some(output), Some(bytes)) = (position, position_bytes.as_ref()) {
                 writes.push((output.try_clone()?, bytes.to_vec()));
@@ -171,13 +202,24 @@ pub(in crate::win16_runtime) fn write_guest_result_with_selectors(
     mut map_window: impl FnMut(crate::Win16HostWindow) -> Result<u16, RuntimeError>,
 ) -> Result<(), RuntimeError> {
     match (output, data) {
-        (MessageOutput::Rect { rect }, Win16HostNonClientCalcSize::Rect(value)) =>
+        (MessageOutput::Rect { rect }, Win16HostNonClientCalcSize::Rect(value)) => {
             super::super::guest_ranges::commit_guest_output_with_selectors(
-                selectors, memory, &rect, &guest_rect(value).encode(),
-            ),
+                selectors,
+                memory,
+                &rect,
+                &guest_rect(value).encode(),
+            )
+        }
         (
-            MessageOutput::ValidRects { params, position, original_lppos },
-            Win16HostNonClientCalcSize::ValidRects { rects, position: host_position },
+            MessageOutput::ValidRects {
+                params,
+                position,
+                original_lppos,
+            },
+            Win16HostNonClientCalcSize::ValidRects {
+                rects,
+                position: host_position,
+            },
         ) => {
             if position.is_some() != host_position.is_some()
                 || (original_lppos == 0) != position.is_none()
@@ -187,26 +229,39 @@ pub(in crate::win16_runtime) fn write_guest_result_with_selectors(
                 ));
             }
             if params.length() != NonClientCalcSize16::SIZE
-                || position.as_ref().is_some_and(|range| range.length() != WindowPos16::SIZE)
+                || position
+                    .as_ref()
+                    .is_some_and(|range| range.length() != WindowPos16::SIZE)
             {
                 return Err(invariant("captured NCCALCSIZE output extent changed"));
             }
-            let position_bytes = host_position.map(|position|
-                super::window_position_payloads::guest_wire_position_with(position,
-                    &mut map_window))
+            let position_bytes = host_position
+                .map(|position| {
+                    super::window_position_payloads::guest_wire_position_with(
+                        position,
+                        &mut map_window,
+                    )
+                })
                 .transpose()?
                 .map(WindowPos16::encode);
             let params_bytes = NonClientCalcSize16 {
                 rgrc: rects.map(guest_rect),
                 lppos: original_lppos,
-            }.encode();
+            }
+            .encode();
             if let (Some(position), Some(bytes)) = (position.as_ref(), position_bytes.as_ref()) {
                 params.ensure_compatible_output(&params_bytes, position, bytes)?;
             }
             let mut writes = Vec::new();
-            writes.try_reserve_exact(if position_bytes.is_some() { 2 } else { 1 })
-                .map_err(|error| RuntimeError::with_source(Kind::ResourceExhausted,
-                    "retain WM_NCCALCSIZE output transaction", error))?;
+            writes
+                .try_reserve_exact(if position_bytes.is_some() { 2 } else { 1 })
+                .map_err(|error| {
+                    RuntimeError::with_source(
+                        Kind::ResourceExhausted,
+                        "retain WM_NCCALCSIZE output transaction",
+                        error,
+                    )
+                })?;
             writes.push((params.try_clone()?, params_bytes.to_vec()));
             if let (Some(range), Some(bytes)) = (position, position_bytes.as_ref()) {
                 writes.push((range.try_clone()?, bytes.to_vec()));
@@ -236,23 +291,34 @@ pub(in crate::win16_runtime) fn prepare_callback_payload(
             (Rect16::SIZE, CallbackBytes::Rect(bytes))
         }
         (false, Win16HostNonClientCalcSize::ValidRects { rects, position }) => {
-            let guest_position = position.map(|position| guest_wire_position(state, position))
+            let guest_position = position
+                .map(|position| guest_wire_position(state, position))
                 .transpose()?;
             let size = if guest_position.is_some() {
                 NCCALC_WITH_POSITION_SIZE
             } else {
                 NonClientCalcSize16::SIZE
             };
-            (size, CallbackBytes::ValidRects { rects, position: guest_position })
+            (
+                size,
+                CallbackBytes::ValidRects {
+                    rects,
+                    position: guest_position,
+                },
+            )
         }
-        _ => return Err(invariant(
-            "host WM_NCCALCSIZE data does not match its BOOL16 wParam",
-        )),
+        _ => {
+            return Err(invariant(
+                "host WM_NCCALCSIZE data does not match its BOOL16 wParam",
+            ));
+        }
     };
 
     let (allocation, pointer) = state.allocate_window_payload(memory, size)?;
     let write_result = match bytes {
-        CallbackBytes::Rect(bytes) => state.selectors.write(memory, pointer, &bytes)
+        CallbackBytes::Rect(bytes) => state
+            .selectors
+            .write(memory, pointer, &bytes)
             .map_err(crate::runtime_error),
         CallbackBytes::ValidRects { rects, position } => {
             let position_far = match position {
@@ -271,7 +337,9 @@ pub(in crate::win16_runtime) fn prepare_callback_payload(
             if let Some(position) = position {
                 combined[NonClientCalcSize16::SIZE..].copy_from_slice(&position.encode());
             }
-            state.selectors.write(memory, pointer, &combined[..size])
+            state
+                .selectors
+                .write(memory, pointer, &combined[..size])
                 .map_err(crate::runtime_error)
         }
     };
@@ -313,13 +381,17 @@ pub(in crate::win16_runtime) fn finish_callback_payload(
     dialog_proc: bool,
     memory: &Memory,
 ) -> Result<Win16HostMessageOutput, RuntimeError> {
-    let (pointer, _) = output.filter(|(pointer, size)| {
-        pointer.far_value() == l_param && match (w_param == 0, usize::from(*size)) {
-            (true, size) => size == Rect16::SIZE,
-            (false, size) => size == NonClientCalcSize16::SIZE
-                || size == NCCALC_WITH_POSITION_SIZE,
-        }
-    }).ok_or_else(|| invariant("Win16 WM_NCCALCSIZE callback has no matching owned buffer"))?;
+    let (pointer, _) = output
+        .filter(|(pointer, size)| {
+            pointer.far_value() == l_param
+                && match (w_param == 0, usize::from(*size)) {
+                    (true, size) => size == Rect16::SIZE,
+                    (false, size) => {
+                        size == NonClientCalcSize16::SIZE || size == NCCALC_WITH_POSITION_SIZE
+                    }
+                }
+        })
+        .ok_or_else(|| invariant("Win16 WM_NCCALCSIZE callback has no matching owned buffer"))?;
 
     // An unhandled DLGPROC message has no output contract. Do not interpret
     // guest-modified bytes on this path; the original owned allocation is
@@ -330,27 +402,38 @@ pub(in crate::win16_runtime) fn finish_callback_payload(
 
     if w_param == 0 {
         let mut bytes = [0; Rect16::SIZE];
-        state.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+        state
+            .selectors
+            .read(memory, pointer, &mut bytes)
+            .map_err(crate::runtime_error)?;
         return Ok(Win16HostMessageOutput::NonClientCalcSize(
             Win16HostNonClientCalcSize::Rect(host_rect(Rect16::decode(&bytes))),
         ));
     }
 
     let mut bytes = [0; NonClientCalcSize16::SIZE];
-    state.selectors.read(memory, pointer, &mut bytes).map_err(crate::runtime_error)?;
+    state
+        .selectors
+        .read(memory, pointer, &mut bytes)
+        .map_err(crate::runtime_error)?;
     let params = NonClientCalcSize16::decode(&bytes).map_err(crate::runtime_error)?;
     let position_pointer = if params.lppos == 0 {
         None
     } else {
         let pointer = checked_far_pointer(state, params.lppos)?;
-        state.selectors.translate(pointer, Access::Read, WindowPos16::SIZE, memory)
+        state
+            .selectors
+            .translate(pointer, Access::Read, WindowPos16::SIZE, memory)
             .map_err(crate::runtime_error)?;
         Some(pointer)
     };
     let position = match position_pointer {
         Some(position_pointer) => {
             let mut bytes = [0; WindowPos16::SIZE];
-            state.selectors.read(memory, position_pointer, &mut bytes).map_err(crate::runtime_error)?;
+            state
+                .selectors
+                .read(memory, position_pointer, &mut bytes)
+                .map_err(crate::runtime_error)?;
             Some(host_position(state, WindowPos16::decode(&bytes))?)
         }
         None => None,
@@ -364,7 +447,10 @@ pub(in crate::win16_runtime) fn finish_callback_payload(
 }
 
 fn checked_far_pointer(state: &Win16State, far: u32) -> Result<SegmentedPointer, RuntimeError> {
-    state.selectors.pointer_from_far(far).map_err(crate::runtime_error)
+    state
+        .selectors
+        .pointer_from_far(far)
+        .map_err(crate::runtime_error)
 }
 
 fn preflight(
@@ -373,15 +459,21 @@ fn preflight(
     size: usize,
     memory: &Memory,
 ) -> Result<(), RuntimeError> {
-    state.selectors.translate(pointer, Access::Read, size, memory)
+    state
+        .selectors
+        .translate(pointer, Access::Read, size, memory)
         .map_err(crate::runtime_error)?;
-    state.selectors.translate(pointer, Access::Write, size, memory)
+    state
+        .selectors
+        .translate(pointer, Access::Write, size, memory)
         .map_err(crate::runtime_error)?;
     Ok(())
 }
 
 fn nested_position_pointer(pointer: SegmentedPointer) -> Result<SegmentedPointer, RuntimeError> {
-    let offset = pointer.offset().checked_add(NonClientCalcSize16::SIZE as u16)
+    let offset = pointer
+        .offset()
+        .checked_add(NonClientCalcSize16::SIZE as u16)
         .ok_or_else(|| invariant("Win16 NCCALCSIZE temporary WINDOWPOS offset overflowed"))?;
     Ok(SegmentedPointer::new(pointer.selector(), offset))
 }

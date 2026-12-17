@@ -6,8 +6,8 @@
 //! return an explicit unsupported status rather than recursively calling the
 //! client callback or claiming that subscribers were notified.
 
-use dos_kernel::DosKernel;
-use guest_core::memory::Memory;
+use crate::invocation::GuestExecution;
+
 use win16_abi::Win16ReturnKind;
 use x86_cpu::Cpu;
 
@@ -67,14 +67,14 @@ impl Win16State {
     /// the exact public API return registers and callback binding.
     pub(super) fn enter_server_api_callback(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         return_to: (u16, u16, u32),
         procedure: u32,
         arguments: Vec<Win16FarCallbackArgument>,
         stage: Win16Ole1CallbackStage,
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         self.ole1_callbacks.try_reserve(1).map_err(|error| {
             RuntimeError::with_source(
                 Kind::ResourceExhausted,
@@ -99,9 +99,7 @@ impl Win16State {
         }
 
         let active_call = match self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             procedure,
             &arguments,
             Win16FarCallbackConvention::Pascal,

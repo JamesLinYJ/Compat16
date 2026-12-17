@@ -4,6 +4,8 @@
 //! the runtime/host boundary; native HWND, HMENU, HINSTANCE and pointer values
 //! are never represented as guest scalar bits here.
 
+use crate::invocation::GuestMessage;
+
 use guest_core::memory::Memory;
 use win16_abi::strings::read_ansi_z;
 use win16_abi::{MAX_WIN16_STRING_BYTES, Win16ClassName};
@@ -423,7 +425,6 @@ impl MdiCreateOutputPlan {
         let bytes: [u8; MDICREATESTRUCT16_COPYBACK_SIZE] = zerocopy::transmute!(wire);
         commit_guest_output_with_selectors(selectors, memory, &self.range, &bytes)
     }
-
 }
 
 pub(super) struct PreparedMdiMessage {
@@ -440,12 +441,16 @@ impl Win16State {
         &mut self,
         endpoint: Win16MdiEndpoint,
         mdi_client: Option<(u16, Win16HostWindow)>,
-        message: u16,
-        w_param: u16,
-        l_param: u32,
+        params: GuestMessage,
         memory: &Memory,
         host: &mut impl RuntimeHost,
     ) -> Result<Option<PreparedMdiMessage>, RuntimeError> {
+        let GuestMessage {
+            message,
+            w_param,
+            l_param,
+        } = params;
+
         let map_child = |state: &Self, guest: u16| -> Option<Option<Win16HostWindow>> {
             if guest == 0 {
                 Some(None)

@@ -14,16 +14,26 @@ impl State {
             unsafe {
                 PostMessageW(self.window, WM_CLOSE, 0, 0);
             },
-            controls::ADVANCED if notification == BN_CLICKED as u16 => {
-                self.advanced = !self.advanced;
+            controls::ADVANCED | controls::TOGGLE_LOG if notification == BN_CLICKED as u16 => {
+                self.advanced = id == controls::ADVANCED && !self.advanced;
+                self.show_log = id == controls::TOGGLE_LOG && !self.show_log;
                 set_text(
                     self.controls.advanced,
                     if self.advanced {
-                        "高级设置  ▴"
+                        "收起设置  ▴"
                     } else {
                         "高级设置  ▾"
                     },
                 );
+                set_text(
+                    self.controls.toggle_log,
+                    if self.show_log {
+                        "收起日志  ▴"
+                    } else {
+                        "运行日志  ▾"
+                    },
+                );
+                self.scroll = 0;
                 self.layout(true);
             }
             controls::BROWSE if notification == BN_CLICKED as u16 => {

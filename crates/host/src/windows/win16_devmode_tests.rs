@@ -72,7 +72,9 @@ fn wow_devmode_fixed_dbcs_names_stop_before_a_partial_character() {
     let restored = native_devmode(&projected.value, codec).unwrap();
     for start in [0, W_FORM] {
         let units: Vec<_> = restored.as_bytes()[start..start + 64]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|x| u16::from_le_bytes([x[0], x[1]]))
             .collect();
         assert_eq!(&units[..15], &[0x4e2d; 15]);

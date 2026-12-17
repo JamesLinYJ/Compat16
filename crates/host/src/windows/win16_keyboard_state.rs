@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 thread_local! {
-    static GUEST_KEYBOARD_SLOTS: RefCell<[u8; 256]> = RefCell::new([0; 256]);
+    static GUEST_KEYBOARD_SLOTS: RefCell<[u8; 256]> = const { RefCell::new([0; 256]) };
 }
 
 pub(super) fn overlay_guest_slots(keys: &mut [u8; 256]) {

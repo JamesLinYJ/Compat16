@@ -1,5 +1,5 @@
-use super::tests::{TestHost, TestMemory};
 use super::DosKernel;
+use super::tests::{TestHost, TestMemory};
 use crate::{DosError, DosHost, DosSeekOrigin};
 use guest_core::{GuestMemory, Registers};
 
@@ -10,9 +10,11 @@ const BUFFER_SEGMENT: u16 = 0x0300;
 const BUFFER_OFFSET: u16 = 0x0040;
 
 fn device_regs() -> Registers {
-    let mut regs = Registers::default();
-    regs.cs = SYSTEM_SEGMENT;
-    regs.ss = 0x0100;
+    let mut regs = Registers {
+        cs: SYSTEM_SEGMENT,
+        ss: 0x0100,
+        ..Default::default()
+    };
     regs.set_sp(0xfffe); // Exercise RETF preflight across the 16-bit wrap.
     regs.es = REQUEST_SEGMENT;
     regs.set_bx(REQUEST_OFFSET);
@@ -34,17 +36,23 @@ fn call_device(
     memory: &mut TestMemory,
     host: &mut TestHost,
 ) {
-    assert!(kernel
-        .character_device_service(strategy, regs, memory, host)
-        .unwrap());
-    assert!(kernel
-        .character_device_service(interrupt, regs, memory, host)
-        .unwrap());
+    assert!(
+        kernel
+            .character_device_service(strategy, regs, memory, host)
+            .unwrap()
+    );
+    assert!(
+        kernel
+            .character_device_service(interrupt, regs, memory, host)
+            .unwrap()
+    );
 }
 
 fn read_word(memory: &TestMemory, address: u32) -> u16 {
     let mut bytes = [0; 2];
-    memory.read(guest_core::PhysAddr(address), &mut bytes).unwrap();
+    memory
+        .read(guest_core::PhysAddr(address), &mut bytes)
+        .unwrap();
     u16::from_le_bytes(bytes)
 }
 
@@ -77,7 +85,12 @@ fn initializes_real_chained_device_headers_without_claiming_int29() {
         .unwrap();
     assert_eq!(&name, b"CON     ");
     for offset in [0x0100, 0x0110, 0x0120, 0x0130] {
-        assert_eq!(memory.read_u8(guest_core::real_address(SYSTEM_SEGMENT, offset)).unwrap(), 0xcb);
+        assert_eq!(
+            memory
+                .read_u8(guest_core::real_address(SYSTEM_SEGMENT, offset))
+                .unwrap(),
+            0xcb
+        );
     }
 }
 
@@ -187,7 +200,10 @@ fn console_safe_input_peeks_then_input_consumes_the_cached_byte_once() {
     safe_packet[13] = 0xee;
     memory.put(0x2020, &safe_packet);
     call_device(&mut kernel, 0x0120, 0x0130, &regs, &mut memory, &mut host);
-    assert_eq!(memory.read_u8(guest_core::PhysAddr(0x2020 + 13)).unwrap(), b'R');
+    assert_eq!(
+        memory.read_u8(guest_core::PhysAddr(0x2020 + 13)).unwrap(),
+        b'R'
+    );
     assert_eq!(read_word(&memory, 0x2020 + 3), 0x0100);
     assert_eq!(kernel.pending_input, Some(b'R'));
 
@@ -219,7 +235,9 @@ fn explicit_console_status_and_safe_input_ignore_redirected_guest_stdin() {
     redirect.set_ax(0x4600);
     redirect.set_bx(3);
     redirect.set_cx(0);
-    kernel.interrupt(0x21, &mut redirect, &mut memory, &mut host).unwrap();
+    kernel
+        .interrupt(0x21, &mut redirect, &mut memory, &mut host)
+        .unwrap();
     assert!(!redirect.carry());
     kernel.pending_input = Some(b'C');
     let regs = device_regs();
@@ -229,7 +247,10 @@ fn explicit_console_status_and_safe_input_ignore_redirected_guest_stdin() {
         call_device(&mut kernel, 0x0120, 0x0130, &regs, &mut memory, &mut host);
         assert_eq!(read_word(&memory, 0x2020 + 3), 0x0100);
         if command == 5 {
-            assert_eq!(memory.read_u8(guest_core::PhysAddr(0x2020 + 13)).unwrap(), b'C');
+            assert_eq!(
+                memory.read_u8(guest_core::PhysAddr(0x2020 + 13)).unwrap(),
+                b'C'
+            );
         }
         assert_eq!(kernel.pending_input, Some(b'C'));
         assert_eq!(host.file_seek(file, 0, DosSeekOrigin::Current).unwrap(), 0);
@@ -255,9 +276,11 @@ fn invalid_console_destination_is_rejected_before_consuming_cached_input() {
     packet[16..18].copy_from_slice(&u16::MAX.to_le_bytes());
     packet[18..20].copy_from_slice(&1u16.to_le_bytes());
     memory.put(0x2020, &packet);
-    assert!(kernel
-        .character_device_service(0x0120, &regs, &mut memory, &mut host)
-        .unwrap());
+    assert!(
+        kernel
+            .character_device_service(0x0120, &regs, &mut memory, &mut host)
+            .unwrap()
+    );
     let error = kernel.character_device_service(0x0130, &regs, &mut memory, &mut host);
     assert!(matches!(error, Err(DosError::Memory(_))));
     assert_eq!(kernel.pending_input, Some(b'X'));
@@ -273,6 +296,8 @@ fn overwritten_entry_is_not_serviced_by_the_host() {
     let regs = device_regs();
     assert!(matches!(
         kernel.character_device_service(0x0100, &regs, &mut memory, &mut host),
-        Err(DosError::MalformedGuestInput("DOS device entry was overwritten"))
+        Err(DosError::MalformedGuestInput(
+            "DOS device entry was overwritten"
+        ))
     ));
 }

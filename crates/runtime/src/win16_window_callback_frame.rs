@@ -5,8 +5,8 @@ use std::sync::Arc;
 use guest_core::Registers;
 use win16_abi::SelectorRef;
 
-use super::{CallbackFrameId, WindowCallbackContinuation};
 use super::GuestWindowPayload;
+use super::{CallbackFrameId, WindowCallbackContinuation};
 use crate::{RuntimeError, Win16GuestNotification, Win16HostMdiChildCreation};
 
 /// Registration ownership is independent of callback code and native resume
@@ -25,7 +25,10 @@ impl WindowClassRoot {
     ) -> Self {
         match source {
             crate::Win16NativeCallbackSource::WindowMessage { window, class, .. }
-                if window == native_window => class.map_or(Self::NoRegistration, Self::Class),
+                if window == native_window =>
+            {
+                class.map_or(Self::NoRegistration, Self::Class)
+            }
             _ => Self::Unresolved,
         }
     }
@@ -126,12 +129,13 @@ impl WindowCallbackFrame {
     pub(in crate::win16_runtime) fn guest(
         callback_id: CallbackFrameId,
         saved: Registers,
-        payload: GuestWindowPayload,
-        guest_notification: Option<Win16GuestNotification>,
+        (payload, guest_notification): (GuestWindowPayload, Option<Win16GuestNotification>),
         callback_address: u32,
         class_root: WindowClassRoot,
-        host_operation: Option<crate::Win16HostWindowOperationId>,
-        native_source: Option<crate::Win16NativeCallbackSource>,
+        (host_operation, native_source): (
+            Option<crate::Win16HostWindowOperationId>,
+            Option<crate::Win16NativeCallbackSource>,
+        ),
         continuation: WindowCallbackContinuation,
     ) -> Self {
         Self {

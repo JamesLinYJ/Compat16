@@ -7,19 +7,23 @@ fn definition(table_offset: u16, counts: &[usize]) -> NeModule {
     let image = super::super::test_support::tiny_ne_executable();
     let mut definition = formats::parse_ne(&image).unwrap();
     definition.header.resource_table_offset = table_offset;
-    definition.resource_types = counts.iter().enumerate().map(|(type_index, &count)| {
-        NeResourceType {
+    definition.resource_types = counts
+        .iter()
+        .enumerate()
+        .map(|(type_index, &count)| NeResourceType {
             id: NeResourceId::Numeric(type_index as u16),
-            resources: (0..count).map(|index| NeResource {
-                id: NeResourceId::Numeric(index as u16),
-                file_offset: type_index * 100_000 + index,
-                byte_length: index + 1,
-                flags: (type_index + index) as u16,
-                handle: 0,
-                usage: 0,
-            }).collect(),
-        }
-    }).collect();
+            resources: (0..count)
+                .map(|index| NeResource {
+                    id: NeResourceId::Numeric(index as u16),
+                    file_offset: type_index * 100_000 + index,
+                    byte_length: index + 1,
+                    flags: (type_index + index) as u16,
+                    handle: 0,
+                    usage: 0,
+                })
+                .collect(),
+        })
+        .collect();
     definition
 }
 

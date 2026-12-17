@@ -26,8 +26,5 @@ pub enum Win16UserMdiRequest {
     },
 
     /// Test a checked copy of the guest MSG16 for an MDI system accelerator.
-    TranslateMDISysAccel {
-        mdi_client: u16,
-        message: Msg16,
-    },
+    TranslateMDISysAccel { mdi_client: u16, message: Msg16 },
 }

@@ -282,14 +282,13 @@ impl Win16State {
         }
         if let Some(Win16ToolhelpInterruptCallOwner::Architectural(owner)) =
             frame.cpu_owner.as_ref()
+            && let Some(continuation) = owner.continuation.as_ref()
         {
-            if let Some(continuation) = owner.continuation.as_ref() {
-                cpu.validate_event_observer_guest_iret(continuation)
-                    .map_err(toolhelp_cpu_capture_error)
-                    .map_err(|error| {
-                        error.with_context("validate architectural root after ToolHelp guest IRET")
-                    })?;
-            }
+            cpu.validate_event_observer_guest_iret(continuation)
+                .map_err(toolhelp_cpu_capture_error)
+                .map_err(|error| {
+                    error.with_context("validate architectural root after ToolHelp guest IRET")
+                })?;
         }
         let callback_id = frame.callback_id;
         let mut frame = self.toolhelp_interrupt_frames.pop().expect("checked frame");
@@ -615,5 +614,4 @@ impl Win16State {
         }
         Ok(())
     }
-
 }

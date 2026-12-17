@@ -11,7 +11,7 @@ use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle};
 /// devices (including NUL) can support ReadFile too. The read itself still
 /// decides access and completion; a device type is not proof of readability.
 /// https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile
-pub(crate) fn validate_redirected_input(input: HANDLE) -> Result<(), DosHostError> {
+fn redirected_type(input: HANDLE) -> Result<u32, DosHostError> {
     if input.is_null() || input as isize == -1 {
         return Err(DosHostError::new(DosErrorCode::InvalidHandle));
     }
@@ -23,7 +23,7 @@ pub(crate) fn validate_redirected_input(input: HANDLE) -> Result<(), DosHostErro
         (file_type, crate::windows::win32_safe::last_error())
     };
     match file_type {
-        FILE_TYPE_DISK | FILE_TYPE_PIPE | FILE_TYPE_CHAR => Ok(()),
+        FILE_TYPE_DISK | FILE_TYPE_PIPE | FILE_TYPE_CHAR => Ok(file_type),
         FILE_TYPE_UNKNOWN if error != 0 => Err(crate::windows::os_error(
             std::io::Error::from_raw_os_error(error as i32),
         )),
@@ -31,9 +31,15 @@ pub(crate) fn validate_redirected_input(input: HANDLE) -> Result<(), DosHostErro
     }
 }
 
+pub(crate) fn validate_redirected_input(input: HANDLE) -> Result<(), DosHostError> {
+    redirected_type(input).map(|_| ())
+}
+
 pub(crate) fn standard_info(
     input: HANDLE,
     stream: DosIoctlStream,
+    drive: u8,
+    written: bool,
 ) -> Result<DosIoctlObjectInfo, DosHostError> {
     let handle = match stream {
         DosIoctlStream::Input => input,
@@ -48,11 +54,24 @@ pub(crate) fn standard_info(
     let mut mode = 0;
     // SAFETY: The handle is OS-owned and mode points to a writable u32.
     if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-        // Redirected native files/pipes have no known guest drive/device
-        // mapping yet. Do not misreport them as a console or invent a drive.
-        return Err(DosHostError::new(DosErrorCode::InvalidFunction));
+        // DJGPP treats a failed 4400h as a closed handle. Expose inherited
+        // files and pipes on the VM's single DOS drive, without exposing a
+        // host path or giving a stream seek or filesystem permissions.
+        return match redirected_type(handle)? {
+            FILE_TYPE_DISK | FILE_TYPE_PIPE => Ok(DosIoctlObjectInfo::File { drive, written }),
+            _ => Ok(DosIoctlObjectInfo::CharacterDevice {
+                input_eof: false,
+                raw_mode: true,
+                standard_input: false,
+                standard_output: false,
+            }),
+        };
     }
-    Ok(DosIoctlObjectInfo::CharacterDevice {
+    Ok(console_info(stream))
+}
+
+pub(crate) fn console_info(stream: DosIoctlStream) -> DosIoctlObjectInfo {
+    DosIoctlObjectInfo::CharacterDevice {
         input_eof: false,
         // Current handle I/O transfers characters without DOS cooked-mode
         // control-character processing. This describes guest I/O behavior,
@@ -60,5 +79,5 @@ pub(crate) fn standard_info(
         raw_mode: true,
         standard_input: matches!(stream, DosIoctlStream::Input),
         standard_output: matches!(stream, DosIoctlStream::Output | DosIoctlStream::Error),
-    })
+    }
 }

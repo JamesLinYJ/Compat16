@@ -1,3 +1,27 @@
+type PreparedDocumentCall = (
+    Ole1ServerCallbackTarget,
+    u32,
+    Win16FarCallbackReturn,
+    Vec<Win16FarCallbackArgument>,
+    Ole1ServerPreparedDocumentCallback,
+);
+
+use crate::invocation::GuestIo;
+
+pub(super) struct DocumentServer {
+    pub server_handle: Ole1ServerHandle,
+    pub server_generation: u64,
+    pub server_far: u32,
+    pub server_endpoint: Win16HostClassicDdeEndpoint,
+    pub server_worker_generation: u64,
+}
+
+pub(super) struct DocumentNames<'a> {
+    pub class_name: Option<&'a [u8]>,
+    pub document_name: &'a [u8],
+    pub template_name: Option<&'a [u8]>,
+}
+
 use super::*;
 
 #[path = "document_completion.rs"]
@@ -7,30 +31,25 @@ impl super::super::Win16State {
     pub(super) fn prepare_server_document_callback(
         &mut self,
         event: &Win16HostClassicDdeEvent,
-        server_handle: Ole1ServerHandle,
-        server_generation: u64,
-        server_far: u32,
-        server_endpoint: Win16HostClassicDdeEndpoint,
-        server_worker_generation: u64,
+        server_target: DocumentServer,
         method: ServerCallbackMethod,
-        class_name: Option<&[u8]>,
-        document_name: &[u8],
-        template_name: Option<&[u8]>,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
-    ) -> Result<
-        Result<
-            (
-                Ole1ServerCallbackTarget,
-                u32,
-                Win16FarCallbackReturn,
-                Vec<Win16FarCallbackArgument>,
-                Ole1ServerPreparedDocumentCallback,
-            ),
-            u16,
-        >,
-        RuntimeError,
-    > {
+        names: DocumentNames<'_>,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
+    ) -> Result<Result<PreparedDocumentCall, u16>, RuntimeError> {
+        let GuestIo { memory, host } = io;
+        let DocumentServer {
+            server_handle,
+            server_generation,
+            server_far,
+            server_endpoint,
+            server_worker_generation,
+        } = server_target;
+        let DocumentNames {
+            class_name,
+            document_name,
+            template_name,
+        } = names;
+
         if document_name.is_empty() || document_name.len() > 123 || document_name.contains(&0) {
             return Ok(Err(OLE_ERROR_NAME));
         }
@@ -134,8 +153,7 @@ impl super::super::Win16State {
         let document = match self.ole1_server_state.register_document(
             event.owner,
             server_handle,
-            endpoint,
-            worker_generation,
+            (endpoint, worker_generation),
             document_name_owned,
             atom,
             None,
@@ -151,7 +169,8 @@ impl super::super::Win16State {
                 return Ok(Err(status));
             }
         };
-        self.ole1_server_state.acknowledge_committed_sync_source(host);
+        self.ole1_server_state
+            .acknowledge_committed_sync_source(host);
         let document_generation = self
             .ole1_server_state
             .document(event.owner, document)
@@ -166,9 +185,11 @@ impl super::super::Win16State {
             event.owner,
             document,
             document_generation,
-            class_name,
-            document_name,
-            template_name,
+            DocumentNames {
+                class_name,
+                document_name,
+                template_name,
+            },
             memory,
         ) {
             Ok(scratch) => scratch,
@@ -308,11 +329,15 @@ impl super::super::Win16State {
         owner: guest_core::OwnerId,
         document: Ole1ServerDocumentHandle,
         generation: u64,
-        class_name: Option<&[u8]>,
-        document_name: &[u8],
-        template_name: Option<&[u8]>,
+        names: DocumentNames<'_>,
         memory: &mut Memory,
     ) -> Result<ServerDocumentScratchPointers, RuntimeError> {
+        let DocumentNames {
+            class_name,
+            document_name,
+            template_name,
+        } = names;
+
         let mut scratch_bytes = Vec::new();
         let total = [class_name, Some(document_name), template_name]
             .into_iter()

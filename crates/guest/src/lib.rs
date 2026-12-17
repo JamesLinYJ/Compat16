@@ -1,10 +1,10 @@
 //! Shared guest machine contracts. Native addresses do not enter this crate.
 #![forbid(unsafe_code)]
 
-pub mod memory;
 pub mod arena;
 pub mod host_refs;
 pub mod io;
+pub mod memory;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 /// Address in simulated guest RAM; never an address in host physical memory.
@@ -21,8 +21,14 @@ pub struct GuestHandle(pub u16);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemoryError {
     AddressOverflow,
-    OutOfBounds { address: u32, length: usize },
-    ReadOnly { address: u32, length: usize },
+    OutOfBounds {
+        address: u32,
+        length: usize,
+    },
+    ReadOnly {
+        address: u32,
+        length: usize,
+    },
     AllocationFailed,
     InvalidMapping,
     MappingIdentityExhausted,
@@ -56,12 +62,25 @@ impl std::fmt::Display for MemoryError {
             ),
             Self::AllocationFailed => f.write_str("unable to allocate guest memory storage"),
             Self::InvalidMapping => f.write_str("invalid guest memory mapping request"),
-            Self::MappingIdentityExhausted => f.write_str("guest memory mapping identities exhausted"),
+            Self::MappingIdentityExhausted => {
+                f.write_str("guest memory mapping identities exhausted")
+            }
             Self::RoutingEpochExhausted => f.write_str("guest memory routing identities exhausted"),
-            Self::AtomicityUnavailable => f.write_str("guest memory provider cannot serialize an atomic update"),
-            Self::StorageAccess { address, length, transferred, write, os_error } => {
+            Self::AtomicityUnavailable => {
+                f.write_str("guest memory provider cannot serialize an atomic update")
+            }
+            Self::StorageAccess {
+                address,
+                length,
+                transferred,
+                write,
+                os_error,
+            } => {
                 let operation = if *write { "write" } else { "read" };
-                write!(f, "guest backing {operation} at 0x{address:08X} transferred {transferred} of {length} bytes")?;
+                write!(
+                    f,
+                    "guest backing {operation} at 0x{address:08X} transferred {transferred} of {length} bytes"
+                )?;
                 if let Some(code) = os_error {
                     write!(f, ": {}", std::io::Error::from_raw_os_error(*code))?;
                 }
@@ -95,16 +114,33 @@ pub trait GuestMemory {
     /// writes of unchanged bytes within this exact range. MMIO, shared or
     /// per-access observed storage must decline. The CPU separately checks
     /// guest permissions; backing failures retain their terminal contract.
-    fn read_plain_data(&self, _address: PhysAddr, _bytes: &mut [u8], _writable: bool) -> Result<bool, MemoryError> { Ok(false) }
+    fn read_plain_data(
+        &self,
+        _address: PhysAddr,
+        _bytes: &mut [u8],
+        _writable: bool,
+    ) -> Result<bool, MemoryError> {
+        Ok(false)
+    }
     /// Canonical byte identity for a contiguous unobserved RAM range. Used
     /// only for alias exclusion; this is a guest offset, never a host pointer.
-    fn plain_ram_identity(&self, _address: PhysAddr, _length: usize) -> Option<PhysAddr> { None }
-    fn is_empty(&self) -> bool { self.len() == 0 }
+    fn plain_ram_identity(&self, _address: PhysAddr, _length: usize) -> Option<PhysAddr> {
+        None
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     fn validate_read(&self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
         let length32 = u32::try_from(length).map_err(|_| MemoryError::AddressOverflow)?;
-        let end = address.0.checked_add(length32).ok_or(MemoryError::AddressOverflow)?;
+        let end = address
+            .0
+            .checked_add(length32)
+            .ok_or(MemoryError::AddressOverflow)?;
         if end > self.len() {
-            return Err(MemoryError::OutOfBounds { address: address.0, length });
+            return Err(MemoryError::OutOfBounds {
+                address: address.0,
+                length,
+            });
         }
         Ok(())
     }
@@ -130,13 +166,19 @@ pub trait GuestMemory {
         Err(MemoryError::AtomicityUnavailable)
     }
     fn read_u8(&self, address: PhysAddr) -> Result<u8, MemoryError> {
-        let mut b = [0]; self.read(address, &mut b)?; Ok(b[0])
+        let mut b = [0];
+        self.read(address, &mut b)?;
+        Ok(b[0])
     }
     fn read_u16(&self, address: PhysAddr) -> Result<u16, MemoryError> {
-        let mut b = [0; 2]; self.read(address, &mut b)?; Ok(u16::from_le_bytes(b))
+        let mut b = [0; 2];
+        self.read(address, &mut b)?;
+        Ok(u16::from_le_bytes(b))
     }
     fn read_u32(&self, address: PhysAddr) -> Result<u32, MemoryError> {
-        let mut b = [0; 4]; self.read(address, &mut b)?; Ok(u32::from_le_bytes(b))
+        let mut b = [0; 4];
+        self.read(address, &mut b)?;
+        Ok(u32::from_le_bytes(b))
     }
     fn write_u8(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         self.write(address, &[value])
@@ -152,13 +194,26 @@ pub trait GuestMemory {
 /// Preserve the complete memory contract when a subsystem borrows a guest
 /// memory implementation through `&mut`, including custom access validators.
 impl<T: GuestMemory + ?Sized> GuestMemory for &mut T {
-    fn len(&self) -> u32 { (**self).len() }
+    fn len(&self) -> u32 {
+        (**self).len()
+    }
     fn read_plain_code(&self, address: PhysAddr, bytes: &mut [u8]) -> Result<bool, MemoryError> {
         (**self).read_plain_code(address, bytes)
     }
-    fn read_plain_data(&self, address: PhysAddr, bytes: &mut [u8], writable: bool) -> Result<bool, MemoryError> { (**self).read_plain_data(address,bytes,writable) }
-    fn plain_ram_identity(&self, address: PhysAddr, length: usize) -> Option<PhysAddr> { (**self).plain_ram_identity(address,length) }
-    fn is_empty(&self) -> bool { (**self).is_empty() }
+    fn read_plain_data(
+        &self,
+        address: PhysAddr,
+        bytes: &mut [u8],
+        writable: bool,
+    ) -> Result<bool, MemoryError> {
+        (**self).read_plain_data(address, bytes, writable)
+    }
+    fn plain_ram_identity(&self, address: PhysAddr, length: usize) -> Option<PhysAddr> {
+        (**self).plain_ram_identity(address, length)
+    }
+    fn is_empty(&self) -> bool {
+        (**self).is_empty()
+    }
     fn validate_read(&self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
         (**self).validate_read(address, length)
     }
@@ -179,22 +234,45 @@ impl<T: GuestMemory + ?Sized> GuestMemory for &mut T {
     ) -> Result<(), MemoryError> {
         (**self).atomic_update(ranges, value, update)
     }
-    fn read_u8(&self, address: PhysAddr) -> Result<u8, MemoryError> { (**self).read_u8(address) }
-    fn read_u16(&self, address: PhysAddr) -> Result<u16, MemoryError> { (**self).read_u16(address) }
-    fn read_u32(&self, address: PhysAddr) -> Result<u32, MemoryError> { (**self).read_u32(address) }
-    fn write_u8(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> { (**self).write_u8(address, value) }
-    fn write_u16(&mut self, address: PhysAddr, value: u16) -> Result<(), MemoryError> { (**self).write_u16(address, value) }
-    fn write_u32(&mut self, address: PhysAddr, value: u32) -> Result<(), MemoryError> { (**self).write_u32(address, value) }
+    fn read_u8(&self, address: PhysAddr) -> Result<u8, MemoryError> {
+        (**self).read_u8(address)
+    }
+    fn read_u16(&self, address: PhysAddr) -> Result<u16, MemoryError> {
+        (**self).read_u16(address)
+    }
+    fn read_u32(&self, address: PhysAddr) -> Result<u32, MemoryError> {
+        (**self).read_u32(address)
+    }
+    fn write_u8(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
+        (**self).write_u8(address, value)
+    }
+    fn write_u16(&mut self, address: PhysAddr, value: u16) -> Result<(), MemoryError> {
+        (**self).write_u16(address, value)
+    }
+    fn write_u32(&mut self, address: PhysAddr, value: u32) -> Result<(), MemoryError> {
+        (**self).write_u32(address, value)
+    }
 }
 
 /// Architectural registers preserve upper halves for later 386 instructions.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Registers {
-    pub eax: u32, pub ebx: u32, pub ecx: u32, pub edx: u32,
-    pub esp: u32, pub ebp: u32, pub esi: u32, pub edi: u32,
-    pub eip: u32, pub eflags: u32,
-    pub cs: u16, pub ds: u16, pub es: u16, pub ss: u16,
-    pub fs: u16, pub gs: u16,
+    pub eax: u32,
+    pub ebx: u32,
+    pub ecx: u32,
+    pub edx: u32,
+    pub esp: u32,
+    pub ebp: u32,
+    pub esi: u32,
+    pub edi: u32,
+    pub eip: u32,
+    pub eflags: u32,
+    pub cs: u16,
+    pub ds: u16,
+    pub es: u16,
+    pub ss: u16,
+    pub fs: u16,
+    pub gs: u16,
 }
 
 macro_rules! word_accessors {
@@ -211,23 +289,57 @@ impl Registers {
         sp, set_sp, esp; bp, set_bp, ebp; si, set_si, esi; di, set_di, edi;
         ip, set_ip, eip;
     }
-    pub fn al(&self) -> u8 { self.eax as u8 }
-    pub fn ah(&self) -> u8 { (self.eax >> 8) as u8 }
-    pub fn set_al(&mut self, value: u8) { self.eax = (self.eax & !0xff) | u32::from(value); }
-    pub fn set_ah(&mut self, value: u8) { self.eax = (self.eax & !0xff00) | (u32::from(value) << 8); }
-    pub fn bl(&self) -> u8 { self.ebx as u8 }
-    pub fn bh(&self) -> u8 { (self.ebx >> 8) as u8 }
-    pub fn cl(&self) -> u8 { self.ecx as u8 }
-    pub fn ch(&self) -> u8 { (self.ecx >> 8) as u8 }
-    pub fn dl(&self) -> u8 { self.edx as u8 }
-    pub fn dh(&self) -> u8 { (self.edx >> 8) as u8 }
-    pub fn set_bl(&mut self, value: u8) { self.ebx = (self.ebx & !0xff) | u32::from(value); }
-    pub fn set_bh(&mut self, value: u8) { self.ebx = (self.ebx & !0xff00) | (u32::from(value) << 8); }
-    pub fn set_cl(&mut self, value: u8) { self.ecx = (self.ecx & !0xff) | u32::from(value); }
-    pub fn set_ch(&mut self, value: u8) { self.ecx = (self.ecx & !0xff00) | (u32::from(value) << 8); }
-    pub fn set_dl(&mut self, value: u8) { self.edx = (self.edx & !0xff) | u32::from(value); }
-    pub fn set_dh(&mut self, value: u8) { self.edx = (self.edx & !0xff00) | (u32::from(value) << 8); }
-    pub fn carry(&self) -> bool { self.eflags & 1 != 0 }
+    pub fn al(&self) -> u8 {
+        self.eax as u8
+    }
+    pub fn ah(&self) -> u8 {
+        (self.eax >> 8) as u8
+    }
+    pub fn set_al(&mut self, value: u8) {
+        self.eax = (self.eax & !0xff) | u32::from(value);
+    }
+    pub fn set_ah(&mut self, value: u8) {
+        self.eax = (self.eax & !0xff00) | (u32::from(value) << 8);
+    }
+    pub fn bl(&self) -> u8 {
+        self.ebx as u8
+    }
+    pub fn bh(&self) -> u8 {
+        (self.ebx >> 8) as u8
+    }
+    pub fn cl(&self) -> u8 {
+        self.ecx as u8
+    }
+    pub fn ch(&self) -> u8 {
+        (self.ecx >> 8) as u8
+    }
+    pub fn dl(&self) -> u8 {
+        self.edx as u8
+    }
+    pub fn dh(&self) -> u8 {
+        (self.edx >> 8) as u8
+    }
+    pub fn set_bl(&mut self, value: u8) {
+        self.ebx = (self.ebx & !0xff) | u32::from(value);
+    }
+    pub fn set_bh(&mut self, value: u8) {
+        self.ebx = (self.ebx & !0xff00) | (u32::from(value) << 8);
+    }
+    pub fn set_cl(&mut self, value: u8) {
+        self.ecx = (self.ecx & !0xff) | u32::from(value);
+    }
+    pub fn set_ch(&mut self, value: u8) {
+        self.ecx = (self.ecx & !0xff00) | (u32::from(value) << 8);
+    }
+    pub fn set_dl(&mut self, value: u8) {
+        self.edx = (self.edx & !0xff) | u32::from(value);
+    }
+    pub fn set_dh(&mut self, value: u8) {
+        self.edx = (self.edx & !0xff00) | (u32::from(value) << 8);
+    }
+    pub fn carry(&self) -> bool {
+        self.eflags & 1 != 0
+    }
     pub fn set_carry(&mut self, set: bool) {
         self.eflags = (self.eflags & !1) | u32::from(set);
     }

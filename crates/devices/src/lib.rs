@@ -4,9 +4,9 @@
 pub mod vga;
 
 mod bios;
-mod system_bios;
-mod printer_bios;
 pub mod disk_bios;
+mod printer_bios;
+mod system_bios;
 
 pub mod keyboard;
 pub mod mouse;
@@ -14,8 +14,8 @@ pub mod ports;
 pub mod rtc;
 pub mod video;
 
-pub use bios::{BiosDevices, DeviceAction, DeviceError, DispatchOutcome};
 pub use bios::{BDA_BASE, BDA_SIZE, CONVENTIONAL_MEMORY_KIB, VGA_TEXT_MEMORY};
+pub use bios::{BiosDevices, DeviceAction, DeviceError, DispatchOutcome};
 
 #[cfg(test)]
 mod tests;

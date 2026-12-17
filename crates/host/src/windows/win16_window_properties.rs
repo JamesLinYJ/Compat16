@@ -11,25 +11,20 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use runtime::{
-    DiagnosticKind as Kind, RuntimeError,
-    Win16HostPropertyCallbackName, Win16HostPropertyName, Win16HostWindow,
-    Win16WindowCall, Win16WindowCallResult, Win16WindowTarget,
+    DiagnosticKind as Kind, RuntimeError, Win16HostPropertyCallbackName, Win16HostPropertyName,
+    Win16HostWindow, Win16WindowCall, Win16WindowCallResult, Win16WindowTarget,
 };
 use windows_sys::Win32::Foundation::{HANDLE, HWND};
-use windows_sys::Win32::System::DataExchange::{
-    GlobalAddAtomW, GlobalDeleteAtom, GlobalFindAtomW,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetPropW, RemovePropW, SetPropW,
-};
+use windows_sys::Win32::System::DataExchange::{GlobalAddAtomW, GlobalDeleteAtom, GlobalFindAtomW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW, SetPropW};
 
-use crate::windows::guest_text::GuestTextCodec;
 use super::win16_window_worker::WorkerState;
+use crate::windows::guest_text::GuestTextCodec;
 
-#[path = "win16_window_property_native.rs"]
-mod native;
 #[path = "win16_window_property_enum.rs"]
 mod enumeration;
+#[path = "win16_window_property_native.rs"]
+mod native;
 
 type SharedWorker = Rc<RefCell<WorkerState>>;
 
@@ -52,7 +47,10 @@ pub(super) struct WindowPropertyStore {
 
 impl Default for WindowPropertyStore {
     fn default() -> Self {
-        Self { entries: BTreeMap::new(), next_generation: 1 }
+        Self {
+            entries: BTreeMap::new(),
+            next_generation: 1,
+        }
     }
 }
 
@@ -84,20 +82,22 @@ pub(super) fn execute(
     use Win16WindowCallResult as ResultValue;
 
     match call {
-        Call::SetWindowProperty { window, name, data } => {
-            Ok(ResultValue::PropertySet(set_property(state, window, name, data)))
-        }
-        Call::GetWindowProperty { window, name } => {
-            Ok(ResultValue::PropertyValue(get_property(state, window, name)))
-        }
-        Call::RemoveWindowProperty { window, name } => {
-            Ok(ResultValue::PropertyValue(remove_property(state, window, name)))
-        }
+        Call::SetWindowProperty { window, name, data } => Ok(ResultValue::PropertySet(
+            set_property(state, window, name, data),
+        )),
+        Call::GetWindowProperty { window, name } => Ok(ResultValue::PropertyValue(get_property(
+            state, window, name,
+        ))),
+        Call::RemoveWindowProperty { window, name } => Ok(ResultValue::PropertyValue(
+            remove_property(state, window, name),
+        )),
         Call::EnumWindowProperties { window } => {
             enumeration::enumerate(state, window).map(ResultValue::PropertyEnumeration)
         }
-        _ => Err(RuntimeError::new(Kind::InternalInvariant,
-            "non-property USER call reached the Win16 property host")),
+        _ => Err(RuntimeError::new(
+            Kind::InternalInvariant,
+            "non-property USER call reached the Win16 property host",
+        )),
     }
 }
 
@@ -135,10 +135,15 @@ fn set_property(
             }
             let updated = {
                 let mut worker = state.borrow_mut();
-                worker.window_properties.entries.get_mut(&window)
+                worker
+                    .window_properties
+                    .entries
+                    .get_mut(&window)
                     .and_then(|properties| properties.get_mut(&atom))
-                    .filter(|current| current.generation == existing.generation
-                        && current.marker == existing.marker)
+                    .filter(|current| {
+                        current.generation == existing.generation
+                            && current.marker == existing.marker
+                    })
                     .map(|current| {
                         current.data = data;
                         true
@@ -191,25 +196,36 @@ fn set_property(
     let inserted = {
         let mut worker = state.borrow_mut();
         let current_hwnd = worker.windows.get(&window).copied();
-        let current_identity = worker.windows_by_native.get(&(hwnd as usize))
+        let current_identity = worker
+            .windows_by_native
+            .get(&(hwnd as usize))
             .is_some_and(|identity| identity.window == window);
-        let current_cookie = worker.window_identity_cookies.get(&window)
+        let current_cookie = worker
+            .window_identity_cookies
+            .get(&window)
             .filter(|binding| binding.hwnd == hwnd as usize && binding.value != 0)
             .map(|binding| binding.value);
         if current_hwnd != Some(hwnd) || !current_identity || current_cookie != identity_cookie {
             false
         } else {
-            worker.window_properties.entries.entry(window).or_default().insert(atom,
-                PropertyEntry {
-                    hwnd: hwnd as usize,
-                    identity_cookie,
-                    marker,
-                    native_key_atom,
-                    generation,
-                    data,
-                    callback_name,
-                    owns_string_atom_reference: owns_lookup_reference,
-                });
+            worker
+                .window_properties
+                .entries
+                .entry(window)
+                .or_default()
+                .insert(
+                    atom,
+                    PropertyEntry {
+                        hwnd: hwnd as usize,
+                        identity_cookie,
+                        marker,
+                        native_key_atom,
+                        generation,
+                        data,
+                        callback_name,
+                        owns_string_atom_reference: owns_lookup_reference,
+                    },
+                );
             true
         }
     };
@@ -229,12 +245,8 @@ fn get_property(
     name: Win16HostPropertyName,
 ) -> Option<u16> {
     let atom = find_lookup_name(state.borrow().text_codec, name)?;
-    let Some((window, hwnd, identity_cookie)) = resolve_window(state, target) else {
-        return None;
-    };
-    let Some(existing) = entry(state, window, atom) else {
-        return None;
-    };
+    let (window, hwnd, identity_cookie) = resolve_window(state, target)?;
+    let existing = entry(state, window, atom)?;
     let key = property_key(atom);
     let valid = existing.hwnd == hwnd as usize
         && existing.identity_cookie == identity_cookie
@@ -253,12 +265,8 @@ fn remove_property(
     name: Win16HostPropertyName,
 ) -> Option<u16> {
     let atom = find_lookup_name(state.borrow().text_codec, name)?;
-    let Some((window, hwnd, identity_cookie)) = resolve_window(state, target) else {
-        return None;
-    };
-    let Some(existing) = entry(state, window, atom) else {
-        return None;
-    };
+    let (window, hwnd, identity_cookie) = resolve_window(state, target)?;
+    let existing = entry(state, window, atom)?;
     let key = property_key(atom);
     let valid = existing.hwnd == hwnd as usize
         && existing.identity_cookie == identity_cookie
@@ -302,8 +310,10 @@ fn find_lookup_name(codec: GuestTextCodec, name: Win16HostPropertyName) -> Optio
         Win16HostPropertyName::Atom(0) => None,
         Win16HostPropertyName::Atom(atom) => Some(atom),
         Win16HostPropertyName::String(bytes)
-            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES
-                || bytes.contains(&0) => None,
+            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES || bytes.contains(&0) =>
+        {
+            None
+        }
         Win16HostPropertyName::String(bytes) => {
             let wide = codec.to_wide_z(&bytes).ok()?;
             // SAFETY: The guest name is a valid NUL-terminated UTF-16 copy.
@@ -326,19 +336,24 @@ fn add_name(
 ) -> Option<(u16, Win16HostPropertyCallbackName, bool)> {
     match name {
         Win16HostPropertyName::Atom(0) => None,
-        Win16HostPropertyName::Atom(atom) => Some((atom,
-            Win16HostPropertyCallbackName::Atom(atom), false)),
+        Win16HostPropertyName::Atom(atom) => {
+            Some((atom, Win16HostPropertyCallbackName::Atom(atom), false))
+        }
         Win16HostPropertyName::String(bytes)
-            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES
-                || bytes.contains(&0) => None,
+            if bytes.is_empty() || bytes.len() > MAX_PROPERTY_NAME_BYTES || bytes.contains(&0) =>
+        {
+            None
+        }
         Win16HostPropertyName::String(bytes) => {
             let wide = codec.to_wide_z(&bytes).ok()?;
             // SAFETY: The guest name is nonempty, has no embedded NUL,
             // respects the Win16 255-byte limit, and is terminated here.
             let atom = unsafe { GlobalAddAtomW(wide.as_ptr()) };
-            (atom != 0).then_some((atom,
+            (atom != 0).then_some((
+                atom,
                 Win16HostPropertyCallbackName::String(bytes),
-                atom >= FIRST_STRING_ATOM))
+                atom >= FIRST_STRING_ATOM,
+            ))
         }
     }
 }
@@ -353,15 +368,19 @@ fn release_atom_reference(atom: u16, owns_reference: bool) {
 
 fn release_entry_atom(atom: u16, entry: &PropertyEntry) {
     release_atom_reference(atom, entry.owns_string_atom_reference);
-    release_atom_reference(entry.native_key_atom,
-        entry.native_key_atom >= FIRST_STRING_ATOM);
+    release_atom_reference(
+        entry.native_key_atom,
+        entry.native_key_atom >= FIRST_STRING_ATOM,
+    );
 }
 
 fn resolve_window(
     state: &SharedWorker,
     target: Win16WindowTarget,
 ) -> Option<(Win16HostWindow, HWND, Option<usize>)> {
-    let Win16WindowTarget::Mapped(window) = target else { return None; };
+    let Win16WindowTarget::Mapped(window) = target else {
+        return None;
+    };
     let hwnd = super::win16_window_identity::resolve_user_window(state, window)?;
     let identity_cookie = identity_cookie(state, window, hwnd)?;
     Some((window, hwnd, identity_cookie))
@@ -375,7 +394,9 @@ fn identity_cookie(
     let cookie = {
         let worker = state.borrow();
         if worker.windows.get(&window).copied()? != hwnd
-            || !worker.windows_by_native.get(&(hwnd as usize))
+            || !worker
+                .windows_by_native
+                .get(&(hwnd as usize))
                 .is_some_and(|identity| identity.window == window)
         {
             return None;
@@ -388,7 +409,11 @@ fn identity_cookie(
             None => None,
         }
     };
-    if identity_matches(state, window, hwnd, cookie) { Some(cookie) } else { None }
+    if identity_matches(state, window, hwnd, cookie) {
+        Some(cookie)
+    } else {
+        None
+    }
 }
 
 fn identity_matches(
@@ -400,7 +425,9 @@ fn identity_matches(
     let current_cookie = {
         let worker = state.borrow();
         if worker.windows.get(&window).copied() != Some(hwnd)
-            || !worker.windows_by_native.get(&(hwnd as usize))
+            || !worker
+                .windows_by_native
+                .get(&(hwnd as usize))
                 .is_some_and(|identity| identity.window == window)
         {
             return false;
@@ -413,7 +440,9 @@ fn identity_matches(
             None => None,
         }
     };
-    if current_cookie != expected_cookie { return false; }
+    if current_cookie != expected_cookie {
+        return false;
+    }
     // Borrowed windows outside this worker have no host identity cookie.
     // Their token mapping plus USER validity check is the available proof, but
     // it cannot distinguish an external HWND recycled between observations.
@@ -423,12 +452,14 @@ fn identity_matches(
     }
 }
 
-fn entry(
-    state: &SharedWorker,
-    window: Win16HostWindow,
-    atom: u16,
-) -> Option<PropertyEntry> {
-    state.borrow().window_properties.entries.get(&window)?.get(&atom).cloned()
+fn entry(state: &SharedWorker, window: Win16HostWindow, atom: u16) -> Option<PropertyEntry> {
+    state
+        .borrow()
+        .window_properties
+        .entries
+        .get(&window)?
+        .get(&atom)
+        .cloned()
 }
 
 fn take_entry(
@@ -439,7 +470,9 @@ fn take_entry(
 ) -> Option<PropertyEntry> {
     let mut worker = state.borrow_mut();
     let properties = worker.window_properties.entries.get_mut(&window)?;
-    if properties.get(&atom)?.generation != generation { return None; }
+    if properties.get(&atom)?.generation != generation {
+        return None;
+    }
     let removed = properties.remove(&atom);
     if properties.is_empty() {
         worker.window_properties.entries.remove(&window);
@@ -447,12 +480,7 @@ fn take_entry(
     removed
 }
 
-fn discard_stale_entry(
-    state: &SharedWorker,
-    window: Win16HostWindow,
-    atom: u16,
-    generation: u64,
-) {
+fn discard_stale_entry(state: &SharedWorker, window: Win16HostWindow, atom: u16, generation: u64) {
     if let Some(stale) = take_entry(state, window, atom, generation) {
         release_entry_atom(atom, &stale);
     }
@@ -467,8 +495,11 @@ fn next_generation(state: &SharedWorker) -> Option<u64> {
 }
 
 fn allocate_marker() -> Option<usize> {
-    NEXT_PROPERTY_MARKER.try_update(Ordering::Relaxed, Ordering::Relaxed,
-        |current| current.checked_add(1)).ok()
+    NEXT_PROPERTY_MARKER
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .ok()
 }
 
 fn property_key(atom: u16) -> [u16; PROPERTY_KEY_LENGTH] {
@@ -494,22 +525,17 @@ fn native_property_value(hwnd: HWND, key: &[u16]) -> usize {
     unsafe { GetPropW(hwnd, key.as_ptr()) as usize }
 }
 
-fn remove_property_if_matches(
-    hwnd: HWND,
-    key: &[u16],
-    native_key_atom: u16,
-    marker: usize,
-) {
-    if native_property_value(hwnd, key) != marker { return; }
+fn remove_property_if_matches(hwnd: HWND, key: &[u16], native_key_atom: u16, marker: usize) {
+    if native_property_value(hwnd, key) != marker {
+        return;
+    }
     // GetPropW and RemovePropW have no compare-and-remove operation. The marker
     // check is immediate, and any unexpected returned value is treated as a
     // foreign replacement; a concurrent owner can still race these calls.
     // SAFETY: The property was just verified to carry our opaque marker; the
     // returned HANDLE is opaque and is checked before any restoration.
     let removed = unsafe { RemovePropW(hwnd, key.as_ptr()) } as usize;
-    if removed != marker && removed != 0
-        && !native::property_exists(hwnd, key, native_key_atom)
-    {
+    if removed != marker && removed != 0 && !native::property_exists(hwnd, key, native_key_atom) {
         // The vacancy probe and SetPropW restore are separate calls; another
         // owner can insert a value between them.
         // SAFETY: Restore an unexpected removed value only when the key is
@@ -521,14 +547,14 @@ fn remove_property_if_matches(
 /// Remove all sidecars and release their owned atom references before the
 /// worker retires this HWND's identity cookie. A mismatched identity or marker
 /// is never removed from USER, even if the numeric HWND has been recycled.
-pub(super) fn retire_window(
-    state: &SharedWorker,
-    window: Win16HostWindow,
-    hwnd: HWND,
-) {
+pub(super) fn retire_window(state: &SharedWorker, window: Win16HostWindow, hwnd: HWND) {
     let properties = {
         let mut worker = state.borrow_mut();
-        worker.window_properties.entries.remove(&window).unwrap_or_default()
+        worker
+            .window_properties
+            .entries
+            .remove(&window)
+            .unwrap_or_default()
     };
     enumeration::mark_window_retired(window);
     for (atom, property) in properties {

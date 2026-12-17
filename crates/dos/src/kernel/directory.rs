@@ -543,7 +543,7 @@ pub(super) fn parse_search_spec(
             character.is_standalone_ascii(b'\\') || character.is_standalone_ascii(b'/')
         })
         .map(|character| character.byte_range.start)
-        .last();
+        .next_back();
     let (directory, filename) = match split {
         Some(index) => (&path[..=index], &path[index + 1..]),
         None if drive.is_some() => (&path[..2], &path[2..]),
@@ -624,7 +624,7 @@ pub(super) fn expand_pattern_field(
         }
         if character.is_standalone_ascii(b'?') {
             output[start] = b'?';
-        } else if [b'/', b'\\', b':', b'.', b'<', b'>', b'"', b'|']
+        } else if b"/\\:.<>\"|"
             .iter()
             .any(|&token| character.is_standalone_ascii(token))
         {
@@ -654,7 +654,7 @@ pub(super) fn short_name_fields(
     let characters = encoded_characters(name, page).ok()?;
     if characters.iter().any(|character| {
         (character.byte_range.len() == 1 && name[character.byte_range.start] < b' ')
-            || [b' ', b'/', b'\\', b':', b'*', b'?', b'<', b'>', b'"', b'|']
+            || b" /\\:*?<>\"|"
                 .iter()
                 .any(|&token| character.is_standalone_ascii(token))
     }) {
@@ -675,10 +675,10 @@ pub(super) fn short_name_fields(
     if base.is_empty() || base.len() > 8 {
         return None;
     }
-    if let Some(extension) = extension {
-        if extension.is_empty() || extension.len() > 3 {
-            return None;
-        }
+    if let Some(extension) = extension
+        && (extension.is_empty() || extension.len() > 3)
+    {
+        return None;
     }
     let uppercase_base = text_codec::uppercase_oem_name(base, page).ok()?;
     let uppercase_extension = match extension {
@@ -748,8 +748,7 @@ fn path_has_wildcard(path: &[u8], page: text_codec::CodePage) -> Result<bool, Do
     // Continue decoding after a match so malformed trailing bytes still fail.
     for character in text_codec::encoded_characters(path, page) {
         let character = character.map_err(|_| DosErrorCode::InvalidData)?;
-        has_wildcard |=
-            character.is_standalone_ascii(b'*') || character.is_standalone_ascii(b'?');
+        has_wildcard |= character.is_standalone_ascii(b'*') || character.is_standalone_ascii(b'?');
     }
     Ok(has_wildcard)
 }
@@ -790,8 +789,8 @@ pub(super) fn dos_path_drive(
         has_colon |= is_colon;
         match index {
             0 => {
-                first_is_drive_letter = character.is_standalone_ascii(path[0])
-                    && path[0].is_ascii_alphabetic();
+                first_is_drive_letter =
+                    character.is_standalone_ascii(path[0]) && path[0].is_ascii_alphabetic();
             }
             1 => second_is_colon = is_colon,
             _ => has_later_colon |= is_colon,

@@ -6,8 +6,8 @@ mod bit;
 mod control;
 mod cpuid;
 mod data;
-mod extensions;
 mod event_transfer;
+mod extensions;
 mod family_a;
 mod far_transfer;
 mod flags_transfer;
@@ -23,6 +23,11 @@ mod stack;
 mod string;
 mod system;
 mod system_registers;
+
+// Keep proof-only dependencies out of the interpreter and its test binary.
+#[cfg(kani)]
+#[path = "../../../verification/kani/cpu.rs"]
+mod proofs;
 
 use crate::memory_access::{CpuBus, DataBreakpointHits};
 use guest_core::Registers;
@@ -40,16 +45,14 @@ use bit::{execute_bit, execute_bit_scan, execute_double_shift};
 use control::{
     execute_call, execute_iret, execute_jump, execute_loop, execute_return, jump_condition_code,
 };
+use cpuid::execute as execute_cpuid;
 use data::{
     execute_bswap, execute_far_load, execute_lea, execute_mov, execute_mov_extend, execute_xchg,
 };
 use extensions::{execute_cmov, execute_cmpxchg8b, execute_xadd, execute_xlat};
-use cpuid::execute as execute_cpuid;
 use flags_transfer::{execute_pop_flags, execute_push_flags};
 use operand::{branch_target, read_immediate};
-use stack::{
-    execute_enter, execute_leave, execute_pop, execute_popa, execute_push, execute_pusha,
-};
+use stack::{execute_enter, execute_leave, execute_pop, execute_popa, execute_push, execute_pusha};
 use string::{execute_string, is_implicit_string};
 
 pub(super) use io::execute as execute_io;
@@ -82,27 +85,40 @@ pub(crate) fn merge_legacy_iret16_flags(old: u32, image: u16, model: CpuModel) -
 }
 
 pub(crate) use event_transfer::{
-    Guest16BitReturnImage, apply_16bit_return_image,
-    apply_legacy_16bit_return_image, enter_checked_16bit_callback,
-    prepare_guest_16bit_stack_cache,
+    Guest16BitReturnImage, apply_16bit_return_image, apply_legacy_16bit_return_image,
+    enter_checked_16bit_callback, prepare_guest_16bit_stack_cache,
 };
 
 pub(super) fn is_string_instruction(decoded: DecodedInstruction) -> bool {
     is_implicit_string(&NormalizedInstruction::new(decoded))
 }
 
-pub(super) fn execute_string_boundary(
+pub(super) fn execute_string_boundary<M: guest_core::GuestMemory, S: crate::SegmentResolver>(
     regs: &mut Registers,
-    bus: &mut impl CpuBus,
+    bus: &mut crate::memory_access::CpuMemoryAccess<'_, M, S>,
     decoded: DecodedInstruction,
+    unit: Option<&mut crate::memory_access::repeat::RepeatUnit>,
 ) -> Result<(u32, bool, DataBreakpointHits), CpuError> {
     let mut next_ip = decoded.next_ip;
-    let (unfinished_repeat, data_breakpoint_hits) = execute_string(
-        regs,
-        bus,
-        &NormalizedInstruction::new(decoded),
-        &mut next_ip,
-    )?;
+    let instruction = NormalizedInstruction::new(decoded);
+    if let (Some(unit), Some(while_equal)) = (unit, instruction.repeated) {
+        let (operation, width, address32, source_segment) = string::parameters(&instruction)?;
+        let request = crate::memory_access::repeat::Request {
+            operation,
+            width,
+            address32,
+            source_segment,
+            while_equal,
+        };
+        if let Some(unfinished) = unit.run(bus, regs, request)? {
+            if unfinished {
+                next_ip = decoded.start_ip;
+            }
+            return Ok((next_ip, unfinished, DataBreakpointHits::default()));
+        }
+    }
+    let (unfinished_repeat, data_breakpoint_hits) =
+        execute_string(regs, bus, &instruction, &mut next_ip)?;
     Ok((next_ip, unfinished_repeat, data_breakpoint_hits))
 }
 

@@ -1,5 +1,5 @@
 use crate::{DeviceAction, DeviceError, DispatchOutcome};
-use guest_core::{real_address, GuestMemory, Registers};
+use guest_core::{GuestMemory, Registers, real_address};
 
 const MOUSE_STATE_BUFFER_SIZE: usize = 98;
 const MOUSE_STATE_FORMAT_VERSION: u16 = 1;
@@ -21,7 +21,9 @@ pub struct GuestFarPointer {
 }
 
 impl GuestFarPointer {
-    pub fn is_null(self) -> bool { self.segment == 0 && self.offset == 0 }
+    pub fn is_null(self) -> bool {
+        self.segment == 0 && self.offset == 0
+    }
 }
 
 /// Host event in the guest's 640x200 text coordinate space. Coordinates may
@@ -139,7 +141,9 @@ pub struct MouseDevice {
 }
 
 impl Default for MouseDevice {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MouseDevice {
@@ -173,14 +177,26 @@ impl MouseDevice {
         }
     }
 
-    pub fn present(&self) -> bool { self.present }
-    pub fn set_present(&mut self, present: bool) { self.present = present; }
-    pub fn state(&self) -> MouseState { MouseState { x: self.x, y: self.y, buttons: self.buttons } }
+    pub fn present(&self) -> bool {
+        self.present
+    }
+    pub fn set_present(&mut self, present: bool) {
+        self.present = present;
+    }
+    pub fn state(&self) -> MouseState {
+        MouseState {
+            x: self.x,
+            y: self.y,
+            buttons: self.buttons,
+        }
+    }
 
     /// Returns the logical 640x200 mouse position and software text-cursor
     /// masks when the emulated driver is installed and the cursor is visible.
     pub fn text_cursor(&self) -> Option<(u16, u16, u16, u16)> {
-        if !self.present || self.cursor_hide_count != 0 { return None; }
+        if !self.present || self.cursor_hide_count != 0 {
+            return None;
+        }
         let (screen_mask, cursor_mask) = if self.text_cursor_type == 0 {
             (self.text_screen_mask, self.text_cursor_mask)
         } else {
@@ -227,10 +243,19 @@ impl MouseDevice {
         self.raw_y = i32::from(self.y);
     }
 
-    pub fn take_button_data(&mut self, button: u16, released: bool) -> Option<(u16, u16, u16, u16)> {
+    pub fn take_button_data(
+        &mut self,
+        button: u16,
+        released: bool,
+    ) -> Option<(u16, u16, u16, u16)> {
         let record = self.button_records.get_mut(usize::from(button))?;
         if released {
-            let result = (self.buttons, record.releases, record.release_x, record.release_y);
+            let result = (
+                self.buttons,
+                record.releases,
+                record.release_x,
+                record.release_y,
+            );
             record.releases = 0;
             Some(result)
         } else {
@@ -252,22 +277,35 @@ impl MouseDevice {
         self.callback_mask = if self.callback.is_null() { 0 } else { mask };
     }
 
-    pub fn exchange_callback(&mut self, segment: u16, offset: u16, mask: u16) -> (GuestFarPointer, u16) {
+    pub fn exchange_callback(
+        &mut self,
+        segment: u16,
+        offset: u16,
+        mask: u16,
+    ) -> (GuestFarPointer, u16) {
         let old = (self.callback, self.callback_mask);
         self.install_callback(segment, offset, mask);
         old
     }
 
-    pub fn ranges(&self) -> (u16, u16, u16, u16) { (self.min_x, self.min_y, self.max_x, self.max_y) }
+    pub fn ranges(&self) -> (u16, u16, u16, u16) {
+        (self.min_x, self.min_y, self.max_x, self.max_y)
+    }
 
     pub fn set_mickey_ratio(&mut self, horizontal: u16, vertical: u16) {
-        if horizontal != 0 { self.ratio_x = horizontal; }
-        if vertical != 0 { self.ratio_y = vertical; }
+        if horizontal != 0 {
+            self.ratio_x = horizontal;
+        }
+        if vertical != 0 {
+            self.ratio_y = vertical;
+        }
         self.remainder_x = 0;
         self.remainder_y = 0;
     }
 
-    pub fn text_cursor_masks(&self) -> (u16, u16) { (self.text_screen_mask, self.text_cursor_mask) }
+    pub fn text_cursor_masks(&self) -> (u16, u16) {
+        (self.text_screen_mask, self.text_cursor_mask)
+    }
     pub fn set_text_cursor_masks(&mut self, screen: u16, cursor: u16) {
         self.text_screen_mask = screen;
         self.text_cursor_mask = cursor;
@@ -326,7 +364,9 @@ impl MouseDevice {
     }
 
     fn restore_saved_state(&mut self, bytes: &[u8; MOUSE_STATE_BUFFER_SIZE]) -> bool {
-        let Some(saved) = SavedMouseState::decode(bytes) else { return false; };
+        let Some(saved) = SavedMouseState::decode(bytes) else {
+            return false;
+        };
         self.x = saved.x;
         self.y = saved.y;
         self.raw_x = saved.raw_x;
@@ -363,7 +403,10 @@ impl MouseDevice {
         let function = regs.ax();
         if !self.present {
             match function {
-                0x0000 => { regs.set_ax(0); regs.set_bx(0); }
+                0x0000 => {
+                    regs.set_ax(0);
+                    regs.set_bx(0);
+                }
                 0x0021 => regs.set_ax(0x0021),
                 _ => {}
             }
@@ -375,7 +418,10 @@ impl MouseDevice {
                 regs.set_ax(0xffff);
                 regs.set_bx(3);
             }
-            0x0021 => { regs.set_ax(0xffff); regs.set_bx(3); }
+            0x0021 => {
+                regs.set_ax(0xffff);
+                regs.set_bx(3);
+            }
             0x0001 => self.show_cursor(),
             0x0002 => self.hide_cursor(),
             0x0003 => {
@@ -386,11 +432,14 @@ impl MouseDevice {
             }
             0x0004 => {
                 let (x, y) = self.set_position(regs.cx(), regs.dx());
-                outcome.actions.push(DeviceAction::SetHostMousePosition { x, y });
+                outcome
+                    .actions
+                    .push(DeviceAction::SetHostMousePosition { x, y });
             }
             0x0005 | 0x0006 => {
                 let released = function == 0x0006;
-                let Some((buttons, count, x, y)) = self.take_button_data(regs.bx(), released) else {
+                let Some((buttons, count, x, y)) = self.take_button_data(regs.bx(), released)
+                else {
                     return Ok(());
                 };
                 regs.set_ax(buttons);
@@ -448,14 +497,20 @@ impl MouseDevice {
     }
 
     pub fn inject(&mut self, input: MouseInput) -> Option<GuestCallbackRequest> {
-        if !self.present { return None; }
+        if !self.present {
+            return None;
+        }
         let old_buttons = self.buttons;
         let old_x = self.x;
         let old_y = self.y;
         let delta_x = input.x.saturating_sub(self.raw_x);
         let delta_y = input.y.saturating_sub(self.raw_y);
-        let scaled_x = delta_x.saturating_mul(i32::from(self.ratio_x)).saturating_add(self.remainder_x);
-        let scaled_y = delta_y.saturating_mul(i32::from(self.ratio_y)).saturating_add(self.remainder_y);
+        let scaled_x = delta_x
+            .saturating_mul(i32::from(self.ratio_x))
+            .saturating_add(self.remainder_x);
+        let scaled_y = delta_y
+            .saturating_mul(i32::from(self.ratio_y))
+            .saturating_add(self.remainder_y);
         let mickeys_x = scaled_x / 8;
         let mickeys_y = scaled_y / 8;
         self.remainder_x = scaled_x % 8;
@@ -469,9 +524,15 @@ impl MouseDevice {
         self.buttons = input.buttons & 0x0007;
 
         let mut event_mask = 0;
-        if self.x != old_x || self.y != old_y { event_mask |= EVENT_MOVEMENT; }
+        if self.x != old_x || self.y != old_y {
+            event_mask |= EVENT_MOVEMENT;
+        }
         let press_masks = [EVENT_LEFT_PRESS, EVENT_RIGHT_PRESS, EVENT_MIDDLE_PRESS];
-        let release_masks = [EVENT_LEFT_RELEASE, EVENT_RIGHT_RELEASE, EVENT_MIDDLE_RELEASE];
+        let release_masks = [
+            EVENT_LEFT_RELEASE,
+            EVENT_RIGHT_RELEASE,
+            EVENT_MIDDLE_RELEASE,
+        ];
         for button in 0..3 {
             let bit = 1u16 << button;
             let record = &mut self.button_records[button];
@@ -488,7 +549,9 @@ impl MouseDevice {
             }
         }
 
-        if event_mask & self.callback_mask == 0 || self.callback.is_null() { return None; }
+        if event_mask & self.callback_mask == 0 || self.callback.is_null() {
+            return None;
+        }
         Some(GuestCallbackRequest {
             entry: self.callback,
             event_mask: event_mask & self.callback_mask,
@@ -503,7 +566,9 @@ impl MouseDevice {
 
 impl SavedMouseState {
     fn decode(bytes: &[u8; MOUSE_STATE_BUFFER_SIZE]) -> Option<Self> {
-        if &bytes[..4] != b"NTMS" { return None; }
+        if &bytes[..4] != b"NTMS" {
+            return None;
+        }
         let mut offset = 4;
         if read_state_u16(bytes, &mut offset)? != MOUSE_STATE_FORMAT_VERSION
             || read_state_u16(bytes, &mut offset)? as usize != MOUSE_STATE_BUFFER_SIZE

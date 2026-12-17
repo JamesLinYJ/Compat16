@@ -90,8 +90,13 @@ impl DdeHugeOutputRange {
                 "Win16 DDE GetData huge output allocation changed while suspended",
             ));
         }
-        self.transactional.is_live_with_selectors(selectors, memory)?;
-        commit_guest_writes_with_selectors(selectors, memory, vec![(self.transactional.clone(), bytes)])
+        self.transactional
+            .is_live_with_selectors(selectors, memory)?;
+        commit_guest_writes_with_selectors(
+            selectors,
+            memory,
+            vec![(self.transactional.clone(), bytes)],
+        )
     }
 }
 

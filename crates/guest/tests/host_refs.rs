@@ -1,8 +1,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use guest_core::host_refs::{HostRefError, HostRefTable};
 use guest_core::OwnerId;
+use guest_core::host_refs::{HostRefError, HostRefTable};
 
 #[test]
 fn released_handle_becomes_stale_even_when_its_slot_is_reused() {

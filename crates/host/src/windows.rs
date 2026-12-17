@@ -1,5 +1,5 @@
-mod bindings;
 mod com_bindings;
+mod dos_terminal;
 mod environment;
 mod jit_cache;
 mod win16_com_callback_copy;
@@ -202,7 +202,7 @@ pub fn encode(text: &str, code_page: u32) -> Result<Vec<u8>, DosHostError> {
 /// from DOS country/OEM conversion. Reject replacement instead of losing text.
 pub fn encode_ansi(text: &str, code_page: u32) -> Result<Vec<u8>, RuntimeError> {
     let encoded = guest_text::GuestTextCodec::new(code_page)?
-        .from_wide(&text.encode_utf16().collect::<Vec<_>>())?;
+        .encode_from_utf16(&text.encode_utf16().collect::<Vec<_>>())?;
     if encoded.used_default_char == Some(true) {
         return Err(RuntimeError::new(
             Kind::InvalidInput,
@@ -214,9 +214,18 @@ pub fn encode_ansi(text: &str, code_page: u32) -> Result<Vec<u8>, RuntimeError> 
 
 /// Whether host initialization may create a console for guest DOS input.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ConsolePolicy {
+pub enum ConsolePolicy<'a> {
     Inherit,
     AllocateIfMissing,
+    /// Route DOS text, VGA and input through a single host-owned HWND.
+    Windowed(&'a str),
+}
+
+/// DOS path mapping only. Native Win16 services keep their Windows semantics.
+#[derive(Clone, Copy)]
+pub enum DosDriveRoot {
+    NativeVolume,
+    WorkingDirectory,
 }
 
 pub struct WindowsHost {
@@ -239,8 +248,11 @@ pub struct WindowsHost {
     mouse_input_enabled: bool,
     dos_extended_byte: Option<u8>,
     stdout_decoder: StreamDecoder,
+    redirected_written: [bool; 2],
     stderr_decoder: StreamDecoder,
     vga_window: VgaWindow,
+    dos_terminal: Option<dos_terminal::Terminal>,
+    last_stream_paint: Option<std::time::Instant>,
     dos_service_trace: Option<service_trace::DosServiceTrace>,
     win16_io_trace: Option<win16_io_trace::Win16IoTrace>,
     win16_files: win16::Win16Files,
@@ -323,13 +335,32 @@ impl WindowsHost {
         root: &Path,
         code_page: u32,
         ansi_code_page: u32,
-        console_policy: ConsolePolicy,
+        console_policy: ConsolePolicy<'_>,
+    ) -> Result<Self, DosHostError> {
+        Self::new_with_drive_root(
+            root,
+            code_page,
+            ansi_code_page,
+            console_policy,
+            DosDriveRoot::NativeVolume,
+        )
+    }
+
+    pub fn new_with_drive_root(
+        root: &Path,
+        code_page: u32,
+        ansi_code_page: u32,
+        console_policy: ConsolePolicy<'_>,
+        drive_root: DosDriveRoot,
     ) -> Result<Self, DosHostError> {
         let codec = guest_text::GuestTextCodec::new(ansi_code_page)
             .map_err(|error| DosHostError::with_source(DosErrorCode::InvalidData, error))?;
         let page = CodePage::try_from(code_page)
             .map_err(|error| DosHostError::with_source(DosErrorCode::InvalidData, error))?;
-        let filesystem = Filesystem::new_native_directory(root, code_page)?;
+        let filesystem = match drive_root {
+            DosDriveRoot::NativeVolume => Filesystem::new_native_directory(root, code_page)?,
+            DosDriveRoot::WorkingDirectory => Filesystem::new_local_drive(root, code_page)?,
+        };
         // Native relative file APIs and the DOS drive-relative namespace begin
         // at the same program directory. Rust uses the Unicode Windows API here.
         std::env::set_current_dir(root).map_err(os_error)?;
@@ -353,28 +384,33 @@ impl WindowsHost {
             // SAFETY: Reacquire the standard handle after successful console allocation.
             input = unsafe { GetStdHandle((-10i32) as u32) };
         }
+        let mut vga_window = VgaWindow::new(code_page);
+        if let ConsolePolicy::Windowed(title) = console_policy {
+            vga_window.use_for_text(format!("Compat16 · {title}"));
+        }
         let mut mode = 0;
         // SAFETY: Mode points to a valid u32. A redirected handle may return failure.
-        let original_input_mode = if unsafe { GetConsoleMode(input, &mut mode) } != 0 {
-            // Guest input owns line editing, echo and control characters.
-            // Console mouse records share this input buffer, so the common
-            // event pump preserves keyboard and mouse records independently.
-            // SAFETY: This handle's console mode was just read successfully.
-            let input_mode = (mode
-                & !(ENABLE_LINE_INPUT
-                    | ENABLE_ECHO_INPUT
-                    | ENABLE_PROCESSED_INPUT
-                    | ENABLE_QUICK_EDIT_MODE))
-                | ENABLE_MOUSE_INPUT
-                | ENABLE_EXTENDED_FLAGS;
-            // SAFETY: `SetConsoleMode` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
-            if unsafe { SetConsoleMode(input, input_mode) } == 0 {
-                return Err(last_error());
-            }
-            Some(mode)
-        } else {
-            None
-        };
+        let original_input_mode =
+            if !vga_window.windowed() && unsafe { GetConsoleMode(input, &mut mode) } != 0 {
+                // Guest input owns line editing, echo and control characters.
+                // Console mouse records share this input buffer, so the common
+                // event pump preserves keyboard and mouse records independently.
+                // SAFETY: This handle's console mode was just read successfully.
+                let input_mode = (mode
+                    & !(ENABLE_LINE_INPUT
+                        | ENABLE_ECHO_INPUT
+                        | ENABLE_PROCESSED_INPUT
+                        | ENABLE_QUICK_EDIT_MODE))
+                    | ENABLE_MOUSE_INPUT
+                    | ENABLE_EXTENDED_FLAGS;
+                // SAFETY: `SetConsoleMode` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
+                if unsafe { SetConsoleMode(input, input_mode) } == 0 {
+                    return Err(last_error());
+                }
+                Some(mode)
+            } else {
+                None
+            };
         let win16_dcs = win16_gdi::Win16Dcs::with_text_codec(codec);
         let win16_images = win16_images::Win16Images::new(codec);
         let identity_source = Arc::new(AtomicU64::new(1));
@@ -412,7 +448,7 @@ impl WindowsHost {
             original_input_mode,
             win16_callback_sender,
             win16_callback_receiver,
-            mouse_input_enabled: original_input_mode.is_some(),
+            mouse_input_enabled: original_input_mode.is_some() || vga_window.windowed(),
             keys: VecDeque::new(),
             mouse_inputs: VecDeque::new(),
             mouse_mapper: MouseMapper::new(),
@@ -421,8 +457,13 @@ impl WindowsHost {
             last_drag_sample: None,
             dos_extended_byte: None,
             stdout_decoder: StreamDecoder::new(page),
+            redirected_written: [false; 2],
             stderr_decoder: StreamDecoder::new(page),
-            vga_window: VgaWindow::new(code_page),
+            dos_terminal: vga_window
+                .windowed()
+                .then(|| dos_terminal::Terminal::new(page)),
+            last_stream_paint: None,
+            vga_window,
             dos_service_trace: None,
             win16_io_trace: None,
             win16_files: win16::Win16Files::new(),
@@ -491,6 +532,13 @@ impl WindowsHost {
     }
 
     fn key(&mut self, blocking: bool) -> Result<Option<KeyStroke>, DosHostError> {
+        if self.vga_window.windowed() {
+            self.present_stream(blocking)
+                .map_err(|error| DosHostError::with_source(DosErrorCode::GeneralFailure, error))?;
+            if !blocking && !self.vga_window.is_active() {
+                return Ok(self.keys.pop_front());
+            }
+        }
         if let Some(key) = self.keys.pop_front() {
             return Ok(Some(key));
         }
@@ -647,18 +695,70 @@ impl WindowsHost {
         Ok(())
     }
 
+    // Coalesce byte-at-a-time DOS writes until the next display refresh.
+    // A blocking input request always presents pending output before waiting.
+    fn present_stream(&mut self, blocking: bool) -> Result<(), RuntimeError> {
+        let Some(terminal) = &self.dos_terminal else {
+            return Ok(());
+        };
+        if !terminal.dirty && (!blocking || self.vga_window.is_active()) {
+            return Ok(());
+        }
+        if !blocking
+            && self
+                .last_stream_paint
+                .is_some_and(|t| t.elapsed().as_millis() < 16)
+        {
+            return Ok(());
+        }
+        let Some(mut terminal) = self.dos_terminal.take() else {
+            return Ok(());
+        };
+        let result = runtime_host_windows::render_text(self, &terminal.screen);
+        terminal.dirty = result.is_err();
+        self.dos_terminal = Some(terminal);
+        self.last_stream_paint = Some(std::time::Instant::now());
+        result
+    }
+
     fn output(&mut self, input: &[u8], stderr: bool) -> Result<usize, DosHostError> {
         let terminal = if stderr {
             io::stderr().is_terminal()
         } else {
             io::stdout().is_terminal()
         };
+        if let Some(display) = &mut self.dos_terminal {
+            if !self.vga_window.has_graphics() {
+                display.write(input);
+                self.present_stream(false).map_err(|error| {
+                    DosHostError::with_source(DosErrorCode::GeneralFailure, error)
+                })?;
+            }
+            // Preserve explicit pipe/file redirection, never echo to a second console.
+            // A GUI process can have neither a console nor redirected streams.
+            // SAFETY: GetStdHandle returns a borrowed process handle.
+            let output = unsafe {
+                GetStdHandle(if stderr {
+                    (-12i32) as u32
+                } else {
+                    (-11i32) as u32
+                })
+            };
+            if terminal || output.is_null() || output as isize == -1 {
+                return Ok(input.len());
+            }
+        }
         if !terminal {
             if stderr {
                 io::stderr().write_all(input).map_err(os_error)?;
             } else {
-                io::stdout().write_all(input).map_err(os_error)?;
+                // The engine runs in a DLL. Rust's line buffer may never get
+                // a process-exit flush, and a pipe reader can be waiting now.
+                let mut output = io::stdout().lock();
+                output.write_all(input).map_err(os_error)?;
+                output.flush().map_err(os_error)?;
             }
+            self.redirected_written[usize::from(stderr)] |= !input.is_empty();
             return Ok(input.len());
         }
         let decoder = if stderr {
@@ -674,6 +774,17 @@ impl WindowsHost {
     }
 
     fn queue_vga_keys(&mut self, keys: Vec<KeyStroke>) -> Result<(), RuntimeError> {
+        for input in self.vga_window.take_mouse() {
+            if self.last_mouse_input == Some(input) {
+                continue;
+            }
+            self.mouse_inputs.try_reserve(1).map_err(|error| {
+                RuntimeError::with_source(Kind::ResourceExhausted, "DOS window mouse queue", error)
+            })?;
+            self.last_mouse_buttons = input.buttons;
+            self.last_mouse_input = Some(input);
+            self.mouse_inputs.push_back(input);
+        }
         self.keys.try_reserve(keys.len()).map_err(|error| {
             RuntimeError::with_source(Kind::ResourceExhausted, "VGA keyboard queue", error)
         })?;
@@ -686,6 +797,11 @@ impl WindowsHost {
         self.queue_vga_keys(keys)
     }
 
+    /// Only an explicit close of the shared DOS display cancels a session.
+    pub fn dos_window_close_requested(&self, error: &RuntimeError) -> bool {
+        self.vga_window.requested_close(error)
+    }
+
     /// Finish native window ownership and preserve any shutdown failure.
     pub fn finish_native_windows(&mut self) -> Result<(), RuntimeError> {
         self.win16_windows.shutdown()
@@ -693,16 +809,16 @@ impl WindowsHost {
 
     /// Complete the decoders explicitly so a trailing partial character is reported.
     pub fn finish_output(&mut self) -> Result<(), DosHostError> {
-        if let Some(mut trace) = self.win16_io_trace.take() {
-            if let Err(error) = trace.flush_recent() {
-                self.report_diagnostic(
-                    &runtime::Diagnostic::warning(
-                        runtime::DiagnosticKind::HostFailure,
-                        "could not save recent Win16 observations",
-                    )
-                    .with_cause(error),
-                );
-            }
+        if let Some(mut trace) = self.win16_io_trace.take()
+            && let Err(error) = trace.flush_recent()
+        {
+            self.report_diagnostic(
+                &runtime::Diagnostic::warning(
+                    runtime::DiagnosticKind::HostFailure,
+                    "could not save recent Win16 observations",
+                )
+                .with_cause(error),
+            );
         }
         let stdout = self
             .stdout_decoder
@@ -778,7 +894,15 @@ impl DosHost for WindowsHost {
         &self,
         stream: dos_kernel::DosIoctlStream,
     ) -> Result<dos_kernel::DosIoctlObjectInfo, DosHostError> {
-        crate::ioctl::standard_info(self.input, stream)
+        if self.vga_window.windowed() {
+            return Ok(crate::ioctl::console_info(stream));
+        }
+        let written = match stream {
+            dos_kernel::DosIoctlStream::Input => false,
+            dos_kernel::DosIoctlStream::Output => self.redirected_written[0],
+            dos_kernel::DosIoctlStream::Error => self.redirected_written[1],
+        };
+        crate::ioctl::standard_info(self.input, stream, self.filesystem.drive(), written)
     }
     fn file_ioctl_info(
         &self,
@@ -814,6 +938,7 @@ impl DosHost for WindowsHost {
         if self.original_input_mode.is_none()
             && self.keys.is_empty()
             && !self.vga_window.is_active()
+            && !self.vga_window.windowed()
         {
             crate::ioctl::validate_redirected_input(self.input)?;
             // DOS Function 3FH returns zero bytes at file EOF. Redirected
@@ -849,10 +974,13 @@ impl DosHost for WindowsHost {
         self.output(input, true)
     }
     fn stdin_has_console_buffer(&self) -> bool {
-        self.original_input_mode.is_some()
+        self.original_input_mode.is_some() || self.vga_window.windowed()
     }
     fn flush_stdin(&mut self) -> Result<(), DosHostError> {
-        if self.original_input_mode.is_none() {
+        if self.vga_window.windowed() {
+            self.pump_vga_events()
+                .map_err(|error| DosHostError::with_source(DosErrorCode::GeneralFailure, error))?;
+        } else if self.original_input_mode.is_none() {
             return Err(invalid(DosErrorCode::InvalidFunction));
         }
         // Drain through the shared router so flushing DOS keyboard input does

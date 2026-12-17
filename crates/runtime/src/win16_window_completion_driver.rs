@@ -92,7 +92,8 @@ impl Win16State {
                         WindowReturn::QueryProcedure { .. }
                             | WindowReturn::PrepareNativeSubclass { .. }
                             | WindowReturn::NativeSubclass(_),
-                        Win16WindowResult::Procedure(_) | Win16WindowResult::SubclassProcedure { .. }
+                        Win16WindowResult::Procedure(_)
+                            | Win16WindowResult::SubclassProcedure { .. }
                     ),
                 )
             });
@@ -561,7 +562,9 @@ impl Win16State {
                         ),
                         (
                             WindowReturn::AcquireWindowDc {
-                                guest_dc_reserved, consumed_region, ..
+                                guest_dc_reserved,
+                                consumed_region,
+                                ..
                             },
                             Win16WindowResult::WindowDc(acquired),
                             WindowProjectionJournal::Api(
@@ -702,15 +705,21 @@ impl Win16State {
                         (
                             WindowReturn::EnumMetafile { .. },
                             Win16WindowResult::EnumMetafile { success, retired },
-                            WindowProjectionJournal::Api(WindowApiProjectionJournal::EnumMetafile(phase)),
+                            WindowProjectionJournal::Api(WindowApiProjectionJournal::EnumMetafile(
+                                phase,
+                            )),
                         ) => {
-                            for token in retired { self.guest_gdi.retire_object_aliases(*token); }
+                            for token in retired {
+                                self.guest_gdi.retire_object_aliases(*token);
+                            }
                             cache_simple_return(phase, u32::from(*success), Win16ReturnKind::Word)
                         }
                         (
                             WindowReturn::GrayString { .. },
                             Win16WindowResult::GrayString(value),
-                            WindowProjectionJournal::Api(WindowApiProjectionJournal::GrayString(phase)),
+                            WindowProjectionJournal::Api(WindowApiProjectionJournal::GrayString(
+                                phase,
+                            )),
                         ) => cache_simple_return(phase, u32::from(*value), Win16ReturnKind::Word),
                         (
                             WindowReturn::DialogItemMessage { .. },
@@ -853,13 +862,21 @@ impl Win16State {
         frame_id: u64,
     ) -> Result<(u32, Win16ReturnKind), RuntimeError> {
         use super::operation_frame::WindowCallProjectionPhase as Phase;
-        let frame = self.window_operations.last_mut()
+        let frame = self
+            .window_operations
+            .last_mut()
             .filter(|frame| frame.id == frame_id)
-            .ok_or_else(|| RuntimeError::new(Kind::InternalInvariant,
-                "DestroyWindow projection lost its exact source frame"))?;
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DestroyWindow projection lost its exact source frame",
+                )
+            })?;
         let mut completion = frame.completion.take().ok_or_else(|| {
-            RuntimeError::new(Kind::InternalInvariant,
-                "DestroyWindow projection lost its cached result")
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "DestroyWindow projection lost its cached result",
+            )
         })?;
         // Temporarily borrow the carrier, as for state-owned message output.
         // Always restore it, including after partial cleanup failure. Retrying
@@ -868,19 +885,28 @@ impl Win16State {
             let (
                 WindowReturn::WindowCall(call),
                 Win16WindowResult::WindowCall(crate::Win16WindowCallResult::Destroyed {
-                    succeeded, retirements,
+                    succeeded,
+                    retirements,
                 }),
                 WindowProjectionJournal::Api(WindowApiProjectionJournal::WindowCall(owner)),
-            ) = (&completion.continuation, &completion.result, &mut completion.journal.projection)
+            ) = (
+                &completion.continuation,
+                &completion.result,
+                &mut completion.journal.projection,
+            )
             else {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "DestroyWindow result has no matching completion owner"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DestroyWindow result has no matching completion owner",
+                ));
             };
             if call.destroyed_guest_window.is_none()
                 || !matches!(call.output, crate::Win16WindowCallOutput::None)
             {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "DestroyWindow result conflicts with its captured output contract"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DestroyWindow result conflicts with its captured output contract",
+                ));
             }
             if owner.phase == Phase::Ready {
                 self.retire_exact_window_retirement_batch(retirements)?;
@@ -888,15 +914,24 @@ impl Win16State {
                 owner.phase = Phase::Complete;
             }
             if owner.phase != Phase::Complete {
-                return Err(RuntimeError::new(Kind::InternalInvariant,
-                    "DestroyWindow projection has an unexpected retirement phase"));
+                return Err(RuntimeError::new(
+                    Kind::InternalInvariant,
+                    "DestroyWindow projection has an unexpected retirement phase",
+                ));
             }
-            owner.value.map(|value| (value, call.return_kind)).ok_or_else(|| {
-                RuntimeError::new(Kind::InternalInvariant,
-                    "DestroyWindow projection lost its cached BOOL result")
-            })
+            owner
+                .value
+                .map(|value| (value, call.return_kind))
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        Kind::InternalInvariant,
+                        "DestroyWindow projection lost its cached BOOL result",
+                    )
+                })
         })();
-        self.window_operations.last_mut().expect("projection cannot pop its source frame")
+        self.window_operations
+            .last_mut()
+            .expect("projection cannot pop its source frame")
             .completion = Some(completion);
         match result {
             Ok(value) => Ok(value),

@@ -46,7 +46,10 @@ pub enum Win16HostShellExecutionOperation {
         owner: crate::Win16HostTaskOwner,
         show: u16,
     },
-    DragAcceptFiles { owner: Win16WindowTarget, accept: bool },
+    DragAcceptFiles {
+        owner: Win16WindowTarget,
+        accept: bool,
+    },
     Execute {
         owner: Win16WindowTarget,
         operation: Option<Vec<u8>>,

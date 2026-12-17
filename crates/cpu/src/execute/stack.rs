@@ -3,21 +3,29 @@
 use guest_core::{MemoryError, Registers};
 use x86_decoder::Code;
 
-use super::super::{CpuError, CpuExecutionMode, read_register, write_register};
-use super::super::memory_access::{
-    AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan,
+use super::super::memory_access::{AccessKind, AccessRequest, CpuBus, DataAlignment, LogicalSpan};
+use super::super::memory_values::{
+    read_prepared_width, read_width, write_prepared_width, write_width,
 };
-use super::super::memory_values::{read_prepared_width, read_width, write_prepared_width, write_width};
 use super::super::registers::SegmentRegister;
 use super::super::x86_decode::{NormalizedInstruction, Operand};
+use super::super::{CpuError, CpuExecutionMode, read_register, write_register};
 use super::operand::{read_immediate, read_operand, write_operand};
 
 pub(super) fn stack_pointer(regs: &Registers, bus: &impl CpuBus) -> u32 {
-    if bus.stack32() { regs.esp } else { u32::from(regs.sp()) }
+    if bus.stack32() {
+        regs.esp
+    } else {
+        u32::from(regs.sp())
+    }
 }
 
 pub(super) fn set_stack_pointer(regs: &mut Registers, bus: &impl CpuBus, value: u32) {
-    if bus.stack32() { regs.esp = value; } else { regs.set_sp(value as u16); }
+    if bus.stack32() {
+        regs.esp = value;
+    } else {
+        regs.set_sp(value as u16);
+    }
 }
 
 fn stack_span(regs: &Registers, bus: &impl CpuBus, offset: u32, len: usize) -> LogicalSpan {
@@ -104,7 +112,11 @@ pub(super) fn execute_push(
 ) -> Result<(), CpuError> {
     let stride = stack_operand_width(instruction);
     let operand = instruction.operand(0);
-    let byte_len = if matches!(operand, Operand::Segment(_)) { 2 } else { stride };
+    let byte_len = if matches!(operand, Operand::Segment(_)) {
+        2
+    } else {
+        stride
+    };
     let value = read_operand(regs, bus, operand, byte_len)?;
     push_stack_sized(regs, bus, value, stride, byte_len)
 }
@@ -116,7 +128,11 @@ pub(super) fn execute_pop(
 ) -> Result<(), CpuError> {
     let stride = stack_operand_width(instruction);
     let operand = instruction.operand(0);
-    let byte_len = if matches!(operand, Operand::Segment(_)) { 2 } else { stride };
+    let byte_len = if matches!(operand, Operand::Segment(_)) {
+        2
+    } else {
+        stride
+    };
     let mut next = regs.clone();
     let value = pop_stack_sized(&mut next, bus, stride, byte_len)?;
     // POP [ESP] forms its destination with the incremented stack pointer.
@@ -140,7 +156,11 @@ pub(super) fn execute_pusha(
             ip: bus.instruction_site().ip,
         });
     }
-    let original_sp = if width == 2 { u32::from(regs.sp()) } else { regs.esp };
+    let original_sp = if width == 2 {
+        u32::from(regs.sp())
+    } else {
+        regs.esp
+    };
     let values = [
         read_register(regs, 0, width),
         read_register(regs, 1, width),
@@ -206,9 +226,9 @@ pub(super) fn execute_popa(
     let accesses = bus.prepare_group(&requests)?.into_accesses();
     let mut values = [0_u32; 8];
     let mut access_index = 0;
-    for slot in 0..8 {
+    for (slot, value) in values.iter_mut().enumerate() {
         if slot != 3 {
-            values[slot] = read_prepared_width(bus, &accesses[access_index], width)?;
+            *value = read_prepared_width(bus, &accesses[access_index], width)?;
             access_index += 1;
         }
     }
@@ -270,7 +290,11 @@ pub(super) fn execute_enter(
         u32::from(regs.bp())
     };
     let source_count = usize::from(nesting.saturating_sub(1));
-    let push_count = if nesting == 0 { 1 } else { usize::from(nesting) + 1 };
+    let push_count = if nesting == 0 {
+        1
+    } else {
+        usize::from(nesting) + 1
+    };
     let old_sp = stack_pointer(regs, bus);
     let first_frame_stack_pointer = retreat_stack(old_sp, u32::from(width), bus);
     // ENTER uses SS.B for push addresses but OperandSize for FrameTemp.
@@ -300,11 +324,7 @@ pub(super) fn execute_enter(
         DataAlignment::Natural(width),
     ));
     for level in 1..nesting {
-        let offset = retreat_stack(
-            frame_address,
-            u32::from(level) * u32::from(width),
-            bus,
-        );
+        let offset = retreat_stack(frame_address, u32::from(level) * u32::from(width), bus);
         requests.push(AccessRequest::instruction(
             stack_span(regs, bus, offset, usize::from(width)),
             AccessKind::StackRead,
@@ -334,8 +354,7 @@ pub(super) fn execute_enter(
     let allocated_stack_pointer = if width == 4 {
         post_push_esp.wrapping_sub(u32::from(allocation))
     } else {
-        (post_push_esp & 0xffff_0000)
-            | u32::from((post_push_esp as u16).wrapping_sub(allocation))
+        (post_push_esp & 0xffff_0000) | u32::from((post_push_esp as u16).wrapping_sub(allocation))
     };
     let final_stack_address = if bus.stack32() {
         allocated_stack_pointer
@@ -349,31 +368,41 @@ pub(super) fn execute_enter(
     ));
     let mut accesses = bus.prepare_group(&requests)?.into_accesses();
     // The final allocation pointer is validated but receives no store.
-    let _final_stack_probe = accesses.pop().ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
-        ip: bus.instruction_site().ip,
-    })?;
+    let _final_stack_probe = accesses
+        .pop()
+        .ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
+            ip: bus.instruction_site().ip,
+        })?;
 
     // Keep the architected Push/Read sequence after whole-operation preflight:
     // an ancestor can alias the first saved-frame slot that Push(BP) changes.
     let mut accesses = accesses.into_iter();
-    let first_push = accesses.next().ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
-        ip: bus.instruction_site().ip,
-    })?;
+    let first_push = accesses
+        .next()
+        .ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
+            ip: bus.instruction_site().ip,
+        })?;
     write_prepared_width(bus, first_push, width, frame_source)?;
     for _ in 1..nesting {
-        let read_access = accesses.next().ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
-            ip: bus.instruction_site().ip,
-        })?;
+        let read_access = accesses
+            .next()
+            .ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
+                ip: bus.instruction_site().ip,
+            })?;
         let value = read_prepared_width(bus, &read_access, width)?;
-        let write_access = accesses.next().ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
-            ip: bus.instruction_site().ip,
-        })?;
+        let write_access = accesses
+            .next()
+            .ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
+                ip: bus.instruction_site().ip,
+            })?;
         write_prepared_width(bus, write_access, width, value)?;
     }
     if nesting != 0 {
-        let frame_push = accesses.next().ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
-            ip: bus.instruction_site().ip,
-        })?;
+        let frame_push = accesses
+            .next()
+            .ok_or_else(|| CpuError::InvalidMemoryAccessPlan {
+                ip: bus.instruction_site().ip,
+            })?;
         write_prepared_width(bus, frame_push, width, first_frame)?;
     }
 
@@ -389,7 +418,11 @@ pub(super) fn execute_leave(
     bus: &mut impl CpuBus,
     instruction: &NormalizedInstruction,
 ) -> Result<(), CpuError> {
-    let width = if instruction.decoded.instruction.code() == Code::Leaved { 4 } else { 2 };
+    let width = if instruction.decoded.instruction.code() == Code::Leaved {
+        4
+    } else {
+        2
+    };
     let mut next = regs.clone();
     if bus.stack32() {
         next.esp = next.ebp;
@@ -404,8 +437,13 @@ pub(super) fn execute_leave(
 
 pub(super) fn stack_width(instruction: &NormalizedInstruction) -> u8 {
     match instruction.decoded.instruction.code() {
-        Code::Pushfd | Code::Popfd | Code::Retnd_imm16 | Code::Retnd |
-        Code::Retfd_imm16 | Code::Retfd | Code::Iretd => 4,
+        Code::Pushfd
+        | Code::Popfd
+        | Code::Retnd_imm16
+        | Code::Retnd
+        | Code::Retfd_imm16
+        | Code::Retfd
+        | Code::Iretd => 4,
         _ => 2,
     }
 }
@@ -417,9 +455,23 @@ pub(super) fn stack_operand_width(instruction: &NormalizedInstruction) -> u8 {
         C::Pushaw | C::Popaw => return 2,
         _ => {}
     }
-    if instruction.decoded.instruction.stack_pointer_increment().abs() == 4 { 4 } else { 2 }
+    if instruction
+        .decoded
+        .instruction
+        .stack_pointer_increment()
+        .abs()
+        == 4
+    {
+        4
+    } else {
+        2
+    }
 }
 
 pub(super) fn frame_width(instruction: &NormalizedInstruction) -> u8 {
-    if instruction.decoded.instruction.code() == Code::Enterd_imm16_imm8 { 4 } else { 2 }
+    if instruction.decoded.instruction.code() == Code::Enterd_imm16_imm8 {
+        4
+    } else {
+        2
+    }
 }

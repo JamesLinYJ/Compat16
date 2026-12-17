@@ -8,25 +8,43 @@ pub enum Win16KernelTaskRequest {
     GetDOSEnvironment,
     GetNumTasks,
     GetTaskDS,
-    IsTask { task: u16 },
+    IsTask {
+        task: u16,
+    },
     /// Signed priority adjustment. A zero task handle names the current task.
-    SetPriority { task: u16, delta: i16 },
+    SetPriority {
+        task: u16,
+        delta: i16,
+    },
     /// Nonzero locks the current task; zero clears that lock.
-    LockCurrentTask { lock: u16 },
+    LockCurrentTask {
+        lock: u16,
+    },
     /// Guest queue word for a task. A zero task handle names the current task.
-    SetTaskQueue { task: u16, queue: u16 },
-    GetTaskQueue { task: u16 },
+    SetTaskQueue {
+        task: u16,
+        queue: u16,
+    },
+    GetTaskQueue {
+        task: u16,
+    },
     OldYield,
     /// Queue of the task identified by the caller's DS or ES.
     GetTaskQueueDs,
     GetTaskQueueEs,
     IsTaskLocked,
-    SetLastError { error: u32 },
+    SetLastError {
+        error: u32,
+    },
     GetLastError,
     /// Far pointer to a caller-owned OSVERSIONINFO. Never a host pointer.
-    GetVersionEx { version_info: u32 },
+    GetVersionEx {
+        version_info: u32,
+    },
     /// Guest task to awaken. One guest task means scheduling is `Yield`.
-    DirectedYield { task: u16 },
+    DirectedYield {
+        task: u16,
+    },
 }
 
 pub fn decode_kernel_task(
@@ -61,7 +79,9 @@ pub fn decode_kernel_task(
         },
         33 => match arguments.first() {
             Some(Win16Argument::Word(lock)) if arguments.len() == 1 => {
-                Ok(Some(Win16KernelTaskRequest::LockCurrentTask { lock: *lock }))
+                Ok(Some(Win16KernelTaskRequest::LockCurrentTask {
+                    lock: *lock,
+                }))
             }
             _ => Err(Win16Error::InvalidRange),
         },

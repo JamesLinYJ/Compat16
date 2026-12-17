@@ -1,5 +1,7 @@
 //! Extended state and legacy coordinate-pair drawing exports.
 
+use crate::invocation::GuestIo;
+
 use guest_core::memory::Memory;
 use win16_abi::Win16ApiRequest;
 
@@ -130,7 +132,9 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetViewportExt { dc })? {
-                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
+                    HostResult::Size { width, height } => {
+                        Ok(signed_pair(width, height).unwrap_or(0))
+                    }
                     _ => Err(wrong_result("GetViewportExt")),
                 }
             }
@@ -150,7 +154,9 @@ impl Win16State {
                     return Ok(0);
                 };
                 match host.win16_gdi(Operation::GetWindowExt { dc })? {
-                    HostResult::Size { width, height } => Ok(signed_pair(width, height).unwrap_or(0)),
+                    HostResult::Size { width, height } => {
+                        Ok(signed_pair(width, height).unwrap_or(0))
+                    }
                     _ => Err(wrong_result("GetWindowExt")),
                 }
             }
@@ -195,25 +201,20 @@ impl Win16State {
                     y: i32::from(y),
                 })? {
                     HostResult::BoolPoint { success, point } => {
-                        if success {
-                            if let Some(output) = output {
-                                self.write_drawing_point(memory, output, point)?;
-                            }
-                        }
-                        Ok(u32::from(u16::from(success)))
+                        self.commit_mapping_point(memory, output, success, point)
                     }
                     _ => Err(wrong_result("SetWindowOrgEx")),
                 }
             }
             Win16ApiRequest::GdiDrawing(
                 win16_abi::Win16GdiDrawingRequest::OffsetViewportOrgEx { dc, x, y, output },
-            ) => self.offset_org_ex(memory, host, dc, x, y, output, false),
+            ) => self.offset_org_ex(memory, host, dc, (x, y), output, false),
             Win16ApiRequest::GdiDrawing(win16_abi::Win16GdiDrawingRequest::OffsetWindowOrgEx {
                 dc,
                 x,
                 y,
                 output,
-            }) => self.offset_org_ex(memory, host, dc, x, y, output, true),
+            }) => self.offset_org_ex(memory, host, dc, (x, y), output, true),
             Win16ApiRequest::GdiDrawing(
                 win16_abi::Win16GdiDrawingRequest::ScaleViewportExtEx {
                     dc,
@@ -224,13 +225,10 @@ impl Win16State {
                     output,
                 },
             ) => self.scale_extent_ex(
-                memory,
-                host,
+                GuestIo { memory, host },
                 dc,
-                x_numerator,
-                x_denominator,
-                y_numerator,
-                y_denominator,
+                (x_numerator, x_denominator),
+                (y_numerator, y_denominator),
                 output,
                 false,
             ),
@@ -242,13 +240,10 @@ impl Win16State {
                 y_denominator,
                 output,
             }) => self.scale_extent_ex(
-                memory,
-                host,
+                GuestIo { memory, host },
                 dc,
-                x_numerator,
-                x_denominator,
-                y_numerator,
-                y_denominator,
+                (x_numerator, x_denominator),
+                (y_numerator, y_denominator),
                 output,
                 true,
             ),
@@ -277,13 +272,7 @@ impl Win16State {
                 success,
                 width,
                 height,
-            } => {
-                if !success || signed_pair(width, height).is_none() {
-                    return Ok(0);
-                }
-                self.write_drawing_size(memory, output, width, height)?;
-                Ok(1)
-            }
+            } => self.commit_mapping_size(memory, Some(output), success, width, height),
             _ => Err(wrong_result("GetWindowExtEx/GetViewportExtEx")),
         }
     }
@@ -306,11 +295,7 @@ impl Win16State {
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolPoint { success, point } => {
-                if !success || signed_pair(point.x, point.y).is_none() {
-                    return Ok(0);
-                }
-                self.write_drawing_point(memory, output, point)?;
-                Ok(1)
+                self.commit_mapping_point(memory, Some(output), success, point)
             }
             _ => Err(wrong_result("GetWindowOrgEx/GetViewportOrgEx")),
         }
@@ -321,8 +306,7 @@ impl Win16State {
         memory: &mut Memory,
         host: &mut impl RuntimeHost,
         guest_dc: u16,
-        x: i16,
-        y: i16,
+        (x, y): (i16, i16),
         output_far: u32,
         window: bool,
     ) -> Result<u32, crate::RuntimeError> {
@@ -345,12 +329,7 @@ impl Win16State {
         };
         match host.win16_gdi(operation)? {
             HostResult::BoolPoint { success, point } => {
-                if success {
-                    if let Some(output) = output {
-                        self.write_drawing_point(memory, output, point)?;
-                    }
-                }
-                Ok(u32::from(u16::from(success)))
+                self.commit_mapping_point(memory, output, success, point)
             }
             _ => Err(wrong_result("OffsetWindowOrgEx/OffsetViewportOrgEx")),
         }
@@ -358,16 +337,15 @@ impl Win16State {
 
     fn scale_extent_ex(
         &mut self,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        io: GuestIo<'_, impl crate::RuntimeHost>,
         guest_dc: u16,
-        x_numerator: i16,
-        x_denominator: i16,
-        y_numerator: i16,
-        y_denominator: i16,
+        (x_numerator, x_denominator): (i16, i16),
+        (y_numerator, y_denominator): (i16, i16),
         output_far: u32,
         window: bool,
     ) -> Result<u32, crate::RuntimeError> {
+        let GuestIo { memory, host } = io;
+
         let Some(dc) = self.guest_gdi.dc(guest_dc) else {
             return Ok(0);
         };
@@ -400,14 +378,7 @@ impl Win16State {
                 success,
                 width,
                 height,
-            } => {
-                if success {
-                    if let Some(output) = output {
-                        self.write_drawing_size(memory, output, width, height)?;
-                    }
-                }
-                Ok(u32::from(u16::from(success)))
-            }
+            } => self.commit_mapping_size(memory, output, success, width, height),
             _ => Err(wrong_result("ScaleWindowExtEx/ScaleViewportExtEx")),
         }
     }

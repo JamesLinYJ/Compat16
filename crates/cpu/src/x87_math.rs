@@ -12,9 +12,9 @@ mod scale;
 mod sqrt;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod jit_tests;
+#[cfg(test)]
+mod tests;
 
 use core::cmp::Ordering;
 
@@ -23,19 +23,17 @@ use rustc_apfloat::{Float, Round, Status};
 
 use crate::x87_state::Ext80;
 
+#[cfg(test)]
+pub(crate) use convert::to_i128;
 pub(crate) use convert::{
     from_f32_bits, from_f64_bits, from_i128, from_quad_wide, to_f32_bits, to_f64_bits,
     to_i128_for_store, to_quad,
 };
-#[cfg(test)]
-pub(crate) use convert::to_i128;
 pub(crate) use extract::extract;
 pub(crate) use remainder::remainder;
-pub(crate) use rounding::{
-    round_from_control_word, X87_DE, X87_IE, X87_OE, X87_PE, X87_ZE,
-};
 #[cfg(test)]
 use rounding::X87_UE;
+pub(crate) use rounding::{X87_DE, X87_IE, X87_OE, X87_PE, X87_ZE, round_from_control_word};
 pub(crate) use scale::scale;
 pub(crate) use sqrt::sqrt;
 
@@ -232,15 +230,13 @@ pub(crate) fn binary_with_input_flags(
             ));
         }
     };
-    let input_flags = prioritize_operand_exceptions(
-        &[lhs, rhs],
-        source_flags | left_flags | right_flags,
-    );
+    let input_flags =
+        prioritize_operand_exceptions(&[lhs, rhs], source_flags | left_flags | right_flags);
     let precision = rounding::precision_bits(control_word);
     let mode = round_from_control_word(control_word);
     let truncated = binary_ap(op, left, right, Round::TowardZero);
-    let clipped_to_maximum = truncated.status.contains(Status::INEXACT)
-        && is_largest_finite_extended(truncated.value);
+    let clipped_to_maximum =
+        truncated.status.contains(Status::INEXACT) && is_largest_finite_extended(truncated.value);
     let finite_operands = left.is_finite_non_zero() && right.is_finite_non_zero();
     let overflow_candidate = finite_operands
         && (truncated.status.contains(Status::OVERFLOW)
@@ -292,10 +288,9 @@ pub(crate) fn binary_with_input_flags(
         }
         return MathResult {
             value: from_apfloat(value),
-            exceptions: range.map_or(
-                prioritize_operand_exceptions(&[lhs, rhs], flags),
-                |range| range_exception_flags(input_flags, range),
-            ),
+            exceptions: range.map_or(prioritize_operand_exceptions(&[lhs, rhs], flags), |range| {
+                range_exception_flags(input_flags, range)
+            }),
             c1,
             range,
         };
@@ -335,10 +330,9 @@ pub(crate) fn binary_with_input_flags(
     flags &= X87_EXCEPTION_MASK;
     MathResult {
         value: rounded.value,
-        exceptions: range.map_or(
-            prioritize_operand_exceptions(&[lhs, rhs], flags),
-            |range| range_exception_flags(input_flags, range),
-        ),
+        exceptions: range.map_or(prioritize_operand_exceptions(&[lhs, rhs], flags), |range| {
+            range_exception_flags(input_flags, range)
+        }),
         c1: rounded.c1,
         range,
     }
@@ -460,10 +454,7 @@ fn scaled_binary_with_round(
             // Scaling by 64 moves that grid above the normal boundary.
             let scaled_lhs = lhs.scalbn_r(64, Round::TowardZero);
             let scaled_rhs = rhs.scalbn_r(64, Round::TowardZero);
-            (
-                binary_ap(op, scaled_lhs, scaled_rhs, round),
-                -64,
-            )
+            (binary_ap(op, scaled_lhs, scaled_rhs, round), -64)
         }
         BinaryOp::Mul => {
             let left_exp = lhs.ilogb();
@@ -596,10 +587,8 @@ pub(crate) fn compare_with_input_flags(lhs: Ext80, rhs: Ext80, source_flags: u16
             };
         }
     };
-    let mut exceptions = prioritize_operand_exceptions(
-        &[lhs, rhs],
-        source_flags | left_flags | right_flags,
-    );
+    let mut exceptions =
+        prioritize_operand_exceptions(&[lhs, rhs], source_flags | left_flags | right_flags);
     if left.is_signaling() || right.is_signaling() {
         exceptions |= X87_IE;
     }

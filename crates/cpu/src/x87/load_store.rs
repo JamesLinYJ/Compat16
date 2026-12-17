@@ -1,11 +1,11 @@
-use x86_decoder::Mnemonic as M;
 use guest_core::Registers;
+use x86_decoder::Mnemonic as M;
 
+use crate::CpuError;
 use crate::memory_access::{CpuBus, DataAlignment};
 use crate::x86_decode::{NormalizedInstruction, Operand};
-use crate::x87_state::{Ext80, X87State, X87Tag};
 use crate::x87_math::{self, X87_IE};
-use crate::CpuError;
+use crate::x87_state::{Ext80, X87State, X87Tag};
 
 use super::{
     memory_location, raise_flags, raise_result_flags, read_bytes, read_st, set_c1, write_bytes,
@@ -26,9 +26,21 @@ pub(super) fn execute(
     let mnemonic = instruction.mnemonic;
     let memory_operand = instruction.operands[..usize::from(instruction.operand_count)]
         .iter()
-        .find_map(|operand| if let Operand::Memory(mem) = operand { Some(*mem) } else { None });
+        .find_map(|operand| {
+            if let Operand::Memory(mem) = operand {
+                Some(*mem)
+            } else {
+                None
+            }
+        });
     match mnemonic {
-        Mnemonic::Fld1 | Mnemonic::Fldl2t | Mnemonic::Fldl2e | Mnemonic::Fldpi | Mnemonic::Fldlg2 | Mnemonic::Fldln2 | Mnemonic::Fldz => {
+        Mnemonic::Fld1
+        | Mnemonic::Fldl2t
+        | Mnemonic::Fldl2e
+        | Mnemonic::Fldpi
+        | Mnemonic::Fldlg2
+        | Mnemonic::Fldln2
+        | Mnemonic::Fldz => {
             let value = constant(mnemonic, state.control_word);
             set_c1(state, false);
             super::push(state, value);
@@ -37,13 +49,18 @@ pub(super) fn execute(
         Mnemonic::Fxch => {
             let first = instruction.float_register(0);
             let second = instruction.float_register(1);
-            let index = second.filter(|value| *value != 0)
+            let index = second
+                .filter(|value| *value != 0)
                 .or_else(|| first.filter(|value| *value != 0))
                 .or(second)
                 .or(first)
                 .unwrap_or(1);
-            let Some(top) = read_st(state, 0) else { return Ok(true); };
-            let Some(other) = read_st(state, index) else { return Ok(true); };
+            let Some(top) = read_st(state, 0) else {
+                return Ok(true);
+            };
+            let Some(other) = read_st(state, index) else {
+                return Ok(true);
+            };
             set_c1(state, false);
             write_st(state, 0, other);
             write_st(state, index, top);
@@ -73,9 +90,13 @@ pub(super) fn execute(
             Ok(true)
         }
         Mnemonic::Fld => execute_fld(regs, bus, state, instruction, memory_operand),
-        Mnemonic::Fst | Mnemonic::Fstp => execute_fst(regs, bus, state, instruction, memory_operand),
+        Mnemonic::Fst | Mnemonic::Fstp => {
+            execute_fst(regs, bus, state, instruction, memory_operand)
+        }
         Mnemonic::Fild => execute_fild(regs, bus, state, instruction, memory_operand),
-        Mnemonic::Fist | Mnemonic::Fistp | Mnemonic::Fisttp => execute_fist(regs, bus, state, instruction, memory_operand),
+        Mnemonic::Fist | Mnemonic::Fistp | Mnemonic::Fisttp => {
+            execute_fist(regs, bus, state, instruction, memory_operand)
+        }
         Mnemonic::Fbld => execute_fbld(regs, bus, state, instruction, memory_operand),
         Mnemonic::Fbstp => execute_fbstp(regs, bus, state, instruction, memory_operand),
         _ => Ok(false),
@@ -117,7 +138,9 @@ fn execute_fld(
         push_loaded_value(state, value, exceptions, super::StackReadKind::Value);
     } else {
         let index = instruction.float_register(0).unwrap_or(0);
-        let Some(source) = super::read_st_with_outcome(state, index) else { return Ok(true); };
+        let Some(source) = super::read_st_with_outcome(state, index) else {
+            return Ok(true);
+        };
         push_loaded_value(state, source.value, 0, source.kind);
     }
     Ok(true)
@@ -165,7 +188,9 @@ fn execute_fst(
     instruction: &NormalizedInstruction,
     mem: Option<crate::x86_decode::MemoryOperand>,
 ) -> Result<bool, CpuError> {
-    let Some(value) = read_st(state, 0) else { return Ok(true); };
+    let Some(value) = read_st(state, 0) else {
+        return Ok(true);
+    };
     if let Some(mem) = mem {
         let width = instruction.memory_width;
         let location = memory_location(regs, mem, width)?;
@@ -179,12 +204,16 @@ fn execute_fst(
         let bytes = match width {
             4 => {
                 let result = x87_math::to_f32_bits(value, state.control_word);
-                if !commit_rounded_store(state, result.exceptions, result.c1) { return Ok(true); }
+                if !commit_rounded_store(state, result.exceptions, result.c1) {
+                    return Ok(true);
+                }
                 (result.bits as u32).to_le_bytes().to_vec()
             }
             8 => {
                 let result = x87_math::to_f64_bits(value, state.control_word);
-                if !commit_rounded_store(state, result.exceptions, result.c1) { return Ok(true); }
+                if !commit_rounded_store(state, result.exceptions, result.c1) {
+                    return Ok(true);
+                }
                 result.bits.to_le_bytes().to_vec()
             }
             10 => value.to_le_bytes().to_vec(),
@@ -195,7 +224,9 @@ fn execute_fst(
         let dest = instruction.float_register(0).unwrap_or(0);
         write_st(state, dest, value);
     }
-    if instruction.mnemonic == M::Fstp { super::pop(state); }
+    if instruction.mnemonic == M::Fstp {
+        super::pop(state);
+    }
     Ok(true)
 }
 
@@ -208,12 +239,17 @@ fn execute_fild(
 ) -> Result<bool, CpuError> {
     let mem = mem.ok_or_else(|| unsupported(instruction))?;
     let width = instruction.memory_width;
-    if !matches!(width, 2 | 4 | 8) { return Err(unsupported(instruction)); }
+    if !matches!(width, 2 | 4 | 8) {
+        return Err(unsupported(instruction));
+    }
     let location = memory_location(regs, mem, width)?;
     state.data_pointer = location.offset;
     state.data_segment = location.selector;
     let bytes = read_bytes(bus, location, DataAlignment::Natural(width as u8))?;
-    let result = x87_math::from_i128(i128::from(sign_extend(bytes_to_u64(&bytes), (width * 8) as u32)));
+    let result = x87_math::from_i128(i128::from(sign_extend(
+        bytes_to_u64(&bytes),
+        (width * 8) as u32,
+    )));
     if raise_flags(state, result.exceptions) {
         set_c1(state, false);
         super::push(state, result.value);
@@ -230,21 +266,34 @@ fn execute_fist(
 ) -> Result<bool, CpuError> {
     let mem = mem.ok_or_else(|| unsupported(instruction))?;
     let width = instruction.memory_width;
-    if !matches!(width, 2 | 4 | 8) { return Err(unsupported(instruction)); }
+    if !matches!(width, 2 | 4 | 8) {
+        return Err(unsupported(instruction));
+    }
     let location = memory_location(regs, mem, width)?;
     state.data_pointer = location.offset;
     state.data_segment = location.selector;
-    let Some(value) = read_st(state, 0) else { return Ok(true); };
+    let Some(value) = read_st(state, 0) else {
+        return Ok(true);
+    };
     let integer = x87_math::to_i128_for_store(
         value,
         width * 8,
         state.control_word,
         instruction.mnemonic == M::Fisttp,
     );
-    if !raise_result_flags(state, integer.exceptions) { return Ok(true); }
+    if !raise_result_flags(state, integer.exceptions) {
+        return Ok(true);
+    }
     set_c1(state, integer.c1);
-    write_bytes(bus, location, DataAlignment::Natural(width as u8), &integer.value.to_le_bytes()[..width])?;
-    if matches!(instruction.mnemonic, M::Fistp | M::Fisttp) { super::pop(state); }
+    write_bytes(
+        bus,
+        location,
+        DataAlignment::Natural(width as u8),
+        &integer.value.to_le_bytes()[..width],
+    )?;
+    if matches!(instruction.mnemonic, M::Fistp | M::Fisttp) {
+        super::pop(state);
+    }
     Ok(true)
 }
 
@@ -282,18 +331,21 @@ fn execute_fbstp(
     let location = memory_location(regs, mem, 10)?;
     state.data_pointer = location.offset;
     state.data_segment = location.selector;
-    let Some(value) = read_st(state, 0) else { return Ok(true); };
+    let Some(value) = read_st(state, 0) else {
+        return Ok(true);
+    };
     let result = x87_math::to_i128_for_store(value, 64, state.control_word, false);
     let mut flags = result.exceptions;
-    let negative = result.value < 0
-        || (result.value == 0 && value.sign_exponent & 0x8000 != 0);
+    let negative = result.value < 0 || (result.value == 0 && value.sign_exponent & 0x8000 != 0);
     let encoded = encode_packed_bcd_with_sign(result.value, negative);
     if encoded.is_none() {
         // The selected BCD-format #IA suppresses this conversion's new #P;
         // sticky #P already present in status_word remains untouched.
         flags = (flags & !x87_math::X87_PE) | X87_IE;
     }
-    if !raise_result_flags(state, flags) { return Ok(true); }
+    if !raise_result_flags(state, flags) {
+        return Ok(true);
+    }
     set_c1(state, result.c1);
     let bytes = encoded.unwrap_or(BCD_INDEFINITE);
     // See FBLD above: packed BCD is an 80-bit operand, not the documented
@@ -304,11 +356,20 @@ fn execute_fbstp(
 }
 
 fn sign_extend(raw: u64, bits: u32) -> i64 {
-    if bits == 64 { raw as i64 } else { ((raw << (64 - bits)) as i64) >> (64 - bits) }
+    if bits == 64 {
+        raw as i64
+    } else {
+        ((raw << (64 - bits)) as i64) >> (64 - bits)
+    }
 }
 
 fn bytes_to_u64(bytes: &[u8]) -> u64 {
-    bytes.iter().enumerate().fold(0_u64, |value, (index, byte)| value | (u64::from(*byte) << (index * 8)))
+    bytes
+        .iter()
+        .enumerate()
+        .fold(0_u64, |value, (index, byte)| {
+            value | (u64::from(*byte) << (index * 8))
+        })
 }
 
 fn commit_rounded_store(state: &mut X87State, exceptions: u16, c1: bool) -> bool {
@@ -333,7 +394,11 @@ fn decode_packed_bcd(bytes: &[u8; 10]) -> i128 {
             multiplier *= 10;
         }
     }
-    if bytes[9] & 0x80 != 0 { -magnitude } else { magnitude }
+    if bytes[9] & 0x80 != 0 {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 fn packed_bcd_to_ext80(bytes: &[u8; 10]) -> Ext80 {
@@ -374,7 +439,12 @@ fn constant(mnemonic: M, control_word: u16) -> Ext80 {
     // The directed endpoints also follow independently from high-precision
     // evaluations of log2(10), log2(e), pi, log10(2), and ln(2).
     let (lower, sign_exponent, nearest_up) = match mnemonic {
-        M::Fld1 => return Ext80 { significand: 1 << 63, sign_exponent: 0x3fff },
+        M::Fld1 => {
+            return Ext80 {
+                significand: 1 << 63,
+                sign_exponent: 0x3fff,
+            };
+        }
         M::Fldl2t => (0xd49a_784b_cd1b_8afe, 0x4000, false),
         M::Fldl2e => (0xb8aa_3b29_5c17_f0bb, 0x3fff, true),
         M::Fldpi => (0xc90f_daa2_2168_c234, 0x4000, true),
@@ -387,9 +457,15 @@ fn constant(mnemonic: M, control_word: u16) -> Ext80 {
         2 => true,
         _ => false,
     };
-    Ext80 { significand: lower + u64::from(increment), sign_exponent }
+    Ext80 {
+        significand: lower + u64::from(increment),
+        sign_exponent,
+    }
 }
 
 fn unsupported(instruction: &NormalizedInstruction) -> CpuError {
-    CpuError::UnsupportedOpcode { opcode: instruction.decoded.opcode, ip: instruction.decoded.start_ip }
+    CpuError::UnsupportedOpcode {
+        opcode: instruction.decoded.opcode,
+        ip: instruction.decoded.start_ip,
+    }
 }

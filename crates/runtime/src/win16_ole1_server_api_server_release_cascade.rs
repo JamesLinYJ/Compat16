@@ -3,12 +3,12 @@ impl Win16State {
         &mut self,
         owner: guest_core::OwnerId,
         server_long: i32,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         use super::super::win16_ole1_server_state::{
             OLE_ERROR_SERVER_BLOCKED, Ole1RegistrationState,
         };
@@ -131,12 +131,12 @@ impl Win16State {
         &mut self,
         owner: guest_core::OwnerId,
         document_long: i32,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         use super::super::win16_ole1_server_state::{Ole1DocumentState, Ole1ServerDocumentHandle};
         let handle = Ole1ServerDocumentHandle::from_guest_long(document_long as u32);
         let Some(document) = self.ole1_server_state.document(owner, handle) else {
@@ -300,9 +300,7 @@ impl Win16State {
             }
         };
         self.enter_server_api_callback(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             return_to,
             procedure,
             arguments,

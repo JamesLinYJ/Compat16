@@ -1,6 +1,6 @@
 //! Pins WinG DIB owners across synchronous GDI operations that touch pixels.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use runtime::{
     RuntimeError, Win16DrawingOperation, Win16GdiBitmapOperation, Win16GdiDeviceOperation,
@@ -120,7 +120,7 @@ fn with_selected<R>(
             error,
         )
     })?;
-    let mut owners: Vec<Arc<Win16DibSectionOwner>> = Vec::new();
+    let mut owners: Vec<Rc<Win16DibSectionOwner>> = Vec::new();
     owners.try_reserve_exact(count).map_err(|error| {
         RuntimeError::with_source(
             runtime::DiagnosticKind::ResourceExhausted,
@@ -133,10 +133,7 @@ fn with_selected<R>(
         let Some(token) = tokens[index] else {
             continue;
         };
-        if tokens[..index]
-            .iter()
-            .any(|previous| *previous == Some(token))
-        {
+        if tokens[..index].contains(&Some(token)) {
             continue;
         }
         let Some(dc_use) = dcs.lease_dc(token)? else {
@@ -147,12 +144,11 @@ fn with_selected<R>(
         // cannot make a cached guest-side selection map stale.
         // SAFETY: `GetCurrentObject` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
         let selected: HGDIOBJ = unsafe { GetCurrentObject(dc_use.native(), OBJ_BITMAP as u32) };
-        if !selected.is_null() {
-            if let Some(owner) = objects.dib_owner_for_native(selected) {
-                if !owners.iter().any(|current| Arc::ptr_eq(current, &owner)) {
-                    owners.push(owner);
-                }
-            }
+        if !selected.is_null()
+            && let Some(owner) = objects.dib_owner_for_native(selected)
+            && !owners.iter().any(|current| Rc::ptr_eq(current, &owner))
+        {
+            owners.push(owner);
         }
         dc_uses.push(dc_use);
     }

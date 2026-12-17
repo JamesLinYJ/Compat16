@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use formats::{NeLoadedModule, NeModule};
 use crate::win16_builtin_data_exports::BuiltinDataImage;
-use win16_abi::{exports::{export_descriptors, WIN16_EXPORTS}, SelectorRef};
+use formats::{NeLoadedModule, NeModule};
+use win16_abi::{
+    SelectorRef,
+    exports::{WIN16_EXPORTS, export_descriptors},
+};
 
-use super::module_memory::ModuleAllocation;
 use super::external_application::{ExternalApplicationRecord, is_external_guest_identity};
+use super::module_memory::ModuleAllocation;
 use crate::{DiagnosticKind, RuntimeError};
 
 const NE_SEGMENT_MOVEABLE: u16 = 0x0010;
@@ -75,32 +78,45 @@ impl ModuleRegistry {
             return None;
         }
 
-        if let Some((&handle, _)) = self.records.iter()
-            .find(|(_, record)| record.state != ModuleState::Retired
+        if let Some((&handle, _)) = self.records.iter().find(|(_, record)| {
+            record.state != ModuleState::Retired
                 && record.handle == input
-                && record.external_application.as_ref()
-                    .is_none_or(ExternalApplicationRecord::is_ready)) {
-            return Some(handle);
-        }
-        if let Some((&handle, _)) = self.records.iter()
-            .find(|(_, record)| record.state != ModuleState::Retired
-                && record.instance == input
-                && record.external_application.as_ref()
-                    .is_none_or(ExternalApplicationRecord::is_ready)) {
+                && record
+                    .external_application
+                    .as_ref()
+                    .is_none_or(ExternalApplicationRecord::is_ready)
+        }) {
             return Some(handle);
         }
         if let Some((&handle, _)) = self.records.iter().find(|(_, record)| {
             record.state != ModuleState::Retired
-                && (record.builtin_data_selector.is_some_and(|selector| selector.raw().0 == input)
+                && record.instance == input
+                && record
+                    .external_application
+                    .as_ref()
+                    .is_none_or(ExternalApplicationRecord::is_ready)
+        }) {
+            return Some(handle);
+        }
+        if let Some((&handle, _)) = self.records.iter().find(|(_, record)| {
+            record.state != ModuleState::Retired
+                && (record
+                    .builtin_data_selector
+                    .is_some_and(|selector| selector.raw().0 == input)
                     || record.loaded.as_ref().is_some_and(|loaded| {
-                        loaded.segments.iter().any(|segment| segment.selector.0 == input)
+                        loaded
+                            .segments
+                            .iter()
+                            .any(|segment| segment.selector.0 == input)
                     }))
         }) {
             return Some(handle);
         }
 
         self.records.iter().find_map(|(&handle, record)| {
-            if record.state == ModuleState::Retired { return None; }
+            if record.state == ModuleState::Retired {
+                return None;
+            }
             let definition = record.definition.as_ref()?;
             let loaded = record.loaded.as_ref()?;
             loaded.segments.iter().find_map(|segment| {
@@ -109,8 +125,7 @@ impl ModuleRegistry {
                     .iter()
                     .find(|definition| definition.number == segment.number)
                     .is_some_and(|definition| definition.flags & NE_SEGMENT_MOVEABLE != 0);
-                (movable && segment.selector.0.checked_sub(1) == Some(input))
-                    .then_some(handle)
+                (movable && segment.selector.0.checked_sub(1) == Some(input)).then_some(handle)
             })
         })
     }
@@ -119,35 +134,53 @@ impl ModuleRegistry {
     /// while their original allocation identities are still present. This
     /// does not make retired module handles visible to guest lookup APIs.
     pub(super) fn retained_owner(
-        &self, input: u16, selectors: &win16_abi::SelectorTable,
+        &self,
+        input: u16,
+        selectors: &win16_abi::SelectorTable,
     ) -> Option<u16> {
-        if let Some(handle) = self.by_handle(input) {
-            if self.records.get(&handle).is_some_and(|record| record.external_application.is_none()) {
-                return Some(handle);
-            }
+        if let Some(handle) = self.by_handle(input)
+            && self
+                .records
+                .get(&handle)
+                .is_some_and(|record| record.external_application.is_none())
+        {
+            return Some(handle);
         }
-        let current = selectors.reference(guest_core::Selector(input)).ok()
+        let current = selectors
+            .reference(guest_core::Selector(input))
+            .ok()
             .and_then(|reference| selectors.describe(reference).ok());
         self.records.iter().find_map(|(&handle, record)| {
-            if is_external_guest_identity(record) { return None; }
-            if let Some(reference) = record.builtin_data_selector {
-                if let Ok(held) = selectors.describe(reference) {
-                    let direct = reference.raw().0 == input;
-                    let alias = current.is_some_and(|current| current.present
-                        && held.present && current.base == held.base && current.limit <= held.limit);
-                    if held.present && (direct || alias) { return Some(handle); }
+            if is_external_guest_identity(record) {
+                return None;
+            }
+            if let Some(reference) = record.builtin_data_selector
+                && let Ok(held) = selectors.describe(reference)
+            {
+                let direct = reference.raw().0 == input;
+                let alias = current.is_some_and(|current| {
+                    current.present
+                        && held.present
+                        && current.base == held.base
+                        && current.limit <= held.limit
+                });
+                if held.present && (direct || alias) {
+                    return Some(handle);
                 }
             }
             record.allocations.iter().find_map(|allocation| {
                 // describe validates the retained table identity/generation,
                 // so a reused raw selector cannot revive this allocation.
                 let held = selectors.describe(allocation.selector).ok()?;
-                if !held.present { return None; }
+                if !held.present {
+                    return None;
+                }
                 let direct = allocation.selector.raw().0 == input;
                 let instance = record.instance == input
                     && allocation.selector.raw().0.checked_sub(1) == Some(input);
-                let alias = current.is_some_and(|current| current.present
-                    && current.base == held.base && current.limit <= held.limit);
+                let alias = current.is_some_and(|current| {
+                    current.present && current.base == held.base && current.limit <= held.limit
+                });
                 (direct || instance || alias).then_some(handle)
             })
         })
@@ -166,25 +199,39 @@ impl ModuleRegistry {
         let mut data_only_provider = None;
         for file_lookup in [false, true] {
             for (&handle, record) in &self.records {
-                if record.external_application.is_some() { continue; }
-                if record.state == ModuleState::Retired { continue; }
+                if record.external_application.is_some() {
+                    continue;
+                }
+                if record.state == ModuleState::Retired {
+                    continue;
+                }
                 let resident_name = record.definition.as_ref().and_then(|definition| {
-                    definition.resident_names.iter().find(|entry| entry.ordinal == 0)
+                    definition
+                        .resident_names
+                        .iter()
+                        .find(|entry| entry.ordinal == 0)
                         .map(|entry| entry.name.as_slice())
                 });
-                let source_module_name = record.builtin && WIN16_EXPORTS.iter()
-                    .flat_map(|entries| entries.iter())
-                    .any(|entry| entry.module.as_bytes().eq_ignore_ascii_case(&record.name)
-                        && module_name_matches(query, entry.source_module.as_bytes()));
+                let source_module_name = record.builtin
+                    && WIN16_EXPORTS
+                        .iter()
+                        .flat_map(|entries| entries.iter())
+                        .any(|entry| {
+                            entry.module.as_bytes().eq_ignore_ascii_case(&record.name)
+                                && module_name_matches(query, entry.source_module.as_bytes())
+                        });
                 let matches = if file_lookup {
                     query.eq_ignore_ascii_case(basename(&record.path))
                 } else {
                     query.eq_ignore_ascii_case(&record.name)
-                        || resident_name.is_some_and(|resident| query.eq_ignore_ascii_case(resident))
+                        || resident_name
+                            .is_some_and(|resident| query.eq_ignore_ascii_case(resident))
                         || (record.builtin && module_name_matches(query, &record.name))
                         || source_module_name
                 };
-                if !matches { continue; }
+                if !matches {
+                    continue;
+                }
                 if is_data_only_builtin(record) {
                     data_only_provider.get_or_insert(handle);
                 } else {
@@ -199,14 +246,20 @@ impl ModuleRegistry {
     /// file extension, after its complete filename lookup (ALFindModule).
     pub(super) fn by_load_name(&self, name: &[u8]) -> Option<u16> {
         let query = basename(name);
-        self.records.iter().find_map(|(&handle, record)| {
-            (!record.builtin && record.external_application.is_none()
-                && record.state != ModuleState::Retired
-                && query.eq_ignore_ascii_case(basename(&record.path))).then_some(handle)
-        }).or_else(|| self.by_name(name)).or_else(|| {
-            let dot = query.iter().rposition(|&byte| byte == b'.')?;
-            (dot != 0).then(|| self.by_name(&query[..dot])).flatten()
-        })
+        self.records
+            .iter()
+            .find_map(|(&handle, record)| {
+                (!record.builtin
+                    && record.external_application.is_none()
+                    && record.state != ModuleState::Retired
+                    && query.eq_ignore_ascii_case(basename(&record.path)))
+                .then_some(handle)
+            })
+            .or_else(|| self.by_name(name))
+            .or_else(|| {
+                let dot = query.iter().rposition(|&byte| byte == b'.')?;
+                (dot != 0).then(|| self.by_name(&query[..dot])).flatten()
+            })
     }
 
     /// Reports explicit references plus incoming dependency edges. Pinned
@@ -237,7 +290,10 @@ impl ModuleRegistry {
                 record.pinned
                     || record.explicit_refs != 0
                     || record.continuation_owner_refs != 0
-                    || matches!(record.state, ModuleState::Loading | ModuleState::Initializing)
+                    || matches!(
+                        record.state,
+                        ModuleState::Loading | ModuleState::Initializing
+                    )
             })
             .map(|record| record.handle)
             .collect();
@@ -267,21 +323,38 @@ impl ModuleRegistry {
     pub(super) fn continuation_owner_reaches(&self, target: u16) -> Result<bool, RuntimeError> {
         let mut pending = Vec::new();
         let mut visited = Vec::new();
-        pending.try_reserve_exact(self.records.len()).map_err(|error| {
-            RuntimeError::with_source(DiagnosticKind::ResourceExhausted,
-                "reserve continuation module-root traversal", error)
-        })?;
-        visited.try_reserve_exact(self.records.len()).map_err(|error| {
-            RuntimeError::with_source(DiagnosticKind::ResourceExhausted,
-                "reserve visited continuation module roots", error)
-        })?;
-        pending.extend(self.records.values()
-            .filter(|record| record.continuation_owner_refs != 0)
-            .map(|record| record.handle));
+        pending
+            .try_reserve_exact(self.records.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "reserve continuation module-root traversal",
+                    error,
+                )
+            })?;
+        visited
+            .try_reserve_exact(self.records.len())
+            .map_err(|error| {
+                RuntimeError::with_source(
+                    DiagnosticKind::ResourceExhausted,
+                    "reserve visited continuation module roots",
+                    error,
+                )
+            })?;
+        pending.extend(
+            self.records
+                .values()
+                .filter(|record| record.continuation_owner_refs != 0)
+                .map(|record| record.handle),
+        );
         while let Some(handle) = pending.pop() {
-            if visited.contains(&handle) { continue; }
+            if visited.contains(&handle) {
+                continue;
+            }
             visited.push(handle);
-            if handle == target { return Ok(true); }
+            if handle == target {
+                return Ok(true);
+            }
             if let Some(record) = self.records.get(&handle) {
                 for &dependency in &record.deps {
                     if !visited.contains(&dependency) && !pending.contains(&dependency) {
@@ -297,10 +370,15 @@ impl ModuleRegistry {
 pub(super) fn is_data_only_builtin(record: &ModuleRecord) -> bool {
     record.builtin
         && record.builtin_data_selector.is_some()
-        && record.builtin_data_exports.as_ref()
+        && record
+            .builtin_data_exports
+            .as_ref()
             .is_some_and(|image| !image.exports.is_empty())
         && !export_descriptors().iter().any(|descriptor| {
-            descriptor.module().as_bytes().eq_ignore_ascii_case(&record.name)
+            descriptor
+                .module()
+                .as_bytes()
+                .eq_ignore_ascii_case(&record.name)
         })
 }
 

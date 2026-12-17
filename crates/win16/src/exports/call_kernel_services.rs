@@ -131,10 +131,10 @@ pub(super) fn decode(
         if let Some(request) = decode_toolhelp(ordinal, arguments, selectors, memory)? {
             return Ok(Some(Win16ApiRequest::Toolhelp(request)));
         }
-    } else if export.module().eq_ignore_ascii_case("SYSTEM") {
-        if let Some(request) = decode_system(ordinal, arguments)? {
-            return Ok(Some(Win16ApiRequest::System(request)));
-        }
+    } else if export.module().eq_ignore_ascii_case("SYSTEM")
+        && let Some(request) = decode_system(ordinal, arguments)?
+    {
+        return Ok(Some(Win16ApiRequest::System(request)));
     }
     Ok(None)
 }

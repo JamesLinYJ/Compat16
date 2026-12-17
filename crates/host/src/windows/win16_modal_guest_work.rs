@@ -1,5 +1,7 @@
 //! Registered owner-thread ingress for newly available guest callbacks.
 
+type ModalRuntimeIdentity = (u64, u64, u64, Option<u64>, Option<u64>);
+
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
@@ -18,9 +20,7 @@ pub(in crate::windows) struct ModalGuestWorkIdentity {
 }
 
 impl ModalGuestWorkIdentity {
-    pub(in crate::windows) fn runtime_fields(
-        self,
-    ) -> Result<(u64, u64, u64, Option<u64>, Option<u64>), RuntimeError> {
+    pub(in crate::windows) fn runtime_fields(self) -> Result<ModalRuntimeIdentity, RuntimeError> {
         let marker_id = self
             .marker_id
             .map(u64::try_from)
@@ -359,13 +359,12 @@ impl ModalWorkerControl {
             scope_id,
         };
         mailbox.scopes.push(scope);
-        if pending_wake {
-            if let Err((work, error)) =
+        if pending_wake
+            && let Err((work, error)) =
                 publish_modal_marker(self, &mut mailbox, scope, wake_generation)
-            {
-                mailbox.scopes.pop();
-                return Err((work, error));
-            }
+        {
+            mailbox.scopes.pop();
+            return Err((work, error));
         }
         Ok(())
     }
@@ -440,13 +439,12 @@ impl ModalWorkerControl {
             .failure
             .as_ref()
             .is_some_and(|failure| failure.work.scope_id == scope_id && failure.abort_resolved)
+            && let Some(failure) = mailbox.failure.take()
         {
-            if let Some(failure) = mailbox.failure.take() {
-                self.record_callback_failure(shared_error(
-                    &failure.cause,
-                    "Win16 modal guest-work ingress failed before native return",
-                ));
-            }
+            self.record_callback_failure(shared_error(
+                &failure.cause,
+                "Win16 modal guest-work ingress failed before native return",
+            ));
         }
         drop(mailbox);
         drop(gate);

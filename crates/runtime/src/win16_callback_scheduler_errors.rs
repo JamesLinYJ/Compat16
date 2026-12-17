@@ -14,7 +14,14 @@ pub(super) fn combine_callback_failure(
         (Kind::ExecutionLimit, additional) => additional,
         (primary, _) => primary,
     };
-    RuntimeError::with_source(kind, context, CallbackFailurePair { primary, additional })
+    RuntimeError::with_source(
+        kind,
+        context,
+        CallbackFailurePair {
+            primary,
+            additional,
+        },
+    )
 }
 
 pub(super) fn callback_binding_error(message: &'static str) -> RuntimeError {
@@ -29,7 +36,11 @@ struct CallbackFailurePair {
 
 impl std::fmt::Display for CallbackFailurePair {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}; callback cleanup failure: {}", self.primary, self.additional)
+        write!(
+            formatter,
+            "{}; callback cleanup failure: {}",
+            self.primary, self.additional
+        )
     }
 }
 

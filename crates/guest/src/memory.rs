@@ -199,6 +199,28 @@ impl Memory {
         self.size_bytes
     }
 
+    /// Materialize a machine-reserved upper RAM region at its first use.
+    /// External storage has fixed size and must include the region up front.
+    /// A successful move of the owned buffer invalidates all routing snapshots.
+    pub fn grow_owned_to(&mut self, end: u32) -> Result<(), MemoryError> {
+        self.check_storage_failure()?;
+        if end <= self.size_bytes {
+            return Ok(());
+        }
+        let epoch = self.next_routing_epoch()?;
+        let MemoryBacking::Owned(bytes) = &mut self.backing else {
+            return Err(MemoryError::InvalidMapping);
+        };
+        let end = usize::try_from(end).map_err(|_| MemoryError::AllocationFailed)?;
+        bytes
+            .try_reserve_exact(end - bytes.len())
+            .map_err(|_| MemoryError::AllocationFailed)?;
+        bytes.resize(end, 0);
+        self.size_bytes = end as u32;
+        self.routing_epoch = epoch;
+        Ok(())
+    }
+
     /// Capture the fixed backing owner and current routing configuration.
     /// Ordinary RAM writes do not invalidate this identity.
     pub fn domain_snapshot(&self) -> MemoryDomainSnapshot {
@@ -238,10 +260,7 @@ impl Memory {
         }
     }
 
-    fn record_storage_result<T>(
-        &self,
-        result: Result<T, MemoryError>,
-    ) -> Result<T, MemoryError> {
+    fn record_storage_result<T>(&self, result: Result<T, MemoryError>) -> Result<T, MemoryError> {
         match result {
             Err(error) if matches!(&error, MemoryError::StorageAccess { .. }) => {
                 let mut failure = self.storage_failure.borrow_mut();
@@ -345,7 +364,8 @@ impl Memory {
         self.check_storage_failure()?;
         let range = self.checked_physical_range(address, length)?;
         self.reject_device_overlap(address.0, length)?;
-        self.backing.owned_bytes()
+        self.backing
+            .owned_bytes()
             .and_then(|bytes| bytes.get(range))
             .ok_or(MemoryError::InvalidMapping)
     }
@@ -364,7 +384,8 @@ impl Memory {
         let range = self.checked_physical_range(address, length)?;
         Self::check_writable_range(address.0, length, &range)?;
         self.reject_device_overlap(address.0, length)?;
-        self.backing.owned_bytes_mut()
+        self.backing
+            .owned_bytes_mut()
             .and_then(|bytes| bytes.get_mut(range))
             .ok_or(MemoryError::InvalidMapping)
     }
@@ -383,6 +404,57 @@ impl Memory {
             Self::check_writable_range(address.0, length, &range)?;
         }
         self.reject_device_overlap(address.0, length)
+    }
+
+    /// Zero ordinary physical RAM. Device windows and read-only destinations
+    /// are rejected before any byte changes. External stores keep their own
+    /// write instrumentation and error handling.
+    pub fn zero_ram(&mut self, address: PhysAddr, length: usize) -> Result<(), MemoryError> {
+        self.validate_ram_range(address, length, true)?;
+        if let MemoryBacking::Owned(bytes) = &mut self.backing {
+            let start = address.0 as usize;
+            bytes[start..start + length].fill(0);
+            return Ok(());
+        }
+        const ZERO: [u8; 4096] = [0; 4096];
+        for i in (0..length).step_by(ZERO.len()) {
+            self.write_backing(address.0 + i as u32, &ZERO[..(length - i).min(ZERO.len())])?;
+        }
+        Ok(())
+    }
+
+    /// Copy a physical RAM span, including overlapping ranges. No references
+    /// to the backing store escape the memory owner.
+    pub fn copy_ram(
+        &mut self,
+        src: PhysAddr,
+        dst: PhysAddr,
+        length: usize,
+    ) -> Result<(), MemoryError> {
+        self.validate_ram_range(src, length, false)?;
+        self.validate_ram_range(dst, length, true)?;
+        if src == dst || length == 0 {
+            return Ok(());
+        }
+        if let MemoryBacking::Owned(bytes) = &mut self.backing {
+            let i = src.0 as usize;
+            bytes.copy_within(i..i + length, dst.0 as usize);
+            return Ok(());
+        }
+        let mut buffer = [0; 4096];
+        let mut remaining = length;
+        while remaining > 0 {
+            let n = remaining.min(buffer.len());
+            let off = if dst.0 > src.0 {
+                remaining - n
+            } else {
+                length - remaining
+            } as u32;
+            self.read_physical(PhysAddr(src.0 + off), &mut buffer[..n])?;
+            self.write_backing(dst.0 + off, &buffer[..n])?;
+            remaining -= n;
+        }
+        Ok(())
     }
 
     fn reject_device_overlap(&self, address: u32, length: usize) -> Result<(), MemoryError> {
@@ -484,9 +556,11 @@ impl Memory {
             let output_part = &mut output[output_offset..output_end];
             if let Some(index) = chunk.device_index {
                 let mapping = &self.devices[index];
-                self.record_storage_result(mapping.device.read(
-                    chunk.address - mapping.start, output_part,
-                ))?;
+                self.record_storage_result(
+                    mapping
+                        .device
+                        .read(chunk.address - mapping.start, output_part),
+                )?;
             } else {
                 self.read_backing(chunk.address, output_part)?;
             }
@@ -516,10 +590,7 @@ impl Memory {
         for chunk in chunks {
             let input_end = input_offset + chunk.length;
             if chunk.device_index.is_none() {
-                self.write_backing(
-                    chunk.address,
-                    &input[input_offset..input_end],
-                )?;
+                self.write_backing(chunk.address, &input[input_offset..input_end])?;
             }
             input_offset = input_end;
         }
@@ -689,10 +760,10 @@ impl Memory {
 ///
 /// When A20 is disabled, bit 20 is cleared independently for each real-mode
 /// address. Cross-bank operations may therefore access two non-contiguous
-    /// physical regions; [`crate::GuestMemory::read`] handles those safely and writes
-    /// validate every decoded region before attempting the write. A backing
-    /// transfer failure is propagated with its transferred-byte count and is
-    /// not rolled back from a snapshot.
+/// physical regions; [`crate::GuestMemory::read`] handles those safely and writes
+/// validate every decoded region before attempting the write. A backing
+/// transfer failure is propagated with its transferred-byte count and is
+/// not rolled back from a snapshot.
 pub struct BusMemory<'a> {
     memory: &'a mut Memory,
 }

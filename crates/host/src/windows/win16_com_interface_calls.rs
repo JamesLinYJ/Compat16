@@ -15,12 +15,12 @@ use runtime::{
     Win16ComHostInterfaceCall, Win16ComHostStorageMedium, Win16HostRect, Win16HostWindow,
     Win16OleHostReply, Win16OleHostValue,
 };
-use windows_core::{HRESULT, Interface, PCWSTR};
+use windows_core::{HRESULT, Interface};
 
 use super::com_bindings::generated::{
-    CLIPFORMAT, CoTaskMemFree, DEVMODEW, DVTARGETDEVICE, FORMATETC, GlobalLock, GlobalSize, HWND,
-    IDataObject, IEnumFORMATETC, IMoniker, IOleClientSite, IOleObject, IPersistFile,
-    IPersistStorage, IStorage, IStream, RECT, ReleaseStgMedium, SIZE, STGMEDIUM,
+    CoTaskMemFree, DevModeW, DvTargetDevice, FormatEtc, GlobalLock, GlobalSize, IDataObject,
+    IEnumFORMATETC, IMoniker, IOleClientSite, IOleObject, IPersistFile, IPersistStorage, IStorage,
+    IStream, Rect, ReleaseStgMedium, Size, StorageMedium,
 };
 use super::win16_com_callback_copy::{read_file_medium_contents, unlock_medium};
 use super::win16_com_objects::{NativeComError, Win16ComObjects};
@@ -67,12 +67,12 @@ pub(super) fn execute(
             else {
                 return Ok(reply(E_INVALIDARG, Win16OleHostValue::None));
             };
-            // SAFETY: `PCWSTR` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
+            // SAFETY: The terminated UTF-16 buffers remain alive for the synchronous call.
             let result = with_object::<IOleObject, _>(objects, object, |native| unsafe {
                 (native.vtable().SetHostNames)(
                     native.as_raw(),
-                    PCWSTR(application.as_ptr()),
-                    PCWSTR(document.as_ptr()),
+                    application.as_ptr(),
+                    document.as_ptr(),
                 )
             })?;
             (result, Win16OleHostValue::None)
@@ -110,7 +110,7 @@ pub(super) fn execute(
         }
         Win16ComHostInterfaceCall::OleGetExtent { aspect } => {
             let (result, size) = with_object::<IOleObject, _>(objects, object, |native| {
-                let mut size = SIZE::default();
+                let mut size = Size::default();
                 // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                 let result =
                     unsafe { (native.vtable().GetExtent)(native.as_raw(), aspect, &mut size) };
@@ -129,13 +129,13 @@ pub(super) fn execute(
             width,
             height,
         } => {
-            let size = SIZE {
+            let mut size = Size {
                 cx: width,
                 cy: height,
             };
             // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
             let result = with_object::<IOleObject, _>(objects, object, |native| unsafe {
-                (native.vtable().SetExtent)(native.as_raw(), aspect, &size)
+                (native.vtable().SetExtent)(native.as_raw(), aspect, &mut size)
             })?;
             (result, Win16OleHostValue::None)
         }
@@ -147,25 +147,25 @@ pub(super) fn execute(
         } => {
             let hwnd = match window {
                 Some(window) => match resolve_window(window) {
-                    Some(hwnd) => HWND(hwnd),
+                    Some(hwnd) => hwnd,
                     None => return Ok(reply(E_INVALIDARG, Win16OleHostValue::None)),
                 },
-                None => HWND(ptr::null_mut()),
+                None => ptr::null_mut(),
             };
             let rect = position.map(native_rect);
             let rect_pointer = rect
                 .as_ref()
-                .map_or(ptr::null(), |rect| rect as *const RECT);
+                .map_or(ptr::null(), |rect| rect as *const Rect);
             let result = with_object::<IOleObject, _>(objects, object, |native| {
                 // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                 with_optional::<IOleClientSite, _>(objects, site, |site| unsafe {
                     (native.vtable().DoVerb)(
                         native.as_raw(),
                         verb,
-                        ptr::null(),
+                        ptr::null_mut(),
                         site.map_or(ptr::null_mut(), |site| site.as_raw()),
                         0,
-                        hwnd,
+                        hwnd.cast(),
                         rect_pointer,
                     )
                 })
@@ -239,9 +239,9 @@ pub(super) fn execute(
             let Some(path) = wide_z(&path) else {
                 return Ok(reply(E_INVALIDARG, Win16OleHostValue::None));
             };
-            // SAFETY: `PCWSTR` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
+            // SAFETY: The terminated UTF-16 buffers remain alive for the synchronous call.
             let result = with_object::<IPersistFile, _>(objects, object, |persist| unsafe {
-                (persist.vtable().Load)(persist.as_raw(), PCWSTR(path.as_ptr()), mode)
+                (persist.vtable().Load)(persist.as_raw(), path.as_ptr(), mode)
             })?;
             (result, Win16OleHostValue::None)
         }
@@ -249,17 +249,17 @@ pub(super) fn execute(
             let Some(path) = wide_z(&path) else {
                 return Ok(reply(E_INVALIDARG, Win16OleHostValue::None));
             };
-            // SAFETY: `PCWSTR` uses caller-owned borrows that stay live for this synchronous call. Invalid handles return the API's failure code, and no guest address is passed.
+            // SAFETY: The terminated UTF-16 buffers remain alive for the synchronous call.
             let result = with_object::<IPersistFile, _>(objects, object, |persist| unsafe {
-                (persist.vtable().Save)(persist.as_raw(), PCWSTR(path.as_ptr()), remember.into())
+                (persist.vtable().Save)(persist.as_raw(), path.as_ptr(), remember.into())
             })?;
             (result, Win16OleHostValue::None)
         }
         Win16ComHostInterfaceCall::DataObjectQueryGetData { format } => {
-            let Some(result) = with_format(&format, |native_format| {
+            let Some(result) = with_format(&format, |mut native_format| {
                 // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                 with_object::<IDataObject, _>(objects, object, |data| unsafe {
-                    (data.vtable().QueryGetData)(data.as_raw(), &native_format)
+                    (data.vtable().QueryGetData)(data.as_raw(), &mut native_format)
                 })
             }) else {
                 return Ok(reply(E_INVALIDARG, Win16OleHostValue::None));
@@ -269,7 +269,7 @@ pub(super) fn execute(
         Win16ComHostInterfaceCall::DataObjectGetData { format } => {
             let Some(result) = with_format(&format, |native_format| {
                 with_object::<IDataObject, _>(objects, object, |data| {
-                    let mut medium = STGMEDIUM::default();
+                    let mut medium = StorageMedium::default();
                     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                     let result = unsafe {
                         (data.vtable().GetData)(data.as_raw(), &native_format, &mut medium)
@@ -308,7 +308,7 @@ pub(super) fn execute(
             }
             let (result, formats) =
                 with_object::<IEnumFORMATETC, _>(objects, enumerator, |native| {
-                    let mut formats = vec![FORMATETC::default(); count as usize];
+                    let mut formats = vec![FormatEtc::default(); count as usize];
                     let mut fetched = 0;
                     // SAFETY: The pointers in this block are caller-owned host addresses that stay live for the synchronous operation. They are not guest addresses.
                     let result = unsafe {
@@ -396,8 +396,8 @@ fn wide_z(text: &[u16]) -> Option<Vec<u16>> {
     }
 }
 
-fn native_rect(rect: Win16HostRect) -> RECT {
-    RECT {
+fn native_rect(rect: Win16HostRect) -> Rect {
+    Rect {
         left: rect.left,
         top: rect.top,
         right: rect.right,
@@ -405,7 +405,7 @@ fn native_rect(rect: Win16HostRect) -> RECT {
     }
 }
 
-fn with_format<R>(format: &Win16ComHostFormatEtc, call: impl FnOnce(FORMATETC) -> R) -> Option<R> {
+fn with_format<R>(format: &Win16ComHostFormatEtc, call: impl FnOnce(FormatEtc) -> R) -> Option<R> {
     if format
         .target_device
         .as_deref()
@@ -425,11 +425,11 @@ fn with_format<R>(format: &Win16ComHostFormatEtc, call: impl FnOnce(FORMATETC) -
     });
     let target_pointer = match (&format.target_device, target_device_words.as_mut()) {
         (None, _) => ptr::null_mut(),
-        (Some(_), Some(words)) => words.as_mut_ptr().cast::<DVTARGETDEVICE>(),
+        (Some(_), Some(words)) => words.as_mut_ptr().cast::<DvTargetDevice>(),
         _ => return None,
     };
-    Some(call(FORMATETC {
-        cfFormat: CLIPFORMAT(format.format),
+    Some(call(FormatEtc {
+        cfFormat: format.format,
         ptd: target_pointer,
         dwAspect: format.aspect,
         lindex: format.index,
@@ -455,7 +455,7 @@ pub(super) fn valid_target_device(bytes: &[u8]) -> bool {
             || (value >= 12
                 && value < bytes.len()
                 && value % 2 == 0
-                && bytes[value..].chunks_exact(2).any(|unit| unit == [0, 0]))
+                && bytes[value..].as_chunks::<2>().0.contains(&[0, 0]))
     }) && valid_host_devmode(bytes, offset(10))
 }
 
@@ -466,12 +466,12 @@ fn valid_host_devmode(bytes: &[u8], offset: usize) -> bool {
     if offset == 0 {
         return true;
     }
-    if offset < 12 || offset % 2 != 0 || offset >= bytes.len() {
+    if offset < 12 || !offset.is_multiple_of(2) || offset >= bytes.len() {
         return false;
     }
 
-    let size_field = offset + std::mem::offset_of!(DEVMODEW, dmSize);
-    let extra_field = offset + std::mem::offset_of!(DEVMODEW, dmDriverExtra);
+    let size_field = offset + std::mem::offset_of!(DevModeW, dmSize);
+    let extra_field = offset + std::mem::offset_of!(DevModeW, dmDriverExtra);
     let fields_end = extra_field.checked_add(std::mem::size_of::<u16>());
     let Some(fields_end) = fields_end else {
         return false;
@@ -481,7 +481,7 @@ fn valid_host_devmode(bytes: &[u8], offset: usize) -> bool {
     }
     let dm_size = u16::from_le_bytes([bytes[size_field], bytes[size_field + 1]]) as usize;
     let driver_extra = u16::from_le_bytes([bytes[extra_field], bytes[extra_field + 1]]) as usize;
-    if dm_size < std::mem::offset_of!(DEVMODEW, dmDriverExtra) + std::mem::size_of::<u16>() {
+    if dm_size < std::mem::offset_of!(DevModeW, dmDriverExtra) + std::mem::size_of::<u16>() {
         return false;
     }
     offset
@@ -490,7 +490,7 @@ fn valid_host_devmode(bytes: &[u8], offset: usize) -> bool {
         .is_some_and(|end| end <= bytes.len())
 }
 
-fn take_formats(mut formats: Vec<FORMATETC>) -> Result<Vec<Win16ComHostFormatEtc>, RuntimeError> {
+fn take_formats(mut formats: Vec<FormatEtc>) -> Result<Vec<Win16ComHostFormatEtc>, RuntimeError> {
     let mut copied = Vec::with_capacity(formats.len());
     for index in 0..formats.len() {
         match take_format(&mut formats[index]) {
@@ -506,7 +506,7 @@ fn take_formats(mut formats: Vec<FORMATETC>) -> Result<Vec<Win16ComHostFormatEtc
     Ok(copied)
 }
 
-fn take_format(format: &mut FORMATETC) -> Result<Win16ComHostFormatEtc, RuntimeError> {
+fn take_format(format: &mut FormatEtc) -> Result<Win16ComHostFormatEtc, RuntimeError> {
     let target_device = if format.ptd.is_null() {
         None
     } else {
@@ -532,7 +532,7 @@ fn take_format(format: &mut FORMATETC) -> Result<Win16ComHostFormatEtc, RuntimeE
         Some(bytes)
     };
     Ok(Win16ComHostFormatEtc {
-        format: format.cfFormat.0,
+        format: format.cfFormat,
         target_device,
         aspect: format.dwAspect,
         index: format.lindex,
@@ -540,7 +540,7 @@ fn take_format(format: &mut FORMATETC) -> Result<Win16ComHostFormatEtc, RuntimeE
     })
 }
 
-fn free_target_device(format: &mut FORMATETC) {
+fn free_target_device(format: &mut FormatEtc) {
     if !format.ptd.is_null() {
         // CoTaskMemFree is the allocator paired with IEnumFORMATETC::Next.
         // SAFETY: CoTaskMemFree releases a COM allocation this owner holds, or null.
@@ -589,7 +589,7 @@ fn interface_guid<I: Interface>() -> Guid {
 
 fn copy_storage_medium(
     objects: &Win16ComObjects,
-    mut medium: STGMEDIUM,
+    mut medium: StorageMedium,
 ) -> Result<Win16ComHostStorageMedium, RuntimeError> {
     let mut transferred = false;
     let copied = (|| match medium.tymed {
@@ -597,7 +597,7 @@ fn copy_storage_medium(
             // SAFETY: `tymed` selects the HGLOBAL union member.
             let handle = unsafe { medium.Anonymous.hGlobal };
             let size = unsafe { GlobalSize(handle) };
-            if handle.0.is_null() || size > MAX_MEDIUM_BYTES {
+            if handle.is_null() || size > MAX_MEDIUM_BYTES {
                 Err(RuntimeError::new(
                     DiagnosticKind::HostFailure,
                     "IDataObject returned an invalid or oversized HGLOBAL medium",
@@ -630,7 +630,7 @@ fn copy_storage_medium(
         }
         TYMED_FILE_VALUE => {
             // SAFETY: `tymed` selects the NUL-terminated UTF-16 path member.
-            let path = unsafe { medium.Anonymous.lpszFileName }.0;
+            let path = unsafe { medium.Anonymous.lpszFileName };
             if path.is_null() {
                 Err(RuntimeError::new(
                     DiagnosticKind::HostFailure,
@@ -713,7 +713,7 @@ fn copy_storage_medium(
         // SAFETY: GetData transferred this medium to the host adapter. Unless
         // the whole structure was moved into the owner table, release every
         // supported/unsupported result through the SDK helper.
-        unsafe { ReleaseStgMedium(&medium) }
+        unsafe { ReleaseStgMedium(&mut medium) }
     };
     copied
 }

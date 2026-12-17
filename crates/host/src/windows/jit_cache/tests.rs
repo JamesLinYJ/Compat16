@@ -1,5 +1,7 @@
 use super::*;
-use compat16_jit::{CodeCache, Instruction, IntegerState, Operand, Operation, Register, Statistics};
+use compat16_jit::{
+    CodeCache, Instruction, IntegerState, Operand, Operation, Register, Statistics,
+};
 use std::process::Command;
 
 struct Scratch(PathBuf);
@@ -122,13 +124,13 @@ fn persistent_child() {
 #[test]
 fn encrypted_jit_artifact_survives_two_fresh_processes() {
     let scratch = Scratch::new();
+    // The library and the standalone integration harness include this module
+    // at different depths. libtest names omit the crate prefix.
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let child = format!("{module}::persistent_child");
     for phase in ["write", "read"] {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "jit_cache::tests::persistent_child",
-                "--exact",
-                "--nocapture",
-            ])
+            .args([child.as_str(), "--exact", "--nocapture"])
             .env("COMPAT16_JIT_CACHE_PROBE_DIR", &scratch.0)
             .env("COMPAT16_JIT_CACHE_PROBE_PHASE", phase)
             .output()

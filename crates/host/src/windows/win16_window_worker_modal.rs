@@ -1,5 +1,7 @@
 //! Owner-thread modal ingress continuation and terminal wake dispatch.
 
+type ShutdownAbort = (u64, Option<Arc<RuntimeError>>);
+
 use std::cell::RefCell;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::rc::Rc;
@@ -185,7 +187,7 @@ impl ModalWakeDispatcher {
 
     pub(super) fn close_abort_submission_for_shutdown(
         &self,
-    ) -> Result<Option<(u64, Option<Arc<RuntimeError>>)>, RuntimeError> {
+    ) -> Result<Option<ShutdownAbort>, RuntimeError> {
         let mut guard = self
             .abort_submission_lock
             .lock()

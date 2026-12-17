@@ -11,11 +11,19 @@ fn file_input_status_preserves_data_and_shared_cursor() {
     std::fs::write(directory.0.join("INPUT.DAT"), b"abc").unwrap();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
     let file = fs
-        .file_open(b"INPUT.DAT", DosFileAccess::ReadOnly, DosFileSharing::DenyNone)
+        .file_open(
+            b"INPUT.DAT",
+            DosFileAccess::ReadOnly,
+            DosFileSharing::DenyNone,
+        )
         .unwrap();
     let copy = fs.file_duplicate(file).unwrap();
     let independent = fs
-        .file_open(b"INPUT.DAT", DosFileAccess::ReadOnly, DosFileSharing::DenyNone)
+        .file_open(
+            b"INPUT.DAT",
+            DosFileAccess::ReadOnly,
+            DosFileSharing::DenyNone,
+        )
         .unwrap();
     let info = fs.file_ioctl_info(file).unwrap();
 
@@ -57,7 +65,10 @@ fn file_input_status_preserves_data_and_shared_cursor() {
         DosErrorCode::InvalidHandle,
     );
     fs.file_close(independent).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("INPUT.DAT")).unwrap(), b"abc");
+    assert_eq!(
+        std::fs::read(directory.0.join("INPUT.DAT")).unwrap(),
+        b"abc"
+    );
 }
 
 #[test]
@@ -89,7 +100,11 @@ fn file_input_status_keeps_native_cursor_high_bits_without_extending_file() {
     std::fs::write(directory.0.join("INPUT.DAT"), b"abc").unwrap();
     let mut fs = Filesystem::new_native_directory(&directory.0, 437).unwrap();
     let file = fs
-        .file_open(b"INPUT.DAT", DosFileAccess::ReadOnly, DosFileSharing::DenyNone)
+        .file_open(
+            b"INPUT.DAT",
+            DosFileAccess::ReadOnly,
+            DosFileSharing::DenyNone,
+        )
         .unwrap();
     let copy = fs.file_duplicate(file).unwrap();
     let shared = fs.files.get(&file).unwrap().clone();
@@ -114,7 +129,10 @@ fn file_input_status_keeps_native_cursor_high_bits_without_extending_file() {
     drop(shared);
     fs.file_close(file).unwrap();
     fs.file_close(copy).unwrap();
-    assert_eq!(std::fs::read(directory.0.join("INPUT.DAT")).unwrap(), b"abc");
+    assert_eq!(
+        std::fs::read(directory.0.join("INPUT.DAT")).unwrap(),
+        b"abc"
+    );
 }
 
 #[test]

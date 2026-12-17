@@ -1,9 +1,8 @@
 //! Checked dispatch for public Win16 OLE 1.0 object methods.
 
-use dos_kernel::DosKernel;
-use guest_core::memory::Memory;
-use win16_abi::{Access, Win16ReturnKind};
-use x86_cpu::Cpu;
+use crate::invocation::{GuestExecution, ReturnSite};
+
+use win16_abi::Access;
 
 use super::super::far_callback::{Win16FarCallbackArgument, Win16FarCallbackConvention};
 use super::super::{CallbackKind, Win16State};
@@ -13,31 +12,34 @@ use super::methods::{
 };
 use super::{
     OLE1_ERROR_ADDRESS, OLE1_ERROR_HANDLE, OLE1_ERROR_OBJECT, OLE1_ERROR_PROTOCOL,
-    Win16Ole1CallbackFrame, Win16Ole1CallbackStage,
-    Win16Ole1AsyncCommand, Win16Ole1ClientDocHandle, Win16Ole1ObjectEffect,
-    Win16Ole1ReleaseMethodExpectation, Win16Ole1SourceProbePolicy,
+    Win16Ole1AsyncCommand, Win16Ole1CallbackFrame, Win16Ole1CallbackStage,
+    Win16Ole1ClientDocHandle, Win16Ole1ObjectEffect, Win16Ole1ReleaseMethodExpectation,
+    Win16Ole1SourceProbePolicy,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError, RuntimeHost};
 
 impl Win16State {
     pub(super) fn begin_ole1_save_to_stream(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         _host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         object_far: u32,
         stream_far: u32,
     ) -> Result<Option<u8>, RuntimeError> {
-        self.begin_ole1_object_method(
-            cpu,
-            dos,
-            memory,
-            _host,
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
             return_to,
             return_kind,
+        } = return_site;
+
+        self.begin_ole1_object_method(
+            GuestExecution { cpu, dos, memory },
+            _host,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             3,
             object_far,
             &[stream_far],
@@ -46,16 +48,19 @@ impl Win16State {
 
     pub(super) fn begin_ole1_object_method(
         &mut self,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         _host: &mut impl RuntimeHost,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
         ordinal: u16,
         object_far: u32,
         arguments: &[u32],
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let Some(contract) = ole1_method_contract(ordinal) else {
             return self.complete_return(
                 &mut cpu.regs,
@@ -431,13 +436,10 @@ impl Win16State {
                     pending_document,
                 })
             }
-            30 => match query_protocol {
-                Some(protocol) => Some(Win16Ole1ObjectEffect::ProtocolAlias {
-                    owner: protocol_alias_owner,
-                    protocol,
-                }),
-                None => None,
-            },
+            30 => query_protocol.map(|protocol| Win16Ole1ObjectEffect::ProtocolAlias {
+                owner: protocol_alias_owner,
+                protocol,
+            }),
             _ => None,
         };
         if let Some(Win16Ole1ObjectEffect::Add {
@@ -518,14 +520,16 @@ impl Win16State {
         {
             if let Err(status) = self.ole1_client_documents.begin_pending_creation(
                 *document,
-                *operation_id,
-                Some(callback_id.0),
-                Some(object_far),
-                source_probe_policy_for_method(ordinal),
-                None,
-                async_busy_command_for_method(ordinal),
-                *client_far,
-                expected_creation_release_method(ordinal),
+                super::client::PendingCreation {
+                    operation_id: *operation_id,
+                    initiating_callback_id: Some(callback_id.0),
+                    source_object: Some(object_far),
+                    source_probe_policy: source_probe_policy_for_method(ordinal),
+                    proxy_id: None,
+                    async_busy_command_on_return: async_busy_command_for_method(ordinal),
+                    client_far: *client_far,
+                    expected_release_method: expected_creation_release_method(ordinal),
+                },
             ) {
                 return self.complete_return(
                     &mut cpu.regs,
@@ -557,23 +561,22 @@ impl Win16State {
                     "OLE1 client parameter changed before proxy substitution",
                 ));
             }
-            let (proxy_far, proxy_id) = match self
-                .ole1_client_proxy_for_call(*client_far, Some(*operation_id), memory)
-            {
-                Ok(proxy) => proxy,
-                Err(error) => {
-                    self.ole1_client_documents.finish_operation(*operation_id);
-                    let status = error.status_or_runtime()?;
-                    return self.complete_return(
-                        &mut cpu.regs,
-                        return_to.0,
-                        return_to.1,
-                        return_to.2,
-                        u32::from(status),
-                        return_kind,
-                    );
-                }
-            };
+            let (proxy_far, proxy_id) =
+                match self.ole1_client_proxy_for_call(*client_far, Some(*operation_id), memory) {
+                    Ok(proxy) => proxy,
+                    Err(error) => {
+                        self.ole1_client_documents.finish_operation(*operation_id);
+                        let status = error.status_or_runtime()?;
+                        return self.complete_return(
+                            &mut cpu.regs,
+                            return_to.0,
+                            return_to.1,
+                            return_to.2,
+                            u32::from(status),
+                            return_kind,
+                        );
+                    }
+                };
             if let Err(status) = self
                 .ole1_client_documents
                 .set_pending_creation_proxy(*operation_id, proxy_id)
@@ -614,29 +617,26 @@ impl Win16State {
             }
             operation_proxy_id = Some(proxy_id);
         }
-        match &object_effect {
-            Some(Win16Ole1ObjectEffect::Remove {
-                object_far,
-                operation_id,
-                pending_document: Some(document),
-            }) => {
-                if let Err(status) = self.ole1_client_documents.begin_pending_release(
-                    *document,
-                    *operation_id,
-                    Some(callback_id.0),
-                    *object_far,
-                ) {
-                    return self.complete_return(
-                        &mut cpu.regs,
-                        return_to.0,
-                        return_to.1,
-                        return_to.2,
-                        u32::from(status),
-                        return_kind,
-                    );
-                }
-            }
-            _ => {}
+        if let Some(Win16Ole1ObjectEffect::Remove {
+            object_far,
+            operation_id,
+            pending_document: Some(document),
+        }) = &object_effect
+            && let Err(status) = self.ole1_client_documents.begin_pending_release(
+                *document,
+                *operation_id,
+                Some(callback_id.0),
+                *object_far,
+            )
+        {
+            return self.complete_return(
+                &mut cpu.regs,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                u32::from(status),
+                return_kind,
+            );
         }
         let pending_operation_id = object_effect.as_ref().and_then(|effect| match effect {
             Win16Ole1ObjectEffect::Add { operation_id, .. }
@@ -671,9 +671,7 @@ impl Win16State {
         }
 
         let active_call = self.enter_guest_far_callback_checked(
-            cpu,
-            dos,
-            memory,
+            GuestExecution { cpu, dos, memory },
             method,
             &callback_arguments,
             Win16FarCallbackConvention::Pascal,
@@ -708,13 +706,13 @@ impl Win16State {
                         cleanup,
                     );
                 }
-                if let Some(proxy_id) = operation_proxy_id {
-                    if let Err(cleanup) = self.retire_ole1_client_operation_proxy(proxy_id) {
-                        primary = primary.with_cleanup(
-                            "retire operation-specific OLE1 proxy after checked entry failed",
-                            cleanup,
-                        );
-                    }
+                if let Some(proxy_id) = operation_proxy_id
+                    && let Err(cleanup) = self.retire_ole1_client_operation_proxy(proxy_id)
+                {
+                    primary = primary.with_cleanup(
+                        "retire operation-specific OLE1 proxy after checked entry failed",
+                        cleanup,
+                    );
                 }
                 Err(primary)
             }

@@ -107,10 +107,10 @@ pub fn module_parent(case: ModuleLaunch<'_>) -> Vec<u8> {
     code.emit(&[0x1e]);
     code.call(131);
     code.emit(&[0x8e, 0xda]);
-    for (index, pair) in super::ENVIRONMENT.chunks_exact(2).enumerate() {
+    for (index, pair) in super::ENVIRONMENT.as_chunks::<2>().0.iter().enumerate() {
         code.emit(&[0xc7, 0x06]);
         code.word((index * 2) as u16);
-        code.word(u16::from_le_bytes(pair.try_into().unwrap()));
+        code.word(u16::from_le_bytes(*pair));
     }
     code.emit(&[0x1f, 0x8c, 0xd8]); // AX = caller DS.
     code.immediate(0xa3, 388);

@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use super::{
-    callback_binding_error, AsynchronousCallbackPhase,
-    AsynchronousCallbackRetirement, Win16State,
+    AsynchronousCallbackPhase, AsynchronousCallbackRetirement, Win16State, callback_binding_error,
 };
 use crate::{DiagnosticKind as Kind, RuntimeError};
 use guest_core::memory::Memory;
@@ -17,9 +16,12 @@ impl Win16State {
         memory: &mut Memory,
     ) -> Result<AsynchronousCallbackRetirement, RuntimeError> {
         let (callback_id, callback_token, phase, mut active_call) = {
-            let frame = self.callback_scheduler.active.last().ok_or_else(||
-                RuntimeError::new(Kind::GuestFault,
-                    "Win16 callback gate has no asynchronous callback frame"))?;
+            let frame = self.callback_scheduler.active.last().ok_or_else(|| {
+                RuntimeError::new(
+                    Kind::GuestFault,
+                    "Win16 callback gate has no asynchronous callback frame",
+                )
+            })?;
             self.require_asynchronous_callback_top(frame.callback_id, frame.callback_token)?;
             (
                 frame.callback_id,
@@ -32,15 +34,17 @@ impl Win16State {
             // A completed checked FAR return restores only this callback's
             // register/x87 policy. Enclosing tickets and live events survive.
             {
-                let frame = self.callback_scheduler.active.last_mut().ok_or_else(||
-                    callback_binding_error("asynchronous callback frame disappeared"))?;
+                let frame = self.callback_scheduler.active.last_mut().ok_or_else(|| {
+                    callback_binding_error("asynchronous callback frame disappeared")
+                })?;
                 frame.phase = AsynchronousCallbackPhase::ReturnValidation;
             }
-            let returned = self.finish_guest_callback_entry_checked(
-                cpu, dos, memory, &mut active_call,
-            );
-            let frame = self.callback_scheduler.active.last_mut().ok_or_else(||
-                callback_binding_error("asynchronous callback frame disappeared"))?;
+            let returned =
+                self.finish_guest_callback_entry_checked(cpu, dos, memory, &mut active_call);
+            let frame =
+                self.callback_scheduler.active.last_mut().ok_or_else(|| {
+                    callback_binding_error("asynchronous callback frame disappeared")
+                })?;
             // Publish even a partially successful CPU-owner transition before
             // returning an error; cleanup retries must not replay the restore.
             frame.active_call = active_call;
@@ -58,19 +62,28 @@ impl Win16State {
                 "asynchronous callback return validation is already in progress",
             ));
         }
-        let return_failure = self.callback_scheduler.active.last().ok_or_else(||
-            callback_binding_error("asynchronous callback frame disappeared before restoration"))?
-            .return_failure.clone();
+        let return_failure = self
+            .callback_scheduler
+            .active
+            .last()
+            .ok_or_else(|| {
+                callback_binding_error("asynchronous callback frame disappeared before restoration")
+            })?
+            .return_failure
+            .clone();
         if let Some(error) = return_failure {
             // Preserve the exact original cause for a retry or terminal
             // cancellation; neither callback stack is retired on this path.
             return Err(RuntimeError::with_source(
-                error.kind(), "asynchronous callback return validation failed", error,
+                error.kind(),
+                "asynchronous callback return validation failed",
+                error,
             ));
         }
         let mut buffers = {
-            let frame = self.callback_scheduler.active.last_mut().ok_or_else(||
-                callback_binding_error("asynchronous callback frame disappeared before cleanup"))?;
+            let frame = self.callback_scheduler.active.last_mut().ok_or_else(|| {
+                callback_binding_error("asynchronous callback frame disappeared before cleanup")
+            })?;
             std::mem::take(&mut frame.buffers)
         };
         if let Err(error) = self.release_callback_buffers(&mut buffers) {
@@ -80,8 +93,9 @@ impl Win16State {
             return Err(error);
         }
         self.require_asynchronous_callback_top(callback_id, callback_token)?;
-        let frame = self.callback_scheduler.active.last().ok_or_else(||
-            callback_binding_error("asynchronous callback frame disappeared after buffer cleanup"))?;
+        let frame = self.callback_scheduler.active.last().ok_or_else(|| {
+            callback_binding_error("asynchronous callback frame disappeared after buffer cleanup")
+        })?;
         let retirement = AsynchronousCallbackRetirement {
             callback_id,
             callback_token,
@@ -96,8 +110,10 @@ impl Win16State {
             self.validate_asynchronous_callback_retirement(retirement)?;
             Ok(retirement)
         } else {
-            let retirement = self.retire_asynchronous_callback_top(dos, memory, callback_id, callback_token)?;
-            self.callback_scheduler.retire_requested_registration(callback_token);
+            let retirement =
+                self.retire_asynchronous_callback_top(dos, memory, callback_id, callback_token)?;
+            self.callback_scheduler
+                .retire_requested_registration(callback_token);
             Ok(retirement)
         }
     }
@@ -106,16 +122,19 @@ impl Win16State {
         &self,
         retirement: AsynchronousCallbackRetirement,
     ) -> Result<(), RuntimeError> {
-        self.require_asynchronous_callback_top(
-            retirement.callback_id, retirement.callback_token,
-        )?;
-        let frame = self.callback_scheduler.active.last().ok_or_else(||
-            callback_binding_error("asynchronous callback retirement has no exact frame"))?;
-        if !retirement.source_bound || !frame.source_bound
+        self.require_asynchronous_callback_top(retirement.callback_id, retirement.callback_token)?;
+        let frame = self.callback_scheduler.active.last().ok_or_else(|| {
+            callback_binding_error("asynchronous callback retirement has no exact frame")
+        })?;
+        if !retirement.source_bound
+            || !frame.source_bound
             || retirement.midi_source != frame.midi_source
             || frame.phase != AsynchronousCallbackPhase::Returned
             || frame.return_failure.is_some()
-            || frame.buffers.iter().any(|buffer| buffer.allocation.is_some() || buffer.locked)
+            || frame
+                .buffers
+                .iter()
+                .any(|buffer| buffer.allocation.is_some() || buffer.locked)
         {
             return Err(callback_binding_error(
                 "asynchronous callback source ACK precedes context restoration and buffer-owner transfer",
@@ -133,9 +152,13 @@ impl Win16State {
     ) -> Result<(), RuntimeError> {
         self.validate_asynchronous_callback_retirement(retirement)?;
         self.retire_asynchronous_callback_top(
-            dos, memory, retirement.callback_id, retirement.callback_token,
+            dos,
+            memory,
+            retirement.callback_id,
+            retirement.callback_token,
         )?;
-        self.callback_scheduler.retire_requested_registration(retirement.callback_token);
+        self.callback_scheduler
+            .retire_requested_registration(retirement.callback_token);
         Ok(())
     }
 
@@ -145,12 +168,12 @@ impl Win16State {
         &mut self,
         retirement: AsynchronousCallbackRetirement,
     ) -> Result<(), RuntimeError> {
-        self.require_asynchronous_callback_top(
-            retirement.callback_id, retirement.callback_token,
-        )?;
-        let frame = self.callback_scheduler.active.last_mut().ok_or_else(||
-            callback_binding_error("acknowledged asynchronous source lost its callback frame"))?;
-        if !retirement.source_bound || !frame.source_bound
+        self.require_asynchronous_callback_top(retirement.callback_id, retirement.callback_token)?;
+        let frame = self.callback_scheduler.active.last_mut().ok_or_else(|| {
+            callback_binding_error("acknowledged asynchronous source lost its callback frame")
+        })?;
+        if !retirement.source_bound
+            || !frame.source_bound
             || frame.callback_id != retirement.callback_id
             || frame.callback_token != retirement.callback_token
             || frame.midi_source != retirement.midi_source
@@ -170,13 +193,21 @@ impl Win16State {
         &mut self,
         retirement: AsynchronousCallbackRetirement,
     ) -> Result<(), RuntimeError> {
-        let receipt = self.callback_scheduler.pending_source_retirements.iter_mut()
-            .find(|receipt| receipt.callback_id == retirement.callback_id
-                && receipt.callback_token == retirement.callback_token)
-            .ok_or_else(|| callback_binding_error(
-                "terminal source ACK has no exact retained asynchronous receipt",
-            ))?;
-        if !receipt.source_bound || !retirement.source_bound
+        let receipt = self
+            .callback_scheduler
+            .pending_source_retirements
+            .iter_mut()
+            .find(|receipt| {
+                receipt.callback_id == retirement.callback_id
+                    && receipt.callback_token == retirement.callback_token
+            })
+            .ok_or_else(|| {
+                callback_binding_error(
+                    "terminal source ACK has no exact retained asynchronous receipt",
+                )
+            })?;
+        if !receipt.source_bound
+            || !retirement.source_bound
             || receipt.midi_source != retirement.midi_source
         {
             return Err(callback_binding_error(
@@ -196,9 +227,12 @@ impl Win16State {
         dos: &mut dos_kernel::DosKernel,
         memory: &mut Memory,
     ) -> Result<AsynchronousCallbackRetirement, RuntimeError> {
-        let frame = self.callback_scheduler.active.last().ok_or_else(||
-            RuntimeError::new(Kind::GuestFault,
-                "asynchronous callback teardown has no exact family frame"))?;
+        let frame = self.callback_scheduler.active.last().ok_or_else(|| {
+            RuntimeError::new(
+                Kind::GuestFault,
+                "asynchronous callback teardown has no exact family frame",
+            )
+        })?;
         let callback_id = frame.callback_id;
         let callback_token = frame.callback_token;
         self.require_asynchronous_callback_top(callback_id, callback_token)?;
@@ -208,15 +242,29 @@ impl Win16State {
             self.callback_scheduler.reserve_source_retirement()?;
         }
         let aborted = self.abort_guest_callback_entry_after_task_execution_ended(
-            ended, callback_id, cpu, dos, memory, &mut active_call,
+            ended,
+            callback_id,
+            cpu,
+            dos,
+            memory,
+            &mut active_call,
         );
-        self.callback_scheduler.active.last_mut().ok_or_else(||
-            callback_binding_error("asynchronous callback frame disappeared during cancellation"))?
+        self.callback_scheduler
+            .active
+            .last_mut()
+            .ok_or_else(|| {
+                callback_binding_error(
+                    "asynchronous callback frame disappeared during cancellation",
+                )
+            })?
             .active_call = active_call;
         aborted?;
         let mut buffers = {
-            let frame = self.callback_scheduler.active.last_mut().ok_or_else(||
-                callback_binding_error("asynchronous callback frame disappeared before cancellation"))?;
+            let frame = self.callback_scheduler.active.last_mut().ok_or_else(|| {
+                callback_binding_error(
+                    "asynchronous callback frame disappeared before cancellation",
+                )
+            })?;
             std::mem::take(&mut frame.buffers)
         };
         if let Err(error) = self.release_callback_buffers(&mut buffers) {
@@ -225,12 +273,14 @@ impl Win16State {
             }
             return Err(error);
         }
-        let mut retirement = self.retire_asynchronous_callback_top(dos, memory, callback_id, callback_token)?;
+        let mut retirement =
+            self.retire_asynchronous_callback_top(dos, memory, callback_id, callback_token)?;
         retirement.terminal_cancelled = true;
         if retirement.source_bound {
             self.callback_scheduler.retain_source_retirement(retirement);
         }
-        self.callback_scheduler.retire_requested_registration(retirement.callback_token);
+        self.callback_scheduler
+            .retire_requested_registration(retirement.callback_token);
         Ok(retirement)
     }
 }

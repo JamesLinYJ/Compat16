@@ -4,16 +4,35 @@ use super::super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16UserResourcesRequest {
-    CopyIcon { instance: u16, icon: u16 },
-    CopyCursor { instance: u16, cursor: u16 },
-    LoadBitmap { instance: u16, name: Win16ResourceName },
+    CopyIcon {
+        instance: u16,
+        icon: u16,
+    },
+    CopyCursor {
+        instance: u16,
+        cursor: u16,
+    },
+    LoadBitmap {
+        instance: u16,
+        name: Win16ResourceName,
+    },
     CreateIcon {
-        instance: u16, width: i16, height: i16, planes: u8, bits_per_pixel: u8,
-        and_mask: u32, xor_mask: u32,
+        instance: u16,
+        width: i16,
+        height: i16,
+        planes: u8,
+        bits_per_pixel: u8,
+        and_mask: u32,
+        xor_mask: u32,
     },
     CreateCursor {
-        instance: u16, x_hotspot: i16, y_hotspot: i16, width: i16, height: i16,
-        and_mask: u32, xor_mask: u32,
+        instance: u16,
+        x_hotspot: i16,
+        y_hotspot: i16,
+        width: i16,
+        height: i16,
+        and_mask: u32,
+        xor_mask: u32,
     },
     /// Load a string resource into a checked guest buffer. A null output
     /// pointer requests the resource length without copying characters.

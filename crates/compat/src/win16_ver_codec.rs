@@ -43,16 +43,24 @@ impl std::fmt::Display for VersionBlockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TruncatedHeader => f.write_str("version-information node header is truncated"),
-            Self::InvalidLength(length) => write!(f, "version-information node length {length} is invalid"),
+            Self::InvalidLength(length) => {
+                write!(f, "version-information node length {length} is invalid")
+            }
             Self::ExceedsParent => f.write_str("version-information node exceeds its parent range"),
             Self::UnterminatedKey => f.write_str("version-information key has no terminator"),
-            Self::InvalidType(value) => write!(f, "version-information node type {value} is invalid"),
+            Self::InvalidType(value) => {
+                write!(f, "version-information node type {value} is invalid")
+            }
             Self::InvalidValueRange => f.write_str("version-information value exceeds its node"),
             Self::InvalidChildRange => f.write_str("version-information child range is malformed"),
             Self::TooDeep => f.write_str("version-information tree exceeds the nesting limit"),
             Self::TooManyNodes => f.write_str("version-information tree exceeds the node limit"),
-            Self::NotWin16VersionBlock => f.write_str("block is not a Win16 ANSI version-information block"),
-            Self::LengthOverflow => f.write_str("version-information result exceeds its WORD length field"),
+            Self::NotWin16VersionBlock => {
+                f.write_str("block is not a Win16 ANSI version-information block")
+            }
+            Self::LengthOverflow => {
+                f.write_str("version-information result exceeds its WORD length field")
+            }
             Self::AllocationFailed => f.write_str("could not allocate version-information storage"),
         }
     }
@@ -91,18 +99,24 @@ pub fn query_win16_ansi(
         return Err(VersionBlockError::NotWin16VersionBlock);
     }
 
-    let mut parts = sub_block.split(|byte| *byte == b'\\').filter(|part| !part.is_empty());
+    let mut parts = sub_block
+        .split(|byte| *byte == b'\\')
+        .filter(|part| !part.is_empty());
     let first = parts.next();
     let mut current = &root;
     let skip_root = first.is_some_and(|part| part.eq_ignore_ascii_case(b"VS_VERSION_INFO"));
-    if let Some(first) = first {
-        if !skip_root {
-            let Some(child) = find_child(block, current, first) else { return Ok(None); };
-            current = child;
-        }
+    if let Some(first) = first
+        && !skip_root
+    {
+        let Some(child) = find_child(block, current, first) else {
+            return Ok(None);
+        };
+        current = child;
     }
     for part in parts {
-        let Some(child) = find_child(block, current, part) else { return Ok(None); };
+        let Some(child) = find_child(block, current, part) else {
+            return Ok(None);
+        };
         current = child;
     }
     Ok(Some(query_value(current)?))
@@ -118,15 +132,20 @@ pub fn transcode_win32_to_win16_ansi<E>(
 ) -> Result<Vec<u8>, TranscodeError<E>> {
     let root = parse_root(block, Encoding::Utf16).map_err(TranscodeError::Block)?;
     let root_key = utf16_string(block, root.key.clone()).map_err(TranscodeError::Block)?;
-    if !root_key.iter().copied().eq("VS_VERSION_INFO".encode_utf16()) {
-        return Err(TranscodeError::Block(VersionBlockError::NotWin16VersionBlock));
+    if !root_key
+        .iter()
+        .copied()
+        .eq("VS_VERSION_INFO".encode_utf16())
+    {
+        return Err(TranscodeError::Block(
+            VersionBlockError::NotWin16VersionBlock,
+        ));
     }
     let mut output = Vec::new();
-    serialize_node(block, &root, &mut output, &mut encode_ansi)
-        .map_err(|error| match error {
-            SerializeError::Block(error) => TranscodeError::Block(error),
-            SerializeError::Text(error) => TranscodeError::Text(error),
-        })?;
+    serialize_node(block, &root, &mut output, &mut encode_ansi).map_err(|error| match error {
+        SerializeError::Block(error) => TranscodeError::Block(error),
+        SerializeError::Text(error) => TranscodeError::Text(error),
+    })?;
     Ok(output)
 }
 
@@ -135,13 +154,17 @@ fn parse_root(block: &[u8], encoding: Encoding) -> Result<Node, VersionBlockErro
         Encoding::Ansi => 4,
         Encoding::Utf16 => 6,
     };
-    if block.len() < header_length { return Err(VersionBlockError::TruncatedHeader); }
+    if block.len() < header_length {
+        return Err(VersionBlockError::TruncatedHeader);
+    }
     let root_length = read_u16(block, 0)?;
     if usize::from(root_length) < header_length {
         return Err(VersionBlockError::InvalidLength(root_length));
     }
     let end = usize::from(root_length);
-    if end > block.len() { return Err(VersionBlockError::ExceedsParent); }
+    if end > block.len() {
+        return Err(VersionBlockError::ExceedsParent);
+    }
     let mut nodes = 0usize;
     parse_node(block, 0, end, encoding, 0, &mut nodes)
 }
@@ -154,14 +177,22 @@ fn parse_node(
     depth: usize,
     node_count: &mut usize,
 ) -> Result<Node, VersionBlockError> {
-    if depth > MAX_DEPTH { return Err(VersionBlockError::TooDeep); }
-    *node_count = (*node_count).checked_add(1).ok_or(VersionBlockError::TooManyNodes)?;
-    if *node_count > MAX_NODES { return Err(VersionBlockError::TooManyNodes); }
+    if depth > MAX_DEPTH {
+        return Err(VersionBlockError::TooDeep);
+    }
+    *node_count = (*node_count)
+        .checked_add(1)
+        .ok_or(VersionBlockError::TooManyNodes)?;
+    if *node_count > MAX_NODES {
+        return Err(VersionBlockError::TooManyNodes);
+    }
     let header_length = match encoding {
         Encoding::Ansi => 4,
         Encoding::Utf16 => 6,
     };
-    let header_end = start.checked_add(header_length).ok_or(VersionBlockError::TruncatedHeader)?;
+    let header_end = start
+        .checked_add(header_length)
+        .ok_or(VersionBlockError::TruncatedHeader)?;
     if header_end > parent_end || header_end > block.len() {
         return Err(VersionBlockError::TruncatedHeader);
     }
@@ -169,14 +200,20 @@ fn parse_node(
     if usize::from(length) < header_length {
         return Err(VersionBlockError::InvalidLength(length));
     }
-    let end = start.checked_add(usize::from(length)).ok_or(VersionBlockError::ExceedsParent)?;
-    if end > parent_end || end > block.len() { return Err(VersionBlockError::ExceedsParent); }
+    let end = start
+        .checked_add(usize::from(length))
+        .ok_or(VersionBlockError::ExceedsParent)?;
+    if end > parent_end || end > block.len() {
+        return Err(VersionBlockError::ExceedsParent);
+    }
     let value_length = read_u16(block, start + 2)?;
     let kind = match encoding {
         Encoding::Ansi => 0,
         Encoding::Utf16 => {
             let kind = read_u16(block, start + 4)?;
-            if kind > 1 { return Err(VersionBlockError::InvalidType(kind)); }
+            if kind > 1 {
+                return Err(VersionBlockError::InvalidType(kind));
+            }
             kind
         }
     };
@@ -184,8 +221,10 @@ fn parse_node(
     let key_start = header_end;
     let (key_end, terminated_at) = match encoding {
         Encoding::Ansi => {
-            let Some(relative) = block.get(key_start..end)
-                .and_then(|key| key.iter().position(|byte| *byte == 0)) else {
+            let Some(relative) = block
+                .get(key_start..end)
+                .and_then(|key| key.iter().position(|byte| *byte == 0))
+            else {
                 return Err(VersionBlockError::UnterminatedKey);
             };
             (key_start + relative, key_start + relative + 1)
@@ -193,9 +232,15 @@ fn parse_node(
         Encoding::Utf16 => {
             let mut cursor = key_start;
             loop {
-                let next = cursor.checked_add(2).ok_or(VersionBlockError::UnterminatedKey)?;
-                if next > end { return Err(VersionBlockError::UnterminatedKey); }
-                if read_u16(block, cursor)? == 0 { break (cursor, next); }
+                let next = cursor
+                    .checked_add(2)
+                    .ok_or(VersionBlockError::UnterminatedKey)?;
+                if next > end {
+                    return Err(VersionBlockError::UnterminatedKey);
+                }
+                if read_u16(block, cursor)? == 0 {
+                    break (cursor, next);
+                }
                 cursor = next;
             }
         }
@@ -204,9 +249,14 @@ fn parse_node(
     let value_bytes = match (encoding, kind) {
         (Encoding::Utf16, 1) => usize::from(value_length).checked_mul(2),
         _ => Some(usize::from(value_length)),
-    }.ok_or(VersionBlockError::InvalidValueRange)?;
-    let value_end = value_start.checked_add(value_bytes).ok_or(VersionBlockError::InvalidValueRange)?;
-    if value_start > end || value_end > end { return Err(VersionBlockError::InvalidValueRange); }
+    }
+    .ok_or(VersionBlockError::InvalidValueRange)?;
+    let value_end = value_start
+        .checked_add(value_bytes)
+        .ok_or(VersionBlockError::InvalidValueRange)?;
+    if value_start > end || value_end > end {
+        return Err(VersionBlockError::InvalidValueRange);
+    }
     let mut node = Node {
         end,
         key: key_start..key_end,
@@ -218,24 +268,36 @@ fn parse_node(
     let mut cursor = align4(value_end).ok_or(VersionBlockError::InvalidChildRange)?;
     if cursor < end && !block[cursor..end].iter().all(|byte| *byte == 0) {
         loop {
-            if cursor >= end { break; }
+            if cursor >= end {
+                break;
+            }
             let remaining = end - cursor;
             let child_header_length = match encoding {
                 Encoding::Ansi => 4,
                 Encoding::Utf16 => 6,
             };
             if remaining < child_header_length {
-                if block[cursor..end].iter().all(|byte| *byte == 0) { break; }
+                if block[cursor..end].iter().all(|byte| *byte == 0) {
+                    break;
+                }
                 return Err(VersionBlockError::InvalidChildRange);
             }
-            if block[cursor..end].iter().all(|byte| *byte == 0) { break; }
-            node.children.try_reserve(1).map_err(|_| VersionBlockError::AllocationFailed)?;
+            if block[cursor..end].iter().all(|byte| *byte == 0) {
+                break;
+            }
+            node.children
+                .try_reserve(1)
+                .map_err(|_| VersionBlockError::AllocationFailed)?;
             let child = parse_node(block, cursor, end, encoding, depth + 1, node_count)?;
             let child_end = child.end;
             node.children.push(child);
-            if child_end == end { break; }
+            if child_end == end {
+                break;
+            }
             cursor = align4(child_end).ok_or(VersionBlockError::InvalidChildRange)?;
-            if cursor > end { return Err(VersionBlockError::InvalidChildRange); }
+            if cursor > end {
+                return Err(VersionBlockError::InvalidChildRange);
+            }
         }
     }
     Ok(node)
@@ -243,13 +305,18 @@ fn parse_node(
 
 fn find_child<'a>(block: &[u8], node: &'a Node, key: &[u8]) -> Option<&'a Node> {
     node.children.iter().find(|child| {
-        block.get(child.key.clone()).is_some_and(|candidate| candidate.eq_ignore_ascii_case(key))
+        block
+            .get(child.key.clone())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(key))
     })
 }
 
 fn query_value(node: &Node) -> Result<VersionQueryValue, VersionBlockError> {
     let length = u32::try_from(node.value.len()).map_err(|_| VersionBlockError::LengthOverflow)?;
-    Ok(VersionQueryValue { offset: node.value.start, length })
+    Ok(VersionQueryValue {
+        offset: node.value.start,
+        length,
+    })
 }
 
 enum SerializeError<E> {
@@ -267,7 +334,9 @@ fn serialize_node<E>(
     append(output, &[0, 0, 0, 0]).map_err(SerializeError::Block)?;
     let key = utf16_string(source, node.key.clone()).map_err(SerializeError::Block)?;
     let key_bytes = encode_ansi(&key).map_err(SerializeError::Text)?;
-    if key_bytes.contains(&0) { return Err(SerializeError::Block(VersionBlockError::UnterminatedKey)); }
+    if key_bytes.contains(&0) {
+        return Err(SerializeError::Block(VersionBlockError::UnterminatedKey));
+    }
     append(output, &key_bytes).map_err(SerializeError::Block)?;
     append(output, &[0]).map_err(SerializeError::Block)?;
     pad4(output).map_err(SerializeError::Block)?;
@@ -276,7 +345,8 @@ fn serialize_node<E>(
         let text = utf16_string(source, node.value.clone()).map_err(SerializeError::Block)?;
         encode_ansi(&text).map_err(SerializeError::Text)?
     } else {
-        let source_value = source.get(node.value.clone())
+        let source_value = source
+            .get(node.value.clone())
             .ok_or_else(|| SerializeError::Block(VersionBlockError::InvalidValueRange))?;
         copy_bytes(source_value).map_err(SerializeError::Block)?
     };
@@ -289,7 +359,9 @@ fn serialize_node<E>(
             serialize_node(source, child, output, encode_ansi)?;
         }
     }
-    let length = output.len().checked_sub(start)
+    let length = output
+        .len()
+        .checked_sub(start)
         .ok_or_else(|| SerializeError::Block(VersionBlockError::LengthOverflow))?;
     let length_word = u16::try_from(length)
         .map_err(|_| SerializeError::Block(VersionBlockError::LengthOverflow))?;
@@ -302,12 +374,14 @@ fn serialize_node<E>(
 }
 
 fn utf16_string(block: &[u8], range: Range<usize>) -> Result<Vec<u16>, VersionBlockError> {
-    if range.start > range.end || range.end > block.len() || range.len() % 2 != 0 {
+    if range.start > range.end || range.end > block.len() || !range.len().is_multiple_of(2) {
         return Err(VersionBlockError::InvalidValueRange);
     }
     let mut output = Vec::new();
-    output.try_reserve_exact(range.len() / 2).map_err(|_| VersionBlockError::AllocationFailed)?;
-    for pair in block[range].chunks_exact(2) {
+    output
+        .try_reserve_exact(range.len() / 2)
+        .map_err(|_| VersionBlockError::AllocationFailed)?;
+    for pair in block[range].as_chunks::<2>().0 {
         output.push(u16::from_le_bytes([pair[0], pair[1]]));
     }
     Ok(output)
@@ -315,20 +389,30 @@ fn utf16_string(block: &[u8], range: Range<usize>) -> Result<Vec<u16>, VersionBl
 
 fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, VersionBlockError> {
     let mut output = Vec::new();
-    output.try_reserve_exact(bytes.len()).map_err(|_| VersionBlockError::AllocationFailed)?;
+    output
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| VersionBlockError::AllocationFailed)?;
     output.extend_from_slice(bytes);
     Ok(output)
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, VersionBlockError> {
-    let end = offset.checked_add(2).ok_or(VersionBlockError::TruncatedHeader)?;
-    let pair = bytes.get(offset..end).ok_or(VersionBlockError::TruncatedHeader)?;
+    let end = offset
+        .checked_add(2)
+        .ok_or(VersionBlockError::TruncatedHeader)?;
+    let pair = bytes
+        .get(offset..end)
+        .ok_or(VersionBlockError::TruncatedHeader)?;
     Ok(u16::from_le_bytes([pair[0], pair[1]]))
 }
 
 fn write_u16(bytes: &mut [u8], offset: usize, value: u16) -> Result<(), VersionBlockError> {
-    let end = offset.checked_add(2).ok_or(VersionBlockError::LengthOverflow)?;
-    let target = bytes.get_mut(offset..end).ok_or(VersionBlockError::LengthOverflow)?;
+    let end = offset
+        .checked_add(2)
+        .ok_or(VersionBlockError::LengthOverflow)?;
+    let target = bytes
+        .get_mut(offset..end)
+        .ok_or(VersionBlockError::LengthOverflow)?;
     target.copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
@@ -338,7 +422,9 @@ fn align4(value: usize) -> Option<usize> {
 }
 
 fn append(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), VersionBlockError> {
-    output.try_reserve(bytes.len()).map_err(|_| VersionBlockError::AllocationFailed)?;
+    output
+        .try_reserve(bytes.len())
+        .map_err(|_| VersionBlockError::AllocationFailed)?;
     output.extend_from_slice(bytes);
     Ok(())
 }
@@ -346,7 +432,9 @@ fn append(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), VersionBlockError> {
 fn pad4(output: &mut Vec<u8>) -> Result<(), VersionBlockError> {
     let aligned = align4(output.len()).ok_or(VersionBlockError::LengthOverflow)?;
     let padding = aligned - output.len();
-    output.try_reserve(padding).map_err(|_| VersionBlockError::AllocationFailed)?;
+    output
+        .try_reserve(padding)
+        .map_err(|_| VersionBlockError::AllocationFailed)?;
     output.resize(aligned, 0);
     Ok(())
 }

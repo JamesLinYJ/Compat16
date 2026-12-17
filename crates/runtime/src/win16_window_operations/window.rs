@@ -1,5 +1,7 @@
 //! USER window request marshalling.
 
+use crate::invocation::{ReturnSite, Win16Call};
+
 use super::*;
 
 // Windows 3.1 WINDOWS.H relationships. GetWindow accepts this set; an invalid
@@ -27,14 +29,14 @@ impl Win16State {
         match request {
             Request::User(win16_abi::Win16UserRequest::Window(
                 request @ (win16_abi::Win16UserWindowRequest::CreateCaret { .. }
-                    | win16_abi::Win16UserWindowRequest::DestroyCaret
-                    | win16_abi::Win16UserWindowRequest::SetCaretPos { .. }
-                    | win16_abi::Win16UserWindowRequest::HideCaret { .. }
-                    | win16_abi::Win16UserWindowRequest::ShowCaret { .. }
-                    | win16_abi::Win16UserWindowRequest::GetCaretPos { .. }),
-            )) => self.begin_caret_request(
-                registers, memory, host, request, return_to, return_kind,
-            ),
+                | win16_abi::Win16UserWindowRequest::DestroyCaret
+                | win16_abi::Win16UserWindowRequest::SetCaretPos { .. }
+                | win16_abi::Win16UserWindowRequest::HideCaret { .. }
+                | win16_abi::Win16UserWindowRequest::ShowCaret { .. }
+                | win16_abi::Win16UserWindowRequest::GetCaretPos { .. }),
+            )) => {
+                self.begin_caret_request(registers, memory, host, request, return_to, return_kind)
+            }
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::GetClassName {
                     window,
@@ -56,19 +58,29 @@ impl Win16State {
                 let pointer =
                     self.checked_guest_range(output, usize::from(capacity), Access::Write, memory)?;
                 let output_range = super::super::guest_ranges::GuestOutputRange::capture(
-                    self, memory, pointer, usize::from(capacity),
+                    self,
+                    memory,
+                    pointer,
+                    usize::from(capacity),
                 )?;
                 self.submit_call(
-                    registers,
-                    memory,
-                    host,
+                    Win16Call {
+                        registers,
+                        memory,
+                        host,
+                    },
                     Win16WindowCall::GetClassName {
                         window: self.native_window(window),
                         capacity,
                     },
-                    Win16WindowCallOutput::ClassName { range: output_range, capacity },
-                    return_to,
-                    return_kind,
+                    Win16WindowCallOutput::ClassName {
+                        range: output_range,
+                        capacity,
+                    },
+                    ReturnSite {
+                        return_to,
+                        return_kind,
+                    },
                     None,
                 )
             }
@@ -105,61 +117,108 @@ impl Win16State {
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::FlashWindow { window, invert },
             )) => self.submit_call(
-                registers, memory, host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16WindowCall::FlashWindow {
-                    window: self.native_window(window), invert: invert != 0,
+                    window: self.native_window(window),
+                    invert: invert != 0,
                 },
                 Win16WindowCallOutput::Boolean,
-                return_to, return_kind, None,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+                None,
             ),
             // Native BOOL is validated internally; typed Void preserves guest AX/DX.
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::CloseWindow { window },
             )) => self.submit_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16WindowCall::CloseWindow {
                     window: self.native_window(window),
                 },
                 Win16WindowCallOutput::Boolean,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 None,
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::OpenIcon { window },
             )) => self.submit_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16WindowCall::OpenIcon {
                     window: self.native_window(window),
                 },
                 Win16WindowCallOutput::Boolean,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 None,
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::ArrangeIconicWindows { window },
             )) => self.submit_call(
-                registers, memory, host,
-                Win16WindowCall::ArrangeIconicWindows { window: self.native_window(window) },
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                Win16WindowCall::ArrangeIconicWindows {
+                    window: self.native_window(window),
+                },
                 Win16WindowCallOutput::Integer,
-                return_to, return_kind, None,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
+                None,
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::CascadeChildWindows { parent, flags },
             )) => self.begin_arrange_children(
-                registers, memory, host, parent, flags,
-                crate::Win16ChildArrangeMode::Cascade, return_to, return_kind,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                parent,
+                flags,
+                crate::Win16ChildArrangeMode::Cascade,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::TileChildWindows { parent, flags },
             )) => self.begin_arrange_children(
-                registers, memory, host, parent, flags,
-                crate::Win16ChildArrangeMode::Tile, return_to, return_kind,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
+                parent,
+                flags,
+                crate::Win16ChildArrangeMode::Tile,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::IsIconic { window },
@@ -249,15 +308,19 @@ impl Win16State {
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::DestroyWindow { window },
             )) => self.submit_call(
-                registers,
-                memory,
-                host,
+                Win16Call {
+                    registers,
+                    memory,
+                    host,
+                },
                 Win16WindowCall::DestroyWindow {
                     window: self.native_window(window),
                 },
                 Win16WindowCallOutput::None,
-                return_to,
-                return_kind,
+                ReturnSite {
+                    return_to,
+                    return_kind,
+                },
                 Some(window),
             ),
             Request::User(win16_abi::Win16UserRequest::Window(
@@ -393,10 +456,23 @@ impl Win16State {
                 win16_abi::Win16UserWindowRequest::WindowFromDC { dc },
             )) => {
                 let Some(dc) = self.guest_gdi.dc(dc) else {
-                    return self.complete_return(registers, return_to.0, return_to.1, return_to.2, 0, return_kind);
+                    return self.complete_return(
+                        registers,
+                        return_to.0,
+                        return_to.1,
+                        return_to.2,
+                        0,
+                        return_kind,
+                    );
                 };
-                self.submit_value_call(registers, memory, host,
-                    Win16WindowCall::WindowFromDc { dc }, return_to, return_kind)
+                self.submit_value_call(
+                    registers,
+                    memory,
+                    host,
+                    Win16WindowCall::WindowFromDc { dc },
+                    return_to,
+                    return_kind,
+                )
             }
             Request::User(win16_abi::Win16UserRequest::Window(
                 win16_abi::Win16UserWindowRequest::GetDesktopWindow,
@@ -429,18 +505,30 @@ impl Win16State {
 
     fn begin_arrange_children(
         &mut self,
-        registers: &mut Registers,
-        memory: &mut Memory,
-        host: &mut impl RuntimeHost,
+        call_state: Win16Call<'_, impl crate::RuntimeHost>,
         parent: u16,
         flags: u16,
         mode: crate::Win16ChildArrangeMode,
-        return_to: (u16, u16, u32),
-        return_kind: Win16ReturnKind,
+        return_site: ReturnSite,
     ) -> Result<Option<u8>, RuntimeError> {
+        let Win16Call {
+            registers,
+            memory,
+            host,
+        } = call_state;
+        let ReturnSite {
+            return_to,
+            return_kind,
+        } = return_site;
+
         let Some(&parent_native) = self.window_handles.get(&parent).filter(|_| parent != 0) else {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0, return_kind,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                return_kind,
             );
         };
         let mut children = Vec::new();
@@ -454,13 +542,20 @@ impl Win16State {
         }
         if children.is_empty() {
             return self.complete_return(
-                registers, return_to.0, return_to.1, return_to.2, 0, return_kind,
+                registers,
+                return_to.0,
+                return_to.1,
+                return_to.2,
+                0,
+                return_kind,
             );
         }
         self.submit_call(
-            registers,
-            memory,
-            host,
+            Win16Call {
+                registers,
+                memory,
+                host,
+            },
             Win16WindowCall::ArrangeChildWindows {
                 parent: parent_native,
                 children,
@@ -468,8 +563,10 @@ impl Win16State {
                 mode,
             },
             Win16WindowCallOutput::Integer,
-            return_to,
-            return_kind,
+            ReturnSite {
+                return_to,
+                return_kind,
+            },
             None,
         )
     }

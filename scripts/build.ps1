@@ -427,6 +427,7 @@ try {
             'LICENSE',
             'LICENSES/NOTICE.txt',
             'LICENSES/DEPENDENCIES.txt',
+            'LICENSES/JIT-DEPENDENCIES.txt',
             'LICENSES/Microsoft-MS-DOS-MIT.txt',
             'manifest.json'
         ))

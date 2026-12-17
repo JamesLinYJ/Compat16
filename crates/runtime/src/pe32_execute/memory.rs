@@ -1,8 +1,6 @@
 use std::cell::Cell;
 
-use guest_core::{
-    AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, memory::Memory,
-};
+use guest_core::{AtomicMemoryRange, GuestMemory, MemoryError, PhysAddr, memory::Memory};
 
 use crate::{DiagnosticKind as Kind, RuntimeError};
 

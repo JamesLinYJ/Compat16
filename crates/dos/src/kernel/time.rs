@@ -1,8 +1,8 @@
 //! MS-DOS INT 21h Get Date (2Ah) and Get Time (2Ch).
 
+use super::DosKernel;
 use crate::{DosAction, DosError, DosHost};
 use guest_core::Registers;
-use super::DosKernel;
 
 impl DosKernel {
     pub(super) fn get_date_time(

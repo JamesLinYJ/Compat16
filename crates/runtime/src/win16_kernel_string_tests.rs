@@ -1,6 +1,9 @@
 //! KERNEL.352 `lstrcatn` results for a filled destination buffer.
 
-use super::super::{ImportBinding, test_support::{NoHost, tiny_ne_executable}};
+use super::super::{
+    ImportBinding,
+    test_support::{NoHost, tiny_ne_executable},
+};
 use crate::Runtime;
 use guest_core::{PhysAddr, Selector};
 use win16_abi::{
@@ -16,15 +19,26 @@ fn runtime() -> Runtime {
 }
 
 fn place(runtime: &mut Runtime, base: u32, bytes: &[u8], rights: AccessRights) -> u32 {
-    runtime.memory.write_physical(PhysAddr(base), bytes).unwrap();
-    let selector = runtime.win16.as_mut().unwrap().selectors
-        .alloc_block(PhysAddr(base), bytes.len() as u32, rights, &runtime.memory).unwrap();
+    runtime
+        .memory
+        .write_physical(PhysAddr(base), bytes)
+        .unwrap();
+    let selector = runtime
+        .win16
+        .as_mut()
+        .unwrap()
+        .selectors
+        .alloc_block(PhysAddr(base), bytes.len() as u32, rights, &runtime.memory)
+        .unwrap();
     SegmentedPointer::new(selector, 0).far_value()
 }
 
 fn read_physical(runtime: &Runtime, base: u32, len: usize) -> Vec<u8> {
     let mut bytes = vec![0; len];
-    runtime.memory.read_physical(PhysAddr(base), &mut bytes).unwrap();
+    runtime
+        .memory
+        .read_physical(PhysAddr(base), &mut bytes)
+        .unwrap();
     bytes
 }
 
@@ -32,14 +46,23 @@ fn call(runtime: &mut Runtime, destination: u32, source: u32, limit: u16) -> u32
     call_string_service(runtime, 352, destination, source, limit)
 }
 
-fn call_string_service(runtime: &mut Runtime, ordinal: u16, destination: u32, source: u32, limit: u16) -> u32 {
+fn call_string_service(
+    runtime: &mut Runtime,
+    ordinal: u16,
+    destination: u32,
+    source: u32,
+    limit: u16,
+) -> u32 {
     use Win16Argument::{Dword, Word};
     let descriptor = lookup_export(b"KERNEL", ExportLookupTarget::Ordinal(ordinal)).unwrap();
     assert_eq!(descriptor.return_kind, Win16ReturnKind::FarPointer);
     let Win16ExportStackCleanup::Fixed(cleanup) = descriptor.stack_cleanup else {
         panic!("expected a fixed Pascal frame");
     };
-    assert_eq!((cleanup.callee_pop_bytes, cleanup.caller_pop_bytes), (10, 0));
+    assert_eq!(
+        (cleanup.callee_pop_bytes, cleanup.caller_pop_bytes),
+        (10, 0)
+    );
     let return_cs = runtime.cpu.regs.cs;
     let return_ip = 0x12_u16;
     let stack = runtime.cpu.regs.sp();
@@ -55,19 +78,38 @@ fn call_string_service(runtime: &mut Runtime, ordinal: u16, destination: u32, so
     }
     assert_eq!(frame.len(), 4 + usize::from(cleanup.callee_pop_bytes));
     let state = runtime.win16.as_mut().unwrap();
-    let pointer = state.selectors.pointer_from_raw(Selector(runtime.cpu.regs.ss), stack).unwrap();
-    state.selectors.write(&mut runtime.memory, pointer, &frame).unwrap();
+    let pointer = state
+        .selectors
+        .pointer_from_raw(Selector(runtime.cpu.regs.ss), stack)
+        .unwrap();
+    state
+        .selectors
+        .write(&mut runtime.memory, pointer, &frame)
+        .unwrap();
     let slot = state.bindings.len();
     state.bindings.push(ImportBinding::Supported(descriptor));
     runtime.cpu.regs.cs = state.gate_selector.0;
     runtime.cpu.regs.set_ip((slot * 2) as u16);
     runtime.cpu.regs.set_ax(0xa55a);
     runtime.cpu.regs.set_dx(0x5aa5);
-    assert_eq!(state.dispatch(
-        &mut runtime.cpu, &mut runtime.memory, &mut runtime.dos, &mut NoHost, 0,
-    ).unwrap(), None);
     assert_eq!(
-        (runtime.cpu.regs.cs, runtime.cpu.regs.ip(), runtime.cpu.regs.sp()),
+        state
+            .dispatch(
+                &mut runtime.cpu,
+                &mut runtime.memory,
+                &mut runtime.dos,
+                &mut NoHost,
+                0,
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        (
+            runtime.cpu.regs.cs,
+            runtime.cpu.regs.ip(),
+            runtime.cpu.regs.sp()
+        ),
         (return_cs, return_ip, stack + frame.len() as u16),
     );
     u32::from(runtime.cpu.regs.dx()) << 16 | u32::from(runtime.cpu.regs.ax())
@@ -83,8 +125,16 @@ fn lstrcatn_returns_a_filled_destination_without_writing() {
     ] {
         let mut runtime = runtime();
         let destination = place(&mut runtime, DEST_BASE, bytes, rights);
-        let source = place(&mut runtime, SOURCE_BASE, b"more\0", AccessRights::read_only());
-        assert_eq!(call(&mut runtime, destination, source, bytes.len() as u16), destination);
+        let source = place(
+            &mut runtime,
+            SOURCE_BASE,
+            b"more\0",
+            AccessRights::read_only(),
+        );
+        assert_eq!(
+            call(&mut runtime, destination, source, bytes.len() as u16),
+            destination
+        );
         assert_eq!(read_physical(&runtime, DEST_BASE, bytes.len()), bytes);
         assert_eq!(read_physical(&runtime, SOURCE_BASE, 5), b"more\0");
     }
@@ -93,8 +143,18 @@ fn lstrcatn_returns_a_filled_destination_without_writing() {
 #[test]
 fn lstrcatn_appends_within_the_declared_byte_limit() {
     let mut runtime = runtime();
-    let destination = place(&mut runtime, DEST_BASE, b"\0???", AccessRights::read_write());
-    let source = place(&mut runtime, SOURCE_BASE, b"\x81\x40Z\0", AccessRights::read_only());
+    let destination = place(
+        &mut runtime,
+        DEST_BASE,
+        b"\0???",
+        AccessRights::read_write(),
+    );
+    let source = place(
+        &mut runtime,
+        SOURCE_BASE,
+        b"\x81\x40Z\0",
+        AccessRights::read_only(),
+    );
     assert_eq!(call(&mut runtime, destination, source, 3), destination);
     // Two guest bytes fit before the terminator. The next source byte does not.
     assert_eq!(read_physical(&runtime, DEST_BASE, 4), b"\x81\x40\0?");
@@ -104,7 +164,12 @@ fn lstrcatn_appends_within_the_declared_byte_limit() {
 #[test]
 fn lstrcatn_empty_source_keeps_the_existing_terminator() {
     let mut runtime = runtime();
-    let destination = place(&mut runtime, DEST_BASE, b"AB\0xx", AccessRights::read_write());
+    let destination = place(
+        &mut runtime,
+        DEST_BASE,
+        b"AB\0xx",
+        AccessRights::read_write(),
+    );
     let source = place(&mut runtime, SOURCE_BASE, b"\0", AccessRights::read_only());
     assert_eq!(call(&mut runtime, destination, source, 5), destination);
     assert_eq!(read_physical(&runtime, DEST_BASE, 5), b"AB\0xx");
@@ -115,7 +180,10 @@ fn nonpositive_limit_returns_without_accessing_either_far_pointer() {
     for (ordinal, expected) in [(352, 0xffff_0000), (353, 0)] {
         for limit in [0, 0x8000, 0xffff] {
             let mut runtime = runtime();
-            assert_eq!(call_string_service(&mut runtime, ordinal, 0xffff_0000, 0, limit), expected);
+            assert_eq!(
+                call_string_service(&mut runtime, ordinal, 0xffff_0000, 0, limit),
+                expected
+            );
         }
     }
 }
@@ -134,8 +202,18 @@ fn lstrcatn_missing_destination_and_readonly_append_return_null() {
 #[test]
 fn lstrcatn_reads_only_the_source_bytes_that_fit() {
     let mut runtime = runtime();
-    let destination = place(&mut runtime, DEST_BASE, b"A\0??!", AccessRights::read_write());
-    let source = place(&mut runtime, SOURCE_BASE, &[0x81, 0x40], AccessRights::read_only());
+    let destination = place(
+        &mut runtime,
+        DEST_BASE,
+        b"A\0??!",
+        AccessRights::read_write(),
+    );
+    let source = place(
+        &mut runtime,
+        SOURCE_BASE,
+        &[0x81, 0x40],
+        AccessRights::read_only(),
+    );
     assert_eq!(call(&mut runtime, destination, source, 4), destination);
     assert_eq!(read_physical(&runtime, DEST_BASE, 5), b"A\x81\x40\0!");
 }

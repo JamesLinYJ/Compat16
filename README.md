@@ -55,21 +55,27 @@ Supply the legacy application and its companion files yourself. Use the console 
 
 Open `compat16w.exe` and drop a program into the window. Choose its arguments and working directory, then select **Run**. Closing the launcher leaves running programs open. Recent programs, settings and logs are in `%LOCALAPPDATA%\Compat16`.
 
+For DOS programs, the GUI launcher uses one resizable window for text and VGA output. The console launcher accepts `--dos-window` for the same display. Use `--local-dos-drive` to map the working directory as the DOS drive root. This option alone does not isolate a program from Windows. Compat16 provides [built-in DPMI](verification/dpmi.md) for 16-bit and 32-bit DOS clients, including DJGPP programs. EWSnake runs without `CWSDPMI.EXE`.
+
 For scripts, use `--command-tail TEXT` before `PROGRAM` to preserve spacing and quotes. Omit additional positional arguments. Use `--working-directory PATH` to override the default program folder.
 
 Choose `--code-page 437` for US English or `--code-page 936` for Simplified Chinese. Use `--dos-version 7.00` for a program that checks for DOS 7. The default reported version is 5.00.
 
 For diagnostics, `--cpu-engine interpreter` disables JIT, `--no-jit-cache` disables disk caching, and `--jit-stats` shows counters.
 
+### Verification
+
+Run `.\scripts\verify.ps1` on Windows for the TLA+ models, Tear property tests, MSVC tests and startup diagnostics. See [verification](verification/README.md) for the prerequisites and the separate Kani, Lean and Anneal proofs. The [Win16 and DOS startup checks](verification/guests/README.md) use the native Windows launchers and require a separate opt-in download.
+
 ### Optional profile guided optimization
 
-PGO uses the pinned Rust 1.99.0 profiler runtime, its bundled COFF linker, and the `llvm-tools-preview` component. Install that optional component into the same Rust installation used by the build script. For the project-local toolchain:
+PGO uses the pinned Rust 1.100.1 profiler runtime, its bundled COFF linker, and the `llvm-tools-preview` component. Install that optional component into the same Rust installation used by the build script. For the project-local toolchain:
 
 ```powershell
 $previousRustupHome = $env:RUSTUP_HOME
 try {
     $env:RUSTUP_HOME = Join-Path $PWD '.dev\rustup'
-    .\.dev\cargo\bin\rustup.exe component add llvm-tools-preview --toolchain 1.99.0
+    .\.dev\cargo\bin\rustup.exe component add llvm-tools-preview --toolchain 1.100.1
 } finally { $env:RUSTUP_HOME = $previousRustupHome }
 ```
 
@@ -150,11 +156,17 @@ Compat16 可在 Windows AMD64 和 ARM64 上运行旧版 x86 DOS 和 Win16 程序
 
 打开 `compat16w.exe`，将程序拖入窗口，设置参数和工作目录后选择“运行”。关闭启动窗口不会结束已运行的程序。最近运行记录、设置和日志位于 `%LOCALAPPDATA%\Compat16`。
 
+图形启动器为每个 DOS 程序提供一个可调整大小的窗口，用于文本和 VGA 显示。控制台启动器可加 `--dos-window` 启用相同的显示方式。`--local-dos-drive` 将工作目录映射为 DOS 盘根目录，单独使用时不能隔离程序对 Windows 的访问。Compat16 为 16 位和 32 位 DOS 客户端提供[内置 DPMI](verification/dpmi.md)，支持 DJGPP 程序。EWSnake 可直接启动，无需 `CWSDPMI.EXE`。
+
 脚本可在 `PROGRAM` 前使用 `--command-tail TEXT` 保留空格和引号，此时请省略其他位置参数。用 `--working-directory PATH` 可将默认工作目录从程序所在文件夹改到其他位置。
 
 美国英语程序可选 `--code-page 437`，简体中文程序可选 `--code-page 936`。如果程序会检查 DOS 7，可用 `--dos-version 7.00` 更改报告版本，默认为 5.00。
 
 排查问题时，`--cpu-engine interpreter` 可关闭 JIT，`--no-jit-cache` 可关闭磁盘缓存，`--jit-stats` 可显示统计信息。
+
+### 正确性验证
+
+在 Windows 上运行 `.\scripts\verify.ps1`，默认执行 TLA+ 有限模型检查、Tear 属性测试、MSVC 测试和启动诊断。[验证说明](verification/README.md)列出了环境要求和单独保留的 Kani、Lean、Anneal 证明。[Win16 与 DOS 启动测试](verification/guests/README.md)使用原生 Windows 启动器，样本需另行选择下载。
 
 ### 可选的 PGO 优化
 

@@ -12,8 +12,12 @@ pub(crate) fn execute(
     _request: Win16DisplayDibRequest,
     host: &mut impl RuntimeHost,
 ) -> Result<u32, RuntimeError> {
-    host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap,
-        "Win16 DisplayDib cannot take over the host display in full-screen VGA mode")
-        .with_context("Win16 DISPDIB DisplayDib"));
+    host.report_diagnostic(
+        &Diagnostic::warning(
+            Kind::CompatibilityGap,
+            "Win16 DisplayDib cannot take over the host display in full-screen VGA mode",
+        )
+        .with_context("Win16 DISPDIB DisplayDib"),
+    );
     Ok(DISPLAY_DIB_NOT_SUPPORTED)
 }

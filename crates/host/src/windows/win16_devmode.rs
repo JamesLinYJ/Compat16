@@ -167,7 +167,7 @@ fn fixed_to_guest(
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(source.len());
-    codec.from_wide_bounded(&source[..end], 31)
+    codec.encode_from_utf16_bounded(&source[..end], 31)
 }
 
 fn fixed_to_wide(

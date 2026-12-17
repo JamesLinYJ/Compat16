@@ -18,10 +18,10 @@ unsafe extern "system" fn query_proc(hwnd: HWND, message: u32, wp: WPARAM, lp: L
     if message == WM_QUERYOPEN {
         QUERY_COUNT.with(|value| value.set(value.get() + 1));
         let action = QUERY_ACTION.with(|slot| slot.borrow_mut().take());
-        if let Some(action) = action {
-            if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action)) {
-                CALLBACK_PANIC.with(|slot| *slot.borrow_mut() = Some(error));
-            }
+        if let Some(action) = action
+            && let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action))
+        {
+            CALLBACK_PANIC.with(|slot| *slot.borrow_mut() = Some(error));
         }
         return QUERY_ALLOW.with(|value| isize::from(value.get()));
     }

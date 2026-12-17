@@ -1,7 +1,7 @@
 //! Stack decoder for `DISPDIB.1 DisplayDib`.
 
-use crate::{Win16Argument, Win16Error};
 use super::request::display_dib::Win16DisplayDibRequest;
+use crate::{Win16Argument, Win16Error};
 
 pub fn decode(
     module: &[u8],

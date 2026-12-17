@@ -73,7 +73,11 @@ impl Channel {
     fn status(&self) -> u8 {
         (u8::from(self.out) << 7)
             | (u8::from(self.null_count) << 6)
-            | (match self.access { Access::Lsb => 1, Access::Msb => 2, Access::LsbThenMsb => 3 } << 4)
+            | (match self.access {
+                Access::Lsb => 1,
+                Access::Msb => 2,
+                Access::LsbThenMsb => 3,
+            } << 4)
             | (self.mode_bits << 1)
             | u8::from(self.bcd)
     }
@@ -120,11 +124,17 @@ impl Channel {
             (value, high)
         } else if self.access == Access::LsbThenMsb {
             if !self.read_high {
-                let value = self.live_read_latch.unwrap_or_else(|| encode_count(self.count, self.bcd));
+                let value = self
+                    .live_read_latch
+                    .unwrap_or_else(|| encode_count(self.count, self.bcd));
                 self.live_read_latch = Some(value);
                 (value, false)
             } else {
-                (self.live_read_latch.unwrap_or_else(|| encode_count(self.count, self.bcd)), true)
+                (
+                    self.live_read_latch
+                        .unwrap_or_else(|| encode_count(self.count, self.bcd)),
+                    true,
+                )
             }
         } else {
             (encode_count(self.count, self.bcd), false)
@@ -133,7 +143,13 @@ impl Channel {
         let byte = match self.access {
             Access::Lsb => value as u8,
             Access::Msb => (value >> 8) as u8,
-            Access::LsbThenMsb => if high { (value >> 8) as u8 } else { value as u8 },
+            Access::LsbThenMsb => {
+                if high {
+                    (value >> 8) as u8
+                } else {
+                    value as u8
+                }
+            }
         };
 
         if latched {
@@ -176,10 +192,16 @@ impl Channel {
             detail: "8254 BCD counter digit is outside 0 through 9",
         })?;
         if self.mode() == 2 && count == 1 {
-            return Err(PortError::InvalidState { port, detail: "8254 mode 2 does not permit an initial count of one" });
+            return Err(PortError::InvalidState {
+                port,
+                detail: "8254 mode 2 does not permit an initial count of one",
+            });
         }
         if self.mode() == 3 && count == 1 {
-            return Err(PortError::InvalidState { port, detail: "8254 mode 3 requires an initial count of at least two" });
+            return Err(PortError::InvalidState {
+                port,
+                detail: "8254 mode 3 requires an initial count of at least two",
+            });
         }
 
         let was_running = if self.access == Access::LsbThenMsb && self.write_high {
@@ -345,7 +367,8 @@ impl Channel {
         let period = self.reload;
         let first_wrap = u64::from(period - self.phase);
         let rose = ticks >= first_wrap;
-        self.phase = ((u64::from(self.phase) + ticks % u64::from(period)) % u64::from(period)) as u32;
+        self.phase =
+            ((u64::from(self.phase) + ticks % u64::from(period)) % u64::from(period)) as u32;
         self.update_periodic_output(square);
         self.update_periodic_count(square);
         (!old_out && self.out) || rose || rose_at_reload
@@ -365,13 +388,19 @@ impl Channel {
             let high_len = self.reload.div_ceil(2);
             if self.phase < high_len {
                 if self.reload & 1 != 0 && self.phase != 0 {
-                    self.reload.saturating_sub(1).saturating_sub((self.phase - 1).saturating_mul(2))
+                    self.reload
+                        .saturating_sub(1)
+                        .saturating_sub((self.phase - 1).saturating_mul(2))
                 } else {
                     self.reload.saturating_sub(self.phase.saturating_mul(2))
                 }
             } else {
                 let low_phase = self.phase - high_len;
-                let low_start = if self.reload & 1 != 0 { self.reload - 1 } else { self.reload };
+                let low_start = if self.reload & 1 != 0 {
+                    self.reload - 1
+                } else {
+                    self.reload
+                };
                 low_start.saturating_sub(low_phase.saturating_mul(2))
             }
         } else if self.phase == 0 {
@@ -438,18 +467,25 @@ impl Default for Pit8254 {
 
 impl Pit8254 {
     pub fn new() -> Self {
-        Self { channels: [Channel::new(true), Channel::new(true), Channel::new(false)] }
+        Self {
+            channels: [Channel::new(true), Channel::new(true), Channel::new(false)],
+        }
     }
 
     pub fn set_gate(&mut self, channel: u8, high: bool) -> Result<bool, PortError> {
         let Some(channel) = self.channels.get_mut(usize::from(channel)) else {
-            return Err(PortError::InternalInvariant { port: 0x40 + u16::from(channel), detail: "8254 counter index is out of range" });
+            return Err(PortError::InternalInvariant {
+                port: 0x40 + u16::from(channel),
+                detail: "8254 counter index is out of range",
+            });
         };
         Ok(channel.set_gate(high))
     }
 
     pub fn output(&self, channel: u8) -> Option<bool> {
-        self.channels.get(usize::from(channel)).map(|counter| counter.out)
+        self.channels
+            .get(usize::from(channel))
+            .map(|counter| counter.out)
     }
 
     /// Advances all channels; returns true if channel 0 produced a rising
@@ -463,7 +499,10 @@ impl Pit8254 {
 
     pub(super) fn read_counter(&mut self, channel: u8) -> Result<u8, PortError> {
         let Some(channel) = self.channels.get_mut(usize::from(channel)) else {
-            return Err(PortError::InternalInvariant { port: 0x40 + u16::from(channel), detail: "8254 counter index is out of range" });
+            return Err(PortError::InternalInvariant {
+                port: 0x40 + u16::from(channel),
+                detail: "8254 counter index is out of range",
+            });
         };
         Ok(channel.read())
     }
@@ -471,7 +510,10 @@ impl Pit8254 {
     pub(super) fn write_counter(&mut self, channel: u8, value: u8) -> Result<(), PortError> {
         let port = 0x40 + u16::from(channel);
         let Some(channel) = self.channels.get_mut(usize::from(channel)) else {
-            return Err(PortError::InternalInvariant { port, detail: "8254 counter index is out of range" });
+            return Err(PortError::InternalInvariant {
+                port,
+                detail: "8254 counter index is out of range",
+            });
         };
         channel.write(value, port)
     }
@@ -480,7 +522,10 @@ impl Pit8254 {
         let select = value >> 6;
         if select == 3 {
             if value & 1 != 0 {
-                return Err(PortError::InvalidState { port: 0x43, detail: "8254 read-back command reserved bit must be zero" });
+                return Err(PortError::InvalidState {
+                    port: 0x43,
+                    detail: "8254 read-back command reserved bit must be zero",
+                });
             }
             self.read_back(value);
             return Ok(());
@@ -504,13 +549,13 @@ impl Pit8254 {
     fn read_back(&mut self, command: u8) {
         let latch_count = command & 0x20 == 0;
         let latch_status = command & 0x10 == 0;
-        for index in 0..3 {
+        for (index, channel) in self.channels.iter_mut().enumerate() {
             if command & (1 << (index + 1)) != 0 {
                 if latch_count {
-                    self.channels[index].latch_count();
+                    channel.latch_count();
                 }
                 if latch_status {
-                    self.channels[index].latch_status();
+                    channel.latch_status();
                 }
             }
         }

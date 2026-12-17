@@ -1,5 +1,7 @@
 //! LoadModule selects a guest library or an owned executable startup.
 
+use crate::invocation::GuestExecution;
+
 use super::*;
 use crate::{Win16HostProgramLoadInput, Win16HostShellExecutionOperation};
 use win16_abi::{Win16ModuleReference, load_module::LoadModuleParameters};
@@ -9,12 +11,12 @@ impl Win16State {
         &mut self,
         module: &Win16ModuleReference,
         parameters: u32,
-        cpu: &mut Cpu,
-        dos: &mut DosKernel,
-        memory: &mut Memory,
+        execution: GuestExecution<'_>,
         host: &mut impl RuntimeHost,
         return_to: (u16, u16, u32),
     ) -> Result<Option<u8>, RuntimeError> {
+        let GuestExecution { cpu, dos, memory } = execution;
+
         let existing = self.module_handle(module);
         let name = match module {
             Win16ModuleReference::Name(name) => name.clone(),
@@ -106,9 +108,7 @@ impl Win16State {
             return self.begin_load_library_image(
                 &path,
                 Some(image),
-                cpu,
-                dos,
-                memory,
+                GuestExecution { cpu, dos, memory },
                 host,
                 return_to,
             );

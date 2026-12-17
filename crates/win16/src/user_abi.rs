@@ -35,13 +35,22 @@ impl WindowPlacement16 {
     pub fn decode(bytes: &[u8; Self::SIZE]) -> Self {
         let value: wire::WindowPlacement16Wire = zerocopy::transmute!(*bytes);
         Self {
-            length: value.length.get(), flags: value.flags.get(),
+            length: value.length.get(),
+            flags: value.flags.get(),
             show_command: value.show_command.get(),
-            minimum: Point16 { x: value.minimum[0].get(), y: value.minimum[1].get() },
-            maximum: Point16 { x: value.maximum[0].get(), y: value.maximum[1].get() },
+            minimum: Point16 {
+                x: value.minimum[0].get(),
+                y: value.minimum[1].get(),
+            },
+            maximum: Point16 {
+                x: value.maximum[0].get(),
+                y: value.maximum[1].get(),
+            },
             normal: crate::Rect16 {
-                left: value.normal[0].get(), top: value.normal[1].get(),
-                right: value.normal[2].get(), bottom: value.normal[3].get(),
+                left: value.normal[0].get(),
+                top: value.normal[1].get(),
+                right: value.normal[2].get(),
+                bottom: value.normal[3].get(),
             },
         }
     }
@@ -49,12 +58,17 @@ impl WindowPlacement16 {
     pub fn encode(self) -> [u8; Self::SIZE] {
         use zerocopy::byteorder::little_endian::{I16, U16};
         zerocopy::transmute!(wire::WindowPlacement16Wire {
-            length: U16::new(self.length), flags: U16::new(self.flags),
+            length: U16::new(self.length),
+            flags: U16::new(self.flags),
             show_command: U16::new(self.show_command),
             minimum: [I16::new(self.minimum.x), I16::new(self.minimum.y)],
             maximum: [I16::new(self.maximum.x), I16::new(self.maximum.y)],
-            normal: [I16::new(self.normal.left), I16::new(self.normal.top),
-                I16::new(self.normal.right), I16::new(self.normal.bottom)],
+            normal: [
+                I16::new(self.normal.left),
+                I16::new(self.normal.top),
+                I16::new(self.normal.right),
+                I16::new(self.normal.bottom)
+            ],
         })
     }
 }
@@ -115,13 +129,17 @@ impl Point16 {
 
     pub fn decode(bytes: &[u8; Self::SIZE]) -> Self {
         let value: wire::Point16Wire = zerocopy::transmute!(*bytes);
-        Self { x: value.x.get(), y: value.y.get() }
+        Self {
+            x: value.x.get(),
+            y: value.y.get(),
+        }
     }
 
     pub fn encode(self) -> [u8; Self::SIZE] {
         use zerocopy::byteorder::little_endian::I16;
         zerocopy::transmute!(wire::Point16Wire {
-            x: I16::new(self.x), y: I16::new(self.y),
+            x: I16::new(self.x),
+            y: I16::new(self.y),
         })
     }
 }
@@ -192,7 +210,9 @@ impl WndClass16 {
         memory: &impl GuestMemory,
         pointer: SegmentedPointer,
     ) -> Result<Self, Win16Error> {
-        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(selectors, memory, pointer)?))
+        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(
+            selectors, memory, pointer,
+        )?))
     }
 
     /// Writes one structure after validating the guest selector, rights, and
@@ -298,7 +318,9 @@ impl CreateStruct16 {
         memory: &impl GuestMemory,
         pointer: SegmentedPointer,
     ) -> Result<Self, Win16Error> {
-        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(selectors, memory, pointer)?))
+        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(
+            selectors, memory, pointer,
+        )?))
     }
 
     /// Writes one structure after validating the guest selector, rights, and
@@ -356,7 +378,9 @@ impl Msg16 {
         memory: &impl GuestMemory,
         pointer: SegmentedPointer,
     ) -> Result<Self, Win16Error> {
-        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(selectors, memory, pointer)?))
+        Ok(Self::decode(&read_guest::<{ Self::SIZE }>(
+            selectors, memory, pointer,
+        )?))
     }
 
     /// Writes one structure after validating the guest selector, rights, and

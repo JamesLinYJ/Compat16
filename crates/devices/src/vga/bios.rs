@@ -5,8 +5,11 @@
 //! (pp. 2-20–2-22 and 2-39–2-43). Values are derived from the modeled adapter;
 //! unimplemented optional services are left unsupported.
 
-use super::{modes::{self, ModeInfo, ModeKind}, VgaDevice};
-use crate::{bios::BDA_BASE, DeviceError};
+use super::{
+    VgaDevice,
+    modes::{self, ModeInfo, ModeKind},
+};
+use crate::{DeviceError, bios::BDA_BASE};
 use guest_core::{GuestMemory, PhysAddr, Registers, real_address};
 
 pub const FUNCTIONALITY_SEGMENT: u16 = 0xf000;
@@ -32,11 +35,13 @@ pub fn functionality_table() -> [u8; FUNCTIONALITY_BYTES] {
 
     // Text-mode scan lines available: 200, 350, and 400 respectively.
     for mode in 0_u8..=0x13 {
-        let Some(info) = modes::mode_info(mode) else { continue };
+        let Some(info) = modes::mode_info(mode) else {
+            continue;
+        };
         if !matches!(info.kind, ModeKind::Text) {
             continue;
         }
-        match u16::from(info.rows) * u16::from(info.char_height) {
+        match info.rows * u16::from(info.char_height) {
             200 => table[0x07] |= 1 << 0,
             350 => table[0x07] |= 1 << 1,
             400 => table[0x07] |= 1 << 2,
@@ -87,7 +92,14 @@ fn dispatch_palette(
     memory: &mut impl GuestMemory,
 ) -> Result<(), DeviceError> {
     if let Some(table) = PaletteTable::decode(regs) {
-        return table.dispatch(vga, &mut RealPaletteBuffer { memory, segment: regs.es, offset: regs.dx() });
+        return table.dispatch(
+            vga,
+            &mut RealPaletteBuffer {
+                memory,
+                segment: regs.es,
+                offset: regs.dx(),
+            },
+        );
     }
     match regs.al() {
         0x00 => {
@@ -117,11 +129,7 @@ fn dispatch_palette(
         0x10 => {
             let index = regs.bx();
             if index <= u16::from(u8::MAX) {
-                set_dac_register(
-                    vga,
-                    index as u8,
-                    [regs.dh(), regs.ch(), regs.cl()],
-                );
+                set_dac_register(vga, index as u8, [regs.dh(), regs.ch(), regs.cl()]);
             }
         }
         0x13 => {
@@ -151,10 +159,8 @@ fn dispatch_palette(
             // state, so preserve the caller's registers as the BIOS does for
             // unsupported optional functions.
         }
-        0x1b => {
-            if regs.bx() <= u16::from(u8::MAX) {
-                grayscale_palette(vga, regs.bx() as u8, regs.cx());
-            }
+        0x1b if regs.bx() <= u16::from(u8::MAX) => {
+            grayscale_palette(vga, regs.bx() as u8, regs.cx());
         }
         // IBM reserves several values and specifies no action for other
         // systems/subfunctions. Preserve their registers and device state.
@@ -192,7 +198,9 @@ fn set_dac_register(vga: &VgaDevice, index: u8, color: [u8; 3]) {
 }
 
 fn grayscale_palette(vga: &VgaDevice, first: u8, count: u16) {
-    if count == 0 { return; }
+    if count == 0 {
+        return;
+    }
     let mut state = vga.borrow_mut();
     let mut changed = false;
     for displacement in 0..count {
@@ -200,15 +208,17 @@ fn grayscale_palette(vga: &VgaDevice, first: u8, count: u16) {
         let [red, green, blue] = state.palette[index];
         // IBM specifies a weighted sum of 30% red, 59% green, and 11% blue.
         // Integer division keeps the six-bit DAC result within its range.
-        let gray = ((30 * u16::from(red) + 59 * u16::from(green)
-            + 11 * u16::from(blue)) / 100) as u8;
+        let gray =
+            ((30 * u16::from(red) + 59 * u16::from(green) + 11 * u16::from(blue)) / 100) as u8;
         let value = [gray; 3];
         if state.palette[index] != value {
             state.palette[index] = value;
             changed = true;
         }
     }
-    if changed { state.mark_changed(); }
+    if changed {
+        state.mark_changed();
+    }
 }
 
 /// One complete ES:DX operand. The caller supplies the address domain and
@@ -235,13 +245,23 @@ impl PaletteTable {
             0x1009 => Some(Self::GetAttributes),
             // Neither case dereferences ES:DX, even when ES is null.
             0x1012 | 0x1017 if regs.bx() > 255 || regs.cx() == 0 => Some(Self::Empty),
-            0x1012 => Some(Self::SetDac { first: regs.bl(), count: regs.cx() }),
-            0x1017 => Some(Self::GetDac { first: regs.bl(), count: regs.cx() }),
+            0x1012 => Some(Self::SetDac {
+                first: regs.bl(),
+                count: regs.cx(),
+            }),
+            0x1017 => Some(Self::GetDac {
+                first: regs.bl(),
+                count: regs.cx(),
+            }),
             _ => None,
         }
     }
 
-    pub fn dispatch<B: PaletteBuffer>(self, vga: &VgaDevice, buffer: &mut B) -> Result<(), B::Error> {
+    pub fn dispatch<B: PaletteBuffer>(
+        self,
+        vga: &VgaDevice,
+        buffer: &mut B,
+    ) -> Result<(), B::Error> {
         // Guest memory can itself map this VGA device. Never hold a VGA
         // borrow across a transfer, or change the palette before a full read.
         match self {
@@ -251,7 +271,9 @@ impl PaletteTable {
                 buffer.read(&mut bytes)?;
                 let values = bytes.map(|value| value & COLOR_REGISTER_MASK);
                 let mut state = vga.borrow_mut();
-                if state.attribute[..16] != values[..16] || state.attribute[ATTRIBUTE_OVERSCAN] != values[16] {
+                if state.attribute[..16] != values[..16]
+                    || state.attribute[ATTRIBUTE_OVERSCAN] != values[16]
+                {
                     state.attribute[..16].copy_from_slice(&values[..16]);
                     state.attribute[ATTRIBUTE_OVERSCAN] = values[16];
                     state.mark_changed();
@@ -270,15 +292,18 @@ impl PaletteTable {
                 buffer.read(&mut bytes)?;
                 let mut state = vga.borrow_mut();
                 let mut changed = false;
-                for (index, triple) in bytes.chunks_exact(3).enumerate() {
+                for (index, triple) in bytes.as_chunks::<3>().0.iter().enumerate() {
                     let slot = usize::from(first.wrapping_add(index as u8));
-                    let value = [triple[0], triple[1], triple[2]].map(|component| component & COLOR_REGISTER_MASK);
+                    let value = [triple[0], triple[1], triple[2]]
+                        .map(|component| component & COLOR_REGISTER_MASK);
                     if state.palette[slot] != value {
                         state.palette[slot] = value;
                         changed = true;
                     }
                 }
-                if changed { state.mark_changed(); }
+                if changed {
+                    state.mark_changed();
+                }
             }
             Self::GetDac { first, count } => {
                 let mut bytes = Vec::with_capacity(usize::from(count) * 3);
@@ -324,7 +349,10 @@ pub(crate) fn read_guest_buffer(
         memory.validate_read(*address, *chunk_length)?;
     }
     for (address, output_offset, chunk_length) in chunks {
-        memory.read(address, &mut bytes[output_offset..output_offset + chunk_length])?;
+        memory.read(
+            address,
+            &mut bytes[output_offset..output_offset + chunk_length],
+        )?;
     }
     Ok(())
 }
@@ -335,7 +363,9 @@ fn write_guest_buffer(
     offset: u16,
     bytes: &[u8],
 ) -> Result<(), DeviceError> {
-    if bytes.is_empty() { return Ok(()); }
+    if bytes.is_empty() {
+        return Ok(());
+    }
     let chunks = far_buffer_chunks(segment, offset, bytes.len());
     for (address, _, chunk_length) in &chunks {
         memory.validate_write(*address, *chunk_length)?;
@@ -354,7 +384,11 @@ fn far_buffer_chunks(segment: u16, offset: u16, length: usize) -> Vec<(PhysAddr,
     while remaining != 0 {
         let until_wrap = 0x1_0000 - usize::from(current_offset);
         let chunk_length = remaining.min(until_wrap);
-        chunks.push((real_address(segment, current_offset), data_offset, chunk_length));
+        chunks.push((
+            real_address(segment, current_offset),
+            data_offset,
+            chunk_length,
+        ));
         remaining -= chunk_length;
         data_offset += chunk_length;
         current_offset = 0;
@@ -422,9 +456,13 @@ pub fn functionality_state(
     memory: &impl GuestMemory,
     table_segment: u16,
 ) -> Result<Option<[u8; STATE_BYTES]>, DeviceError> {
-    if request != 0 { return Ok(None); }
+    if request != 0 {
+        return Ok(None);
+    }
     let state = vga.borrow();
-    let Some(info) = modes::mode_info(state.bios_mode) else { return Ok(None) };
+    let Some(info) = modes::mode_info(state.bios_mode) else {
+        return Ok(None);
+    };
     let mode = state.bios_mode;
     let mode_register_3x8 = state.cga_mode_control;
     let mode_register_3x9 = state.cga_color_control;
@@ -497,7 +535,9 @@ fn mode_color_count(info: ModeInfo) -> u16 {
 }
 
 fn mode_page_count(info: ModeInfo) -> u8 {
-    if info.page_bytes == 0 { return 1; }
+    if info.page_bytes == 0 {
+        return 1;
+    }
     let address_space = match info.kind {
         ModeKind::Text => 0x8000,
         ModeKind::Cga1 | ModeKind::Cga2 => 0x4000,

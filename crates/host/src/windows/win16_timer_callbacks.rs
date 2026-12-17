@@ -16,16 +16,16 @@ pub(in crate::windows::win16_windows) unsafe extern "system" fn host_timer_proc(
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         dispatch_timer_proc(hwnd, timer_id, time)
     }));
-    if outcome.is_err() {
-        if let Some(state) = worker_context() {
-            fail_worker(
-                &state,
-                RuntimeError::new(
-                    Kind::InternalInvariant,
-                    "native Win16 TIMERPROC panicked; native callbacks were canceled",
-                ),
-            );
-        }
+    if outcome.is_err()
+        && let Some(state) = worker_context()
+    {
+        fail_worker(
+            &state,
+            RuntimeError::new(
+                Kind::InternalInvariant,
+                "native Win16 TIMERPROC panicked; native callbacks were canceled",
+            ),
+        );
     }
 }
 

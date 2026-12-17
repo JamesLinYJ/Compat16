@@ -1,5 +1,7 @@
 //! WAVE runtime ownership and guest WAVEHDR16 marshalling; native buffers stay host-owned.
 
+use crate::invocation::{DeviceCallback, GuestIo};
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -22,42 +24,41 @@ mod codec;
 use codec::{WaveFormatRead, read_wave_data, read_wave_format};
 #[path = "win16_multimedia_buffers_calls.rs"]
 mod calls;
-#[path = "win16_multimedia_buffers_close.rs"]
-mod close;
 #[path = "win16_multimedia_buffers_cleanup.rs"]
 mod cleanup;
-#[path = "win16_multimedia_buffers_native_shutdown.rs"]
-mod native_shutdown;
-#[path = "win16_multimedia_buffers_proof.rs"]
-mod proof;
+#[path = "win16_multimedia_buffers_close.rs"]
+mod close;
 #[path = "win16_multimedia_buffers_device_caps.rs"]
 mod device_caps;
+#[path = "win16_multimedia_buffers_native_shutdown.rs"]
+mod native_shutdown;
 #[path = "win16_multimedia_buffers_notifications.rs"]
 mod notifications;
 #[path = "win16_multimedia_buffers_open_call.rs"]
 mod open_call;
+#[path = "win16_multimedia_buffers_proof.rs"]
+mod proof;
 pub(in crate::win16_runtime) use cleanup::WaveCallbackCancellationReason;
-#[path = "win16_multimedia_buffers_volume.rs"]
-mod volume;
-#[path = "win16_multimedia_buffers_window_wait.rs"]
-mod window_wait;
-#[path = "win16_multimedia_buffers_user_posts.rs"]
-mod user_posts;
 #[path = "win16_multimedia_buffers_events.rs"]
 mod events;
 #[path = "win16_multimedia_buffers_identity.rs"]
 mod identity;
+#[path = "win16_multimedia_buffers_user_posts.rs"]
+mod user_posts;
+#[path = "win16_multimedia_buffers_volume.rs"]
+mod volume;
+#[path = "win16_multimedia_buffers_window_wait.rs"]
+mod window_wait;
 use identity::WaveCallbackRoute;
 pub(in crate::win16_runtime) use identity::{WaveCallbackReceipt, WaveTaskIdentity};
 
 use super::guest_ranges::{GuestInputRange, GuestOutputRange, commit_guest_writes};
+use super::window_post::WindowPostAttempt;
 use super::{
     Win16State, far_callback::Win16FarCallbackConvention, far_callback::Win16FarCallbackReturn,
 };
-use super::window_post::WindowPostAttempt;
 use crate::{
-    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16GuestNotificationSource,
+    Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost, Win16GuestNotificationSource,
 };
 
 // Windows 3.1 MMSYSTEM.H / MMSYSTEM.INC values; native WAVEHDR is never overlaid on guest RAM.
@@ -249,17 +250,19 @@ impl Win16WaveState {
     }
 
     pub(super) fn native_sources_quiescent(&self) -> bool {
-        self.devices.iter().all(|device| {
-            device.closing && device.producer_quiescence_sequence.is_some()
-        }) && self.headers.is_empty() && self.pending_callbacks.is_empty()
+        self.devices
+            .iter()
+            .all(|device| device.closing && device.producer_quiescence_sequence.is_some())
+            && self.headers.is_empty()
+            && self.pending_callbacks.is_empty()
             && self.pending_host_events.is_empty()
     }
 
     fn allocate_device_generation(&mut self) -> Result<u64, RuntimeError> {
         let generation = self.next_device_generation;
-        self.next_device_generation = generation.checked_add(1).ok_or_else(|| {
-            wave_invariant("Win16 WAVE device generations are exhausted")
-        })?;
+        self.next_device_generation = generation
+            .checked_add(1)
+            .ok_or_else(|| wave_invariant("Win16 WAVE device generations are exhausted"))?;
         if generation == 0 {
             return Err(wave_invariant("Win16 WAVE device generation is zero"));
         }
@@ -291,14 +294,14 @@ impl Win16State {
                 match result {
                     // The Win16 return is a UINT word. Wrapping a wider native
                     // count would report the wrong number of devices.
-                    Win16HostWaveResult::DeviceCount(count) => u16::try_from(count)
-                        .map(u32::from)
-                        .map_err(|_| {
+                    Win16HostWaveResult::DeviceCount(count) => {
+                        u16::try_from(count).map(u32::from).map_err(|_| {
                             RuntimeError::new(
                                 Kind::CompatibilityGap,
                                 "native WAVE device count does not fit the Win16 return word",
                             )
-                        })?,
+                        })?
+                    }
                     _ => {
                         return Err(wave_invariant(
                             "WAVE device count returned the wrong result",
@@ -368,11 +371,12 @@ impl Win16State {
                 output_handle,
                 device,
                 format,
-                callback,
-                instance,
-                flags,
-                memory,
-                host,
+                DeviceCallback {
+                    callback_far: callback,
+                    instance,
+                    flags,
+                },
+                GuestIo { memory, host },
             )?,
             Win16WaveRequest::PrepareHeader {
                 direction,
@@ -487,14 +491,14 @@ impl Win16State {
         // waveOutPrepareHeader and waveOutWrite set WHDR_PREPARED, WHDR_DONE,
         // and WHDR_INQUEUE without clearing the loop bits.
         let current_flags = record.flags_range.read(self, memory)?;
-        let current_flags = u32::from_le_bytes(current_flags.as_slice().try_into().map_err(|_| {
-            wave_invariant("WAVE header flag span is not four bytes")
-        })?);
+        let current_flags = u32::from_le_bytes(
+            current_flags
+                .as_slice()
+                .try_into()
+                .map_err(|_| wave_invariant("WAVE header flag span is not four bytes"))?,
+        );
         let flags = (current_flags & !WHDR_DRIVER_OWNED) | (state.flags & WHDR_DRIVER_OWNED);
-        writes.push((
-            record.flags_range.clone(),
-            wave_bytes(flags.to_le_bytes())?,
-        ));
+        writes.push((record.flags_range.clone(), wave_bytes(flags.to_le_bytes())?));
         if record.direction == Win16WaveDirection::Input {
             writes.push((
                 record.bytes_recorded_range.clone(),
@@ -555,7 +559,6 @@ impl Win16State {
         self.wave_audio.warned_unsupported = true;
         host.report_diagnostic(&Diagnostic::warning(Kind::CompatibilityGap, message));
     }
-
 }
 
 impl Win16WaveState {
@@ -576,8 +579,10 @@ impl Win16WaveState {
 
     fn device(&self, handle: u16, direction: Win16WaveDirection) -> Option<&WaveDeviceRecord> {
         self.devices.iter().find(|record| {
-            record.published && record.guest_handle == handle
-                && record.direction == direction && !record.closing
+            record.published
+                && record.guest_handle == handle
+                && record.direction == direction
+                && !record.closing
         })
     }
 
@@ -587,7 +592,11 @@ impl Win16WaveState {
             .find(|record| record.guest_handle == handle && record.header_far == far)
     }
 
-    fn header_by_host(&self, device: Win16HostWaveDevice, buffer: Win16HostWaveBuffer) -> Option<&WaveHeaderRecord> {
+    fn header_by_host(
+        &self,
+        device: Win16HostWaveDevice,
+        buffer: Win16HostWaveBuffer,
+    ) -> Option<&WaveHeaderRecord> {
         self.headers
             .iter()
             .find(|record| record.host_device == device && record.host_buffer == buffer)

@@ -11,34 +11,33 @@ pub(super) fn abandon_until_terminal(owner: &mut NativeNcbOwner) {
     if !owner.cancel_requested {
         super::cancel_native(owner);
     }
-    loop {
-        // SAFETY: WaitForSingleObject waits on a handle this process owns.
-        match unsafe { WaitForSingleObject(owner.event, u32::MAX) } {
-            WAIT_OBJECT_0 => {
-                owner.terminal = true;
-                owner.in_flight = false;
-                super::mark_native_terminal(&owner.wake_status);
-                close_after_terminal(owner);
-                return;
-            }
-            WAIT_TIMEOUT => park_after_failed_wait(
-                owner,
-                RuntimeError::new(
-                    Kind::HostFailure,
-                    "infinite NetBIOS event wait timed out without native terminal proof",
-                ),
-            ),
-            WAIT_FAILED => {
-                park_after_failed_wait(owner, last_error("wait for abandoned NetBIOS native owner"))
-            }
-            _ => park_after_failed_wait(
-                owner,
-                RuntimeError::new(
-                    Kind::HostFailure,
-                    "unexpected native NetBIOS event wait result cannot prove completion",
-                ),
-            ),
+    wait_for_terminal(owner, "wait for abandoned NetBIOS native owner");
+    close_after_terminal(owner);
+}
+
+fn wait_for_terminal(owner: &mut NativeNcbOwner, operation: &'static str) {
+    // SAFETY: WaitForSingleObject waits on a handle this process owns.
+    match unsafe { WaitForSingleObject(owner.event, u32::MAX) } {
+        WAIT_OBJECT_0 => {
+            owner.terminal = true;
+            owner.in_flight = false;
+            super::mark_native_terminal(&owner.wake_status);
         }
+        WAIT_TIMEOUT => park_after_failed_wait(
+            owner,
+            RuntimeError::new(
+                Kind::HostFailure,
+                "infinite NetBIOS event wait timed out without native terminal proof",
+            ),
+        ),
+        WAIT_FAILED => park_after_failed_wait(owner, last_error(operation)),
+        _ => park_after_failed_wait(
+            owner,
+            RuntimeError::new(
+                Kind::HostFailure,
+                "unexpected native NetBIOS event wait result cannot prove completion",
+            ),
+        ),
     }
 }
 
@@ -104,35 +103,7 @@ impl Drop for NativeNcbOwner {
             if !self.cancel_requested {
                 super::cancel_native(self);
             }
-            loop {
-                // SAFETY: WaitForSingleObject waits on a handle this process owns.
-                match unsafe { WaitForSingleObject(self.event, u32::MAX) } {
-                    WAIT_OBJECT_0 => {
-                        self.terminal = true;
-                        self.in_flight = false;
-                        super::mark_native_terminal(&self.wake_status);
-                        break;
-                    }
-                    WAIT_TIMEOUT => park_after_failed_wait(
-                        self,
-                        RuntimeError::new(
-                            Kind::HostFailure,
-                            "infinite NetBIOS event wait timed out without native terminal proof",
-                        ),
-                    ),
-                    WAIT_FAILED => park_after_failed_wait(
-                        self,
-                        last_error("wait for in-flight NetBIOS owner during worker drop"),
-                    ),
-                    _ => park_after_failed_wait(
-                        self,
-                        RuntimeError::new(
-                            Kind::HostFailure,
-                            "unexpected native NetBIOS event wait result cannot prove completion",
-                        ),
-                    ),
-                }
-            }
+            wait_for_terminal(self, "wait for in-flight NetBIOS owner during worker drop");
         }
         if !self.event.is_null() && self.terminal {
             if (crate::windows::win32_safe::close_handle(self.event)) != 0 {

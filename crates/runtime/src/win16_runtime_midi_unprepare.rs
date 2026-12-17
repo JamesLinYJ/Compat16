@@ -2,14 +2,17 @@
 
 use guest_core::memory::Memory;
 use std::{error::Error, fmt, sync::Arc};
-use win16_abi::{Win16MidiDirection as GuestDirection, MIDIHDR16_SIZE};
+use win16_abi::{MIDIHDR16_SIZE, Win16MidiDirection as GuestDirection};
 
-use super::{Win16State, MHDR_DONE, MHDR_INQUEUE, MHDR_PREPARED, MIDIERR_UNPREPARED,
-    MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM, MMSYSERR_NOERROR};
 use super::calls::{is_guest_pointer_error, midi_invariant};
-use crate::{RuntimeError, RuntimeHost,
-    Win16HostMidiCall as HostCall, Win16HostMidiDirection as HostDirection,
-    Win16HostMidiResult as HostResult};
+use super::{
+    MHDR_DONE, MHDR_INQUEUE, MHDR_PREPARED, MIDIERR_UNPREPARED, MMSYSERR_INVALHANDLE,
+    MMSYSERR_INVALPARAM, MMSYSERR_NOERROR, Win16State,
+};
+use crate::{
+    RuntimeError, RuntimeHost, Win16HostMidiCall as HostCall,
+    Win16HostMidiDirection as HostDirection, Win16HostMidiResult as HostResult,
+};
 
 impl Win16State {
     pub(super) fn midi_unprepare(
@@ -48,9 +51,7 @@ impl Win16State {
                 ));
             }
             self.commit_pending_unprepare(&record, state, memory)?;
-            let _ = self.recycle_retired_midi_header(
-                guest_device, header_far, memory, host,
-            )?;
+            let _ = self.recycle_retired_midi_header(guest_device, header_far, memory, host)?;
             return Ok(native_result);
         }
         if !record.prepared || record.retired {
@@ -72,18 +73,23 @@ impl Win16State {
             ));
         };
         if result != MMSYSERR_NOERROR {
-            if state.as_ref().is_some_and(|state| state.header != record.host_header) {
+            if state
+                .as_ref()
+                .is_some_and(|state| state.header != record.host_header)
+            {
                 return Err(midi_invariant(
                     "failed MIDI unprepare returned a different header",
                 ));
             }
             return Ok(result);
         }
-        let state = state.ok_or_else(|| {
-            midi_invariant("successful MIDI unprepare returned no header state")
-        })?;
+        let state = state
+            .ok_or_else(|| midi_invariant("successful MIDI unprepare returned no header state"))?;
 
-        let Some(live) = self.midi.headers.iter_mut()
+        let Some(live) = self
+            .midi
+            .headers
+            .iter_mut()
             .find(|entry| entry.host_header == record.host_header)
         else {
             return Err(midi_invariant("unprepare lost the exact guest MIDI header"));
@@ -94,9 +100,7 @@ impl Win16State {
         live.pending_unprepare_native_result = Some(result);
 
         self.commit_pending_unprepare(&record, &state, memory)?;
-        let _ = self.recycle_retired_midi_header(
-            guest_device, header_far, memory, host,
-        )?;
+        let _ = self.recycle_retired_midi_header(guest_device, header_far, memory, host)?;
         Ok(result)
     }
 
@@ -122,7 +126,10 @@ impl Win16State {
                 ),
             ));
         }
-        let Some(live) = self.midi.headers.iter_mut()
+        let Some(live) = self
+            .midi
+            .headers
+            .iter_mut()
             .find(|entry| entry.host_header == record.host_header)
         else {
             return Err(midi_invariant(
@@ -141,12 +148,14 @@ impl Win16State {
         header: crate::Win16HostMidiHeader,
         error: RuntimeError,
     ) -> RuntimeError {
-        let Some(live) = self.midi.headers.iter_mut()
+        let Some(live) = self
+            .midi
+            .headers
+            .iter_mut()
             .find(|entry| entry.host_header == header)
         else {
-            return error.with_context(
-                "MIDI unprepare projection failure lost its exact runtime owner",
-            );
+            return error
+                .with_context("MIDI unprepare projection failure lost its exact runtime owner");
         };
         let first = match live.pending_unprepare_failure.as_ref() {
             Some(first) => Arc::clone(first),

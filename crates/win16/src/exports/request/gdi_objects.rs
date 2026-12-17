@@ -4,14 +4,38 @@ use super::super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Win16GdiObjectsRequest {
-    CreateMetaFile { path: Option<Vec<u8>> },
-    CloseMetaFile { dc: u16 },
-    GetMetaFile { path: Vec<u8> },
-    PlayMetaFile { dc: u16, metafile: u16 },
-    EnumMetaFile { dc: u16, metafile: u16, procedure: u32, parameter: u32 },
-    PlayMetaFileRecord { dc: u16, table: u32, record: u32, object_count: u16 },
-    CopyMetaFile { metafile: u16, path: Option<Vec<u8>> },
-    DeleteMetaFile { metafile: u16 },
+    CreateMetaFile {
+        path: Option<Vec<u8>>,
+    },
+    CloseMetaFile {
+        dc: u16,
+    },
+    GetMetaFile {
+        path: Vec<u8>,
+    },
+    PlayMetaFile {
+        dc: u16,
+        metafile: u16,
+    },
+    EnumMetaFile {
+        dc: u16,
+        metafile: u16,
+        procedure: u32,
+        parameter: u32,
+    },
+    PlayMetaFileRecord {
+        dc: u16,
+        table: u32,
+        record: u32,
+        object_count: u16,
+    },
+    CopyMetaFile {
+        metafile: u16,
+        path: Option<Vec<u8>>,
+    },
+    DeleteMetaFile {
+        metafile: u16,
+    },
 
     /// Enumerate LOGPEN16 or LOGBRUSH16 through a checked guest FAR callback.
     EnumObjects {
@@ -117,7 +141,9 @@ pub enum Win16GdiObjectsRequest {
         object: u16,
     },
     /// Invalidate a brush/palette realization without deleting its identity.
-    UnrealizeObject { object: u16 },
+    UnrealizeObject {
+        object: u16,
+    },
 
     /// Query a device capability through the runtime's translated guest HDC.
     /// The capability selector is a signed Win16 `INT` value.
@@ -160,8 +186,14 @@ pub enum Win16GdiObjectsRequest {
     },
 
     /// Win16 metafile bits retain the original guest global-memory identity.
-    GetMetaFileBits { metafile: u16 },
-    SetMetaFileBits { bits: u16 },
+    GetMetaFileBits {
+        metafile: u16,
+    },
+    SetMetaFileBits {
+        bits: u16,
+    },
     /// Transfer the block to the shared global-memory class via GMEM_MODIFY.
-    SetMetaFileBitsBetter { bits: u16 },
+    SetMetaFileBitsBetter {
+        bits: u16,
+    },
 }

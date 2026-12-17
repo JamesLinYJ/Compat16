@@ -37,8 +37,16 @@ impl Win16State {
             let mut heap = match LocalHeap::open(&mut bytes) {
                 Ok(heap) => heap,
                 Err(LocalHeapError::Uninitialized | LocalHeapError::OutOfMemory) => return Ok(0),
-                Err(_) if self.truncated_local_heap(selector, address, old_size as usize, memory)? =>
-                    return Ok(0),
+                Err(_)
+                    if self.truncated_local_heap(
+                        selector,
+                        address,
+                        old_size as usize,
+                        memory,
+                    )? =>
+                {
+                    return Ok(0);
+                }
                 Err(error) => return Err(heap_error(error)),
             };
             let floor = floor.saturating_sub(u32::from(heap.first_offset())) as u16;
@@ -120,8 +128,8 @@ impl Win16State {
             AutomaticDataOwner::Library { allocation, .. } => Some((allocation, 1)),
             AutomaticDataOwner::Main { .. } => None,
         };
-        if let Some((allocation, baseline)) = allocation_pin {
-            if self
+        if let Some((allocation, baseline)) = allocation_pin
+            && (self
                 .heap
                 .page_lock_count(allocation)
                 .map_err(crate::runtime_error)?
@@ -130,10 +138,9 @@ impl Win16State {
                     .heap
                     .internal_pin_count(allocation)
                     .map_err(crate::runtime_error)?
-                    != baseline
-            {
-                return Ok(None);
-            }
+                    != baseline)
+        {
+            return Ok(None);
         }
         let targets = match self
             .selectors

@@ -21,15 +21,14 @@ const ABSENT_PRINTER_STATUS: u8 = PRINTER_TIMEOUT | PRINTER_IO_ERROR;
 /// ignored with the input register frame intact instead of terminating the
 /// guest.
 pub(crate) fn dispatch(regs: &mut Registers) {
-    match regs.ah() {
-        0x00..=0x02 => regs.set_ah(ABSENT_PRINTER_STATUS),
-        _ => {}
+    if let 0x00..=0x02 = regs.ah() {
+        regs.set_ah(ABSENT_PRINTER_STATUS)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch, ABSENT_PRINTER_STATUS};
+    use super::{ABSENT_PRINTER_STATUS, dispatch};
     use guest_core::Registers;
 
     fn input_regs(function: u8) -> Registers {

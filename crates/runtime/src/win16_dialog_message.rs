@@ -1,12 +1,12 @@
 //! Marshal guest MSG16 values for the native dialog manager.
 
-use win16_abi::{user_abi::Msg16, Win16ReturnKind};
+use win16_abi::{Win16ReturnKind, user_abi::Msg16};
 
 use crate::{
     Diagnostic, DiagnosticKind as Kind, RuntimeError, RuntimeHost,
-    Win16HostDialogOperation as DialogOperation, Win16HostPoint,
-    Win16HostQueuedMessage, Win16HostUserServiceOperation, Win16MessageParam,
-    Win16MessageSource, Win16ScalarMessage, Win16WindowInputMessage,
+    Win16HostDialogOperation as DialogOperation, Win16HostPoint, Win16HostQueuedMessage,
+    Win16HostUserServiceOperation, Win16MessageParam, Win16MessageSource, Win16ScalarMessage,
+    Win16WindowInputMessage,
 };
 
 use super::{FamilyCompletion, Win16State, Win16UserFamilyPreparation};
@@ -37,23 +37,22 @@ pub(super) fn prepare(
     } else if Win16WindowInputMessage::accepts(message.message) {
         // Includes WM_NEXTDLGCTL. Its low word chooses a control HWND16 or a
         // direction word; an unmapped nonzero control fails closed below.
-        let Some(input) = state.window_input_from_guest(
-            message.message,
-            message.w_param,
-            message.l_param,
-        ) else {
+        let Some(input) =
+            state.window_input_from_guest(message.message, message.w_param, message.l_param)
+        else {
             host.report_diagnostic(&Diagnostic::warning(
                 Kind::CompatibilityGap,
-                format!("IsDialogMessage 0x{:04X} has an unmapped HWND parameter",
-                    message.message),
+                format!(
+                    "IsDialogMessage 0x{:04X} has an unmapped HWND parameter",
+                    message.message
+                ),
             ));
             return Ok(Win16UserFamilyPreparation::immediate(0, return_kind));
         };
         Win16MessageParam::WindowInput(input)
     } else if message.message == 0x0111 {
-        let command = super::super::messages::unpack_win16_command(
-            message.w_param, message.l_param,
-        );
+        let command =
+            super::super::messages::unpack_win16_command(message.w_param, message.l_param);
         let control = if command.control == 0 {
             None
         } else if let Some(control) = state.window_handles.get(&command.control).copied() {
@@ -61,8 +60,10 @@ pub(super) fn prepare(
         } else {
             host.report_diagnostic(&Diagnostic::warning(
                 Kind::CompatibilityGap,
-                format!("IsDialogMessage WM_COMMAND refers to unmapped HWND16 0x{:04X}",
-                    command.control),
+                format!(
+                    "IsDialogMessage WM_COMMAND refers to unmapped HWND16 0x{:04X}",
+                    command.control
+                ),
             ));
             return Ok(Win16UserFamilyPreparation::immediate(0, return_kind));
         };
@@ -94,8 +95,10 @@ pub(super) fn prepare(
         // structures that do not have an owned conversion yet.
         host.report_diagnostic(&Diagnostic::warning(
             Kind::CompatibilityGap,
-            format!("IsDialogMessage cannot safely marshal Win16 message 0x{:04X}",
-                message.message),
+            format!(
+                "IsDialogMessage cannot safely marshal Win16 message 0x{:04X}",
+                message.message
+            ),
         ));
         return Ok(Win16UserFamilyPreparation::immediate(0, return_kind));
     };
@@ -107,7 +110,11 @@ pub(super) fn prepare(
                 source: Win16MessageSource::GuestMessage,
                 window,
                 message: message.message,
-                w_param: if matches!(parameter, Win16MessageParam::DdeTerminate { .. }) { 0 } else { message.w_param },
+                w_param: if matches!(parameter, Win16MessageParam::DdeTerminate { .. }) {
+                    0
+                } else {
+                    message.w_param
+                },
                 l_param: parameter,
                 time: message.time,
                 point: Win16HostPoint {

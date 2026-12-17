@@ -1,3 +1,5 @@
+use crate::invocation::GuestExecution;
+
 use super::*;
 
 pub(in crate::win16_runtime) fn advance_sequence(
@@ -5,11 +7,15 @@ pub(in crate::win16_runtime) fn advance_sequence(
     owner: OwnerId,
     operation: Win16Ole1OperationId,
     disposition: Win16Ole1ClientDdeDisposition,
-    cpu: &mut Cpu,
-    _dos: &mut DosKernel,
-    _memory: &mut Memory,
+    execution: GuestExecution<'_>,
     host: &mut impl RuntimeHost,
 ) -> Result<Option<Win16Ole1ClientDdeDisposition>, RuntimeError> {
+    let GuestExecution {
+        cpu,
+        dos: _dos,
+        memory: _memory,
+    } = execution;
+
     let Some(index) = state
         .ole1_client_documents
         .pending_dde_methods

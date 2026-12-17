@@ -1,5 +1,7 @@
 //! GDI bitmap services used by the Win16 device request decoder.
 
+use crate::invocation::BlitRegion;
+
 use super::*;
 
 impl Win16State {
@@ -25,17 +27,24 @@ impl Win16State {
     pub(super) fn wing_stretch_blt(
         &mut self,
         destination: u16,
-        destination_x: i16,
-        destination_y: i16,
-        destination_width: i16,
-        destination_height: i16,
+        destination_region: BlitRegion,
         source: u16,
-        source_x: i16,
-        source_y: i16,
-        source_width: i16,
-        source_height: i16,
+        source_region: BlitRegion,
         host: &mut impl RuntimeHost,
     ) -> Result<u32, RuntimeError> {
+        let BlitRegion {
+            x: destination_x,
+            y: destination_y,
+            width: destination_width,
+            height: destination_height,
+        } = destination_region;
+        let BlitRegion {
+            x: source_x,
+            y: source_y,
+            width: source_width,
+            height: source_height,
+        } = source_region;
+
         let (Some(destination), Some(source)) =
             (self.guest_gdi.dc(destination), self.guest_gdi.dc(source))
         else {
@@ -117,10 +126,33 @@ impl Win16State {
             }
             return Ok(1);
         }
+        if matches!(mode, BitmapDimensionMode::LegacyGet) {
+            // Windows 3.1 Programmer's Reference, Volume 2: GDI.162 returns
+            // the width in the low word and the height in the high word.
+            // Both are signed ints, in 0.1 mm units. Zero is the published
+            // result when those dimensions are unavailable. Learn stores the
+            // same fields as 32-bit SIZE members and returns zero on failure.
+            // A LONG outside the signed int is not that word, so the call
+            // returns zero instead of the truncated bits.
+            return Ok(legacy_bitmap_dimension(success, x, y));
+        }
         Ok(if success {
             pack_words(x as i16, y as i16)
         } else {
             0
         })
     }
+}
+
+fn legacy_bitmap_dimension(success: bool, width: i32, height: i32) -> u32 {
+    if !success {
+        return 0;
+    }
+    let Ok(width) = i16::try_from(width) else {
+        return 0;
+    };
+    let Ok(height) = i16::try_from(height) else {
+        return 0;
+    };
+    pack_words(width, height)
 }
