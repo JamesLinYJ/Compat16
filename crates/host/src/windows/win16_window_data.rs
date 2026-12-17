@@ -182,6 +182,9 @@ fn read_scalar(native: HWND, field: Win16WindowDataField) -> Option<u32> {
 }
 
 fn write_scalar(native: HWND, field: Win16WindowDataField, value: u32, mask: u32) -> Option<u32> {
+    if !matches!(mask, 0x0000_ffff | 0xffff_0000 | u32::MAX) {
+        return None;
+    }
     // GWW_ID replaces GWLP_ID. IDC_STATIC is the word 0xFFFF, which creation
     // and GetDlgItem already pass as -1. Splicing that word into the previous
     // long would store 65535, and renaming the control would keep the high
@@ -191,9 +194,6 @@ fn write_scalar(native: HWND, field: Win16WindowDataField, value: u32, mask: u32
         // `current` is not read. A word merge would keep the high bits of a
         // previous IDC_STATIC id (-1) and would store 0xFFFF as 65535.
         return store_long_ptr(native, field_index(field), control_id_bits(value, mask));
-    }
-    if !matches!(mask, 0x0000_ffff | 0xffff_0000 | u32::MAX) {
-        return None;
     }
 
     let index = field_index(field);

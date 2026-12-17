@@ -159,16 +159,39 @@ impl GuestOutputRange {
         memory: &Memory,
         length: usize,
     ) -> Result<Vec<u8>, RuntimeError> {
-        self.is_live(state, memory)?;
-        if length > self.length {
+        self.read_slice_with_selectors(&state.selectors, memory, 0, length)
+    }
+
+    pub(in crate::win16_runtime) fn read_slice_with_selectors(
+        &self,
+        selectors: &SelectorTable,
+        memory: &Memory,
+        offset: usize,
+        length: usize,
+    ) -> Result<Vec<u8>, RuntimeError> {
+        self.is_live_with_selectors(selectors, memory)?;
+        let Some(end) = offset.checked_add(length) else {
+            return Err(RuntimeError::new(Kind::GuestFault,
+                "Win16 guest read exceeds its captured output range"));
+        };
+        if end > self.length {
             return Err(RuntimeError::new(Kind::GuestFault,
                 "Win16 guest read exceeds its captured output range"));
         }
         let mut bytes = allocate_bytes(length)?;
         for chunk in &self.chunks {
-            if chunk.logical_offset >= length { break; }
-            let count = chunk.length.min(length - chunk.logical_offset);
-            memory.read(chunk.address, &mut bytes[chunk.logical_offset..chunk.logical_offset + count])
+            let chunk_start = chunk.logical_offset;
+            let chunk_end = chunk_start + chunk.length;
+            let copy_start = chunk_start.max(offset);
+            let copy_end = chunk_end.min(end);
+            if copy_start >= copy_end { continue; }
+            let in_chunk = u32::try_from(copy_start - chunk_start).map_err(|_|
+                RuntimeError::new(Kind::InternalInvariant,
+                    "Win16 guest output chunk offset exceeded 32 bits"))?;
+            let address = PhysAddr(chunk.address.0.checked_add(in_chunk).ok_or_else(||
+                RuntimeError::new(Kind::InternalInvariant,
+                    "Win16 guest output chunk address overflowed"))?);
+            memory.read(address, &mut bytes[copy_start - offset..copy_end - offset])
                 .map_err(crate::runtime_error)?;
         }
         Ok(bytes)

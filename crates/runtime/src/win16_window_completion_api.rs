@@ -488,8 +488,8 @@ pub(super) fn finish_queued_message(
             w_param,
             l_param,
             time: message.time,
-            pt: super::super::window_payloads::guest_msg_point(
-                access.selectors, memory, output.start(), message.point,
+            pt: super::super::window_payloads::guest_msg_point_in_range(
+                access.selectors, memory, output, message.point,
             )?,
         });
         owner.phase = Phase::GuestHandlesMapped;

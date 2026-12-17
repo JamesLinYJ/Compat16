@@ -344,6 +344,26 @@ pub(in crate::win16_runtime) fn guest_msg_point(
     Ok(win16_abi::Point16::decode(&bytes))
 }
 
+pub(in crate::win16_runtime) fn guest_msg_point_in_range(
+    selectors: &win16_abi::SelectorTable,
+    memory: &Memory,
+    output: &super::super::guest_ranges::GuestOutputRange,
+    point: crate::Win16HostPoint,
+) -> Result<win16_abi::Point16, RuntimeError> {
+    if let (Ok(x), Ok(y)) = (i16::try_from(point.x), i16::try_from(point.y)) {
+        return Ok(win16_abi::Point16 { x, y });
+    }
+    let bytes = output.read_slice_with_selectors(
+        selectors,
+        memory,
+        win16_abi::msg16_offsets::PT_X,
+        win16_abi::Point16::SIZE,
+    )?;
+    let array: [u8; win16_abi::Point16::SIZE] = bytes.try_into().map_err(|_|
+        RuntimeError::new(Kind::InternalInvariant, "Win16 MSG.pt slice had unexpected length"))?;
+    Ok(win16_abi::Point16::decode(&array))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::test_support::tiny_ne_executable;
@@ -439,5 +459,55 @@ mod tests {
             assert_eq!(u32::from_le_bytes(bytes[6..10].try_into().unwrap()), 0x2222_3333);
             assert_eq!(u32::from_le_bytes(bytes[10..14].try_into().unwrap()), 0x4444_5555);
         }
+    }
+
+    #[test]
+    fn guest_msg_point_in_range_preserves_bytes_and_rejects_reused_selector() {
+        let mut runtime = loaded();
+        let (handle, range) = {
+            let state = runtime.win16.as_mut().unwrap();
+            let handle = state
+                .global_alloc(0x0000, 32, &mut runtime.memory, &mut super::super::super::test_support::NoHost)
+                .unwrap();
+            let pointer = state.selectors.pointer_from_far(u32::from(handle) << 16).unwrap();
+            state.selectors.write(&mut runtime.memory, pointer, &[0x5A; 18]).unwrap();
+            let range = super::super::super::guest_ranges::GuestOutputRange::capture(
+                state,
+                &runtime.memory,
+                pointer,
+                win16_abi::Msg16::SIZE,
+            )
+            .unwrap();
+            (handle, range)
+        };
+        let state = runtime.win16.as_mut().unwrap();
+        let preserved = super::guest_msg_point_in_range(
+            &state.selectors,
+            &runtime.memory,
+            &range,
+            Win16HostPoint { x: 40_000, y: 1 },
+        )
+        .unwrap();
+        assert_eq!(preserved.encode(), [0x5A; 4]);
+
+        assert_eq!(state.global_free(handle).unwrap(), 0);
+        let reused = state
+            .global_alloc_at_selector(
+                0x0000,
+                32,
+                handle,
+                &mut runtime.memory,
+                &mut super::super::super::test_support::NoHost,
+            )
+            .unwrap();
+        assert_eq!(reused, handle);
+        let err = super::guest_msg_point_in_range(
+            &state.selectors,
+            &runtime.memory,
+            &range,
+            Win16HostPoint { x: 40_000, y: 1 },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), crate::DiagnosticKind::GuestFault);
     }
 }
